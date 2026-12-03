@@ -32,7 +32,40 @@ def col_v45(col, n):
     return (c[:, 0] | c[:, 1] << 5 | c[:, 2] << 10 | 0x8000).astype("<u2").tobytes()
 
 
-def chunk_streams(ntri, pos, st, col, nv=0, idx=None, opaque=False):
+def st_narrow(st, n):
+    """n u16 x2 texture coordinates as V2-8 for the VIF's offset mode (MAP_ST8): (u8 x2 bytes, ROW0, ROW1, e) with
+    st = (ROW + u8) << e exactly, or None: when MAP_ST8 is off (or MAP_ST8_ROUND_ONLY), when V2-8 plus its 16-byte longer
+    code region is no smaller, or when no common step 2^e (e <= ST8_EMAX: every value a multiple of it) puts each axis'
+    span within 255 steps. The smallest such e is taken. The values themselves are never changed here (st8_round does
+    the rounding, before the packets), so the choice of form is exact."""
+    if not ST8 or ST8_ROUND_ONLY or -(-2 * n // 16) * 16 + 16 >= -(-4 * n // 16) * 16:
+        return None
+    S = np.frombuffer(bytes(st[:4 * n]), "<u2").reshape(n, 2).astype(np.int64)
+    v = int(np.bitwise_or.reduce(S.ravel()))
+    tz = ST8_EMAX if v == 0 else min(ST8_EMAX, (v & -v).bit_length() - 1)
+    lo, hi = S.min(0), S.max(0)
+    for e in range(tz + 1):
+        if int(((hi >> e) - (lo >> e)).max()) <= 255:
+            r = lo >> e
+            return ((S >> e) - r).astype(np.uint8).tobytes(), int(r[0]), int(r[1]), e
+    return None
+
+
+def _code_words(b, cw, tight=False):
+    """pads packet b to its next 4-byte boundary and puts the code words cw there (MAP_TIGHT: the stream follows them
+    4-byte aligned), or else right-aligned before the next 16-byte boundary: in the free words after the previous
+    stream's data, plus whole qwords for what does not fit (MAP_FOLD). The last word (the UNPACK) is right before the
+    stream, as chunk_fmt reads it"""
+    b.extend(b"\0" * (-len(b) % 4))
+    if not tight:
+        free = (-len(b) % 16) // 4
+        zero = free - len(cw) if len(cw) <= free else free + 4 * -(-(len(cw) - free) // 4) - len(cw)
+        b += b"\0" * (4 * zero)
+    b += struct.pack(f"<{len(cw)}I", *cw)
+    assert len(b) % (4 if tight else 16) == 0
+
+
+def chunk_streams(ntri, pos, st, col, nv=0, idx=None, opaque=False, st8=False, fold=False, nreal=0):
     """A chunk's vertex streams as one VIF packet (render rebuild PR 1): a code qword in front of each stream
     {NOP, NOP, STCYCL 3,1, UNPACK V3-16 n -> TOPS+7} / {NOP x 3, UNPACK V2-16 unsigned n -> TOPS+8} / {NOP x 3,
     UNPACK V4-8 unsigned n -> TOPS+9}, then the stream zero-padded to 16 bytes (zeros = VIF NOPs). vu1.c sends the whole
@@ -43,33 +76,82 @@ def chunk_streams(ntri, pos, st, col, nv=0, idx=None, opaque=False):
     triangle stream (u8 x4 per triangle). +64 bytes per chunk.
     Narrow forms (the EE reads each stream's format from its code word, vu1.h chunk_fmt): MAP_NARROW positions as
     V3-8 signed when every component fits -127..127 and triangles as V3-8 unsigned (u8 x3); MAP_COL5 colour of opaque
-    chunks as V4-5. Either sets NARROW_USED (cell table CELLS_NARROW).
+    chunks as V4-5; MAP_ST8 texture coordinates (st8: the chunk may take it, not foliage) as V2-8 unsigned in the VIF's
+    offset mode when st_narrow finds an exact form: the st code region is two qwords {NOP, STMOD 1, STROW, ROW0}{ROW1,
+    e, 0, UNPACK V2-8 unsigned n -> TOPS+8} (the VIF adds ROW = the base >> e, vu1.c sends the batch's K >> e) and the
+    colour code qword starts with STMOD 0, so the next unpack is back in normal mode. Any of them sets NARROW_USED (cell
+    table CELLS_NARROW).
+    MAP_FOLD (fold; foliage too with MAP_GRASS_IDX): no code qwords. Pos first with no code word at all (vu1.c sends
+    STCYCL 3,1 + the pos UNPACK in the DMA tag's two VIF words; the record's count word says so: LAY_FOLD, and LAY_P8
+    for V3-8 positions); the code words of the others right-aligned in the free words after the previous stream's data,
+    so every stream starts 16-byte aligned, or with MAP_TIGHT (LAY_TIGHT) straight after it, every stream 4-byte
+    aligned and the packet padded to 16 once (vu1.c sref sends a stream on its own from any 4-byte start).
+    MAP_IPAD (nreal: an indexed chunk's distinct vertices before index_chunk's padding to a multiple of 3): the vertex
+    streams hold nreal entries and their UNPACKs write nreal; nv (the header's three-per-pass count, the triangle stream's address) stays the
+    padded count, so vu1mapi's last pass reads stale lanes no triangle names. MAP_A24 (a24: every alpha 0x80, not
+    MAP_COL5's V4-5): colour u8 x3, UNPACK V3-8 with the mask bit (0x7A): the VIF fills .w from ROW.w, which the
+    runtime keeps at 0x80 for the map (vu1.c map_preamble: STMASK 0x40404040 + STROW; MAP_ST8's STROW writes ROW.w
+    0x80 too), so VU1 gets the bytes of a V4-8 colour stream.
     Returns (bytes, [pos, st, col offsets in it])."""
     global NARROW_USED
     n, a = (nv, MAPI_HDR) if nv else (3 * ntri, VU1L.MAP_HDR)
     assert 0 < n < 256, n
-    codes = [(0, 0, 0x01000103, 0x69008000 | a | n << 16), (0, 0, 0, 0x6500C000 | (a + 1) | n << 16),
-             (0, 0, 0, 0x6E00C000 | (a + 2) | n << 16)]
-    p8 = pos_narrow(pos, n)
+    m = nreal if nreal and nv else n  # vertices each stream holds (MAP_IPAD)
+    assert 0 < m <= n
+    codes = [(0, 0, 0x01000103, 0x69008000 | a | m << 16), (0, 0, 0, 0x6500C000 | (a + 1) | m << 16),
+             (0, 0, 0, 0x6E00C000 | (a + 2) | m << 16)]
+    pos, st, col = bytes(pos[:6 * m]), bytes(st[:4 * m]), bytes(col[:4 * m])
+    p8 = pos_narrow(pos, m)
     if p8 is not None:
-        pos, codes[0] = p8, (0, 0, 0x01000103, 0x6A008000 | a | n << 16)
+        pos, codes[0] = p8, (0, 0, 0x01000103, 0x6A008000 | a | m << 16)
+    s8 = st_narrow(st, m) if st8 else None
+    if s8 is not None:
+        st, (r0, r1, e) = s8[0], s8[1:]
+        codes[1] = (0, 0x05000001, 0x30000000, r0, r1, e, ROW_W if fold else 0, 0x6600C000 | (a + 1) | m << 16)
+    a24 = False
     if COL5 and opaque:
-        col, codes[2] = col_v45(col, n), (0, 0, 0, 0x6F008000 | (a + 2) | n << 16)
-    NARROW_USED |= p8 is not None or (COL5 and opaque) or bool(nv and NARROW)
+        col, codes[2] = col_v45(col, m), (0, 0, 0, 0x6F008000 | (a + 2) | m << 16)
+    elif A24 and fold:
+        C = np.frombuffer(col, np.uint8).reshape(m, 4)
+        if (C[:, 3] == 0x80).all():
+            col, codes[2], a24 = C[:, :3].tobytes(), (0, 0, 0, 0x7A00C000 | (a + 2) | m << 16), True
+    if s8 is not None:
+        codes[2] = (0x05000000,) + codes[2][1:]
+    NARROW_USED |= p8 is not None or (COL5 and opaque) or bool(nv and NARROW) or s8 is not None or a24 or fold
+    if nv:
+        assert MAPI_HDR + 3 * nv + ntri <= MAPI_IN_QW
+        if NARROW:
+            icode = (0, 0, 0x01000101, 0x6A00C000 | (MAPI_HDR + 3 * nv) | ntri << 16)
+            itri = np.frombuffer(bytes(idx[:4 * ntri]), np.uint8).reshape(ntri, 4)[:, :3].tobytes()
+        else:
+            icode, itri = (0, 0, 0x01000101, 0x6E00C000 | (MAPI_HDR + 3 * nv) | ntri << 16), bytes(idx[:4 * ntri])
     b, offs = bytearray(), []
+    global LAST_LAY
+    LAST_LAY = 0
+    if fold:  # the record's layout byte (map_i.h lay): fold, positions V3-8, colour V3-8, padding vertices not stored
+        LAST_LAY = LAY_FOLD | (LAY_P8 if p8 is not None else 0) | (LAY_A24 if a24 else 0) | (n - m) << 24 | \
+            (LAY_TIGHT if TIGHT else 0)
+        if nv:  # LAY_PFX: every triangle's highest corner is the highest vertex named so far, so the first n triangles
+            T = np.frombuffer(bytes(idx[:4 * ntri]), np.uint8).reshape(ntri, 4)[:, :3].max(1)  # name vertices 0..the
+            if (T == np.maximum.accumulate(T)).all():  # last one's highest (mapchunk.c: a foliage prefix, no scan)
+                LAST_LAY |= LAY_PFX
+        b += pos
+        offs.append(0)
+        for arr, cw in ((st, codes[1]), (col, codes[2])) + (((itri, icode),) if nv else ()):
+            _code_words(b, [w for w in cw if w] if cw is not codes[1] or s8 is None else cw[1:], TIGHT)
+            offs.append(len(b))
+            b += arr
+        offs = offs[:3]
+        b.extend(b"\0" * (-len(b) % 16))
+        return b, offs
     for arr, cw in zip((pos, st, col), codes):
-        b += struct.pack("<4I", *cw)
+        b += struct.pack(f"<{len(cw)}I", *cw)
         offs.append(len(b))
         b += arr
         b.extend(b"\0" * (-len(b) % 16))
     if nv:
-        assert MAPI_HDR + 3 * nv + ntri <= MAPI_IN_QW
-        if NARROW:
-            b += struct.pack("<4I", 0, 0, 0x01000101, 0x6A00C000 | (MAPI_HDR + 3 * nv) | ntri << 16)
-            b += np.frombuffer(bytes(idx[:4 * ntri]), np.uint8).reshape(ntri, 4)[:, :3].tobytes()
-        else:
-            b += struct.pack("<4I", 0, 0, 0x01000101, 0x6E00C000 | (MAPI_HDR + 3 * nv) | ntri << 16)
-            b += idx
+        b += struct.pack("<4I", *icode)
+        b += itri
         b.extend(b"\0" * (-len(b) % 16))
     return b, offs
 
@@ -83,6 +165,29 @@ INDEXED = os.environ.get("INDEXED", "1") == "1"
 # byte-identical to the exports before them)
 NARROW = os.environ.get("MAP_NARROW", "1") == "1"
 COL5 = os.environ.get("MAP_COL5", "0") == "1"
+# MAP_ST8 (default 1): texture coordinates as V2-8 in VIF offset mode (st_narrow, after st8_round has rounded them to
+# within MAP_ST8_TEXEL texels of the finest texture level drawn; 0 = no rounding: only chunks that already fit).
+# MAP_ST8=0: the streams and values of before, byte for byte. MAP_ST8_ROUND_ONLY=1 (debug): the rounding without the
+# V2-8 form, so pictures of it and of MAP_ST8=1 must be identical (a difference is a runtime / VIF bug)
+ST8 = os.environ.get("MAP_ST8", "1") == "1"
+ST8_TEXEL = float(os.environ.get("MAP_ST8_TEXEL", "0.5"))
+ST8_ROUND_ONLY = os.environ.get("MAP_ST8_ROUND_ONLY", "0") == "1"
+ST8_EMAX = 7  # the step exponent fits 3 bits (map_i.h chunk_vu1_fmt caches it with the formats)
+# Lossless packing (chunk_streams): MAP_FOLD no code qwords (streams stay 16-byte aligned, code words in the previous
+# stream's padding, the pos code in the DMA tag), MAP_A24 colour without its alpha byte where every alpha is 0x80
+# (needs MAP_FOLD's chunks), MAP_IPAD no index padding vertices. All 0: the packets of before, byte for byte.
+FOLD = os.environ.get("MAP_FOLD", "1") == "1"
+A24 = os.environ.get("MAP_A24", "1") == "1"
+IPAD = os.environ.get("MAP_IPAD", "1") == "1"
+GRASS_IDX = os.environ.get("MAP_GRASS_IDX", "1") == "1"  # foliage packed and indexed too (with MAP_FOLD; chunk_packet)
+# MAP_TIGHT (with MAP_FOLD): streams 4-byte aligned, each one's code words straight after the stream before it, the
+# packet padded to 16 bytes once (vu1.c sref sends a stream on its own from any 4-byte start); 0 = streams 16-aligned
+TIGHT = os.environ.get("MAP_TIGHT", "1") == "1"
+ROW_W = 0x80  # ROW.w the map keeps for MAP_A24's masked colour unpack (vu1.c map_preamble, MAP_ST8's STROW)
+# chunk record count word (tris | nv << 16), nv's unused high byte: the layout (map_i.h Chunk.lay): fold, positions
+# V3-8, colour V3-8, bits 24-25 the padding vertices not stored. LAST_LAY: what the last chunk_streams call wrote
+LAY_FOLD, LAY_P8, LAY_A24, LAY_TIGHT, LAY_PFX = 1 << 31, 1 << 30, 1 << 29, 1 << 28, 1 << 27
+LAST_LAY = 0
 NARROW_USED = False  # set by chunk_streams when it emits 0x6A / 0x6F; reset per block by export_map.
                      # A module flag works because the export is one process (no Pool in export_map / mapcells);
                      # parallelising chunk_packet would need it returned per chunk instead
@@ -99,11 +204,11 @@ CLIPI_MAX = VU1L.CLIPI_MAX  # the most an indexed batch may take to be clipped o
                  # stay unindexed (little sharing anyway: about 2 vertices per triangle)
 
 
-def index_chunk(ntri, pos, st, col, opaque=False):
+def index_chunk(ntri, pos, st, col, opaque=False, st8=False, fold=False):
     """Unindexed corner streams -> (nv, pos, st, col, idx) with the distinct corners in first-use order (the count padded
     to a multiple of 3 with copies of the last one: vu1mapi transforms three per loop pass), or None when the chunk
     does not fit vu1clip's indexed entry (CLIPI_MAX) or is no smaller (sizes of the stream forms chunk_streams picks;
-    opaque as there)."""
+    opaque and st8 as there)."""
     n = 3 * ntri
     P = np.frombuffer(bytes(pos[:6 * n]), np.uint8).reshape(n, 6)
     S = np.frombuffer(bytes(st[:4 * n]), np.uint8).reshape(n, 4)
@@ -117,16 +222,25 @@ def index_chunk(ntri, pos, st, col, opaque=False):
     nv = -(-len(src) // 3) * 3
     if nv > 255 or MAPI_HDR + 3 * nv + ntri > CLIPI_MAX:
         return None
+    nreal = len(src)
     src = np.concatenate([src, np.repeat(src[-1:], nv - len(src))])
     tri = rank[inv.ravel()].reshape(ntri, 3)
     idx = np.zeros((ntri, 4), np.uint8)
     idx[:, :3] = tri
+    if fold:  # MAP_FOLD: the two packets' real sizes
+        ix = (nv, P[src].tobytes(), S[src].tobytes(), C[src].tobytes(), idx.tobytes(), nreal if IPAD else 0)
+        a = len(chunk_streams(ntri, *ix[1:4], nv, ix[4], opaque, st8, True, ix[5])[0])
+        if a >= len(chunk_streams(ntri, pos, st, col, 0, None, opaque, st8, True)[0]):
+            return None
+        return ix
     pad = lambda k: -(-k // 16) * 16
     ps = 3 if pos_narrow(pos, n) is not None else 6  # stream bytes per vertex / triangle (chunk_streams)
     cs, ts = 2 if COL5 and opaque else 4, 3 if NARROW else 4
-    if pad(ps * nv) + pad(4 * nv) + pad(cs * nv) + pad(ts * ntri) + 16 >= pad(ps * n) + pad(4 * n) + pad(cs * n):
+    ss = lambda b, k: pad(2 * k) + 16 if st8 and st_narrow(b, k) is not None else pad(4 * k)  # st stream + code growth
+    if pad(ps * nv) + ss(S[src].tobytes(), nv) + pad(cs * nv) + pad(ts * ntri) + 16 >= \
+            pad(ps * n) + ss(st, n) + pad(cs * n):
         return None
-    return nv, P[src].tobytes(), S[src].tobytes(), C[src].tobytes(), idx.tobytes()
+    return nv, P[src].tobytes(), S[src].tobytes(), C[src].tobytes(), idx.tobytes(), 0
 
 
 
@@ -134,7 +248,13 @@ def chunk_packet(ti, fl, ntri, pos, st, col):
     """chunk_streams of one chunk tuple, indexed when it pays (index_chunk; never foliage) ->
     (bytes, offsets, ntri word for the chunk record: ntri | nv << 16)"""
     opaque = not fl & (mapcfg.CHUNK_BLEND | mapcfg.CHUNK_ADD)  # MAP_COL5: V4-5 colour keeps no vertex alpha
-    ix = index_chunk(ntri, pos, st, col, opaque) if INDEXED and not fl & CHUNK_GRASS else None
+    st8 = not fl & CHUNK_GRASS  # MAP_ST8: never foliage (its prefixes send streams one by one, cut-out edges)
+    grass = bool(fl & CHUNK_GRASS)
+    # MAP_FOLD: foliage too when MAP_GRASS_IDX (its density prefixes send part of each stream: vu1.c sref cuts a stream
+    # anywhere); MAP_GRASS_IDX: foliage indexed as well (1.04 distinct corners per triangle): index_chunk keeps the
+    # vertices in first-use order, so a prefix of the tufts names a prefix of the vertices (mapchunk.c sends those)
+    fold = FOLD and (not grass or GRASS_IDX)
+    ix = index_chunk(ntri, pos, st, col, opaque, st8, fold) if INDEXED and (not grass or (GRASS_IDX and fold)) else None
     if os.environ.get("CHUNK_STATS"):  # debugging: per chunk a line "texture flags tris P PS PC PSC nv bytes pmax stmin stmax" (distinct
         n = 3 * ntri                   # corners by position, + st, + colour, + both; indexed vertices; packet bytes; largest |s16|
                                        # position component; smallest / largest u16 st component)
@@ -142,16 +262,89 @@ def chunk_packet(ti, fl, ntri, pos, st, col):
         u = lambda *a: len(np.unique(np.ascontiguousarray(np.concatenate(a, 1)), axis=0))
         pv, sv = (np.ascontiguousarray(x).view(t) for x, t in ((P, "<i2"), (S, "<u2")))
         pmax, stmin, stmax = int(np.abs(pv.astype(np.int32)).max()), int(sv.min()), int(sv.max())
-        nb = len(chunk_streams(ntri, pos, st, col, opaque=opaque)[0] if ix is None else
-                 chunk_streams(ntri, *ix[1:4], ix[0], ix[4], opaque)[0])
+        nb = len(chunk_streams(ntri, pos, st, col, opaque=opaque, st8=st8)[0] if ix is None else
+                 chunk_streams(ntri, *ix[1:4], ix[0], ix[4], opaque, st8)[0])
         with open(os.environ["CHUNK_STATS"], "a") as f:
             f.write(f"{ti} {fl} {ntri} {u(P)} {u(P, S)} {u(P, C)} {u(P, S, C)} {0 if ix is None else ix[0]} {nb} {pmax} {stmin} {stmax}\n")
     if ix is None:
-        pk, offs = chunk_streams(ntri, pos, st, col, opaque=opaque)
-        return pk, offs, ntri
-    nv, p2, s2, c2, idx = ix
-    pk, offs = chunk_streams(ntri, p2, s2, c2, nv, idx, opaque)
-    return pk, offs, ntri | nv << 16
+        pk, offs = chunk_streams(ntri, pos, st, col, opaque=opaque, st8=st8, fold=fold)
+        nw = ntri
+    else:
+        nv, p2, s2, c2, idx, nreal = ix
+        pk, offs = chunk_streams(ntri, p2, s2, c2, nv, idx, opaque, st8, fold, nreal)
+        nw = ntri | nv << 16
+    return pk, offs, nw | LAST_LAY
+
+
+BUMP_TEX = 128  # the relief pass draws a chunk's own st over its relief texture (bump.c BUMP_MAX texels at most)
+
+
+def st8_round(chunks, textures):
+    """MAP_ST8: build_chunks' chunk tuples with their texture coordinates rounded so that most chunks fit V2-8
+    (st_narrow), every value moved by at most MAP_ST8_TEXEL texels of the finest level the chunk is drawn with: the
+    texture's near level (2 x mip 0) when it has one, and the relief texture (BUMP_TEX) for relief chunks. Per chunk a
+    limit step (a power of two in 1/4096 repeats, at least its own unit: 4 with CHUNK_ST1K, else 1); a chunk wants it
+    when its span would then fit 255 steps (not foliage, untextured or MAP_ST8_TEXEL 0). Corners several chunks share
+    (same texture, the same position exactly, the same place in the texture repeat: ST_ALIGN may move one chunk's
+    copy whole repeats) take one step for all: the coarsest any of them wants, but no coarser than any one's limit and
+    no finer than any one's unit (else that corner stays as it is), so neighbours keep the same value and no seam
+    opens. Rounding to a step that divides a repeat gives the same place whatever the whole-repeat shift. A corner
+    that would round past 65535 keeps its value for every chunk sharing it. Returns the new tuples (st bytes replaced)."""
+    if not ST8 or ST8_TEXEL <= 0 or not chunks:
+        return chunks
+    bump = export_normal.CHUNK_BUMP if len(export_normal.CHUNK_BUMP) == len(chunks) else [None] * len(chunks)
+    keys, U, unit, lim, want, own, cnt = [], [], [], [], [], [], []
+    for i, (ti, fl, ntri, pos, st, col, lo, hi, org, step, sts) in enumerate(chunks):
+        n = 3 * ntri
+        P = np.frombuffer(bytes(pos[:6 * n]), "<i2").reshape(n, 3).astype(np.float64)
+        W = (np.asarray(org, np.float64) + step * P) + 0.0  # world positions, exact (shared values agree: build_chunks)
+        u = 4096 // sts
+        S = np.frombuffer(bytes(st[:4 * n]), "<u2").reshape(n, 2).astype(np.int64) * u  # 1/4096 repeats
+        eff = 0.0
+        if ti >= 0:
+            t = textures[ti]
+            eff = max(t["w"], t["h"]) * (2 if t.get("near") else 1)
+            if bump[i]:
+                eff = max(eff, BUMP_TEX)
+        a = 2 * ST8_TEXEL * 4096 / eff if eff else 0.0
+        lm = u
+        while lm * 2 <= a and lm * 2 <= u << ST8_EMAX:
+            lm *= 2
+        span = int(((S.max(0) // lm) - (S.min(0) // lm)).max()) + 1 if n else 0
+        ok = ti >= 0 and not fl & CHUNK_GRASS and lm > u and span <= 255
+        keys.append(np.column_stack([np.full(n, ti, np.int64), W.view(np.int64), S % 4096]))
+        U.append(S)
+        cnt.append(n)
+        unit.append(u), lim.append(lm), want.append(lm if ok else u), own.append(i)
+    cnt = np.asarray(cnt, np.intp)
+    ci = np.repeat(np.arange(len(chunks), dtype=np.intp), cnt)  # chunk of each corner
+    K, U = np.concatenate(keys), np.concatenate(U)
+    _, g = np.unique(K, axis=0, return_inverse=True)
+    g = g.ravel().astype(np.intp)
+    ng = int(g.max()) + 1 if len(g) else 0
+    unit_c, lim_c, want_c = (np.asarray(x, np.int64)[ci] for x in (unit, lim, want))
+    wmax, lmin, umax = np.zeros(ng, np.int64), np.full(ng, 1 << 40, np.int64), np.zeros(ng, np.int64)
+    np.maximum.at(wmax, g, want_c), np.minimum.at(lmin, g, lim_c), np.maximum.at(umax, g, unit_c)
+    stp = np.maximum(np.minimum(wmax, lmin), umax)
+    stp = np.where(stp > lmin, 1, stp)  # a unit coarser than another sharer's limit: left as it is
+    for _ in range(2):  # the second pass only after a corner past 65535 sent its key back to 1
+        s = stp[g][:, None]
+        V = (U + s // 2) // s * s
+        over = ((V // unit_c[:, None]) > 65535).any(1)
+        if not over.any():
+            break
+        stp[np.unique(g[over])] = 1
+    V = V // unit_c[:, None]
+    off = np.concatenate([[0], np.cumsum(cnt)]).astype(np.intp)
+    out, moved, worst = [], 0, 0.0
+    for i, c in enumerate(chunks):
+        v = V[off[i]:off[i + 1]]
+        b = v.astype("<u2").tobytes()
+        moved += int((v * unit[i] != U[off[i]:off[i + 1]]).any(1).sum())
+        out.append(c[:4] + (b + b"\0" * (-len(b) % 16),) + c[5:])
+    print(f"MAP_ST8: texture coordinates rounded to {ST8_TEXEL} texel: {moved} of {len(V)} corners moved, "
+          f"{int((np.asarray(want) > np.asarray(unit)).sum())} of {len(chunks)} chunks want V2-8")
+    return out
 
 
 POS_MAX = 32000  # s16 position range used before snapping (leaves room for split_batch / snapping)

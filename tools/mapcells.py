@@ -204,7 +204,8 @@ CELLS_VIFPKT = 1  # cell table word 1, format flags: bit 0 = chunk streams are V
 CELLS_KEYS = 2
 # bit 2: map.bin texture entries carry their material class in flags bits 4-7 (tools/material.py, Polaris 2.1)
 CELLS_MATCLS = material.CELLS_FLAG
-# bit 3: some chunk stream of the block (map.bin or cells.bin) is narrow (mapchunks.chunk_streams MAP_NARROW / MAP_COL5);
+# bit 3: some chunk stream of the block (map.bin or cells.bin) is narrow (mapchunks.chunk_streams MAP_NARROW / MAP_COL5 /
+# MAP_ST8);
 # an ELF without the narrow reads refuses the table (mapstream.h CELLS_KNOWN) instead of drawing them with wide strides
 CELLS_NARROW = 8
 NEAR_CUBE = os.environ.get("NEAR_CUBE", "1") == "1" and mapcfg.CHUNK_GRID == 32.0

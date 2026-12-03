@@ -112,6 +112,14 @@ CHUNK_STATS	env	unset	debug	world	1	#170	mapchunks.py	debugging: per chunk a lin
 MAP_MESHLET	env	1	flag	world	0	new	mapcfg.py mapchunks.py	connectivity-grown batches (grow_batches) instead of split_batch median cuts
 MAP_NARROW	env	1	flag	world	0	new	mapchunks.py	V3-8 triangle indices and V3-8 positions (chunks whose s16 offsets fit -128..127); sets CELLS_NARROW
 MAP_COL5	env	0	flag	world	0	new	mapchunks.py	V4-5 vertex colour on opaque chunks (lossy; off until Ame's A/B)
+MAP_ST8	env	1	flag	world	0	new	mapchunks.py export_map.py	texture coordinates as V2-8 in VIF offset mode (st_narrow), rounded to MAP_ST8_TEXEL first (st8_round; lossy, TECH_DEBT map-56); 0 = V2-16 and the values of before
+MAP_ST8_TEXEL	env	0.5	tune	world	-	new	mapchunks.py	MAP_ST8: largest move of a texture coordinate, in texels of the finest level drawn (near level, relief texture); 0 = no rounding (only chunks that already fit V2-8)
+MAP_ST8_ROUND_ONLY	env	0	debug	world	0	new	mapchunks.py	MAP_ST8's rounding without the V2-8 form: pictures of it and of MAP_ST8=1 must be identical (a difference is a runtime / VIF bug)
+MAP_FOLD	env	1	flag	world	0	new	mapchunks.py	map chunk packets without VIF code qwords: streams stay 16-byte aligned, each stream's code words in the previous one's padding, the pos code in the DMA tag (vu1.c VU1_FOLD); 0 = the code qwords of before
+MAP_A24	env	1	flag	world	0	new	mapchunks.py	MAP_FOLD packets: colour u8 x3 (V3-8 with the VIF mask) where every alpha is 0x80, the VIF fills alpha from ROW.w (vu1.c pk_mask); 0 = u8 x4
+MAP_IPAD	env	1	flag	world	0	new	mapchunks.py	MAP_FOLD packets: an indexed chunk stores its distinct vertices only, not index_chunk's padding to a multiple of 3 (the header keeps the padded count); 0 = the padding vertices stored
+MAP_GRASS_IDX	env	1	flag	world	0	new	mapchunks.py	with MAP_FOLD: foliage packed and indexed too, vertices in first-use order so a density prefix sends the vertices its triangles name (mapchunk.c); 0 = foliage as lists with code qwords
+MAP_TIGHT	env	1	flag	world	0	new	mapchunks.py	with MAP_FOLD: streams 4-byte aligned, each one's code words straight after the stream before it, the packet padded to 16 once (vu1.c sref copies a stream's head and tail around its REF); 0 = streams 16-byte aligned
 COL_TILE	env	16	tune	world	-	#157	export_collision.py	-
 COL_TILES	env	1	flag	world	0	#157	world_budget.py	world.c / coltile.c (Makefile COL_TILES)
 COL_V1	env	unset	opt	world	-	#138	export_collision.py	DCOL v2 (write_v2), the default; COL_V1=1: the old layout
@@ -398,6 +406,13 @@ MAP_LZ4	make	0	flag	world	0	new	recipe.toml	World block packs' streamed map item
 MAP_MESHLET	make	1	flag	world	0	new	recipe.toml	passed to the map step (export_map.py, stepcache keys on it): batches grown over shared corners (tools/mapchunks.py grow_batches); 0 = split_batch median cuts, as before
 MAP_NARROW	make	1	flag	world	0	new	recipe.toml	passed to the map step (export_map.py, stepcache keys on it): narrow chunk streams, V3-8 triangles and positions (tools/mapchunks.py chunk_streams; cell table CELLS_NARROW); 0 = wide streams, as before
 MAP_COL5	make	0	flag	world	0	new	recipe.toml	passed to the map step: V4-5 vertex colour on opaque chunks (tools/mapchunks.py chunk_streams; lossy, off until Ame's A/B); 0 = V4-8, as before
+MAP_ST8	make	1	flag	world	0	new	recipe.toml	passed to the map step: texture coordinates as V2-8 in VIF offset mode, rounded to MAP_ST8_TEXEL (tools/mapchunks.py st8_round / st_narrow; TECH_DEBT map-56); 0 = V2-16 and the values of before
+MAP_ST8_TEXEL	make	0.5	tune	world	-	new	recipe.toml	passed to the map step: MAP_ST8's largest move of a texture coordinate, in texels of the finest level drawn
+MAP_FOLD	make	1	flag	world	0	new	recipe.toml	passed to the map step: map chunk packets without VIF code qwords (tools/mapchunks.py chunk_streams; vu1.c VU1_FOLD)
+MAP_A24	make	1	flag	world	0	new	recipe.toml	passed to the map step: MAP_FOLD packets' colour without its alpha byte where every alpha is 0x80
+MAP_IPAD	make	1	flag	world	0	new	recipe.toml	passed to the map step: MAP_FOLD packets without index padding vertices
+MAP_GRASS_IDX	make	1	flag	world	0	new	recipe.toml	passed to the map step: foliage packed and indexed too (with MAP_FOLD)
+MAP_TIGHT	make	1	flag	world	0	new	recipe.toml	passed to the map step: packed streams 4-byte aligned (with MAP_FOLD)
 MAP_LZ4	env	0	flag	world	0	new	world_budget.py	the same for the budget tool: slots counted with their in-place slack, lzidx.bin in the lite set, disc rows packed
 LZ4_OPT	env	0	opt	tools	0	new	lz4items.py	1 = lz4opt compressor (tools/lz4hc/lz4opt.c)
 LZ4_STORE	env	0	debug	tools	0	new	lz4items.py	1 = every frame stored raw (test packs for the read path)

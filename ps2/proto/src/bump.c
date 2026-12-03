@@ -248,10 +248,10 @@ void bump_draw(void)
         tt.VramClut = clut_vram + (it->key >> 12 & 0xFFF) * 1024;
         tt.ClutPSM = GS_PSM_CT32;
         if (it->nv)
-            vu1_add_idx(&tt, it->cull, VU1_BLEND | (it->clip & (VU1_CLIP | VU1_PKT)), it->tris, it->nv, it->pos, it->st,
+            vu1_add_idx(&tt, it->cull, VU1_BLEND | (it->clip & (VU1_CLIP | VU1_PKT | VU1_FMT_BITS)), it->tris, it->nv, it->pos, it->st,
                         it->col, it->idx, it->org, it->st_k);
         else
-            vu1_add_ex(&tt, it->cull, VU1_BLEND | (it->clip & (VU1_CLIP | VU1_PKT)), it->tris, it->pos, it->st, it->col,
+            vu1_add_ex(&tt, it->cull, VU1_BLEND | (it->clip & (VU1_CLIP | VU1_PKT | VU1_FMT_BITS)), it->tris, it->pos, it->st, it->col,
                        it->org, it->st_k);
         bump_batches++;
     }

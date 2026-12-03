@@ -171,6 +171,7 @@
  * VU1_IDX_NO_CLIP     | off      | debug    | -DVU1_IDX_NO_CLIP                             | gfx    | #124  | vu1.c         | indexed clip batches not drawn
  * VU1_NO_CLIP         | off      | debug    | -DVU1_NO_CLIP                                 | gfx    | init  | vu1.c         | clip batches through the plain program
  * VU1_CHECK           | off      | debug    | -DVU1_CHECK                                   | gfx    | #118  | vu1.c model.c | VIF chain checks in the EE log
+ * VU1_PACK_CHECK      | off      | debug    | -DVU1_PACK_CHECK                              | gfx    | new   | vu1.c mapchunk.c | "PACK_CHECK": each chunk's streams sent alone, VU1 memory read back vs the EE's decode
  * CHAIN_MAP_QW        | 19000    | tune     | -                                             | gfx    | init  | vu1.c         | map chain buffer
  * CHAIN_CHR_QW        | 19100    | tune     | -                                             | gfx    | init  | vu1.c         | character chain buffer
  * CHAIN_FX_QW         | 4096     | tune     | -                                             | gfx    | #106  | vu1.c         | particle chain buffer

@@ -21,8 +21,12 @@
 #define U_USN 0x4000  /* unsigned unpack */
 
 /* Map stream formats: the low nibble of the UNPACK in the VIF code qword in front of each chunk stream (the code
- * word is the qword's last u32, tools/mapchunks.py chunk_streams). pos V3-16 (s16) or V3-8 (s8); st V2-16; col V4-8
- * (u8 x4) or V4-5 (1555); idx V4-8 (u8 x3 + pad) or V3-8 (u8 x3). Decoding as tools/mapstreams.py decode_streams. */
+ * word is the qword's last u32, tools/mapchunks.py chunk_streams). pos V3-16 (s16) or V3-8 (s8); st V2-16 or V2-8
+ * (MAP_ST8: u8 x2 in VIF offset mode, its code region two qwords {NOP, STMOD 1, STROW, ROW0}{ROW1, e, 0, UNPACK}: the
+ * VIF adds ROW, the batch's K is the record's scale >> e, and the colour stream's code qword turns STMOD back to 0);
+ * col V4-8 (u8 x4) or V4-5 (1555) or V3-8 (MAP_A24, unpacked with the mask: alpha from ROW.w); idx V4-8 (u8 x3 + pad)
+ * or V3-8 (u8 x3). Packed chunks (VU1_FOLD) have no code qwords: pos has no code word at all, the others' code words
+ * end right before them (the word in front is still the UNPACK). Decoding as tools/mapstreams.py decode_streams. */
 static inline unsigned chunk_fmt(const void *stream)
 {
     return (((const u32 *)stream)[-1] >> 24) & 0x0F;
@@ -70,6 +74,10 @@ static inline u32 chunk_rgba_raw(const void *c, unsigned fmt, unsigned i)
     if (fmt == (UNPACK_V4_5 & 15)) {
         u32 v = ((const u16 *)c)[i];
         return (v & 31) << 3 | (v >> 5 & 31) << 11 | (v >> 10 & 31) << 19 | (v >> 15 ? 0x80u << 24 : 0);
+    }
+    if (fmt == (UNPACK_V3_8 & 15)) {  /* MAP_A24: u8 x3, alpha 0x80 (the VIF's ROW.w) */
+        const u8 *s = (const u8 *)c + 3 * i;
+        return s[0] | (u32)s[1] << 8 | (u32)s[2] << 16 | 0x80u << 24;
     }
     return ((const u32 *)c)[i];
 }
@@ -125,11 +133,36 @@ void vu1_map_resume(void);
 #define VU1_P8 512
 #define VU1_C5 1024
 #define VU1_I3 2048
-/* the formats a stream's caller gives in its mode bits (VU1_FMT) -> VU1_P8 / VU1_C5 / VU1_I3, and back */
-static inline int fmt_mode(unsigned pf, unsigned cf, unsigned xf)
+/* VU1_S8: st V2-8 in offset mode (MAP_ST8); its step exponent e in mode bits 13-15 (map_i.h chunk_vu1_fmt caches
+ * bits 9-15 per chunk). The caller's st_k already includes e (map_i.h chunk_st_k) */
+#define VU1_S8 4096
+#define VU1_SE_SHIFT 13
+/* Lossless packing (tools/mapchunks.py MAP_FOLD / MAP_A24 / MAP_IPAD; the chunk record's layout byte, map_i.h
+ * chunk_lay_mode). VU1_FOLD: no code qwords. pos has no code word (its format: VU1_P8 or V3-16; vu1.c puts STCYCL 3,1
+ * and its UNPACK in the DMA tag); st / colour / triangle streams still start 16-byte aligned with their UNPACK the word
+ * before them, but the rest of a stream's last qword holds the next stream's code words, so a stream sent on its own
+ * goes as whole qwords by REF and its last few vertices copied (vu1.c sref). VU1_A24: colour V3-8 (u8 x3) unpacked
+ * with the mask bit, alpha from ROW.w = 0x80 (vu1.c pk_mask). nv - (mode >> VU1_IPAD_SHIFT & 3) vertices are stored
+ * (MAP_IPAD); nv stays the header's count. */
+#define VU1_FOLD 0x10000
+#define VU1_A24 0x20000
+#define VU1_IPAD_SHIFT 18
+/* vu1_add_idx: a prefix of the chunk's triangles drawn from its whole packet (VU1_PKT; map.c's foliage density): the
+ * header's vertex passes (vertices / 3, 1-85) when not all nv are needed; 0 = nv / 3 */
+#define VU1_NVP_SHIFT 20
+/* the mode bits that describe a chunk's streams (passed through by callers that add their own pass bits) */
+#define VU1_FMT_BITS (VU1_FMT | VU1_WIDE | VU1_P8 | VU1_C5 | VU1_I3 | VU1_S8 | 7 << VU1_SE_SHIFT | VU1_FOLD | VU1_A24 | \
+                      3 << VU1_IPAD_SHIFT | 127 << VU1_NVP_SHIFT)
+/* VU1_S8 and the step exponent of an st stream, read from its code region (vu1.h chunk_fmt; 0 for V2-16) */
+static inline int st_mode(const void *st)
+{
+    return chunk_fmt(st) == (UNPACK_V2_8 & 15) ? VU1_S8 | (int)(((const u32 *)st)[-3] & 7) << VU1_SE_SHIFT : 0;
+}
+/* the formats a stream's caller gives in its mode bits (VU1_FMT) -> VU1_P8 / VU1_C5 / VU1_I3, and back; sm = st_mode */
+static inline int fmt_mode(unsigned pf, unsigned cf, unsigned xf, int sm)
 {
     return VU1_FMT | (pf == (UNPACK_V3_8 & 15) ? VU1_P8 : 0) | (cf == (UNPACK_V4_5 & 15) ? VU1_C5 : 0) |
-           (xf == (UNPACK_V3_8 & 15) ? VU1_I3 : 0);
+           (xf == (UNPACK_V3_8 & 15) ? VU1_I3 : 0) | sm;
 }
 /* the format of one stream: from the mode bits (VU1_FMT / VU1_WIDE) or else its code qword; bit = that stream's
  * narrow bit, narrow / wide = its two formats */
@@ -144,7 +177,12 @@ void vu1_add_ex(GSTEXTURE *tex, int cull, int mode, int tris, const void *pos, c
  * (tools/mapspec.py), origin / step, rows = the dot rows 0-2 and (BIG, -V.Up, a, b), g = the Schlick grazing weight */
 void vu1_map_spec(const float env_up[3], const float env_down[3], const float si[3]);
 void vu1_add_spec(int cull, int tris, int nv, const void *pos, const void *nrm, const void *idx, const float *org,
-                  const float rows[16], float g);
+                  const float rows[16], float g, int lm);  /* lm: map_i.h chunk_lay_mode of the chunk */
+#ifdef VU1_PACK_CHECK
+/* debug: a chunk's streams as a batch sends them, then VU1 data memory from TOPS (vu1.c; mapchunk.c pack_check) */
+int vu1_pack_probe(int mode, int tris, int nv, const void *pos, const void *st, const void *col, const void *idx,
+                   u32 *out, int qw);
+#endif
 /* Indexed map batch (vu1mapi.vsm; tools/export_map.py index_chunk): nv shared vertices (a multiple of 3; pos / st / col
  * streams as vu1_add_ex, one entry per vertex) and tris triangles in idx, u8 x4 each: the vertex numbers of its
  * corners, 0. 8 + 3 nv + tris <= 493 (the VU1 input buffer). VU1_PKT: the four streams of one prebuilt VIF packet (a

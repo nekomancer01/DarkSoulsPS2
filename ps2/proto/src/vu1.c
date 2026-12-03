@@ -134,6 +134,7 @@ static u32 clut_last, clut_loads;
 #define VIF(cmd, num, imm) ((u64)(imm) | ((u64)(num) << 16) | ((u64)(cmd) << 24))
 #define V_NOP 0x00
 #define V_STCYCL 0x01
+#define V_STMOD 0x05  /* 1: offset mode (unpacked + ROW), only around a V2-8 st stream (MAP_ST8); 0 everywhere else */
 #define V_STMASK 0x20
 #define V_STROW 0x30
 #define V_MPG 0x4A
@@ -203,13 +204,92 @@ static inline void q64(u64 lo, u64 hi)
     cp += 2;
 }
 
+/* MAP_A24 (vu1.h VU1_A24): the colour unpack fills .w from ROW.w through the mask, so the map keeps STMASK 0x40404040
+ * (every write cycle: x y z from the data, w from ROW) and ROW.w = 0x80. pk_mask: that state holds at the chain's
+ * current point. Set by map_preamble (every chain start and vu1_map_resume) and by pk_mask_put before a batch that
+ * needs it; cleared where anything else writes STMASK / STROW (skin, effects, an st_put / packet STROW whose ROW.w
+ * is not 0x80: MAP_ST8 packets written without MAP_FOLD). ROW.x-z stay scratch. */
+#define PK_MASK 0x40404040u
+#define PK_ROW_W 0x80u
+static int pk_mask;
+static void pk_mask_put(void)  /* 2 qwords */
+{
+    tag(0, T_CNT, 0, VIF(V_STMASK, 0, 0), PK_MASK);
+    tag(1, T_CNT, 0, VIF(V_NOP, 0, 0), VIF(V_STROW, 0, 0));
+    q64(0, (u64)PK_ROW_W << 32);
+    pk_mask = 1;
+}
+/* the pos / colour stream formats of a batch's mode bits: VU1_FOLD positions have no code word (VU1_P8 says V3-8);
+ * VU1_COLCP colour is the caller's u8 x4; VU1_A24 colour V3-8 */
+static inline unsigned pos_fmt_of(int mode, const void *pos)
+{
+    if (mode & VU1_FOLD)
+        return mode & VU1_P8 ? UNPACK_V3_8 & 15 : UNPACK_V3_16 & 15;
+    return mode_fmt(mode, pos, VU1_P8, UNPACK_V3_8 & 15, UNPACK_V3_16 & 15);
+}
+static inline unsigned col_fmt_of(int mode, const void *col)
+{
+    if (mode & VU1_COLCP)
+        return UNPACK_V4_8 & 15;
+    if (mode & VU1_A24)
+        return UNPACK_V3_8 & 15;
+    return mode_fmt(mode, col, VU1_C5, UNPACK_V4_5 & 15, UNPACK_V4_8 & 15);
+}
+/* the UNPACK command of a colour stream in format f: V3-8 is MAP_A24's, masked (bit 4) */
+static inline u32 col_cmd(unsigned f)
+{
+    return fmt_code(f) | (f == (UNPACK_V3_8 & 15) ? 0x10 : 0);
+}
+
+/* a chunk stream of n vectors (vb bytes each) sent on its own: UNPACK cmd to imm (address + U_FLG / U_USN), vectors
+ * stride qwords apart in VU1 memory (3: STCYCL 3,1 vertex streams, 1: triangles), vif0 the first VIF code before it.
+ * fold 0: one REF of the whole qwords (the rest of the last one is zero padding: NOPs). fold 1 (VU1_FOLD packets: a
+ * stream's first and last qwords may hold the stream before's data and the next stream's code words, which must not
+ * run here; MAP_TIGHT streams start 4-byte aligned): the vectors before the first that starts on a qword (h: fewer
+ * than 16 / gcd(vb, 16), at most 45 bytes) copied into the chain under their own UNPACK, then the most vectors that
+ * end on a qword boundary by REF, then the rest (as few) copied with a third UNPACK at their address. A 4-byte
+ * aligned start always reaches a qword within that run for the map's vector sizes (6, 4, 3, 2 bytes). 1 + 3 + 1 +
+ * 1 + 3 qwords at most. */
+static void copy_run(const void *p, int n, unsigned vb, u64 vif0, u32 cmd, u32 imm)
+{
+    int q = (n * vb + 15) / 16;
+    tag(q, T_CNT, 0, vif0, VIF(cmd, n, imm));
+    memset(cp, 0, q * 16);
+    memcpy(cp, p, n * vb);
+    cp += 2 * q;
+}
+static void sref(const void *p, int n, unsigned vb, u64 vif0, u32 cmd, u32 imm, int stride, int fold)
+{
+    if (!fold) {
+        tag((n * vb + 15) / 16, T_REF, p, vif0, VIF(cmd, n, imm));
+        return;
+    }
+    unsigned g = vb & 1 ? 16 : vb & 2 ? 8 : vb & 4 ? 4 : 2;  /* vectors per qword-aligned run: 16 / gcd(vb, 16) */
+    int h = 0;
+    while (h < n && h < (int)g && (((u32)p + h * vb) & 15))
+        h++;
+    if (((u32)p + h * vb) & 15)  /* no qword start within a run (not a 4-byte aligned stream): all copied */
+        h = n;
+    if (h) {
+        copy_run(p, h, vb, vif0, cmd, imm);
+        vif0 = VIF(V_NOP, 0, 0);
+    }
+    int k = (n - h) - (n - h) % g;
+    if (k) {
+        tag(k * vb / 16, T_REF, (const char *)p + h * vb, vif0, VIF(cmd, k, imm + h * stride));
+        vif0 = VIF(V_NOP, 0, 0);
+    }
+    if (n > h + k)
+        copy_run((const char *)p + (h + k) * vb, n - h - k, vb, vif0, cmd, imm + (h + k) * stride);
+}
+
 /* a colour stream of nv entries in the format of vif1's UNPACK: REF to col, or (VU1_COLCP) copied into the chain */
 static void col_put(int mode, const void *col, int nv, u64 vif0, u64 vif1)
 {
     unsigned cb = fmt_bytes(cfmt_of(vif1));
     int q = (nv * cb + 15) / 16;
     if (!(mode & VU1_COLCP)) {
-        tag(q, T_REF, col, vif0, vif1);
+        sref(col, nv, cb, vif0, (u32)(vif1 >> 24), (u32)vif1 & 0xFFFF, 3, mode & VU1_FOLD);
         return;
     }
     tag(q, T_CNT, 0, vif0, vif1);
@@ -218,6 +298,38 @@ static void col_put(int mode, const void *col, int nv, u64 vif0, u64 vif1)
     cp += 2 * q;
 }
 
+/* an st stream of n entries sent on its own (every path but VU1_PKT) to VU1 address addr (+ U_FLG / U_USN): V2-16, or
+ * V2-8 in offset mode when srow is set: STMOD 1 and STROW with the stream's {ROW0, ROW1, e, ROW.w} (srow: its code
+ * region, vu1.h chunk_fmt), then the unpack; the stream after it (colour) starts with st_end's STMOD 0, in the same
+ * batch, so no other unpack ever runs in offset mode. ROW.x-z are scratch: the masked unpacks of the skin program
+ * only write-protect (MASK 0xF0), the effects set their own ROW (vu1_fx_add); ROW.w is MAP_A24's (pk_mask). */
+static void st_put(const void *st, int n, const u32 *srow, unsigned addr, int fold)
+{
+    if (srow) {
+        tag(1, T_CNT, 0, VIF(V_STMOD, 0, 1), VIF(V_STROW, 0, 0));
+        q64(srow[0] | (u64)srow[1] << 32, srow[2] | (u64)srow[3] << 32);
+        if (srow[3] != PK_ROW_W)
+            pk_mask = 0;
+        sref(st, n, 2, VIF(V_NOP, 0, 0), UNPACK_V2_8, U_FLG | U_USN | addr, 3, fold);
+    } else
+        sref(st, n, 4, VIF(V_NOP, 0, 0), UNPACK_V2_16, U_FLG | U_USN | addr, 3, fold);
+}
+/* the first VIF code of the stream after st_put's: offset mode off after a V2-8 st stream */
+static inline u64 st_end(const u32 *srow)
+{
+    return srow ? VIF(V_STMOD, 0, 0) : VIF(V_NOP, 0, 0);
+}
+/* the code region in front of a V2-8 st stream ({ROW0, ROW1, e} at its words -5..-3), NULL for V2-16 */
+static inline const u32 *st_row(const void *st, unsigned sfmt)
+{
+    return sfmt == (UNPACK_V2_8 & 15) ? (const u32 *)st - 5 : NULL;
+}
+/* a clip split advances st by VU1_CLIP_TRIS corners: still qword aligned for the REF of a V2-8 stream */
+typedef char st8_split_aligned[(VU1_CLIP_TRIS * 3 * 2) % 16 == 0 ? 1 : -1];
+/* and for MAP_A24's u8 x3 colour: a clip split's second half starts 4-byte aligned, so sref never falls back to
+ * copying a whole stream (more than the room add_ex asks for) */
+typedef char a24_split_aligned[(VU1_CLIP_TRIS * 3 * 3) % 4 == 0 ? 1 : -1];
+
 #ifdef VU1_CHECK
 /* debug (make DEFS='... -DVU1_CHECK'): decode every chain segment the way VIF1 will (tag transfer on: each tag's upper
  * two words are VIF codes, then its CNT / REF data) right before it is kicked, and again once its DMA is done. Reports
@@ -225,9 +337,11 @@ static void col_put(int mode, const void *col, int nv, u64 vif0, u64 vif1)
  * tag reached while a command still owes data, and an UNPACK past VU1 memory. The second pass catches REF'd memory
  * that changed while (or after) the DMA read it. */
 #include <stdio.h>
-typedef struct { int cl, wl, base, offset; } ChkVif;  /* VIF1 state that carries over from segment to segment */
+/* VIF1 state that carries over from segment to segment; stmod: STMOD (only a V2-8 st unpack may run with it set);
+ * mask / row: STMASK and ROW as the words so far set them (MAP_A24's masked V3-8 colour needs PK_MASK, ROW.w 0x80) */
+typedef struct { int cl, wl, base, offset, stmod; u32 mask, row[4]; } ChkVif;
 static struct { const u128 *start, *end; int cur, n; ChkVif v; } chk_seg;  /* the segment last kicked */
-static ChkVif chk_v = {1, 1, 0, 0};
+static ChkVif chk_v = {1, 1, 0, 0, 0, 0, {0, 0, 0, 0}};
 static int chk_errors, chk_frames;
 static const char *const chk_chain_name[3] = {"map", "chr", "fx"};
 
@@ -241,8 +355,10 @@ static void chk_dump(const u32 *w, const u32 *lo, const u32 *hi)
 /* checks one segment; 0 = fine */
 static int chk_run(const u128 *start, const u128 *end, int ch, ChkVif *v, const char *pass)
 {
-    int cl = v->cl, wl = v->wl, base = v->base, offset = v->offset, ntag = 0;
+    int cl = v->cl, wl = v->wl, base = v->base, offset = v->offset, stmod = v->stmod, ntag = 0;
     u32 need = 0, code = 0;  /* data words the current command still takes */
+    u32 mask = v->mask, row[4] = {v->row[0], v->row[1], v->row[2], v->row[3]};
+    int cap = 0, capi = 0;  /* the data words being taken are STMASK's (1) / STROW's (2): kept, word by word */
     const u64 *t = (const u64 *)start, *hist[8], *ret = NULL;  /* ret: after the CALL being followed */
     const char *err = NULL;
     const u32 *bad = NULL, *blo = NULL, *bhi = NULL;
@@ -275,6 +391,15 @@ static int chk_run(const u128 *start, const u128 *end, int ch, ChkVif *v, const 
         /* the words VIF1 sees for this tag: its two code words, then qwc qwords of data */
         for (u32 i = 0; i < 2 + 4 * qwc && !err; i++) {
             const u32 *wp = i < 2 ? (const u32 *)t + 2 + i : data + (i - 2);
+            if (need && cap) {
+                if (cap == 1)
+                    mask = *wp;
+                else
+                    row[capi++] = *wp;
+                if (!--need)
+                    cap = 0;
+                continue;
+            }
             if (need) {
                 u32 k = 2 + 4 * qwc - i < need ? 2 + 4 * qwc - i : need;
                 need -= k;
@@ -289,6 +414,10 @@ static int chk_run(const u128 *start, const u128 *end, int ch, ChkVif *v, const 
                 u32 vn = (cmd >> 2) & 3, vl = cmd & 3, nv = num ? num : 256;
                 if (vl == 3 && vn != 3)
                     err = "UNPACK V1-5 / V2-5 / V3-5 (no such command)";
+                else if (stmod && (cmd & 0x6F) != UNPACK_V2_8)
+                    err = "UNPACK in offset mode (STMOD 1) that is not a V2-8 st stream: STMOD left on";
+                else if (cmd == (UNPACK_V3_8 | 0x10) && (mask != PK_MASK || row[3] != PK_ROW_W))
+                    err = "masked V3-8 colour (MAP_A24) without STMASK 0x40404040 / ROW.w 0x80 (pk_mask out of step)";
                 u32 vb = vl == 3 ? 2 : (vn + 1) * (32 >> vl) / 8;  /* bytes per vector (V4-5: one u16) */
                 u32 dv = wl <= cl ? nv : cl * (nv / wl) + (nv % wl < (u32)cl ? nv % wl : (u32)cl);
                 need = (dv * vb + 3) / 4;
@@ -307,8 +436,13 @@ static int chk_run(const u128 *start, const u128 *end, int ch, ChkVif *v, const 
                     break;
                 case V_BASE: base = imm & 0x3FF; break;
                 case V_OFFSET: offset = imm & 0x3FF; break;
-                case V_STMASK: need = 1; break;
-                case V_STROW: need = 4; break;
+                case V_STMOD:
+                    stmod = imm & 3;
+                    if (stmod > 1)
+                        err = "STMOD difference mode (never sent)";
+                    break;
+                case V_STMASK: need = 1, cap = 1; break;
+                case V_STROW: need = 4, cap = 2, capi = 0; break;
                 case V_MPG: need = 2 * (num ? num : 256); break;
                 case V_DIRECT: need = 4 * (imm ? imm : 65536); break;
                 case 0x07: err = "MARK (never sent)"; break;
@@ -322,6 +456,8 @@ static int chk_run(const u128 *start, const u128 *end, int ch, ChkVif *v, const 
         if (id == T_END || id == T_REFE) {
             if (need)
                 err = "chain ends while a command still takes data";
+            else if (stmod)
+                err = "chain ends in offset mode (STMOD 1)";
             break;
         }
         if (id == T_CALL)
@@ -331,7 +467,9 @@ static int chk_run(const u128 *start, const u128 *end, int ch, ChkVif *v, const 
         else
             t = id == T_CNT ? t + 2 + 2 * qwc : t + 2;
     }
-    v->cl = cl, v->wl = wl, v->base = base, v->offset = offset;
+    v->cl = cl, v->wl = wl, v->base = base, v->offset = offset, v->stmod = stmod, v->mask = mask;
+    for (int k = 0; k < 4; k++)
+        v->row[k] = row[k];
     if (!err)
         return 0;
     if (chk_errors++ < 6) {
@@ -516,6 +654,7 @@ static void map_preamble(int idx)
     /* wait for last frame's programs before overwriting the constants; map buffer layout (the skin chain changes it) */
     tag(0, T_CNT, 0, VIF(V_FLUSHE, 0, 0), VIF(V_STCYCL, 0, 0x0101));
     tag(0, T_CNT, 0, VIF(V_BASE, 0, MAP_IN), VIF(V_OFFSET, 0, MAP_IN_QW));
+    pk_mask_put();  /* MAP_A24's mask and ROW.w */
     /* clip planes for vu1clip.vsm, distance = plane . (view x, y, z, 1) >= 0 inside: near, guard band x+ x- y+ y- */
     tag(5, T_CNT, 0, VIF(V_NOP, 0, 0), VIF(UNPACK_V4_32, 5, MAP_PLANES));
     {
@@ -801,9 +940,56 @@ static void batch_head(GSTEXTURE *t, int cull, int mode, int tris, const float *
         q64(idx_hdr[0] | (u64)idx_hdr[1] << 32, 0);
 }
 
-/* pfmt / cfmt: the pos / colour streams' formats (vu1.h chunk_fmt), read by the caller from the streams' code qwords */
+/* a chunk batch's vertex streams (and its triangle stream when idx) into the chain, for the program header h (7
+ * vu1map2 / vu1clip lists, MAPI_HDR vu1mapi): pkt, the chunk's packet by one REF (from pos's code qword, or from pos
+ * with STCYCL + the pos UNPACK in the tag when VU1_FOLD); else each stream on its own (sref, st_put, col_put). nv the
+ * header's vertex count (0: lists), m the vertices stored (MAP_IPAD), tris the triangles of idx. Room: the caller's. */
+/* the VU1_PKT case: the chunk's packet by one REF. Inlined in the batch builders (every opaque map batch takes it: a
+ * call with streams_put's arguments cost ~0.4 us a batch, +0.3 ms of map pass in PCSX2's EE timing) */
+static inline __attribute__((always_inline)) void pkt_put(int mode, int h, int m, int tris, const void *pos,
+                                                          const void *col, const void *idx, unsigned pfmt,
+                                                          unsigned cfmt, unsigned istride, const u32 *srow)
+{
+    int fold = mode & VU1_FOLD;
+    const char *p0 = fold ? (const char *)pos : (const char *)pos - 16;
+    /* the last stream's end, up to the qword (MAP_TIGHT streams start anywhere 4-byte aligned; the packet starts and
+     * ends on a qword). A prefix draw (VU1_NVP_SHIFT set) names fewer triangles than the packet holds: its triangle
+     * stream's own UNPACK count (read only then: the word is in chunk data the EE does not otherwise touch) */
+    u32 e;
+    if (!idx)
+        e = (u32)col + m * fmt_bytes(cfmt);
+    else
+        e = (u32)idx + (mode >> VU1_NVP_SHIFT & 127 ? ((const u32 *)idx)[-1] >> 16 & 255 : (u32)tris) * istride;
+    e = (e + 15) & ~15u;
+    if (fold)
+        tag((e - (u32)p0) / 16, T_REF, p0, VIF(V_STCYCL, 0, 0x0103), VIF(fmt_code(pfmt), m, U_FLG | h));
+    else {
+        tag((e - (u32)p0) / 16, T_REF, p0, VIF(V_NOP, 0, 0), VIF(V_NOP, 0, 0));
+        if (srow)  /* a MAP_ST8 packet without MAP_FOLD writes ROW.w = 0 */
+            pk_mask = 0;
+    }
+}
+
+static void streams_put(int mode, int pkt, int h, int nv, int m, int tris, const void *pos, const void *st,
+                        const void *col, const void *idx, unsigned pfmt, unsigned cfmt, unsigned ifmt, const u32 *srow)
+{
+    int fold = mode & VU1_FOLD, mc = mode & VU1_COLCP && nv ? nv : m;  /* a VU1_COLCP colour stream: nv entries */
+    unsigned istride = idx ? fmt_bytes(ifmt) : 0;
+    if (pkt) {
+        pkt_put(mode, h, m, tris, pos, col, idx, pfmt, cfmt, istride, srow);
+        return;
+    }
+    sref(pos, m, fmt_bytes(pfmt), VIF(V_STCYCL, 0, 0x0103), fmt_code(pfmt), U_FLG | h, 3, fold);
+    st_put(st, m, srow, h + 1, fold);
+    col_put(mode, col, mc, st_end(srow), VIF(col_cmd(cfmt), mc, U_FLG | fmt_usn(cfmt) | (h + 2)));
+    if (idx)
+        sref(idx, tris, istride, VIF(V_STCYCL, 0, 0x0101), fmt_code(ifmt), U_FLG | U_USN | (MAPI_HDR + 3 * nv), 1, fold);
+}
+
+/* pfmt / cfmt: the pos / colour streams' formats (vu1.h chunk_fmt), read by the caller from the streams' code qwords;
+ * srow: st_row of a V2-8 st stream (kept when a split moves st on), NULL for V2-16 */
 static void add_ex(GSTEXTURE *t, int cull, int mode, int tris, const void *pos, const void *st, const void *col,
-                   const float *org, float st_k, unsigned pfmt, unsigned cfmt)
+                   const float *org, float st_k, unsigned pfmt, unsigned cfmt, const u32 *srow)
 {
 #ifdef VU1_NO_CLIP  /* debug: near / guard-band batches through the plain program (flagged triangles dropped) */
     mode &= ~VU1_CLIP;
@@ -815,32 +1001,32 @@ static void add_ex(GSTEXTURE *t, int cull, int mode, int tris, const void *pos, 
     if ((mode & VU1_CLIP) && tris > VU1_CLIP_TRIS) {  /* the clip program keeps scratch after its batch */
         mode &= ~VU1_PKT;  /* the packet's UNPACK counts are the whole chunk's */
         mip_mxl = mxl;
-        add_ex(t, cull, mode, VU1_CLIP_TRIS, pos, st, col, org, st_k, pfmt, cfmt);
+        add_ex(t, cull, mode, VU1_CLIP_TRIS, pos, st, col, org, st_k, pfmt, cfmt, srow);
         mip_mxl = mxl;
         add_ex(t, cull, mode, tris - VU1_CLIP_TRIS, (const char *)pos + VU1_CLIP_TRIS * 3 * fmt_bytes(pfmt),
-               (const char *)st + VU1_CLIP_TRIS * 3 * fmt_bytes(UNPACK_V2_16 & 15),
-               (const char *)col + VU1_CLIP_TRIS * 3 * fmt_bytes(cfmt), org, st_k, pfmt, cfmt);
+               (const char *)st + VU1_CLIP_TRIS * 3 * (srow ? 2 : 4),
+               (const char *)col + VU1_CLIP_TRIS * 3 * fmt_bytes(cfmt), org, st_k, pfmt, cfmt, srow);
         return;
     }
     const int clip = 1;  /* vu1map2 / vu1clip: A+D kicked alone, one triangle per packet */
     if (tris <= 0)
         return;
     use_prog(mode & VU1_CLIP ? P_CLIP : P_MAP2);
-    int n = tris * 3;
-    if (!room(12 + (mode & VU1_COLCP ? (n * fmt_bytes(cfmt) + 15) / 16 : 0)))
+    int n = tris * 3, fold = mode & VU1_FOLD;
+    if (!room(12 + (srow ? 2 : 0) + (mode & VU1_COLCP ? (n * fmt_bytes(cfmt) + 15) / 16 : 0) +
+              (fold ? 3 * 9 + 2 : 0)))
         return;
+    if ((mode & VU1_A24) && !(mode & VU1_COLCP) && !pk_mask)
+        pk_mask_put();
     batch_head(t, cull, mode, tris, org, st_k, mxl, clip, NULL);
-    /* quantised streams (R3): pos s16x3 / s8x3, st u16x2, colour u8x4 / 1555; the program converts with ITOF */
-    if (mode & VU1_PKT) {  /* code qword, pos, code qword, st, code qword, colour: one REF from pos's code qword */
-        const char *p0 = (const char *)pos - 16;
-        tag(((const char *)col + (n * fmt_bytes(cfmt) + 15) / 16 * 16 - p0) / 16, T_REF, p0, VIF(V_NOP, 0, 0),
-            VIF(V_NOP, 0, 0));
-    } else {
-        tag((n * fmt_bytes(pfmt) + 15) / 16, T_REF, pos, VIF(V_STCYCL, 0, 0x0103), VIF(fmt_code(pfmt), n, U_FLG | 7));
-        tag((n * fmt_bytes(UNPACK_V2_16 & 15) + 15) / 16, T_REF, st, VIF(V_NOP, 0, 0),
-            VIF(UNPACK_V2_16, n, U_FLG | U_USN | 8));
-        col_put(mode, col, n, VIF(V_NOP, 0, 0), VIF(fmt_code(cfmt), n, U_FLG | fmt_usn(cfmt) | 9));
-    }
+    /* quantised streams (R3): pos s16x3 / s8x3, st u16x2 / u8x2 (+ ROW), colour u8x4 / 1555 / u8x3 (MAP_A24); the
+     * program converts with ITOF */
+    /* code qword, pos, code qword, st, code qword, colour: one REF from pos's code qword (VU1_PKT; VU1_FOLD: from
+     * pos, its STCYCL + UNPACK in the tag), else stream by stream */
+    if (mode & VU1_PKT)
+        pkt_put(mode, 7, n, tris, pos, col, NULL, pfmt, cfmt, 0, srow);
+    else
+        streams_put(mode, 0, 7, 0, n, tris, pos, st, col, NULL, pfmt, cfmt, 0, srow);
     mscal(mode & VU1_CLIP ? CLIP_CODE : clip ? MAP2_CODE : 0);
 }
 
@@ -848,9 +1034,10 @@ static void add_ex(GSTEXTURE *t, int cull, int mode, int tris, const void *pos, 
  * lists only; such batches are the few near the camera). Streams are 2-byte (pos) / 4-byte aligned. */
 static void add_idx_clip(GSTEXTURE *t, int cull, int mode, int t0, int k, const u8 *pos, const u8 *st, const u8 *col,
                          const u8 *idx, const float *org, float st_k, int mxl, unsigned pfmt, unsigned cfmt,
-                         unsigned ifmt)  /* idx: a triangle stream in ifmt */
+                         unsigned ifmt, const u32 *srow)  /* idx: a triangle stream in ifmt; srow: st_row of V2-8 st */
 {
-    /* the lists are written as V3-16 / V2-16 / V4-8 whatever the source formats */
+    /* the lists are written as V3-16 / V2-16 / V4-8 whatever the source formats (V2-8 st as ROW + u8: the values the
+     * offset-mode unpack would give, so st_k stays the batch's) */
     int n = 3 * k, qp = (n * fmt_bytes(UNPACK_V3_16 & 15) + 15) / 16, qs = (n * fmt_bytes(UNPACK_V4_8 & 15) + 15) / 16,
         clip = mode & VU1_CLIP;
     use_prog(clip ? P_CLIP : P_MAP2);
@@ -879,7 +1066,8 @@ static void add_idx_clip(GSTEXTURE *t, int cull, int mode, int t0, int k, const 
             unsigned v[3];
             chunk_idx3_raw(idx, ifmt, t0 + i, v);
             for (int j = 0; j < 3; j++)
-                w[j] = a ? chunk_rgba_raw(col, cfmt, v[j]) : ((const u32 *)st)[v[j]];
+                w[j] = a ? chunk_rgba_raw(col, cfmt, v[j])
+                     : srow ? (srow[0] + st[2 * v[j]]) | (srow[1] + st[2 * v[j] + 1]) << 16 : ((const u32 *)st)[v[j]];
         }
         for (; w < (u32 *)(cp + 2 * qs); w++)
             *w = 0;
@@ -899,19 +1087,20 @@ void vu1_add_ex(GSTEXTURE *t, int cull, int mode, int tris, const void *pos, con
     FRAME_DRAW_STRICT(FE_VU1_ADD);
     vu1_stats.add_ex_n++;
     /* a VU1_COLCP colour stream is the caller's u8 x4 scratch, no code qword in front */
-    unsigned pfmt = mode_fmt(mode, pos, VU1_P8, UNPACK_V3_8 & 15, UNPACK_V3_16 & 15),
-             cfmt = mode & VU1_COLCP ? UNPACK_V4_8 & 15 : mode_fmt(mode, col, VU1_C5, UNPACK_V4_5 & 15, UNPACK_V4_8 & 15);
+    unsigned pfmt = pos_fmt_of(mode, pos), cfmt = col_fmt_of(mode, col);
+    const u32 *srow = st_row(st, mode_fmt(mode, st, VU1_S8, UNPACK_V2_8 & 15, UNPACK_V2_16 & 15));
     if (++add_calls % ADD_TICKS_EVERY) {
-        add_ex(t, cull, mode, tris, pos, st, col, org, st_k, pfmt, cfmt);
+        add_ex(t, cull, mode, tris, pos, st, col, org, st_k, pfmt, cfmt, srow);
         return;
     }
     unsigned t0 = ticks();
-    add_ex(t, cull, mode, tris, pos, st, col, org, st_k, pfmt, cfmt);
+    add_ex(t, cull, mode, tris, pos, st, col, org, st_k, pfmt, cfmt, srow);
     vu1_stats.add_ex_ticks += (ticks() - t0) * ADD_TICKS_EVERY;
 }
 
 static void add_idx(GSTEXTURE *t, int cull, int mode, int tris, int nv, const void *pos, const void *st, const void *col,
-                    const void *idx, const float *org, float st_k, unsigned pfmt, unsigned cfmt, unsigned ifmt)
+                    const void *idx, const float *org, float st_k, unsigned pfmt, unsigned cfmt, unsigned ifmt,
+                    const u32 *srow)  /* srow: st_row of a V2-8 st stream, NULL for V2-16 */
 {
     unsigned istride = fmt_bytes(ifmt);  /* bytes per triangle: 4 (V4-8) or 3 (V3-8) */
 #ifdef VU1_NO_CLIP
@@ -931,7 +1120,7 @@ static void add_idx(GSTEXTURE *t, int cull, int mode, int tris, int nv, const vo
     if (!(mode & VU1_CLIP)) {
         for (int t0 = 0; t0 < tris; t0 += 48)
             add_idx_clip(t, cull, mode, t0, tris - t0 < 48 ? tris - t0 : 48, pos, st, col, idx, org, st_k, mxl, pfmt,
-                         cfmt, ifmt);
+                         cfmt, ifmt, srow);
         return;
     }
 #endif
@@ -984,7 +1173,7 @@ static void add_idx(GSTEXTURE *t, int cull, int mode, int tris, int nv, const vo
         }
         for (int t0 = 0; t0 < nc; t0 += VU1_CLIP_TRIS)
             add_idx_clip(t, cull, mode, 0, nc - t0 < VU1_CLIP_TRIS ? nc - t0 : VU1_CLIP_TRIS, pos, st, col,
-                         clipt + istride * t0, org, st_k, mxl, pfmt, cfmt, ifmt);
+                         clipt + istride * t0, org, st_k, mxl, pfmt, cfmt, ifmt, srow);
         vu1_stats.idx_clip += nc;
         vu1_stats.idx_clip_ticks += ticks() - t_in;
         if (!nk)
@@ -993,31 +1182,27 @@ static void add_idx(GSTEXTURE *t, int cull, int mode, int tris, int nv, const vo
     }
     if (entry == MAPI_CODE)
         use_prog(P_MAPI);
-    if (!room(14 + (nk * istride + 15) / 16 + (mode & VU1_COLCP ? (nv * fmt_bytes(cfmt) + 15) / 16 : 0)))
+    int fold = mode & VU1_FOLD;
+    int m = nv - (mode >> VU1_IPAD_SHIFT & 3);  /* vertices stored (MAP_IPAD); nv stays the header's count */
+    if (!room(14 + (srow ? 2 : 0) + (nk * istride + 15) / 16 + (mode & VU1_COLCP ? (nv * fmt_bytes(cfmt) + 15) / 16 : 0) +
+              (fold ? 4 * 9 + 2 : 0)))
         return;
-    u32 hdr[2] = {(u32)nv / 3, MAPI_HDR + 3 * (u32)nv};
+    if ((mode & VU1_A24) && !(mode & VU1_COLCP) && !pk_mask)
+        pk_mask_put();
+    u32 nvp = (u32)mode >> VU1_NVP_SHIFT & 127;  /* a packet prefix: the vertices its triangles name (mapchunk.c) */
+    u32 hdr[2] = {nvp && (mode & VU1_PKT) ? nvp : (u32)nv / 3, MAPI_HDR + 3 * (u32)nv};
     batch_head(t, cull, mode, nk, org, st_k, mxl, 1, hdr);
-    unsigned sb = fmt_bytes(UNPACK_V2_16 & 15);
-    unsigned qpos = (nv * fmt_bytes(pfmt) + 15) / 16;
     if (entry == MAPI_CODE && (nk < tris || (mode & VU1_CLIP))) {  /* the kept triangles' stream inline */
-        tag(qpos, T_REF, pos, VIF(V_STCYCL, 0, 0x0103), VIF(fmt_code(pfmt), nv, U_FLG | MAPI_HDR));
-        tag((nv * sb + 15) / 16, T_REF, st, VIF(V_NOP, 0, 0), VIF(UNPACK_V2_16, nv, U_FLG | U_USN | (MAPI_HDR + 1)));
-        col_put(mode, col, nv, VIF(V_NOP, 0, 0), VIF(fmt_code(cfmt), nv, U_FLG | fmt_usn(cfmt) | (MAPI_HDR + 2)));
+        streams_put(mode, 0, MAPI_HDR, nv, m, 0, pos, st, col, NULL, pfmt, cfmt, ifmt, srow);
         int q = (nk * istride + 15) / 16;
         tag(q, T_CNT, 0, VIF(V_STCYCL, 0, 0x0101), VIF(fmt_code(ifmt), nk, U_FLG | U_USN | (MAPI_HDR + 3 * nv)));
         memset(cp, 0, q * 16);
         memcpy(cp, keep, nk * istride);
         cp += 2 * q;
-    } else if (mode & VU1_PKT) {  /* code qword, pos, st, colour, triangle streams (each after its code qword): one REF */
-        const char *p0 = (const char *)pos - 16;
-        tag(((const char *)idx + tris * istride + 15 - p0) / 16, T_REF, p0, VIF(V_NOP, 0, 0), VIF(V_NOP, 0, 0));
-    } else {
-        tag(qpos, T_REF, pos, VIF(V_STCYCL, 0, 0x0103), VIF(fmt_code(pfmt), nv, U_FLG | MAPI_HDR));
-        tag((nv * sb + 15) / 16, T_REF, st, VIF(V_NOP, 0, 0), VIF(UNPACK_V2_16, nv, U_FLG | U_USN | (MAPI_HDR + 1)));
-        col_put(mode, col, nv, VIF(V_NOP, 0, 0), VIF(fmt_code(cfmt), nv, U_FLG | fmt_usn(cfmt) | (MAPI_HDR + 2)));
-        tag((tris * istride + 15) / 16, T_REF, idx, VIF(V_STCYCL, 0, 0x0101),
-            VIF(fmt_code(ifmt), tris, U_FLG | U_USN | (MAPI_HDR + 3 * nv)));
-    }
+    } else if (mode & VU1_PKT)  /* code qword, pos, st, colour, triangle streams: one REF */
+        pkt_put(mode, MAPI_HDR, m, tris, pos, col, idx, pfmt, cfmt, istride, srow);
+    else
+        streams_put(mode, 0, MAPI_HDR, nv, m, tris, pos, st, col, idx, pfmt, cfmt, ifmt, srow);
     mscal(entry);
     vu1_stats.idx_batches++;
 }
@@ -1027,15 +1212,15 @@ void vu1_add_idx(GSTEXTURE *t, int cull, int mode, int tris, int nv, const void 
 {
     FRAME_DRAW_STRICT(FE_VU1_ADD);
     vu1_stats.add_idx_n++;
-    unsigned pfmt = mode_fmt(mode, pos, VU1_P8, UNPACK_V3_8 & 15, UNPACK_V3_16 & 15),
-             cfmt = mode & VU1_COLCP ? UNPACK_V4_8 & 15 : mode_fmt(mode, col, VU1_C5, UNPACK_V4_5 & 15, UNPACK_V4_8 & 15),
+    unsigned pfmt = pos_fmt_of(mode, pos), cfmt = col_fmt_of(mode, col),
              ifmt = mode_fmt(mode, idx, VU1_I3, UNPACK_V3_8 & 15, UNPACK_V4_8 & 15);
+    const u32 *srow = st_row(st, mode_fmt(mode, st, VU1_S8, UNPACK_V2_8 & 15, UNPACK_V2_16 & 15));
     if (++add_calls % ADD_TICKS_EVERY) {
-        add_idx(t, cull, mode, tris, nv, pos, st, col, idx, org, st_k, pfmt, cfmt, ifmt);
+        add_idx(t, cull, mode, tris, nv, pos, st, col, idx, org, st_k, pfmt, cfmt, ifmt, srow);
         return;
     }
     unsigned t0 = ticks();
-    add_idx(t, cull, mode, tris, nv, pos, st, col, idx, org, st_k, pfmt, cfmt, ifmt);
+    add_idx(t, cull, mode, tris, nv, pos, st, col, idx, org, st_k, pfmt, cfmt, ifmt, srow);
     vu1_stats.add_idx_ticks += (ticks() - t0) * ADD_TICKS_EVERY;
 }
 
@@ -1058,14 +1243,15 @@ void vu1_map_spec(const float env_up[3], const float env_down[3], const float si
 }
 
 void vu1_add_spec(int cull, int tris, int nv, const void *pos, const void *nrm, const void *idx, const float *org,
-                  const float rows[16], float g)
+                  const float rows[16], float g, int lm)
 {
     FRAME_DRAW_STRICT(FE_VU1_ADD);
     if (tris <= 0 || (nv ? tris > VU1_IDX_TRIS || nv > 255 || nv % 3 : tris > VU1L_CHUNK_TRIS))
         return;
-    int n = nv ? nv : 3 * tris, h = nv ? MAPI_HDR : VU1L_MAP_HDR;
+    int n = nv ? nv : 3 * tris, h = nv ? MAPI_HDR : VU1L_MAP_HDR, fold = lm & VU1_FOLD;
+    int m = n - (lm >> VU1_IPAD_SHIFT & 3);  /* positions stored (MAP_IPAD) */
     use_prog(P_MAPSPEC);
-    if (!room(16 + h))
+    if (!room(16 + h + (fold ? 18 : 0)))
         return;
     /* header (vu1mapspec.vsm): 0 {tris, cull mask, G, 0}, 1 origin / step, 2-4 dot rows, 5 (BIG, -V.Up, a, b), 6 PRIM
      * tag (gouraud, fog, blend, untextured; RGBAQ, XYZF2), indexed 7 {vertex passes, triangle stream offset} */
@@ -1080,13 +1266,13 @@ void vu1_add_spec(int cull, int tris, int nv, const void *pos, const void *nrm, 
     if (nv)
         q64((u64)(nv / 3) | (u64)(MAPI_HDR + 3 * nv) << 32, 0);
     /* positions as the map passes send them (stride 3 from the header), the normal / F0 stream (s8) in the st slot */
-    unsigned pfmt = chunk_fmt(pos);  /* spec streams are map.bin chunk streams (code qword in front) */
-    tag((n * fmt_bytes(pfmt) + 15) / 16, T_REF, pos, VIF(V_STCYCL, 0, 0x0103), VIF(fmt_code(pfmt), n, U_FLG | h));
+    unsigned pfmt = pos_fmt_of(lm, pos);  /* spec streams are map.bin chunk streams (code qword in front, or VU1_FOLD) */
+    sref(pos, m, fmt_bytes(pfmt), VIF(V_STCYCL, 0, 0x0103), fmt_code(pfmt), U_FLG | h, 3, fold);
     tag((n * 4 + 15) / 16, T_REF, nrm, VIF(V_NOP, 0, 0), VIF(UNPACK_V4_8, n, U_FLG | (h + 1)));  /* s8 x4, always */
     if (nv) {
         unsigned ifmt = chunk_fmt(idx);
-        tag((tris * fmt_bytes(ifmt) + 15) / 16, T_REF, idx, VIF(V_STCYCL, 0, 0x0101),
-            VIF(fmt_code(ifmt), tris, U_FLG | U_USN | (MAPI_HDR + 3 * nv)));
+        sref(idx, tris, fmt_bytes(ifmt), VIF(V_STCYCL, 0, 0x0101), fmt_code(ifmt), U_FLG | U_USN | (MAPI_HDR + 3 * nv), 1,
+             fold);
     }
     mscal(nv ? MAPSPEC_IDX : MAPSPEC_CODE);
 }
@@ -1360,6 +1546,7 @@ void vu1_skin_call(const void *seg, unsigned last_cbp)
     if (!room(1))
         return;
     tag(0, T_CALL, seg, VIF(V_NOP, 0, 0), VIF(V_NOP, 0, 0));
+    pk_mask = 0;  /* the segment may set STMASK (vu1_skin_packet) */
     if (last_cbp)  /* (stats: the CLUT the segment's last textured batch leaves loaded) */
         clut_last = last_cbp;
     vu1_stats.skin_calls++;
@@ -1470,6 +1657,7 @@ void vu1_skin_add_pkt(GSTEXTURE *t, int st, int cull, int tris, const float *tin
     }
     if (pkt) {  /* PR 8: the batch's prebuilt packet (vu1_skin_packet) in one REF */
         tag(pkt_bytes / 16, T_REF, pkt, VIF(V_NOP, 0, 0), VIF(V_NOP, 0, 0));
+        pk_mask = 0;  /* the packet may set STMASK 0xF0 (vu1_skin_packet, an ms batch) */
         u32 entry = skin_clip ? SKINCLIP_CODE : !t ? SKIN2_FLAT : ms ? SKIN2_TEXSPEC : SKIN2_TEX;
         mscal(entry);
         return;
@@ -1482,6 +1670,7 @@ void vu1_skin_add_pkt(GSTEXTURE *t, int st, int cull, int tris, const float *tin
          * without an m / f stream the mask fills .zw from ROW = 0) */
         if (ms) {
             tag(0, T_CNT, 0, VIF(V_STMASK, 0, 0), 0xF0);
+            pk_mask = 0;
             tag((n * 4 + 15) / 16, T_REF, ms, VIF(V_NOP, 0, 0), VIF(UNPACK_V4_8, n, U_FLG | U_USN | 12));
             tag((n * 8 + 15) / 16, T_REF, st_or_col, VIF(V_NOP, 0, 0), VIF(UNPACK_V2_32 | 0x10, n, U_FLG | 12));
         } else {
@@ -1544,6 +1733,7 @@ float *vu1_fx_add(GSTEXTURE *t, int mode, u64 fogcol, int n, int nsys, const flo
     /* curve tables: size keys {kx, ky} with .zw = (drag, gravity) from the VIF ROW (masked unpack, MASK 0x50: x / y
      * from the data, z / w from ROW), colour keys u8; keys interleaved {size, colour} by STCYCL 2,1 */
     tag(0, T_CNT, 0, VIF(V_STMASK, 0, 0), 0x50505050);
+    pk_mask = 0;  /* and STROW below */
     for (int s = 0; s < nsys; s++) {
         tag(1, T_REF, tabs[s] + VU1_FX_ROWF, VIF(V_NOP, 0, 0), VIF(V_STROW, 0, 0));
         tag(4, T_REF, tabs[s], VIF(V_STCYCL, 0, 0x0102),
@@ -1729,3 +1919,45 @@ void vu1_wait(void)
     dma_channel_wait(DMA_CHANNEL_VIF1, 0);
     CHK_AFTER();
 }
+
+#ifdef VU1_PACK_CHECK
+/* debug (make DEFS=-DVU1_PACK_CHECK; mapchunk.c pack_check): one chunk's streams sent through streams_put as a batch
+ * sends them (mode's VU1_PKT: the packet REF, else stream by stream), from the map's mask / ROW state, in a chain of
+ * their own with no program call, once VIF1 is idle (the chain being built is not touched: cp and pk_mask are kept);
+ * then qw qwords of VU1 data memory from TOPS into out (u32 x 4 each). 0: not probed. What the VIF of PCSX2 (or the
+ * hardware) writes for the packed layouts, against what the EE decodes from the same bytes. */
+static u128 probe_buf[96] __attribute__((aligned(64)));
+int vu1_pack_probe(int mode, int tris, int nv, const void *pos, const void *st, const void *col, const void *idx,
+                   u32 *out, int qw)
+{
+    if (mode & VU1_COLCP)
+        return 0;
+    unsigned pfmt = pos_fmt_of(mode, pos), cfmt = col_fmt_of(mode, col),
+             ifmt = nv ? mode_fmt(mode, idx, VU1_I3, UNPACK_V3_8 & 15, UNPACK_V4_8 & 15) : 0;
+    const u32 *srow = st_row(st, mode_fmt(mode, st, VU1_S8, UNPACK_V2_8 & 15, UNPACK_V2_16 & 15));
+    int h = nv ? MAPI_HDR : 7, n = nv ? nv : 3 * tris, m = n - (mode >> VU1_IPAD_SHIFT & 3);
+    u64 *save = cp;
+    cp = (u64 *)probe_buf;
+    tag(0, T_CNT, 0, VIF(V_STMOD, 0, 0), VIF(V_NOP, 0, 0));
+    pk_mask_put();
+    streams_put(mode, mode & VU1_PKT, h, nv, m, tris, pos, st, col, nv ? idx : NULL, pfmt, cfmt, ifmt, srow);
+    tag(0, T_END, 0, VIF(V_NOP, 0, 0), VIF(V_NOP, 0, 0));
+    int used = (u128 *)cp - probe_buf;
+    cp = save, pk_mask = 0;  /* the probed chunk's STROW may have left ROW.w 0: the next A24 batch puts it again */
+    if (used > (int)(sizeof probe_buf / 16)) {
+        printf("DSRPROTO PACK_CHECK: probe chain overflow (%d qw)\n", used);
+        return 0;
+    }
+    dma_channel_wait(DMA_CHANNEL_VIF1, 0);
+    SyncDCache(probe_buf, probe_buf + used);
+    dma_channel_send_chain(DMA_CHANNEL_VIF1, probe_buf, 0, DMA_FLAG_TRANSFERTAG, 0);
+    dma_channel_wait(DMA_CHANNEL_VIF1, 0);
+    for (int k = 0; k < 100000 && (*(volatile u32 *)0x10003C00 & 0x1F000003); k++)  /* VIF1_STAT: FQC, VPS */
+        ;
+    u32 tops = *(volatile u32 *)0x10003CC0 & 0x3FF;  /* VIF1_TOPS */
+    const volatile u32 *vm = (const volatile u32 *)0x1100C000;  /* VU1 data memory */
+    for (int i = 0; i < 4 * qw && tops * 4 + i < 4096; i++)
+        out[i] = vm[tops * 4 + i];
+    return 1;
+}
+#endif

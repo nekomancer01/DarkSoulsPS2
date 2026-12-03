@@ -83,7 +83,7 @@ def chunks(b, off, n, base=0, st=True, coded=True):
     mv = memoryview(b)[base:]
     for i in range(n):
         ti, fl, nw, po, so, co = struct.unpack_from("<iII3I", b, off + 64 * i)
-        t, nv = nw & 0xFFFF, nw >> 16
+        t, nv = nw & 0xFFFF, nw >> 16 & 0xFF
         box = np.array(struct.unpack_from("<6f", b, off + 64 * i + 24))
         org, step = np.array(struct.unpack_from("<3f", b, off + 64 * i + 48)), struct.unpack_from("<f", b, off + 64 * i + 60)[0]
         po, so, co = po + base, so + base, co + base

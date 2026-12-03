@@ -53,7 +53,8 @@ def code(pk, off):
 
 
 def set_flags(narrow, col5):
-    mapchunks.NARROW, mapchunks.COL5 = narrow, col5
+    """the switches these tests are about; MAP_ST8 off (tools/ci/test_st8.py tests it)"""
+    mapchunks.NARROW, mapchunks.COL5, mapchunks.ST8, mapchunks.FOLD = narrow, col5, False, False
 
 
 def ref_module():
@@ -103,7 +104,7 @@ def test_narrow(rng):
         nv = nw >> 16
         n = nv or 3 * ntri
         if nv:
-            _, p2, _, c2, idx = mapchunks.index_chunk(ntri, pos, st, col, True)
+            _, p2, _, c2, idx, _ = mapchunks.index_chunk(ntri, pos, st, col, True)
             pos, col = p2, c2
         P = np.frombuffer(pos[:6 * n], "<i2")
         fits = int(np.abs(P.astype(np.int32)).max()) <= 127

@@ -22,7 +22,12 @@ Output map.bin (little-endian; streams 16-byte aligned, texture data 128-byte al
   chunks  {s32 texture; u32 flags, tri count, pos offset, st offset, colour offset; f32 min[3], max[3];
           f32 origin[3], position step}  (64 B)
           (stream formats: read the UNPACK code word 4 bytes before each offset: pos V3-16 or V3-8 signed,
-          st V2-16, colour V4-8 or V4-5, index V4-8 or V3-8; cell table word 1 bit 3 CELLS_NARROW when any is narrow)
+          st V2-16 or V2-8 (MAP_ST8: offset mode, its code region two qwords, tools/mapstreams.py), colour V4-8 or
+          V4-5, index V4-8 or V3-8; cell table word 1 bit 3 CELLS_NARROW when any is narrow)
+          tri count word: tris | nv << 16 (nv: an indexed chunk's vertices); bits 24-31 the packed layout
+          (tools/mapchunks.py MAP_FOLD / MAP_A24 / MAP_IPAD; 0 = the layout below): bit 31 no code qwords (pos has no
+          code word, its format bit 30: V3-8; the other streams' code words end right before them), bit 29 colour
+          V3-8 (alpha 0x80 from the VIF ROW), bits 24-25 padding vertices not stored
           flags bit 0: cull back faces (FLVER face set flag; front faces are clockwise on screen); bit 1 blended
           (alpha blend, no Z write); bit 2 additive (with bit 1); bit 3 sky (sky fog, no distance cull, drawn first);
           bit 4 foliage: bits 8-15 triangles per tuft, bits 16-23 / 24-31 lowest / highest tuft rank x 255 (tufts
@@ -250,6 +255,7 @@ def main():
                               dgs if mapcfg.DRAW_GROUPS else None, ents)
         res = chunks, len(meshes), len(tris)
     chunks, n_meshes, n_tris = res
+    chunks = mapchunks.st8_round(chunks, textures)  # MAP_ST8: texture coordinates rounded for V2-8 (both builders)
     mapchunks.rss("chunks")
     cells = mapcells.stream_cells(chunks, nav_v) if mapcfg.STREAM else None
     if mapcfg.STREAM:  # resident chunks grouped by cell, then the near chunks; bump.bin numbers them in this order

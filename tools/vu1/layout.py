@@ -127,7 +127,8 @@ CHAIN_BUF = {"map": 0, "skin": 1, "fx": 2}
 # that inherit a buffer (ot.h rule 2) assume the previous segment of the same kind left exactly this in place.
 PREAMBLE = {
     "map": "FLUSHE; STCYCL 1,1; BASE / OFFSET (VIF above); camera + fog constants 0-7; clip planes; the map programs "
-           "loaded on demand (MPG, R8)",
+           "loaded on demand (MPG, R8); STMOD 0 (a MAP_ST8 V2-8 st stream turns offset mode on in its own code region "
+           "and its batch's colour stream turns it off again, vu1.c st_put; ROW is scratch, its base left behind)",
     "skin": "as map, then vu1_skin_begin: BASE / OFFSET for the skin pass, the bone window, the light / specular block, "
             "the per-draw block (SKIN_DRAW); the skin programs loaded on demand",
     "fx": "as map, then vu1_map_fog and vu1_fx_begin: BASE / OFFSET for particles, the sin / cos and motion blocks, the "

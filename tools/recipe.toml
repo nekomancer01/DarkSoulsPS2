@@ -83,6 +83,24 @@ MAP_MESHLET = "1"
 # V4-5 colour on opaque chunks (lossy, waits for Ame's A/B, TECH_DEBT map-51). 0 = wide streams
 MAP_NARROW = "1"
 MAP_COL5 = "0"
+# MAP_ST8: map texture coordinates as V2-8 in VIF offset mode, rounded to within MAP_ST8_TEXEL texels of the finest level
+# drawn, corners shared between chunks rounded alike (tools/mapchunks.py st8_round / st_narrow; TECH_DEBT map-56, which
+# extends map-52's lossless-only V2-8). 0 = V2-16 and the values of before, byte for byte
+MAP_ST8 = "1"
+MAP_ST8_TEXEL = "0.5"
+# MAP_FOLD / MAP_A24 / MAP_IPAD: lossless packing of the map chunk packets (tools/mapchunks.py chunk_streams): no VIF code
+# qwords (code words in the previous stream's padding, the pos code in the DMA tag), colour without its alpha byte where
+# every alpha is 0x80 (the VIF fills it), no index padding vertices. VU1 receives the same values; all 0 = the packets of
+# before, byte for byte
+MAP_FOLD = "1"
+MAP_A24 = "1"
+MAP_IPAD = "1"
+# MAP_GRASS_IDX (with MAP_FOLD): foliage packed and indexed too (1.04 distinct corners per triangle; its density prefixes
+# send the first n triangles and the vertices they name, mapchunk.c); 0 = foliage as lists with code qwords
+MAP_GRASS_IDX = "1"
+# MAP_TIGHT (with MAP_FOLD): streams 4-byte aligned, each one's code words straight after the stream before it, the packet
+# padded to 16 bytes once; 0 = every stream 16-byte aligned
+MAP_TIGHT = "1"
 # WORLD_TEX_SHARED: textures two or more blocks of one MSB have go to maptex.bin, read once per map (src/world.c);
 # 0 = every block's maptab holds its own copy
 WORLD_TEX_SHARED = "1"
@@ -432,7 +450,7 @@ tool = "export_map.py"
 queue = 12
 args = ["{GAME}", "{A}/map.bin", "{MAP}"]
 env_line = "{MAPENV_LINE}"
-env = { STATIC_OBJ = "{A}/objects.bin.static", ANIM_OBJ = "{A}/objects.bin.anim", FX_LIGHTS_FILE = "{A}/lights.json", MAP_MESHLET = "{MAP_MESHLET}", MAP_NARROW = "{MAP_NARROW}", MAP_COL5 = "{MAP_COL5}" }
+env = { STATIC_OBJ = "{A}/objects.bin.static", ANIM_OBJ = "{A}/objects.bin.anim", FX_LIGHTS_FILE = "{A}/lights.json", MAP_MESHLET = "{MAP_MESHLET}", MAP_NARROW = "{MAP_NARROW}", MAP_COL5 = "{MAP_COL5}", MAP_ST8 = "{MAP_ST8}", MAP_ST8_TEXEL = "{MAP_ST8_TEXEL}", MAP_FOLD = "{MAP_FOLD}", MAP_A24 = "{MAP_A24}", MAP_IPAD = "{MAP_IPAD}", MAP_GRASS_IDX = "{MAP_GRASS_IDX}", MAP_TIGHT = "{MAP_TIGHT}" }
 out = ["{A}/map.bin"]
 side = ["{A}/bump.bin", "{A}/dg.bin", "{A}/pvsin.bin", "{A}/map.bin.cells.json", "{A}/fx_tone.json"]
 # cells.bin: two-level maps only (STREAM=1); map.bin.budget.json: the spot budget solve's results (world blocks)

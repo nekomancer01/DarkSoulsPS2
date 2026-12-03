@@ -212,6 +212,114 @@ static const void *water_colours(const GSTEXTURE *t, const unsigned char *base, 
     return water_col;
 }
 
+#ifdef VU1_PACK_CHECK
+/* debug (make DEFS=-DVU1_PACK_CHECK): the first time a chunk is drawn its streams go through vu1_pack_probe twice (the
+ * VU1_PKT REF of its packet, and stream by stream) and VU1 data memory must hold what the EE decodes from the same
+ * bytes: every stored vertex's position .xyz, st .xy (V2-8: ROW + u8), colour .xyzw, every triangle's .xyz. Checks the
+ * packed layouts (tools/mapchunks.py MAP_FOLD / MAP_A24 / MAP_IPAD: the UNPACK in the DMA tag, the code words in the
+ * last qword of the stream before, the masked V3-8 colour with alpha from ROW.w, the two-part sends) on the VIF that
+ * runs them. Report lines "DSRPROTO PACK_CHECK" (every 64 newly probed chunks, and each of the first 8 bad ones).
+ * Also, per probed chunk, "DSRPROTO PCK <hash> <hash>": FNV-1a 64 of every triangle corner as VU1 memory holds it
+ * (position .xyz, st .xy, colour .xyzw: the words the map programs read), per path ('-' when the chunk has no packet
+ * path). The same hash of every chunk of an unpacked build, its packets run through tools/vifsim.py, gives the set a
+ * run's hashes must fall in: one that does not is a chunk VU1 does not get exactly as before. (A chunk whose st stream
+ * changed form, V2-8 / V2-16, hashes differently with the same texels: its K differs by the same power of two.) */
+/* Chunks seen: keyed by the packet's address and a fingerprint of its record and first position words (streaming
+ * reuses arena addresses: a block loaded where another was must be probed again); when 3/4 full the table starts over
+ * (chunks are then probed again: more lines, never fewer chunks) */
+#define PC_SLOTS 32768
+static const void *pc_seen[PC_SLOTS];
+static u32 pc_fp[PC_SLOTS];
+static unsigned pc_chunks, pc_paths, pc_bad, pc_fold, pc_a24, pc_ipad, pc_skip, pc_fill, pc_reset;
+static u32 pc_vm[512 * 4] __attribute__((aligned(16)));
+static unsigned long long pc_hash(const u32 *vm, int h, int nv, int tris)
+{
+    unsigned long long x = 0xcbf29ce484222325ull;
+    for (int t = 0; t < tris; t++)
+        for (int j = 0; j < 3; j++) {
+            unsigned i = nv ? vm[4 * (h + 3 * nv + t) + j] : 3u * t + j;
+            if (nv && i >= (unsigned)nv)  /* a wrong triangle: hash lane 0 (the hash then matches nothing) */
+                i = 0;
+            const u32 *q = vm + 4 * (h + 3 * i);
+            const u32 w[9] = {q[0], q[1], q[2], q[4], q[5], q[8], q[9], q[10], q[11]};
+            for (int k = 0; k < 9; k++)
+                for (int b = 0; b < 32; b += 8)
+                    x = (x ^ (w[k] >> b & 255)) * 0x100000001b3ull;
+        }
+    return x;
+}
+static void pack_check(const unsigned char *base, const Chunk *c, int fm, int pkt)
+{
+    const void *key = base + c->pos;
+    const u32 *pw = (const u32 *)(base + c->pos);  /* the packet starts 16-byte aligned */
+    u32 fp = (c->tris | (u32)c->nv << 16 | (u32)c->lay << 24) ^ pw[0] * 2654435761u ^ pw[1] * 40503u ^
+             (u32)(c->col - c->pos) << 7 ^ c->flags;
+    unsigned hsh = ((unsigned)key >> 4) * 2654435761u >> 17;  /* 15 bits */
+    for (unsigned k = 0; k < PC_SLOTS; k++, hsh = (hsh + 1) & (PC_SLOTS - 1)) {
+        if (pc_seen[hsh] == key && pc_fp[hsh] == fp)
+            return;
+        if (!pc_seen[hsh])
+            break;
+    }
+    if (pc_fill >= PC_SLOTS * 3 / 4) {
+        memset(pc_seen, 0, sizeof pc_seen);
+        pc_fill = 0, pc_reset++;
+        hsh = ((unsigned)key >> 4) * 2654435761u >> 17;
+    }
+    pc_seen[hsh] = key, pc_fp[hsh] = fp;
+    pc_fill++, pc_chunks++;
+    int nv = c->nv, tris = c->tris, n = nv ? nv : 3 * tris, m = n - (c->lay & 3), h = nv ? 8 : 7;
+    int qw = h + 3 * n + (nv ? tris : 0);
+    if (qw > 512) {
+        pc_skip++;
+        return;
+    }
+    char hs[2][20] = {"-", "-"};
+    pc_fold += (c->lay & LAY_FOLD) != 0, pc_a24 += (c->lay & LAY_A24) != 0, pc_ipad += c->lay & 3;
+    const unsigned char *idx = nv ? base + chunk_idx_off(base, c) : NULL, *sb = base + c->st;
+    const u32 *srow = chunk_fmt(sb) == (UNPACK_V2_8 & 15) ? (const u32 *)sb - 5 : NULL;
+    for (int path = 0; path < 2; path++) {
+        if (path && !pkt)
+            continue;
+        if (!vu1_pack_probe((fm & ~VU1_PKT) | (path ? VU1_PKT : 0), tris, nv, base + c->pos, sb, base + c->col, idx,
+                            pc_vm, qw))
+            continue;
+        pc_paths++;
+        unsigned long long hx = pc_hash(pc_vm, h, nv, tris);
+        sprintf(hs[path], "%08x%08x", (u32)(hx >> 32), (u32)hx);
+        int bad = -1;
+        for (int i = 0; i < m && bad < 0; i++) {
+            const u32 *q = pc_vm + 4 * (h + 3 * i);
+            int p[3];
+            chunk_pos3(base, c, i, p);
+            u32 s0 = srow ? srow[0] + sb[2 * i] : ((const u16 *)sb)[2 * i],
+                s1 = srow ? srow[1] + sb[2 * i + 1] : ((const u16 *)sb)[2 * i + 1], rgba = chunk_rgba(base, c, i);
+            if (q[0] != (u32)p[0] || q[1] != (u32)p[1] || q[2] != (u32)p[2] || q[4] != s0 || q[5] != s1 ||
+                q[8] != (rgba & 255) || q[9] != (rgba >> 8 & 255) || q[10] != (rgba >> 16 & 255) || q[11] != rgba >> 24)
+                bad = i;
+        }
+        for (int t = 0; t < (nv ? tris : 0) && bad < 0; t++) {
+            unsigned v[3];
+            chunk_idx3(base, c, t, v);
+            const u32 *q = pc_vm + 4 * (h + 3 * nv + t);
+            if (q[0] != v[0] || q[1] != v[1] || q[2] != v[2])
+                bad = 1000 + t;
+        }
+        if (bad >= 0 && pc_bad++ < 8) {
+            const u32 *q = pc_vm + 4 * (h + 3 * (bad < 1000 ? bad : 0));
+            printf("DSRPROTO PACK_CHECK bad: path %s lay 0x%02x tris %d nv %d m %d at %s %d: vu %x %x %x | %x %x | %x %x %x %x\n",
+                   path ? "pkt" : "one-by-one", c->lay, tris, nv, m, bad < 1000 ? "vertex" : "triangle", bad % 1000,
+                   q[0], q[1], q[2], q[4], q[5], q[8], q[9], q[10], q[11]);
+        }
+    }
+    printf("DSRPROTO PCK %s %s %d %d\n", hs[0], hs[1], tris, nv);
+    if (pc_chunks % 64 == 0)
+        printf("DSRPROTO PACK_CHECK: %u chunks (%u packed, %u colour V3-8, %u padding vertices dropped), %u sends, %u bad, "
+               "%u too big to probe, table reset %u times\n", pc_chunks, pc_fold, pc_a24, pc_ipad, pc_paths, pc_bad,
+               pc_skip, pc_reset);
+}
+#endif
+
 static GSTEXTURE *late_tex;  /* map_draw_blend: the texture the map pass resolved for the chunk being drawn */
 
 /* zm: the box's farthest view depth when the caller has it (mp_zs_route's, stored in the near record), else NULL */
@@ -261,7 +369,8 @@ static int draw_chunk_(const MapInst *m, const unsigned char *base, const Chunk 
                 mp_box_depth(c, mp_cam, &zmax, NULL);
             edge = zmax > mp_edge_z && !(c->flags & CHUNK_BACKDROP) ? VU1_EDGE : 0;  /* the backdrop: DSR's fog only */
         }
-        float st_k = c->flags & CHUNK_ST1K ? 1024.0f : 4096.0f;
+        int fm = chunk_vu1_fmt(m, no, base, c);  /* the stream formats, cached per chunk (map_i.h) */
+        float st_k = chunk_st_k(c, fm);  /* 1/4096 or 1/1024 units, >> the step of a V2-8 st stream */
         if ((passes & MP_MIPS) && c->tex >= 0) {  /* GS mip chain (render-12) */
             u64 mt;
             MP_SPLIT(MP_CHAIN);
@@ -270,8 +379,12 @@ static int draw_chunk_(const MapInst *m, const unsigned char *base, const Chunk 
             if (mxl)
                 vu1_mip(mxl, k, mt);
         }
-        int pkt = n == c->tris ? m->pkt : 0;  /* a foliage prefix sends its streams one by one */
-        int fm = chunk_vu1_fmt(m, no, base, c);  /* the stream formats, cached per chunk (map_i.h) */
+        /* a foliage prefix of a list chunk sends its streams one by one; an indexed one (MAP_GRASS_IDX) its whole packet */
+        int pkt = n == c->tris || c->nv ? m->pkt : 0;
+#ifdef VU1_PACK_CHECK
+        if (n == c->tris)
+            pack_check(base, c, fm, pkt);
+#endif
         int vm = (mode & R_FOG ? VU1_FOG : 0) | (mode & R_BLEND ? VU1_BLEND : 0) | vclip | edge | pkt | fm;
         const void *colp = base + c->col;
         if (mp_row(m, c)->passes & MP_FRESNEL) {  /* water: colour and opacity per vertex (water_colours) */
@@ -279,9 +392,26 @@ static int draw_chunk_(const MapInst *m, const unsigned char *base, const Chunk 
             if (wc)
                 colp = wc, vm |= VU1_COLCP;
         }
-        if (c->nv)  /* indexed (whole chunks only: foliage, the only prefix drawer, stays in lists) */
-            vu1_add_idx(t, c->flags & CHUNK_CULL, vm, n, c->nv, base + c->pos, base + c->st, colp, base + chunk_idx_off_fm(base, c, fm),
-                        c->org, st_k);
+        if (c->nv) {  /* indexed */
+            unsigned io = chunk_idx_off_fm(base, c, fm);
+            if (n < c->tris) {  /* a foliage prefix (MAP_GRASS_IDX): the whole packet goes (one REF, vu1.c), VU1 draws the
+                                 * first n triangles. Its vertices are in first-use order (tools/mapchunks.py index_chunk),
+                                 * so those name only vertices 0..k: VU1 transforms k + 1 of them (in passes of 3) */
+                const u8 *ix = base + io;
+                unsigned is = fm & VU1_FMT ? (fm & VU1_I3 ? 3u : 4u) : fmt_bytes(chunk_fmt(ix)), k = 0;
+                if (c->lay & LAY_PFX) {  /* the last triangle's highest corner is the highest named (the exporter checked) */
+                    const u8 *l = ix + (n - 1) * is;
+                    k = l[0] > l[1] ? l[0] : l[1];
+                    k = l[2] > k ? l[2] : k;
+                } else
+                    for (unsigned i = 0; i < n * is; i += is)
+                        for (unsigned j = 0; j < 3; j++)
+                            k = ix[i + j] > k ? ix[i + j] : k;
+                vm |= (int)((k + 3) / 3) << VU1_NVP_SHIFT;
+            }
+            vu1_add_idx(t, c->flags & CHUNK_CULL, vm, n, c->nv, base + c->pos, base + c->st, colp, base + io, c->org,
+                        st_k);
+        }
         else
             vu1_add_ex(t, c->flags & CHUNK_CULL, vm, n, base + c->pos, base + c->st, colp, c->org, st_k);
         map_vu1_batches++;
@@ -299,8 +429,8 @@ static int draw_chunk_(const MapInst *m, const unsigned char *base, const Chunk 
             mp_pl_add(base, c, n, vclip, m->tex_base + c->tex, lvl >= 0 ? lvl : tc_level(m->tex_base + c->tex, dd));
         if ((passes & MP_RELIEF) && !zs_nobump)  /* normal-map relief pass (bump.c: the boot
                                                                             * block, and a world block while it is full) */
-            bump_add((int)(m - mp_inst), no, dd, c->flags & CHUNK_CULL, vclip | pkt, n, c->nv, base + c->pos,
-                     base + c->st, base + c->col, c->nv ? base + chunk_idx_off(base, c) : NULL, c->org, st_k);
+            bump_add((int)(m - mp_inst), no, dd, c->flags & CHUNK_CULL, vclip | pkt | (vm & VU1_FMT_BITS), n, c->nv, base + c->pos,
+                     base + c->st, base + c->col, c->nv ? base + chunk_idx_off_fm(base, c, fm) : NULL, c->org, st_k);
         if ((passes & MP_ENV_SPEC) && !zs_nobump && !vclip && n == c->tris)  /* the specular pass (spec_draw) */
             mp_spec_add(m, base, c, dd);
         MP_END(MP_BUMP)

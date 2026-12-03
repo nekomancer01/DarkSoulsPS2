@@ -774,7 +774,10 @@ int tc_mip(int tex, const GSTEXTURE *t, float st_k, u64 *miptbp1, int *k)
     if (!mo->n)
         return 0;
     *miptbp1 = mo->tbp;
-    *k = (mo->k - (st_k < 2048 ? 32 : 0)) & 0xFFF;  /* st_k 1024: log2 two lower */
+    int sh = 0;  /* log2(4096 / st_k): st_k is 4096 or 1024 (CHUNK_ST1K) >> a V2-8 st stream's step exponent */
+    while (sh < 15 && (4096 >> sh) > (int)st_k)
+        sh++;
+    *k = (mo->k - 16 * sh) & 0xFFF;  /* st_k 1024: log2 two lower */
     tc_stats.mip_batches++;
     return mo->n;
 }

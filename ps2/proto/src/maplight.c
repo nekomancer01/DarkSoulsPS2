@@ -231,7 +231,7 @@ void mp_pl_draw(void)
         if (!t)
             continue;
         const unsigned char *ps = base + c->pos;
-        unsigned pfmt = chunk_fmt(ps);  /* the position stream's format (vu1.h), read once for the vertex loop */
+        unsigned pfmt = chunk_pos_fmt(base, c);  /* the position stream's format (map_i.h), read once for the vertex loop */
         const float *o = c->org, s = c->step;
         int lit = 0;
         unsigned nc = nv ? nv : 3 * n;
@@ -245,8 +245,8 @@ void mp_pl_draw(void)
         }
         if (!lit)
             continue;
-        float st_k = c->flags & CHUNK_ST1K ? 1024.0f : 4096.0f;
-        int mode = VU1_BLEND | VU1_COLCP | pl_item[i].clip;
+        float st_k = chunk_st_k(c, st_mode(base + c->st));  /* vu1.c reads the formats from the code qwords too */
+        int mode = VU1_BLEND | VU1_COLCP | pl_item[i].clip | chunk_lay_mode(c);
         if (nv)
             vu1_add_idx(t, c->flags & CHUNK_CULL, mode, n, nv, ps, base + c->st, col, base + chunk_idx_off(base, c), c->org, st_k);
         else
@@ -402,7 +402,7 @@ void mp_spec_draw(void)
             rows[4 * a + 3] = h[a] * hl / 127;
         rows[12] = 1e6f, rows[13] = -v[1], rows[14] = tb[0], rows[15] = tb[1];
         vu1_add_spec(c->flags & CHUNK_CULL, c->tris, c->nv, it->base + c->pos, nrm,
-                     c->nv ? it->base + chunk_idx_off(it->base, c) : NULL, c->org, rows, tb[2]);
+                     c->nv ? it->base + chunk_idx_off(it->base, c) : NULL, c->org, rows, tb[2], chunk_lay_mode(c));
         map_spec_batches++, map_spec_tris += c->tris;
     }
     nspec = 0;

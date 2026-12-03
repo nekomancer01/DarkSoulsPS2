@@ -31,6 +31,10 @@
 #     synthetic lines
 #   14 tools/ci/test_grow.py: tools/mapchunks.py grow_batches (MAP_MESHLET=1) limits, coverage and corners per triangle
 #     against split_batch on synthetic meshes
+#   15 tools/ci/test_st8.py: map chunk packets through tools/vifsim.py (a VIF1 model) against mapstreams.decode_streams
+#     for every stream form, and MAP_ST8 (8-bit texture coordinates in VIF offset mode, st8_round) on synthetic chunks
+#   16 tools/ci/test_pack.py: lossless packing (MAP_FOLD / MAP_A24 / MAP_IPAD) through the VIF model against the
+#     unpacked packets, the layout byte, the stream-by-stream split, and the switches off
 # Usage: tools/ci/offline.sh   Exit code = number of failed steps.
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 PY=${PY:-python3}
@@ -110,5 +114,9 @@ echo "== CHUNK_STATS summary (tools/chunkstats.py on synthetic lines)"
 "$PY" -I tools/ci/test_chunkstats.py || fail "tools/ci/test_chunkstats.py"
 "$PY" -I tools/ci/test_grow.py || fail "tools/ci/test_grow.py"
 "$PY" -I tools/ci/test_narrow.py || fail "tools/ci/test_narrow.py"
+echo "== map chunk packets through the VIF model (tools/vifsim.py), MAP_ST8 8-bit texture coordinates"
+"$PY" -I tools/ci/test_st8.py || fail "tools/ci/test_st8.py"
+echo "== lossless packing (MAP_FOLD / MAP_A24 / MAP_IPAD) through the VIF model"
+"$PY" -I tools/ci/test_pack.py || fail "tools/ci/test_pack.py"
 echo "offline: $FAILED failed"
 exit $FAILED

@@ -56,14 +56,44 @@ typedef struct { float begin, end, max; unsigned char rgb[4]; } SkyRow;
  * with CHUNK_ST1K), colour u8x4 (light, 0x80 = 1.0) */
 /* tris | nv << 16 on disc: nv = 0: unindexed lists (pos / st / col: one entry per corner); nv > 0: an indexed chunk
  * (tools/export_map.py index_chunk): nv shared vertices, then a triangle stream after the colours (chunk_idx) */
-typedef struct { int tex; unsigned flags; unsigned short tris, nv; unsigned pos, st, col; float mn[3], mx[3], org[3], step; } Chunk;
+/* lay (the count word's top byte, nv < 256 leaves it free; tools/mapchunks.py LAY_*): the packet layout of lossless
+ * packing (vu1.h VU1_FOLD): LAY_FOLD no code qwords, LAY_P8 its positions V3-8, LAY_A24 colour V3-8 (alpha 0x80 from
+ * the VIF ROW), bits 0-1 the index padding vertices not stored (MAP_IPAD). 0: the layout of before */
+typedef struct { int tex; unsigned flags; unsigned short tris; unsigned char nv, lay; unsigned pos, st, col; float mn[3], mx[3], org[3], step; } Chunk;
+#define LAY_FOLD 0x80
+#define LAY_P8 0x40
+#define LAY_A24 0x20
+#define LAY_TIGHT 0x10  /* MAP_TIGHT: streams 4-byte aligned, each one's code words straight after the stream before */
+#define LAY_PFX 0x08    /* indexed: every triangle's highest corner is the highest vertex named so far (mapchunk.c) */
+/* the vu1_add_* mode bits of a chunk's layout byte (vu1.h VU1_FOLD / VU1_P8 / VU1_A24 / VU1_IPAD_SHIFT) */
+static inline int chunk_lay_mode(const Chunk *c)
+{
+    return !(c->lay & LAY_FOLD) ? 0 : VU1_FOLD | (c->lay & LAY_P8 ? VU1_P8 : 0) | (c->lay & LAY_A24 ? VU1_A24 : 0) |
+                                      (c->lay & 3) << VU1_IPAD_SHIFT;
+}
+/* a chunk's position stream format: from the layout byte when packed (no code word in front), else its code word */
+static inline unsigned chunk_pos_fmt(const unsigned char *base, const Chunk *c)
+{
+    if (c->lay & LAY_FOLD)
+        return c->lay & LAY_P8 ? UNPACK_V3_8 & 15 : UNPACK_V3_16 & 15;
+    return chunk_fmt(base + c->pos);
+}
+/* the triangle stream's offset of a packed chunk: the colours' m vertices (cb bytes each) padded to 16, plus a qword
+ * when fewer than two words (STCYCL, UNPACK) were free after them (tools/mapchunks.py _code_words) */
+static inline unsigned chunk_idx_off_fold(const Chunk *c, unsigned cb)
+{
+    unsigned m = c->nv - (c->lay & 3u), b = m * cb, e = (b + 15) & ~15u;
+    if (c->lay & LAY_TIGHT)  /* MAP_TIGHT: STCYCL + UNPACK right after the colours' data, 4-byte aligned */
+        return c->col + ((b + 3) & ~3u) + 8;
+    return c->col + e + (e - ((b + 3) & ~3u) >= 8 ? 0 : 16);
+}
 /* a map.bin / hzn.bin chunk's streams through their formats (vu1.h chunk_fmt: the code qword in front of each stream;
  * not pano.bin chunks, which have none; base = the chunk's data):
  * vertex i's position (s16 / s8 x3), vertex i's colour (u8 x4, R low), the triangle stream's offset (after the
  * colours and the triangle stream's own VIF code qword), its bytes per triangle (4 or 3) and triangle t's vertices */
 static inline void chunk_pos3(const unsigned char *base, const Chunk *c, unsigned i, int out[3])
 {
-    chunk_pos3_raw(base + c->pos, chunk_fmt(base + c->pos), i, out);
+    chunk_pos3_raw(base + c->pos, chunk_pos_fmt(base, c), i, out);
 }
 static inline u32 chunk_rgba(const unsigned char *base, const Chunk *c, unsigned i)
 {
@@ -72,6 +102,8 @@ static inline u32 chunk_rgba(const unsigned char *base, const Chunk *c, unsigned
 static inline unsigned chunk_idx_off(const unsigned char *base, const Chunk *c)
 {
     unsigned cb = fmt_bytes(chunk_fmt(base + c->col));
+    if (c->lay & LAY_FOLD)
+        return chunk_idx_off_fold(c, cb);
     return c->col + ((c->nv * cb + 15) & ~15u) + 16;
 }
 static inline unsigned chunk_idx_stride(const unsigned char *base, const Chunk *c)
@@ -279,18 +311,28 @@ static inline int chunk_vu1_fmt(const MapInst *m, unsigned no, const unsigned ch
         return VU1_WIDE;
     unsigned char *f = m->cfmt && c == m->chunks + no ? m->cfmt + no : NULL;
     if (f && *f)
-        return (*f & 0x7F) << 9 | VU1_FMT;
-    int fm = fmt_mode(chunk_fmt(base + c->pos), chunk_fmt(base + c->col), c->nv ? chunk_fmt(base + chunk_idx_off(base, c)) : 0);
+        return (*f & 0x7F) << 9 | VU1_FMT | chunk_lay_mode(c);
+    int fm = fmt_mode(chunk_pos_fmt(base, c), chunk_fmt(base + c->col), c->nv ? chunk_fmt(base + chunk_idx_off(base, c)) : 0,
+                      st_mode(base + c->st));
     if (f)
-        *f = 0x80 | (unsigned char)(fm >> 9);
-    return fm;
+        *f = 0x80 | (unsigned char)(fm >> 9);  /* bits 9-15: P8, C5, I3, S8 and the st step exponent */
+    return fm | chunk_lay_mode(c);  /* (the layout bits come from the record, so the cache stays one byte) */
+}
+/* a chunk's st scale K (vu1.h vu1_add_ex st_k: normalized = n / K): the record's 1/4096 or 1/1024 units (CHUNK_ST1K),
+ * >> the step exponent of a V2-8 st stream (fm: chunk_vu1_fmt, or st_mode of the st stream) */
+static inline float chunk_st_k(const Chunk *c, int fm)
+{
+    return (float)((c->flags & CHUNK_ST1K ? 1024 : 4096) >> (fm & VU1_S8 ? fm >> VU1_SE_SHIFT & 7 : 0));
 }
 /* chunk_idx_off with the formats in mode bits (no read of the colour stream's code qword) */
 static inline unsigned chunk_idx_off_fm(const unsigned char *base, const Chunk *c, int fm)
 {
     if (!(fm & (VU1_FMT | VU1_WIDE)))
         return chunk_idx_off(base, c);
-    return c->col + ((c->nv * (fm & VU1_C5 ? 2u : 4u) + 15) & ~15u) + 16;
+    unsigned cb = fm & VU1_C5 ? 2u : fm & VU1_A24 ? 3u : 4u;
+    if (c->lay & LAY_FOLD)
+        return chunk_idx_off_fold(c, cb);
+    return c->col + ((c->nv * cb + 15) & ~15u) + 16;
 }
 
 /* the fog drawn now (begin, end, max, r, g, b) and the character light (ambient rgb, sun rgb, sun direction xyz),
