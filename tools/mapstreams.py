@@ -5,6 +5,9 @@ The format of each stream is the low nibble of the top byte of the VIF code word
 offset - 4), as the EE reads it (vu1.h chunk_fmt); the writer is mapchunks.chunk_streams:
   0x9 V3-16 s16 x3 (positions)   0xA V3-8 s8 x3 (positions; unsigned u8 x3 when the code's USN bit 14 is set: triangles)
   0x5 V2-16 u16 x2 (st)          0xE V4-8 u8 x4 (colour, triangles)    0xF V4-5 u16 (colour: 5 bits r, g, b, alpha bit 15)
+  0x6 V2-8 u8 x2 (st, MAP_ST8): unpacked in VIF offset mode, so st = (ROW + u8) << e. Its code region is two qwords
+      {NOP, STMOD 1, STROW, ROW0}{ROW1, e, 0, UNPACK}: ROW0 / ROW1 at stream offset - 20 / - 16, e at - 12
+      (mapchunks.st_narrow); decode_streams returns st in the record's units (1/4096 or 1/1024 of a repeat), as V2-16
 An indexed chunk (nv > 0 in the record's count word: tris | nv << 16) has nv distinct corners in the three streams and
 its triangle stream behind the colours' padding and one more code qword. pano.bin chunks carry no code words: not for
 this decoder.
@@ -16,8 +19,13 @@ import numpy as np
 # record: tex, flags, tris | nv << 16, pos, st, col offsets, box (6 f), origin (3 f), step (f)
 REC_FMT = "<iII3I6f4f"
 
-_POS, _ST, _COL, _TRI = {0x9: ("<i2", 3), 0xA: ("i1", 3)}, {0x5: ("<u2", 2)}, {0xE: ("u1", 4), 0xF: ("<u2", 1)}, \
-    {0xA: ("u1", 3), 0xE: ("u1", 4)}
+_POS, _ST, _COL, _TRI = {0x9: ("<i2", 3), 0xA: ("i1", 3)}, {0x5: ("<u2", 2), 0x6: ("u1", 2)}, \
+    {0xE: ("u1", 4), 0xF: ("<u2", 1)}, {0xA: ("u1", 3), 0xE: ("u1", 4)}
+
+
+def st8_row(buf, so):
+    """(ROW0, ROW1, e) of a V2-8 st stream at so (the STROW data in its code region)"""
+    return struct.unpack_from("<3I", buf, so - 20)
 
 
 def _code(buf, off):
@@ -48,7 +56,13 @@ def decode_streams(buf, rec, st=True):
     t, nv = nw & 0xFFFF, nw >> 16
     n = nv or 3 * t
     pos = _read(buf, po, _POS, n)[0].astype(np.int16)
-    sv = _read(buf, so, _ST, n)[0] if st else np.zeros((n, 2), np.uint16)
+    if st:
+        sv, sf, _ = _read(buf, so, _ST, n)
+        if sf == 0x6:  # V2-8 in offset mode: (ROW + u8) << e, the values a V2-16 stream would hold
+            r0, r1, e = st8_row(buf, so)
+            sv = ((sv.astype(np.int64) + np.array([r0, r1])) << e).astype(np.uint16)
+    else:
+        sv = np.zeros((n, 2), np.uint16)
     c, f, cb = _read(buf, co, _COL, n)
     if f == 0xF:  # V4-5: the VIF expands a channel c to c << 3, bit 15 to alpha 0x80
         v = c[:, 0]

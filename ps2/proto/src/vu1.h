@@ -21,8 +21,11 @@
 #define U_USN 0x4000  /* unsigned unpack */
 
 /* Map stream formats: the low nibble of the UNPACK in the VIF code qword in front of each chunk stream (the code
- * word is the qword's last u32, tools/mapchunks.py chunk_streams). pos V3-16 (s16) or V3-8 (s8); st V2-16; col V4-8
- * (u8 x4) or V4-5 (1555); idx V4-8 (u8 x3 + pad) or V3-8 (u8 x3). Decoding as tools/mapstreams.py decode_streams. */
+ * word is the qword's last u32, tools/mapchunks.py chunk_streams). pos V3-16 (s16) or V3-8 (s8); st V2-16 or V2-8
+ * (MAP_ST8: u8 x2 in VIF offset mode, its code region two qwords {NOP, STMOD 1, STROW, ROW0}{ROW1, e, 0, UNPACK}: the
+ * VIF adds ROW, the batch's K is the record's scale >> e, and the colour stream's code qword turns STMOD back to 0);
+ * col V4-8 (u8 x4) or V4-5 (1555); idx V4-8 (u8 x3 + pad) or V3-8 (u8 x3). Decoding as tools/mapstreams.py
+ * decode_streams. */
 static inline unsigned chunk_fmt(const void *stream)
 {
     return (((const u32 *)stream)[-1] >> 24) & 0x0F;
@@ -125,11 +128,20 @@ void vu1_map_resume(void);
 #define VU1_P8 512
 #define VU1_C5 1024
 #define VU1_I3 2048
-/* the formats a stream's caller gives in its mode bits (VU1_FMT) -> VU1_P8 / VU1_C5 / VU1_I3, and back */
-static inline int fmt_mode(unsigned pf, unsigned cf, unsigned xf)
+/* VU1_S8: st V2-8 in offset mode (MAP_ST8); its step exponent e in mode bits 13-15 (map_i.h chunk_vu1_fmt caches
+ * bits 9-15 per chunk). The caller's st_k already includes e (map_i.h chunk_st_k) */
+#define VU1_S8 4096
+#define VU1_SE_SHIFT 13
+/* VU1_S8 and the step exponent of an st stream, read from its code region (vu1.h chunk_fmt; 0 for V2-16) */
+static inline int st_mode(const void *st)
+{
+    return chunk_fmt(st) == (UNPACK_V2_8 & 15) ? VU1_S8 | (int)(((const u32 *)st)[-3] & 7) << VU1_SE_SHIFT : 0;
+}
+/* the formats a stream's caller gives in its mode bits (VU1_FMT) -> VU1_P8 / VU1_C5 / VU1_I3, and back; sm = st_mode */
+static inline int fmt_mode(unsigned pf, unsigned cf, unsigned xf, int sm)
 {
     return VU1_FMT | (pf == (UNPACK_V3_8 & 15) ? VU1_P8 : 0) | (cf == (UNPACK_V4_5 & 15) ? VU1_C5 : 0) |
-           (xf == (UNPACK_V3_8 & 15) ? VU1_I3 : 0);
+           (xf == (UNPACK_V3_8 & 15) ? VU1_I3 : 0) | sm;
 }
 /* the format of one stream: from the mode bits (VU1_FMT / VU1_WIDE) or else its code qword; bit = that stream's
  * narrow bit, narrow / wide = its two formats */

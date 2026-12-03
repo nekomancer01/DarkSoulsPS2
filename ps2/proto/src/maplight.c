@@ -245,7 +245,7 @@ void mp_pl_draw(void)
         }
         if (!lit)
             continue;
-        float st_k = c->flags & CHUNK_ST1K ? 1024.0f : 4096.0f;
+        float st_k = chunk_st_k(c, st_mode(base + c->st));  /* vu1.c reads the formats from the code qwords too */
         int mode = VU1_BLEND | VU1_COLCP | pl_item[i].clip;
         if (nv)
             vu1_add_idx(t, c->flags & CHUNK_CULL, mode, n, nv, ps, base + c->st, col, base + chunk_idx_off(base, c), c->org, st_k);

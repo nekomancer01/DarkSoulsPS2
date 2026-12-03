@@ -133,6 +133,7 @@ run through the job queue, `tools/q [-m GB] <command>`, which waits for free RAM
 | `dsr-ref-cam.py` | Precise camera placement |
 | `mapshot.py` | Offline shots of exported map blocks at a spot or a test script's shots (levels as the runtime draws them), sheets next to reference shots and a build before the change: seconds per view, no PCSX2 |
 | `chunkstats.py` | Summarise a CHUNK_STATS file (tools/mapchunks.py, one line a chunk): bytes / triangle, corner sharing, the share of triangles eligible for 8-bit positions (pos8%), 8-bit UVs (st8span%) and 5-bit colour (opaque%) |
+| `vifsim.py` | A minimal VIF1 model for map chunk packets (STCYCL, STMOD normal / offset, STROW, the UNPACK forms the map uses): what lands in VU1 memory, so tools/ci/test_st8.py checks every stream form against tools/mapstreams.py decode_streams and that offset mode (MAP_ST8) never outlives its st stream |
 | `seam_audit.py` | Hole audit at every world seam (world.bin links): spots x yaws near each seam, depth renders of every block at full detail against the runtime's picks (blocks on at their levels, far panorama with seam sets, draw groups with DG_SEAM), steady and with the far block still loading; audit.json, a sheet of the worst views, exit 1 over --fail % steady holes |
 | `b9-dsr-shots.sh` | Reference shots matching `tests/iso_burg_looks.txt` |
 | `dsr_mem.py` | Read / write game memory (position, warp, HP) |

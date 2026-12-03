@@ -53,7 +53,8 @@ def code(pk, off):
 
 
 def set_flags(narrow, col5):
-    mapchunks.NARROW, mapchunks.COL5 = narrow, col5
+    """the switches these tests are about; MAP_ST8 off (tools/ci/test_st8.py tests it)"""
+    mapchunks.NARROW, mapchunks.COL5, mapchunks.ST8 = narrow, col5, False
 
 
 def ref_module():

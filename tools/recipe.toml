@@ -83,6 +83,11 @@ MAP_MESHLET = "1"
 # V4-5 colour on opaque chunks (lossy; on since 2026-12-02 after the A/B, TECH_DEBT map-51; 0 = V4-8). 0 = wide streams
 MAP_NARROW = "1"
 MAP_COL5 = "1"
+# MAP_ST8: map texture coordinates as V2-8 in VIF offset mode, rounded to within MAP_ST8_TEXEL texels of the finest level
+# drawn, corners shared between chunks rounded alike (tools/mapchunks.py st8_round / st_narrow; TECH_DEBT map-56, which
+# extends map-52's lossless-only V2-8). 0 = V2-16 and the values of before, byte for byte
+MAP_ST8 = "1"
+MAP_ST8_TEXEL = "0.5"
 # WORLD_TEX_SHARED: textures two or more blocks of one MSB have go to maptex.bin, read once per map (src/world.c);
 # 0 = every block's maptab holds its own copy
 WORLD_TEX_SHARED = "1"
@@ -432,7 +437,7 @@ tool = "export_map.py"
 queue = 12
 args = ["{GAME}", "{A}/map.bin", "{MAP}"]
 env_line = "{MAPENV_LINE}"
-env = { STATIC_OBJ = "{A}/objects.bin.static", ANIM_OBJ = "{A}/objects.bin.anim", FX_LIGHTS_FILE = "{A}/lights.json", MAP_MESHLET = "{MAP_MESHLET}", MAP_NARROW = "{MAP_NARROW}", MAP_COL5 = "{MAP_COL5}" }
+env = { STATIC_OBJ = "{A}/objects.bin.static", ANIM_OBJ = "{A}/objects.bin.anim", FX_LIGHTS_FILE = "{A}/lights.json", MAP_MESHLET = "{MAP_MESHLET}", MAP_NARROW = "{MAP_NARROW}", MAP_COL5 = "{MAP_COL5}", MAP_ST8 = "{MAP_ST8}", MAP_ST8_TEXEL = "{MAP_ST8_TEXEL}" }
 out = ["{A}/map.bin"]
 side = ["{A}/bump.bin", "{A}/dg.bin", "{A}/pvsin.bin", "{A}/map.bin.cells.json", "{A}/fx_tone.json"]
 # cells.bin: two-level maps only (STREAM=1); map.bin.budget.json: the spot budget solve's results (world blocks)

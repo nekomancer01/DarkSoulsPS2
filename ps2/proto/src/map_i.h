@@ -280,10 +280,17 @@ static inline int chunk_vu1_fmt(const MapInst *m, unsigned no, const unsigned ch
     unsigned char *f = m->cfmt && c == m->chunks + no ? m->cfmt + no : NULL;
     if (f && *f)
         return (*f & 0x7F) << 9 | VU1_FMT;
-    int fm = fmt_mode(chunk_fmt(base + c->pos), chunk_fmt(base + c->col), c->nv ? chunk_fmt(base + chunk_idx_off(base, c)) : 0);
+    int fm = fmt_mode(chunk_fmt(base + c->pos), chunk_fmt(base + c->col), c->nv ? chunk_fmt(base + chunk_idx_off(base, c)) : 0,
+                      st_mode(base + c->st));
     if (f)
-        *f = 0x80 | (unsigned char)(fm >> 9);
+        *f = 0x80 | (unsigned char)(fm >> 9);  /* bits 9-15: P8, C5, I3, S8 and the st step exponent */
     return fm;
+}
+/* a chunk's st scale K (vu1.h vu1_add_ex st_k: normalized = n / K): the record's 1/4096 or 1/1024 units (CHUNK_ST1K),
+ * >> the step exponent of a V2-8 st stream (fm: chunk_vu1_fmt, or st_mode of the st stream) */
+static inline float chunk_st_k(const Chunk *c, int fm)
+{
+    return (float)((c->flags & CHUNK_ST1K ? 1024 : 4096) >> (fm & VU1_S8 ? fm >> VU1_SE_SHIFT & 7 : 0));
 }
 /* chunk_idx_off with the formats in mode bits (no read of the colour stream's code qword) */
 static inline unsigned chunk_idx_off_fm(const unsigned char *base, const Chunk *c, int fm)

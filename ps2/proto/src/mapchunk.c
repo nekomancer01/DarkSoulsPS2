@@ -261,7 +261,8 @@ static int draw_chunk_(const MapInst *m, const unsigned char *base, const Chunk 
                 mp_box_depth(c, mp_cam, &zmax, NULL);
             edge = zmax > mp_edge_z && !(c->flags & CHUNK_BACKDROP) ? VU1_EDGE : 0;  /* the backdrop: DSR's fog only */
         }
-        float st_k = c->flags & CHUNK_ST1K ? 1024.0f : 4096.0f;
+        int fm = chunk_vu1_fmt(m, no, base, c);  /* the stream formats, cached per chunk (map_i.h) */
+        float st_k = chunk_st_k(c, fm);  /* 1/4096 or 1/1024 units, >> the step of a V2-8 st stream */
         if ((passes & MP_MIPS) && c->tex >= 0) {  /* GS mip chain (render-12) */
             u64 mt;
             MP_SPLIT(MP_CHAIN);
@@ -271,7 +272,6 @@ static int draw_chunk_(const MapInst *m, const unsigned char *base, const Chunk 
                 vu1_mip(mxl, k, mt);
         }
         int pkt = n == c->tris ? m->pkt : 0;  /* a foliage prefix sends its streams one by one */
-        int fm = chunk_vu1_fmt(m, no, base, c);  /* the stream formats, cached per chunk (map_i.h) */
         int vm = (mode & R_FOG ? VU1_FOG : 0) | (mode & R_BLEND ? VU1_BLEND : 0) | vclip | edge | pkt | fm;
         const void *colp = base + c->col;
         if (mp_row(m, c)->passes & MP_FRESNEL) {  /* water: colour and opacity per vertex (water_colours) */
