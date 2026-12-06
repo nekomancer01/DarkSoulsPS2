@@ -335,7 +335,8 @@ static void replay(const char *path)
         const float *x = (const float *)r;
         frame = u[0], dt = x[1];
         in = (Input){0};
-        in.mx = x[2], in.my = x[3], in.cx = x[4], in.cy = x[5];
+        in.raw_x = x[2], in.raw_y = x[3], in.cx = x[4], in.cy = x[5];  /* the left stick as read: the pad's dead zone */
+        input_move(in.raw_x, in.raw_y, &in.mx, &in.my);                 /* as on the console */
         set_bits(u[6]);
         in.dpad = (int)u[7];
         yaw = x[8], pitch = x[9];
@@ -389,9 +390,10 @@ int main(int argc, char **argv)
         else if (!strcmp(cmd, "cam") && sscanf(rest, "%f %f", v, v + 1) == 2)
             yaw = v[0], pitch = v[1], printf("ok\n");
         else if (!strcmp(cmd, "stick") && sscanf(rest, "%f %f", v, v + 1) == 2)
-            in.mx = v[0], in.my = v[1], printf("ok\n");
+            in.raw_x = v[0], in.raw_y = v[1], input_move(v[0], v[1], &in.mx, &in.my), printf("ok\n");
         else if (!strcmp(cmd, "input") && sscanf(rest, "%f %f %f %f %f", v, v + 1, v + 2, v + 3, v + 4) == 5)
-            in.mx = v[0], in.my = v[1], in.cx = v[2], in.cy = v[3], set_bits((unsigned)v[4]), printf("ok\n");
+            in.raw_x = v[0], in.raw_y = v[1], input_move(v[0], v[1], &in.mx, &in.my), in.cx = v[2], in.cy = v[3],
+            set_bits((unsigned)v[4]), printf("ok\n");
         else if (!strcmp(cmd, "fixeddt") && sscanf(rest, "%f", v) == 1)
             dt = v[0] / 1000.0f, printf("ok\n");
         else if (!strcmp(cmd, "step")) {

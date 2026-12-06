@@ -421,7 +421,10 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_CAM: p->cam_on = 1, p->cam_yaw = c->a[0], p->cam_pitch = c->a[1]; break;
         case C_CAMOFF: p->cam_on = 0; break;
         case C_PITCH: p->cam_on = 1, p->cam_pitch = c->a[0]; break;  /* yaw as last set (cam / approach) */
-        case C_STICK: p->held.mx = c->a[0], p->held.my = c->a[1]; break;
+        case C_STICK:  /* the pad's stick: through the dead zone as main.c's */
+            p->held.raw_x = c->a[0], p->held.raw_y = c->a[1];
+            input_move(c->a[0], c->a[1], &p->held.mx, &p->held.my);
+            break;
         case C_RSTICK: p->held.cx = c->a[0], p->held.cy = c->a[1]; break;
         case C_CIRCLE: p->held.circle = c->a[0] != 0; break;
         case C_R1: in->r1 = 1, in->r1_held = 1; break;
@@ -493,7 +496,8 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             if (have && dx * dx + dz * dz > c->a[2] * c->a[2] && (p->t += dt) < 10) {
                 p->cam_on = 1;
                 p->cam_yaw = atan2f(dx, dz);
-                in->mx = 0, in->my = c->a[3];
+                in->raw_x = 0, in->raw_y = c->a[3];  /* the stick pushed: through the dead zone as a pad's */
+                input_move(in->raw_x, in->raw_y, &in->mx, &in->my);
                 return 1;
             }
             p->t = 0;
@@ -592,7 +596,7 @@ int test_input(Input *in, Player *pl, float *cam_yaw, float *cam_pitch, float dt
     in->r1 = mv.r1, in->r1_held = mv.r1_held;
     in->r2_held |= mv.r2_held, in->l2_held |= mv.l2_held, in->r3 |= mv.r3, in->square |= mv.square, in->dpad |= mv.dpad, in->triangle |= mv.triangle;  /* one-frame presses (r2 / l2 commands) */
     if (mv.my)  /* approach drives the stick itself */
-        in->mx = mv.mx, in->my = mv.my;
+        in->mx = mv.mx, in->my = mv.my, in->raw_x = mv.raw_x, in->raw_y = mv.raw_y;
     if (p->cam_on)
         *cam_yaw = p->cam_yaw, *cam_pitch = p->cam_pitch;
     if (test_frozen())
