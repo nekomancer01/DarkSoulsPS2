@@ -255,16 +255,18 @@ def _place(part, v):
 
 
 NP = os.environ.get("HAVOK_NP", "1") == "1"  # numpy for the vertices (the same values); 0: the per-vertex code
-_MEMO = {}  # the last map_collision result: export_map asks for it several times per export (13.6 s of Burg's)
+_MEMO = {}  # the last map's map_collision results, one per set: export_map asks for them several times per export
+# (13.6 s of Burg's), for the exported set (export_collision.DETAIL) and for h* (mapgather.py's light probes)
 
 
 def map_collision(game, area="m10_02_00_00", detail="h"):
     """All MSB-placed collision of a map -> list of dict(part, model, hit_filter, material, tris=[(p0, p1, p2)])
-    with world-space points. Models without a file in the binder are reported in 'missing'. The last result is kept
-    (callers must not modify it; forget() drops it)."""
+    with world-space points. Models without a file in the binder are reported in 'missing'. The last map's results
+    are kept, one per set (callers must not modify them; forget() drops them)."""
     key = (game, area, detail)
     if key not in _MEMO:
-        _MEMO.clear()
+        if any(k[:2] != key[:2] for k in _MEMO):
+            _MEMO.clear()
         _MEMO[key] = _map_collision(game, area, detail)
     return _MEMO[key]
 

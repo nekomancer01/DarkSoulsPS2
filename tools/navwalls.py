@@ -12,8 +12,9 @@ Rule (ASSUMED, from the data; how DSR switches such parts is not decoded): a wal
   - another part Y (not X) has a walkable floor right under the crossing point, above the wall's bottom and at least
     0.3 m below the crossing (Y's floor runs on through X's wall: the stairs' first step inside the panel), and
   - the wall triangle is at most PANEL_H tall (a door-sized panel, never a cliff face a navmesh edge cuts past).
-Only solid parts (HitFilterID 0 / 8) count. m10_01: the 4 panel triangles of h1119B1 and nothing else (2026-11-07,
-tools/navwalls.py m10_01_00_00 lists what it drops)."""
+Only solid parts (HitFilterID 0 / 8) count. m10_01 on the high-detail h* set: h1119B1's panel (3 triangles) and one of
+h1109B1. The low-detail l* set the port exports (export_collision.DETAIL) has no panel in that doorway
+(l1119B1): only the h1109B1 triangle goes. tools/navwalls.py [h|l] m10_01_00_00 lists what it drops."""
 import collections, math, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -131,9 +132,12 @@ def sealed(game, area, subs, log=None):
     return out
 
 
-if __name__ == "__main__":
-    import gamepath, havok_collision
+if __name__ == "__main__":  # tools/navwalls.py [h|l] AREA...: what the rule drops (default: the exported set)
+    import export_collision, gamepath, havok_collision
     game = gamepath.game_dir()
-    for area in sys.argv[1:]:
-        subs = havok_collision.map_collision(game, area)[0]
+    args, detail = sys.argv[1:], export_collision.DETAIL
+    if args and args[0] in ("h", "l"):
+        detail, args = args[0], args[1:]
+    for area in args:
+        subs = havok_collision.map_collision(game, area, detail)[0]
         print(area, len(sealed(game, area, subs, log=print)), "triangles")
