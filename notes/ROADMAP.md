@@ -23,7 +23,7 @@ item is still missing (named in the Left column).
 | 2 | Better mesh simplification | Done | QEM with structure weight, shape envelope and triangle guard (tools/native/simplify.c, simplify.py): map-36..44 |
 | 3 | Memory and streaming plan | Done | World blocks (src/world.c) and the map streamer (src/mapstream.c), texture pool (texcache.c). Detail vs memory is still short in the Burg: world-10, world-14 (H) |
 | 4 | Real collision | Done | Havok collision decoded, capsule controller, falls, 16 m collision tiles: collision-1..10, world-15 |
-| 5 | ESD runtime | Done | c0000.esd interpreted (src/esd.c, player.c, esd_env_move.c): esd-1..9 |
+| 5 | ESD runtime | Done | c0000.esd interpreted (src/esd.c, player_esd.c, esd_env_move.c): esd-1..9 |
 | 6 | Real-hardware test loop | Open | No run on a PS2 yet; tools/ps2-run.sh untested: hw-1 |
 | 7 | Exact player numbers | Partial | Several found in the exe (notes/EXE_FINDINGS.md); movement-set tiers not decoded: gameplay-13 |
 | 8 | Full movement set | Partial | Rolls, backstep, jump, falls in; no lock-on (esd-7), no player ladders |

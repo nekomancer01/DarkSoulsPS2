@@ -7,8 +7,8 @@ cell table: what a "lite" block needs to draw its streamed near cells). mapres.b
 (the header again, then the resident chunks' vertex streams; chunk records address them from map.bin's start), loaded
 only while the block is "full". Both are packed raw (tools/pack.py raw:) so world.c reads them in place.
 maptab.bin leaves out (TECH_DEBT world-5: lite sets count against the near-cell arena):
-- the navmesh (navv_off .. fog_off; header nav counts 0): the runtime reads it only in map_floor, player.c's fallback
-  without collision.bin, and every world block has collision;
+- the navmesh (navv_off .. fog_off; header nav counts 0): the runtime reads it only in map_floor, player_move.c's
+  fallback without collision.bin, and every world block has collision;
 - mip 0 pixels of textures that have a mip 1: they move to the end of mapres.bin and the entry's pix[0] becomes
   RES_FLAG | offset in mapres.bin (texcache.c tc_res resolves it while the block is full; a lite block draws mip 1).
 - mip 1 pixels of textures that have a mip 2 and no near level (MIP1_OUT=1, the default; the Burg plan's lite set
