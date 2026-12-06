@@ -37,6 +37,10 @@ int test_god;
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_BEHIND, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
        C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND };
 
+/* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
+ * read as a huge finite value), so a NaN marker would pass for the yaw, and wrap() (vmath.h) never ends on it */
+#define SPAWN_KEEP_YAW 1e30f
+
 typedef struct {
     unsigned short op, line;
     float a[4];
@@ -186,7 +190,7 @@ static int parse(Prog *p, char *text)
                     memset(c, 0, sizeof *c);
                     c->op = ops[k].op;
                     c->line = line;
-                    c->a[3] = NAN;  /* spawn without yaw keeps the facing */
+                    c->a[3] = c->op == C_SPAWN ? SPAWN_KEEP_YAW : NAN;  /* spawn without yaw keeps the facing */
                     if (c->op == C_CAM && !strcmp(rest, "off"))
                         c->op = C_CAMOFF;
                     else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP)
@@ -268,7 +272,7 @@ static int teleport(Player *pl, float x, float y, float z, float yaw)
     ColHit h;
     int ok = col_floor(x, z, y + 3, y - 10, COL_SOLID, &h);
     pl->pos = v3(x, ok ? h.y : y, z);
-    if (yaw == yaw)
+    if (yaw != SPAWN_KEEP_YAW)
         pl->yaw = yaw;
     pl->vel = v3(0, 0, 0);
     pl->airborne = 0;
