@@ -10,7 +10,7 @@ import gamedata, souls
 from gamedata import CHAR, FLOAT, INT, S16, Ptr, Struct
 
 # (C name, TAE file, anim id, loop) — a00 = shared movement, a23 = straight-sword attacks (behaviorVariationId 2300 / 100)
-# Movement sets by equip load (MoveParam rows: light, medium, heavy, overloaded; f110, src/player.c move_set)
+# Movement sets by equip load (MoveParam rows: light, medium, heavy, overloaded; f110, src/player_loco.c move_set)
 MOVE_SETS = (0, 5, 10, 15)
 
 ANIMS = [

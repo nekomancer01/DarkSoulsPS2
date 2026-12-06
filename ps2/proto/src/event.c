@@ -1223,7 +1223,7 @@ static void run(Inst *in)
         case OP_OBJ_ANIM: if (!ev_obj_end_anim(iw[0], iw[1])) stub(in, op); break;
         case OP_ANIM: {  /* 2003[18] (entity, anim, loop, wait for completion, skip transition): objects here */
             float len = 0;
-            if (iw[0] == PLAYER_ENTITY)  /* the player (fog-wall walk 7410): player.c, the exported anims only */
+            if (iw[0] == PLAYER_ENTITY)  /* the player (fog-wall walk 7410): player_esd.c, the exported anims only */
                 len = player_event_anim(pl, iw[1]);
             int done = iw[0] == PLAYER_ENTITY ? len > 0 : ev_obj_anim(iw[0], iw[1], iw[2] != 0, &len);
             if (!done && iw[0] != PLAYER_ENTITY)  /* a character (boss entries: the Taurus Demon's 9061 jump) */

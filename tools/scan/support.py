@@ -2,7 +2,7 @@
 reader knows as ported or not. Nothing here reads the game.
 
   lua_ops()        Lua 5.0 opcode names lua0.c executes (its `case OP_*:` labels)
-  esd_handled()    ESD env function ids and command ids per character kind (the case labels of player.c / enemy.c /
+  esd_handled()    ESD env function ids and command ids per character kind (the case labels of player_esd.c / enemy.c /
                    esd_env_move.c handlers; commands are matched by id, the handlers switch on the id alone)
   emevd_class()    (bank, id) -> export_emevd.OPS class: real / noop / stub (missing = unsupported)
   ffx_data()       FFX action data subtypes export_effects.py turns into particle systems (appearance, emitter, motion)
@@ -87,7 +87,7 @@ def lua_ops():
 
 # ESD handlers: (file, env function, command function) per kind; esd_env_move / esd_cmd_move are the shared movement
 # set both kinds call first (esd_env_move.c)
-ESD_HANDLERS = {"player": ("player.c", "player_esd_env", "player_esd_cmd"),
+ESD_HANDLERS = {"player": ("player_esd.c", "player_esd_env", "player_esd_cmd"),
                 "enemy": ("enemy.c", "enemy_env", "enemy_cmd")}
 
 
