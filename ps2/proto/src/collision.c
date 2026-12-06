@@ -1084,6 +1084,61 @@ int col_ray(const float from[3], const float to[3], unsigned mask, ColHit *hit)
     return found;
 }
 
+/* col_sweep_sphere: the triangles within r of the path from -> to; keeps the one whose closest point on the path lies
+ * nearest from (then the lowest triangle number) */
+typedef struct {
+    const float *from, *to;
+    float r2, best, ct[3];
+    int tri;
+    const Frag *f;
+    const unsigned char *t;
+} SweepQ;
+static int sweep_tri_cb(ColBlock *cb, const Frag *f, const unsigned char *t, unsigned g, void *u)
+{
+    SweepQ *q = u;
+    float a[3], b[3], c[3], cs[3], ct[3], d[3];
+    tri2(cb, f, t, a, b, c);
+    if (closest_seg_tri(q->from, q->to, a, b, c, cs, ct) > q->r2)
+        return 0;
+    sub3(cs, q->from, d);
+    const float s = dot3(d, d);
+    if (s < q->best || (s == q->best && (int)g < q->tri))
+        q->best = s, q->tri = (int)g, q->f = f, q->t = t, memcpy(q->ct, ct, 12);
+    return 0;
+}
+
+int col_sweep_sphere(const float from[3], const float to[3], float r, unsigned mask, ColHit *hit)
+{
+    ColHit best;
+    float best_s = 0, lo[3], hi[3], path[3];
+    int found = 0;
+    for (int k = 0; k < 3; k++)
+        lo[k] = (from[k] < to[k] ? from[k] : to[k]) - r, hi[k] = (from[k] < to[k] ? to[k] : from[k]) + r;
+    sub3(to, from, path);
+    const float len = sqrtf(dot3(path, path));
+    for (int b = 0; b < COL_BLOCKS; b++) {
+        ColBlock *cb = &blk[b];
+        if (!cb->h2 || !box_hits(cb, lo, hi))  /* (v1 files: none in the builds since v2 became the default) */
+            continue;
+        SweepQ q = {from, to, r * r, 1e30f, {0, 0, 0}, -1, NULL, NULL};
+        each_tri2(cb, lo, hi, mask, sweep_tri_cb, &q, lo, hi);
+        if (q.tri < 0 || (found && q.best >= best_s))
+            continue;
+        float a[3], bb[3], c[3], d[3];
+        tri2(cb, q.f, q.t, a, bb, c);
+        tri_normal(a, bb, c, best.n);
+        sub3(from, q.ct, d);
+        if (dot3(best.n, d) < 0)  /* towards the sphere's start */
+            best.n[0] = -best.n[0], best.n[1] = -best.n[1], best.n[2] = -best.n[2];
+        best.t = len > 0 ? sqrtf(q.best) / len : 0, best.y = q.ct[1], best.tri = q.tri, best.block = b;
+        best.hit_filter = cb->pat[q.t[3]] & 0xff, best.material = cb->pat[q.t[3]] >> 8;
+        best_s = q.best, found = 1;
+    }
+    if (found && hit)
+        *hit = best;
+    return found;
+}
+
 int col_move(float pos[3], float dx, float dz, float r, float height, float step, unsigned mask)
 {
     float len = sqrtf(dx * dx + dz * dz);

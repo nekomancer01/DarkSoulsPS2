@@ -1,0 +1,27 @@
+# Weapon-wall bounce (TECH_DEBT combat-15): the one-handed Longsword R1 chain at the Firelink spawn, facing heading
+# 2.356 (DSR's recorded take): the third swing's hilt sphere (AtkParam hit1, hitType 2) meets the top of the waist-high
+# ledge ahead -> ESD f202 = 1006 -> a23 3150 (cost 20). The first two swings pass 0.6 m clear of it: no bounce. The Lab
+# prints "combat: weapon clang on the map" at the contact:
+#   build/host/lab build m10_02_00_00 "$PWD/ps2/proto/tests/chr_wall_bounce.txt" 600 states
+option noenemies
+wait 1
+spawn -47.41 -59.813 53.3 2.3564
+cam 2.3564 0.25
+wait 1
+r1
+wait 0.7
+r1
+wait 0.7
+r1
+wait 2
+# Two-handed (Triangle), 0.6 m from the 6.6 m wall on the upper level: the first swing's hitType-2 hit (a 0.1 m sphere
+# at dummy 120) meets the wall -> f202 = 1006 -> group 0 state 7 plays a23 4150 (no DSR recording of this one: it checks
+# that the ESD's two-handed bounce finds its anim)
+spawn -29.80 -55.95 93.29 1.7426
+cam 1.7426 0.25
+wait 1
+triangle
+wait 2
+r1
+wait 1.5
+end

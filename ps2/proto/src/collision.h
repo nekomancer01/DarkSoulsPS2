@@ -81,6 +81,12 @@ int col_walk(float pos[3], float dx, float dz, float r, float height, float step
  * Camera: eye = from + (to - from) * max(0, t - margin / length). */
 int col_ray(const float from[3], const float to[3], unsigned mask, ColHit *hit);
 
+/* A sphere of radius r moved from -> to against triangles of `mask` (two-sided): 1 when it touches one anywhere on the
+ * way, its start included (the capsule from -> to overlaps it). hit: the triangle whose closest point on the path lies
+ * nearest from; hit->t is that point's fraction of the path, hit->y the triangle point's height, hit->n faces the
+ * sphere's start. The attack's map-hit shapes (combat.c wall_clang) */
+int col_sweep_sphere(const float from[3], const float to[3], float r, unsigned mask, ColHit *hit);
+
 /* Player capsule (NpcParam hitRadius / hitHeight) and step limits used by the prototype */
 #define COL_PLAYER_R 0.4f
 #define COL_PLAYER_H 1.5f

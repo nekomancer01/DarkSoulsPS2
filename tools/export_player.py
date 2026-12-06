@@ -146,6 +146,12 @@ ANIMS = [
     # Item pickup (src/pickup.c PICKUP_ANIM: treasures, enemy drops): a00 7503, the crouch with the right hand to the
     # floor (ASSUMED, TECH_DEBT item-2; 8000, ObjActParam row 0, is a lever pull)
     ("PICKUP", "a00", 7503, False),
+    # Weapon-wall bounce (ESD group 0 state 5, f202 == 1006, one-handed): a2x 3150, cost 20 (c1_1001(-20) in the ESD).
+    # Live DSR: f202 = 1006 for one frame, 233150 the next (TECH_DEBT combat-15)
+    ("WALL_BOUNCE", "a23", 3150, False),
+    # The two-handed bounce (group 0 state 7, f202 == 1006 with the right weapon two-handed): a2x 4150; without it the
+    # ESD's c1_3 found no anim and ended the swing at the contact
+    ("WALL_BOUNCE_2H", "a23", 4150, False),
 ]
 # Played by the event Lua, which goes on at OnChrAnimEnd: the Havok clip's end, not the TAE's last event (their sound
 # events run past it, e.g. 7700: clip 66 frames = 2.17 s, TAE to 5.2 s)

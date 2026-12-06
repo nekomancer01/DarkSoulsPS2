@@ -79,6 +79,9 @@ typedef struct Player {
     int hold_style, hold_req;  /* ESD f207 (1 one-handed, 3 the right weapon two-handed) / f104 request (0 none) */
     int switch_req;        /* ESD f109 this frame: 1 right weapon switch, 2 left (states 217 / 218) */
     float hitstop;         /* s the playing action anim stays frozen (AtkParam hitStopTime of a hit that landed) */
+    int clang;             /* an attack's map-hit shape touched the map this frame (combat.c wall_clang): ESD f202
+                            * answers 1006 on the next step */
+    int no_clang;          /* ChrActionFlag 56 "Disable Wall Attack Clang" on in the playing action */
     int item_used;         /* ANIM_* + 1 of the item anim whose TAE 65 effect was applied, 0 none */
     float item_t;          /* its anim time then (a restart of the same anim re-arms it) */
     int strafe;            /* locked locomotion direction: 0 forward, 1 back, 2 left, 3 right */

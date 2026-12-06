@@ -8,7 +8,7 @@ import os, struct, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gamedata, souls, havok_anim
-from gamedata import FLOAT, INT, S8, S16, Ptr, Struct
+from gamedata import FLOAT, INT, S8, S16, U8, Ptr, Struct
 
 WARRIOR = 3000
 ATTACK_ANIMS = [("a23", 3000), ("a23", 3001), ("a23", 3002),  # R1 chain (export_player.py ANIMS)
@@ -31,8 +31,9 @@ KNOCK_KINDS = ("Min", "S", "M", "L", "BlowS", "Push", "Uppercut", "Strike")
 SK_BONES_MAX = 256  # world[] in combat.c is sized by this; the loader refuses a skeleton with more bones
 
 DUMMY = Struct("DummyPoly", [("id", S16), ("p", FLOAT, 3)], "weapon dummy polys in R_Weapon bone space")
-HIT = Struct("AtkHit", [("r", FLOAT), ("dp1", S16), ("dp2", S16)],
-             "radius, dummy poly 1, dummy poly 2; a sphere when both are the same")
+HIT = Struct("AtkHit", [("r", FLOAT), ("dp1", S16), ("dp2", S16), ("type", U8)],
+             "radius, dummy poly 1, dummy poly 2 (a sphere when both are the same), AtkParam hitN_hitType (2: the "
+             "shape whose touch of the map bounces the attack, src/combat.c wall_clang)")
 WINDOW = Struct("AtkWindow", [("anim", INT), ("start", FLOAT), ("end", FLOAT), ("atk_param", INT), ("phys_corr", INT),
                               ("sa_corr", INT), ("dmg_level", INT), ("nhit", INT), ("hit", HIT, 4), ("attr", INT),
                               ("mag_corr", INT), ("fire_corr", INT), ("thun_corr", INT), ("hit_stop", FLOAT),
@@ -164,7 +165,7 @@ def main():
             for h in range(4):
                 r, d1, d2 = a[f"hit{h}_Radius"], a[f"hit{h}_DmyPoly1"], a[f"hit{h}_DmyPoly2"]
                 if r > 0 and d1 >= 0:
-                    hits.append((r, d1, d2 if d2 >= 0 else d1))
+                    hits.append((r, d1, d2 if d2 >= 0 else d1, a[f"hit{h}_hitType"]))
             attacks.append((aid, s, e, b["refId"], a["atkPhysCorrection"], a["atkSuperArmorCorrection"],
                             a["dmgLevel"], hits, a["atkAttribute"], a["atkMagCorrection"], a["atkFireCorrection"],
                             a["atkThunCorrection"], a["hitStopTime"], a["knockbackDist"]))
@@ -184,14 +185,14 @@ def main():
                 trails.append({"anim": aid, "start": round(s, 3), "end": round(e, 3), "base": base, "tip": tip})
                 trail_fx.add(p[0])
     trail_time, trail_rgba = tracer(game, sorted(trail_fx)[:1])
-    used_dp = sorted({d for at in attacks for _, d1, d2 in at[7] for d in (d1, d2)} |
+    used_dp = sorted({d for at in attacks for _, d1, d2, _ in at[7] for d in (d1, d2)} |
                      {d for t in trails for d in (t["base"], t["tip"])})
     assert len(parents) <= SK_BONES_MAX, f"{len(parents)} bones > SK_BONES_MAX"
     r3, r4 = (lambda v: round(v, 3)), (lambda v: round(v, 4))  # as the old generated header printed them
     windows = [{"anim": aid, "start": r3(s), "end": r3(e), "atk_param": row, "phys_corr": pc, "sa_corr": sac,
                 "dmg_level": lvl, "nhit": len(hits),
-                "hit": [{"r": r3(r), "dp1": d1, "dp2": d2} for r, d1, d2 in hits] +
-                       [{"r": 0, "dp1": 0, "dp2": 0}] * (4 - len(hits)),
+                "hit": [{"r": r3(r), "dp1": d1, "dp2": d2, "type": ht} for r, d1, d2, ht in hits] +
+                       [{"r": 0, "dp1": 0, "dp2": 0, "type": 0}] * (4 - len(hits)),
                 "attr": attr, "mag_corr": mc, "fire_corr": fc, "thun_corr": tc, "hit_stop": r3(hs), "knock": r3(kb)}
                for aid, s, e, row, pc, sac, lvl, hits, attr, mc, fc, tc, hs, kb in attacks]
     g6 = lambda v: float(f"{float(v):.6g}")  # noqa: E731

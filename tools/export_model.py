@@ -109,12 +109,15 @@ ANIMS = [("a00", 0, "c0000_a00_lo"), ("a00", 200, "c0000_a00_lo"), ("a00", 500, 
          ("a00", aid, "c0000_a00_md") for aid in (7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721, 7722)] + [
          ("a00", 7503, "c0000_a00_md")] + [  # item pickup (export_player.py PICKUP), compact
          # item use by goodsUseAnim (export_player.py ESTUS_* / ITEM_*), compact
-         ("a00", aid, "c0000_a00_md") for aid in ITEM_ANIMS]
+         ("a00", aid, "c0000_a00_md") for aid in ITEM_ANIMS] + [
+         # weapon-wall bounce, one- and two-handed (export_player.py WALL_BOUNCE / _2H, TECH_DEBT combat-15), compact
+         ("a23", 3150, "c0000_a2x"), ("a23", 4150, "c0000_a2x")]
 # Anims written in the compact layout (export_chr.append_compact_anims: 15 fps, only the bones that move; model.c reads
 # both kinds): long, slow anims whose poses interpolate well
 COMPACT = {7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721, 7722}
 COMPACT |= {7503}  # item pickup
 COMPACT |= {7410}  # fog-wall walk
+COMPACT |= {3150, 4150}  # weapon-wall bounce, one- and two-handed
 # The guard set, R2, kick, jumping attack, plunge landing and parry (PRs #216 / #218) as well: at full 30 fps they
 # made model.bin 0.97 MB bigger and boot RAM free 1 MB smaller (22.95 -> 21.94 MB)
 COMPACT |= {1, 210, 515, 520, 140, 141, 142, 3300, 3301, 3310, 3100, 3600, 3810, 5100, 3400, 3201}  # + throws (#219)

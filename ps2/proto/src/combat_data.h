@@ -2,7 +2,7 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef COMBAT_DATA_H
 #define COMBAT_DATA_H
-#define COMBAT_LAYOUT 0xb62fd71bu
+#define COMBAT_LAYOUT 0x69246b49u
 
 #include <stddef.h>
 
@@ -15,13 +15,14 @@ typedef struct {
 } DummyPoly;
 _Static_assert(sizeof(DummyPoly) == 16 && offsetof(DummyPoly, id) == 0 && offsetof(DummyPoly, p) == 4, "DummyPoly layout differs from tools/gamedata.py");
 
-/* radius, dummy poly 1, dummy poly 2; a sphere when both are the same */
+/* radius, dummy poly 1, dummy poly 2 (a sphere when both are the same), AtkParam hitN_hitType (2: the shape whose touch of the map bounces the attack, src/combat.c wall_clang) */
 typedef struct {
     float r;
     short dp1;
     short dp2;
+    unsigned char type;
 } AtkHit;
-_Static_assert(sizeof(AtkHit) == 8 && offsetof(AtkHit, r) == 0 && offsetof(AtkHit, dp1) == 4 && offsetof(AtkHit, dp2) == 6, "AtkHit layout differs from tools/gamedata.py");
+_Static_assert(sizeof(AtkHit) == 12 && offsetof(AtkHit, r) == 0 && offsetof(AtkHit, dp1) == 4 && offsetof(AtkHit, dp2) == 6 && offsetof(AtkHit, type) == 8, "AtkHit layout differs from tools/gamedata.py");
 
 /* AttackBehavior window: anim id, start, end, AtkParam_Pc row, atkPhysCorrection, atkSuperArmorCorrection, dmgLevel, hit shapes, atkAttribute (1 slash, 2 blow, 3 thrust, else untyped), atkMag / Fire / ThunCorrection, hitStopTime, knockbackDist */
 typedef struct {
@@ -41,7 +42,7 @@ typedef struct {
     float hit_stop;
     float knock;
 } AtkWindow;
-_Static_assert(sizeof(AtkWindow) == 88 && offsetof(AtkWindow, anim) == 0 && offsetof(AtkWindow, start) == 4 && offsetof(AtkWindow, end) == 8 && offsetof(AtkWindow, atk_param) == 12 && offsetof(AtkWindow, phys_corr) == 16 && offsetof(AtkWindow, sa_corr) == 20 && offsetof(AtkWindow, dmg_level) == 24 && offsetof(AtkWindow, nhit) == 28 && offsetof(AtkWindow, hit) == 32 && offsetof(AtkWindow, attr) == 64 && offsetof(AtkWindow, mag_corr) == 68 && offsetof(AtkWindow, fire_corr) == 72 && offsetof(AtkWindow, thun_corr) == 76 && offsetof(AtkWindow, hit_stop) == 80 && offsetof(AtkWindow, knock) == 84, "AtkWindow layout differs from tools/gamedata.py");
+_Static_assert(sizeof(AtkWindow) == 104 && offsetof(AtkWindow, anim) == 0 && offsetof(AtkWindow, start) == 4 && offsetof(AtkWindow, end) == 8 && offsetof(AtkWindow, atk_param) == 12 && offsetof(AtkWindow, phys_corr) == 16 && offsetof(AtkWindow, sa_corr) == 20 && offsetof(AtkWindow, dmg_level) == 24 && offsetof(AtkWindow, nhit) == 28 && offsetof(AtkWindow, hit) == 32 && offsetof(AtkWindow, attr) == 80 && offsetof(AtkWindow, mag_corr) == 84 && offsetof(AtkWindow, fire_corr) == 88 && offsetof(AtkWindow, thun_corr) == 92 && offsetof(AtkWindow, hit_stop) == 96 && offsetof(AtkWindow, knock) == 100, "AtkWindow layout differs from tools/gamedata.py");
 
 /* CalcCorrectGraph row: id, stageMaxVal[5], stageMaxGrowVal[5], adjPt_maxGrowVal[5] */
 typedef struct {

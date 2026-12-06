@@ -14,6 +14,7 @@
 #include "vmath.h"
 #include "testscript.h"
 #include "chrstat.h"
+#include "collision.h"  /* the weapon-wall bounce's sweep */
 
 CombatChr combat_dummy;
 CombatLast combat_last;
@@ -372,6 +373,40 @@ static CombatChr player_chr;
 float combat_hit_a[3], combat_hit_b[3];  /* last blade capsule (debug drawing) */
 int combat_hit_active;
 
+/* Weapon-wall bounce (TECH_DEBT combat-15). DSR (FUN_1403c6850, and measured on the running game): each attack hit
+ * of AtkParam hitType 2 (the Longsword R1's hit1: a 0.2 m sphere at weapon dummy 120 or 110, by the hilt) is swept by a Havok
+ * linear cast of its shape from last frame's position to this frame's; its touch of the map -> Player.clang, which ESD
+ * f202 answers as 1006 on the next step (group 0 state 5 plays a2x 3150, cost 20). hitType-0 hits (the blade) never
+ * bounce: live, 0.9 m back from the wall the blade touched the map 138 times in 6 frames with no bounce. Live DSR also
+ * finds no contact on a window's first frame (its next frame's contact lay at the first frame's position): that frame
+ * only places the hit. Once per window; never while ChrActionFlag 56 "Disable Wall Attack Clang" is on. A capsule hit
+ * (the R2s' and the two-handed attacks' hitType-2 hits: 0.05-0.1 m between two dummy polys) sweeps the border of the
+ * volume it covers: its two ends' paths and its axis at both frames (a map triangle whose edge pierces that swept
+ * sheet inside its border without reaching it is missed). Any map triangle counts: whether DSR skips some surfaces is
+ * not known. */
+static void wall_clang(Player *p, int win, int h, const float a[3], const float b[3], float r)
+{
+    static int done_win = -1, seen_win[4] = {-1, -1, -1, -1};
+    static float last[4][2][3];
+    const int had = seen_win[h] == win;
+    float pa[3], pb[3];
+    memcpy(pa, last[h][0], 12), memcpy(pb, last[h][1], 12);
+    memcpy(last[h][0], a, 12), memcpy(last[h][1], b, 12), seen_win[h] = win;
+    if (!had || done_win == win || p->no_clang)
+        return;
+    ColHit hit;
+    const int sphere = a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+    if (col_sweep_sphere(pa, a, r, COL_SOLID, &hit) ||
+        (!sphere && (col_sweep_sphere(pb, b, r, COL_SOLID, &hit) || col_sweep_sphere(pa, pb, r, COL_SOLID, &hit) ||
+                     col_sweep_sphere(a, b, r, COL_SOLID, &hit)))) {
+        p->clang = 1, done_win = win;
+        if (test_active())
+            printf("combat: weapon clang on the map (window %d, hit %d r %.2f, normal y %.2f, t %.2f, player %.2f %.2f "
+                   "%.2f yaw %.2f, from %.2f %.2f %.2f to %.2f %.2f %.2f)\n", win, h, r, hit.n[1], p->t, p->pos.x,
+                   p->pos.y, p->pos.z, p->yaw, pa[0], pa[1], pa[2], a[0], a[1], a[2]);
+    }
+}
+
 int combat_player_frame(Player *p, int anim_id, float t, float dt)
 {
     static int window = 0, cur_win = -1, last_anim = -1;
@@ -448,6 +483,8 @@ int combat_player_frame(Player *p, int anim_id, float t, float dt)
             m34_apply(&world[SK_R_WEAPON], d2, b);
             if (h == 0)
                 memcpy(combat_hit_a, a, 12), memcpy(combat_hit_b, b, 12), combat_hit_active = 1;
+            if (aw->hit[h].type == 2)  /* (window: this swing's number, unique per entry into a window) */
+                wall_clang(p, window, h, a, b, aw->hit[h].r);
             int n = combat_sweep(a, b, aw->hit[h].r, &atk);
             hits += n;
             if (n && aw->hit_stop > p->hitstop)  /* AtkParam hitStopTime: the swing stops for a moment on contact */

@@ -986,6 +986,11 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     /* the ESD: may start or end an action (player_esd_cmd) */
     esd.p = esd.chr = p, esd.in = in, esd.dt = dt;
     esd_update(&esd);
+    p->clang = 0;  /* f202's 1006 lasts the one ESD step after the contact (live DSR: one frame) */
+    /* flag 56 "Disable Wall Attack Clang" (DSAnimStudio TAE.Template.DS1) of the action playing, for combat.c: on for
+     * the whole frame interval (t - dt, t] the hit swept, as DSR at 60 Hz sees the contact before the flag where a
+     * 30 Hz frame lands just after it (a23 3002: attack 0.467-0.600, flag 56 from 0.533; live DSR bounces there) */
+    p->no_clang = esd_action(p) && in_window(p->anim, 56, p->t) && in_window(p->anim, 56, p->t - dt * 0.99f);
     if (test_active()) {  /* test runs: the action group's state changes, for scripts that check a move */
         static int last1 = -1;
         int s1 = esd_state(&esd, 1);
@@ -1155,6 +1160,11 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
             v = v || requested(p, i) || p->held[i];  /* ... or ctx+0x2E1 (a held request: R2 combos, guard) */
         break;
     case 207: v = p->hold_style; break;  /* GetWeaponHoldStyle: chr+0x198[0] */
+    /* f202: ctx+0x1E4, the reaction type of this step (EzStateActionEnv case 0xCA), 99999 = none. The port makes only
+     * 1006, the weapon-wall bounce (combat.c wall_clang; DSR writes 1006 + a flag, store 0x1425b9e21); DSR's setter
+     * FUN_140386f00 also gets 2 3 5 7 9 10 1001 1002 1004 1005 from the hit classifier FUN_14037a280 (TECH_DEBT
+     * combat-15) */
+    case 202: v = p->clang ? 1006 : 99999; break;
     case 211: v = p->ctx_1dc & 1; break;
     case 219: v = p->state != ST_MOVE ? 0 : p->loco == ANIM_DASH ? 3 : p->loco == ANIM_RUN ? 2 : 1; break;
     case 225:   /* GetWeaponMotionCategory(hand): FUN_1403261d0 returns the hold style for -1 when one-handed; 2 reads
