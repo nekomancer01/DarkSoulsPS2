@@ -85,8 +85,7 @@ static void pad_setup(void)
 
 static float axis(unsigned char v)
 {
-    float f = (v - 128) / 127.0f;
-    return fabsf(f) < 0.18f ? 0 : f;  /* dead zone */
+    return input_axis((v - 128) / 127.0f);
 }
 
 /* Returns 1 if the pad produced any input this frame */
@@ -104,8 +103,8 @@ static int pad_input(Input *in, unsigned short *prev)
         dual = 1;
     }
     unsigned short btn = 0xFFFF ^ st.btns;
-    in->mx = axis(st.ljoy_h);
-    in->my = -axis(st.ljoy_v);
+    in->raw_x = (st.ljoy_h - 128) / 127.0f, in->raw_y = -(st.ljoy_v - 128) / 127.0f;
+    input_move(in->raw_x, in->raw_y, &in->mx, &in->my);
     in->cx = axis(st.rjoy_h);
     in->cy = axis(st.rjoy_v);
     /* the d-pad as in DSR: left / right switch the hand's weapon, down cycles the quick items, up the spells */

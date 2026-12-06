@@ -18,6 +18,11 @@
  *   circle 0|1              Circle held / released; r1: one R1 press
  *   pad b [b ...]           one press of pad buttons (start select cross circle square triangle up down left right
  *                           l1 r1 l2 r2) on the next frame, as main.c's pressed mask: Start menu, bonfire menu
+ *   tape FILE [cam]         one recorded Input per frame from FILE (option record's trace format, frame.c; word 6
+ *                           bits 9-11: Cross / Start / Select presses, which only converters write); cam: each
+ *                           frame's camera yaw / pitch from the tape too (the right stick ignored). The left stick
+ *                           is recorded as read and goes through the pad's dead zone (input_move); the recorded dt
+ *                           and flags are not replayed. The script goes on in the frame after the last record
  *   wait s                  wait s game seconds (frames n: wait n frames)
  *   approach obj|x,z d speed  turn the camera at the nearest breakable (obj) or point and walk at `speed` until
  *                           within d m (gives up after 10 s)
@@ -29,6 +34,9 @@
  *   loadscreen s            DSR's loading screen held open for s seconds (src/loading.c), for timed screenshots
  *   flag id 0|1 / flags first last 0|1   set event flags (flags.h; ids as integers, e.g. 11010000)
  *   souls n / item id n     set souls / add n of an item (id with category bits, progress.h ITEM_*, e.g. 0x400000C8)
+ *   stat NAME n / equip SLOT id   set a stat (vit att end str dex res int fai) / an equip slot (progress.h EQ_* order,
+ *                           param row id, -1 empty); both recompute chrstat as a level-up / equipment change does
+ *                           (the script waits while itemx.bin is read, a step per frame; then "TEST stat HP ...")
  *   check flag id v | flags first last count | souls n | item id n | loaded 0|1 | near x y z r
  *                           "TEST check ... ok", or "TEST error check ..." (fails the run); near: the player within
  *                           r m of (x, y, z), so a walked route (approach gives up silently) really got there

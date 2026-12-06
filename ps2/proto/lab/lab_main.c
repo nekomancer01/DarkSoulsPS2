@@ -30,6 +30,7 @@
 #include "lab.h"
 #include "pack.h"
 #include "player.h"
+#include "player_data.h"  /* the row's anim key and length */
 #include "gamedata.h"
 #include "items.h"
 #include "chrstat.h"
@@ -255,6 +256,44 @@ static void step(void)
 static void state_line(void)
 {
     printf("state %u %.4f %.4f %.4f %.4f %s\n", frame, pl.pos.x, pl.pos.y, pl.pos.z, pl.yaw, player_state_name(&pl));
+    /* LAB_FID=1: one row per frame of the values a recording of the original game (DSR) holds, for comparing the port
+     * with such a recording ("rowcols" names the columns once, so a tool binds them by name; the state line itself
+     * stays as lab.py compare reads it).
+     *   anim         the playing action's anim key (-1 none), its time and length; loco: the locomotion loop's key while
+     *                moving (-1 standing)
+     *   load         equipment load %, hold: hold style (1 one-handed, 3 two-handed right), lock: locked on
+     *   cond         the ESD request layer: the slots set in manipulator +0x84 (T: a slot is set while its button is down:
+     *                the press edges and held buttons together), ctx+0x468 (L, buffered), ctx+0xF2 (E, Anim Cancel),
+     *                ctx+0x1A0 (B, Key Input), then ctx+0xA0 / +0xA4 / +0x1DC; last, as it holds spaces */
+    static int fid = -1, cols;
+    if (fid < 0)
+        fid = getenv("LAB_FID") && *getenv("LAB_FID") == '1';
+    if (!fid)
+        return;
+    if (!cols++)
+        printf("rowcols frame x y z yaw esd0 esd1 anim anim_t anim_len loco st st_max hp hp_max load hold lock cond\n");
+    int action = !(pl.state == ST_IDLE || pl.state == ST_MOVE) && pl.anim >= 0;
+    const AnimData *an = action ? &player_data->anims[pl.anim] : 0;
+    printf("row %u %.4f %.4f %.4f %.4f %d %d %d %.4f %.4f %d %d %d %d %d %d %d %d", frame, pl.pos.x, pl.pos.y, pl.pos.z,
+           pl.yaw, player_esd_state(0), player_esd_state(1), an ? an->key : -1, an ? pl.t : 0.0f, an ? an->length : 0.0f,
+           pl.state == ST_MOVE ? player_data->anims[pl.loco].key : -1, pl.stamina, pl.stamina_max, pl.hp, pl.hp_max,
+           chr_stats.valid && chr_stats.equip_max > 0 ? (int)(100 * chr_stats.equip_weight / chr_stats.equip_max + 0.5f) : -1,
+           pl.hold_style, pl.lock != 0);
+    static const char tag[4] = {'T', 'L', 'E', 'B'};
+    unsigned char t[REQ_SLOTS];
+    for (int i = 0; i < REQ_SLOTS; i++)
+        t[i] = pl.trig[i] | pl.pad_held[i];
+    const unsigned char *arr[4] = {t, pl.latch, pl.req_enable, pl.req_buffer};
+    for (int k = 0; k < 4; k++) {
+        printf(" %c:", tag[k]);
+        int any = 0;
+        for (int i = 0; i < REQ_SLOTS; i++)
+            if (arr[k][i])
+                printf(any++ ? ",%d" : "%d", i);
+        if (!any)
+            printf("-");
+    }
+    printf(" a0:%x a4:%x 1dc:%x\n", pl.ctx_a0, pl.ctx_a4, pl.ctx_1dc);
 }
 
 static void stubs(void)
@@ -335,7 +374,8 @@ static void replay(const char *path)
         const float *x = (const float *)r;
         frame = u[0], dt = x[1];
         in = (Input){0};
-        in.mx = x[2], in.my = x[3], in.cx = x[4], in.cy = x[5];
+        in.raw_x = x[2], in.raw_y = x[3], in.cx = x[4], in.cy = x[5];  /* the left stick as read: the pad's dead zone */
+        input_move(in.raw_x, in.raw_y, &in.mx, &in.my);                 /* as on the console */
         set_bits(u[6]);
         in.dpad = (int)u[7];
         yaw = x[8], pitch = x[9];
@@ -389,9 +429,10 @@ int main(int argc, char **argv)
         else if (!strcmp(cmd, "cam") && sscanf(rest, "%f %f", v, v + 1) == 2)
             yaw = v[0], pitch = v[1], printf("ok\n");
         else if (!strcmp(cmd, "stick") && sscanf(rest, "%f %f", v, v + 1) == 2)
-            in.mx = v[0], in.my = v[1], printf("ok\n");
+            in.raw_x = v[0], in.raw_y = v[1], input_move(v[0], v[1], &in.mx, &in.my), printf("ok\n");
         else if (!strcmp(cmd, "input") && sscanf(rest, "%f %f %f %f %f", v, v + 1, v + 2, v + 3, v + 4) == 5)
-            in.mx = v[0], in.my = v[1], in.cx = v[2], in.cy = v[3], set_bits((unsigned)v[4]), printf("ok\n");
+            in.raw_x = v[0], in.raw_y = v[1], input_move(v[0], v[1], &in.mx, &in.my), in.cx = v[2], in.cy = v[3],
+            set_bits((unsigned)v[4]), printf("ok\n");
         else if (!strcmp(cmd, "fixeddt") && sscanf(rest, "%f", v) == 1)
             dt = v[0] / 1000.0f, printf("ok\n");
         else if (!strcmp(cmd, "step")) {

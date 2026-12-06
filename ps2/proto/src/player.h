@@ -5,7 +5,8 @@
 
 /* One frame of controller input, already mapped from the pad (or the demo script) */
 typedef struct Input {
-    float mx, my;      /* left stick, -1..1; my > 0 = forward (away from camera) */
+    float mx, my;      /* left stick, -1..1; my > 0 = forward (away from camera); after the dead zone (input_move) */
+    float raw_x, raw_y;  /* the left stick as read (about -1..1), before the dead zone: records and tapes keep these */
     float cx, cy;      /* right stick */
     int r1;            /* R1 pressed this frame */
     int circle;        /* Circle held */
@@ -137,5 +138,11 @@ int player_event_anim_playing(const Player *p);
 int player_event_anim_id(const Player *p);  /* the event anim playing (its a00 id), -1 none */
 /* Time of TAE 231 EzState message `msg` (the event Lua's OnCheckEzStateMessage) in anim `id`, -1 if it has none */
 float player_anim_message(int id, int msg);
+
+/* The pads' dead zones (cam_input.c): input_axis for one axis (the right stick), input_move for the left stick's
+ * move vector from its raw x / y. main.c's pad read, the test scripts' stick and approach and the Lab's replay
+ * all pass the left stick through input_move, so a script or a recorded trace plays like a real pad */
+float input_axis(float v);
+void input_move(float x, float y, float *mx, float *my);
 
 #endif
