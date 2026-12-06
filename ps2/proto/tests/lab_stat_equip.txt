@@ -1,0 +1,18 @@
+# Test commands stat / equip (save.c save_test_cmd): a character's stats and equipment set from a script (as a
+# recorded run of the original game had them), then the derived values as a level-up / an equipment change computes
+# them (chrstat.c), once itemx.bin is read a step per frame (the script waits; "TEST stat HP ..." after each command).
+# The default Warrior: HP 594, stamina 95, physical defence 87; at VIT 14: HP 659, defence 91. Last, a spawn without
+# a yaw runs to the end. Lab: python3 tools/lab.py run ps2/proto/tests/lab_stat_equip.txt
+option noenemies
+wait 1
+check chrstat 594 95 87
+stat vit 14
+equip 1 201000
+wait 0.5
+check chrstat 659 95 91
+spawn -47.41 -59.813 53.3 2.3564
+wait 0.5
+spawn -47.41 -59.813 53.3
+wait 0.5
+check near -47.41 -59.9 53.3 0.5
+end

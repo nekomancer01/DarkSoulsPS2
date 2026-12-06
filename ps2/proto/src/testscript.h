@@ -34,6 +34,9 @@
  *   loadscreen s            DSR's loading screen held open for s seconds (src/loading.c), for timed screenshots
  *   flag id 0|1 / flags first last 0|1   set event flags (flags.h; ids as integers, e.g. 11010000)
  *   souls n / item id n     set souls / add n of an item (id with category bits, progress.h ITEM_*, e.g. 0x400000C8)
+ *   stat NAME n / equip SLOT id   set a stat (vit att end str dex res int fai) / an equip slot (progress.h EQ_* order,
+ *                           param row id, -1 empty); both recompute chrstat as a level-up / equipment change does
+ *                           (the script waits while itemx.bin is read, a step per frame; then "TEST stat HP ...")
  *   check flag id v | flags first last count | souls n | item id n | loaded 0|1 | near x y z r
  *                           "TEST check ... ok", or "TEST error check ..." (fails the run); near: the player within
  *                           r m of (x, y, z), so a walked route (approach gives up silently) really got there

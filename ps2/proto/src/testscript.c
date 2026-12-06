@@ -122,9 +122,9 @@ static int parse(Prog *p, char *text)
         {"kill", C_KILL, 0},
         {"loadscreen", C_LOADSCR, 1},  /* the loading screen held open for n s (src/loading.c), for screenshots */
         {"pad", C_PAD, 0},  /* one press of the named buttons (menus, bonfire): test_pad() */  /* player HP below 0, as EMEVD's kill of the player (event.c OP_KILL): ESD death, respawn */
-        /* game state (save.c save_test_cmd): event flags, souls, items, checks, save / load */
+        /* game state (save.c save_test_cmd): event flags, souls, items, stats, equipment, checks, save / load */
         {"flag", C_GAME, 0}, {"flags", C_GAME, 0}, {"souls", C_GAME, 0}, {"item", C_GAME, 0}, {"check", C_GAME, 0},
-        {"save", C_GAME, 0}, {"load", C_GAME, 0}, {"wipe", C_GAME, 0},
+        {"save", C_GAME, 0}, {"load", C_GAME, 0}, {"wipe", C_GAME, 0}, {"stat", C_GAME, 0}, {"equip", C_GAME, 0},
         /* EMEVD runtime (event.c event_test_cmd): action, expect flag / obj / hit / treasure / x / y / z, warp, trace */
         {"ev", C_EV, 0},
         /* world items (pickup.c pickup_test_cmd): drop NPC X Y Z, expect drops / dialog / shines N, summary */
@@ -489,6 +489,8 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
 {
     in->r1 = 0;
     for (int guard = 0; p->pc < p->n && guard < 64; guard++) {
+        if (is_script && save_test_busy())  /* stat / equip: wait for the derived values */
+            return 1;
         Cmd *c = &p->cmd[p->pc];
         if (is_script)
             test_mb.line = c->line;
@@ -678,7 +680,7 @@ int test_input(Input *in, Player *pl, float *cam_yaw, float *cam_pitch, float dt
     if (!p)
         return 0;
     Input mv = {0};
-    if (!step(p, &mv, pl, dt, p == &script)) {
+    if (!step(p, &mv, pl, dt, p == &script) && !(p == &script && save_test_busy())) {
         p->done = 1;
         frozen = 0;
         test_mb.state = 2;
