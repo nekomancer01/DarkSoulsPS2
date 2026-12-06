@@ -18,6 +18,11 @@
  *   circle 0|1              Circle held / released; r1: one R1 press
  *   pad b [b ...]           one press of pad buttons (start select cross circle square triangle up down left right
  *                           l1 r1 l2 r2) on the next frame, as main.c's pressed mask: Start menu, bonfire menu
+ *   tape FILE [cam]         one recorded Input per frame from FILE (option record's trace format, frame.c; word 6
+ *                           bits 9-11: Cross / Start / Select presses, which only converters write); cam: each
+ *                           frame's camera yaw / pitch from the tape too (the right stick ignored). The left stick
+ *                           is recorded as read and goes through the pad's dead zone (input_move); the recorded dt
+ *                           and flags are not replayed. The script goes on in the frame after the last record
  *   wait s                  wait s game seconds (frames n: wait n frames)
  *   approach obj|x,z d speed  turn the camera at the nearest breakable (obj) or point and walk at `speed` until
  *                           within d m (gives up after 10 s)

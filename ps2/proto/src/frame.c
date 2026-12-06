@@ -202,9 +202,10 @@ void frame_det_record(const char *path)
 
 /* after a 24-byte header (version 2: 20 bytes, no flags), one 96-byte record a frame (version 3; version 2 was the first
  * 64 bytes): 0 frame, 1 dt, 2-3 the left stick as read (Input.raw_x / raw_y, before the dead zone; traces written
- * before it held the stick after the dead zone, which replays the same), 4-5 the right stick, 6 buttons,
- * 7 d-pad, 8-9 camera yaw / pitch (they steer movement), 10 flags (1: the player was moved since the last frame's
- * end: a test spawn, a warp, a respawn;
+ * before it held the stick after the dead zone, which replays the same), 4-5 the right stick, 6 buttons (bits
+ * 9-11, never written here: Cross / Start / Select presses for testscript.c's tape, from converters), 7 d-pad, 8-9
+ * camera yaw / pitch (they steer movement), 10 flags (1: the player was moved since the last frame's end: a test
+ * spawn, a warp, a respawn;
  * 2: frozen, the simulate phase does not run; 4: the world held the player, world_hold: a block or tile still
  * loading, which the Lab replays), 11-14 the player's position and yaw at the frame's start (flag 1), 15-17 the
  * camera's eye and 18-20 its target as simulate read them (enemy pose updates and omission levels follow the view),
