@@ -464,13 +464,14 @@ reads = ["{A}/fx_tone.json"]
 tools = ["export_effects.py", "material.py", "resample.py", "octree.py", "ffx.py", "dsr_light.py", "souls.py"]
 make = { deps = ["$(AREA_SIG)"] }
 
-# Map collision from the Havok hkx files (h = high detail; l = low detail, 0.24 MB smaller)
+# Map collision from the Havok hkx files: the low-detail l* set DSR's character proxy moves on (export_collision.DETAIL;
+# the high-detail h* set is ASSUMED to be what DSR's feet IK reads)
 [[step]]
 name = "collision"
 scope = "area"
 tool = "export_collision.py"
 queue = 12
-args = ["{GAME}", "{A}/collision.bin", "{MAP}", "h"]
+args = ["{GAME}", "{A}/collision.bin", "{MAP}"]
 out = ["{A}/collision.bin"]
 tools = ["export_collision.py", "navwalls.py", "navroute.py", "havok_collision.py", "souls.py"]
 make = { deps = ["$(AREA_SIG)"] }

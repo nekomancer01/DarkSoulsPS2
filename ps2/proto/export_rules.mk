@@ -128,7 +128,7 @@ $(A)/fx.bin: $(A)/map.bin $(TS)/export_effects.py.sum $(TS)/material.py.sum $(TS
 # collision (area): tools/export_collision.py
 $(A)/collision.bin: $(TS)/export_collision.py.sum $(TS)/navwalls.py.sum $(TS)/navroute.py.sum $(TS)/havok_collision.py.sum $(TS)/souls.py.sum $(AREA_SIG)
 	@mkdir -p $(@D)
-	$(PY) -I ../../tools/stepcache.py $(BUILD) 'collision' $(A)/collision.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_collision.py "$(GAME)" $(A)/collision.bin $(MAP) h
+	$(PY) -I ../../tools/stepcache.py $(BUILD) 'collision' $(A)/collision.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_collision.py "$(GAME)" $(A)/collision.bin $(MAP)
 
 # events (area): tools/export_emevd.py
 $(A)/events.bin: $(A)/objects.bin $(TS)/export_emevd.py.sum $(TS)/emevd.py.sum $(TS)/export_collision.py.sum $(TS)/navwalls.py.sum $(TS)/navroute.py.sum $(TS)/havok_collision.py.sum $(TS)/souls.py.sum $(AREA_SIG) | $(A)/objects.bin.anim

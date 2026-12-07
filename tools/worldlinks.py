@@ -57,7 +57,7 @@ def crop(game, block):
                 os.environ.pop("AREA_BLOCK", None)
             else:
                 os.environ["AREA_BLOCK"] = block
-            subs, _, _ = export_collision._area_collision(game, m, "h")
+            subs, _, _ = export_collision._area_collision(game, m, export_collision.DETAIL)
         finally:
             if old_env is None:
                 os.environ.pop("AREA_BLOCK", None)
