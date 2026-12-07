@@ -15,9 +15,21 @@ float input_axis(float v)
     return fabsf(v) < 0.18f ? 0 : v;  /* dead zone */
 }
 
+/* DSR's left stick (FUN_1401AD530): a radial dead zone of 0.37 and the magnitude rescaled to reach 1 at 0.95,
+ * (r - 0.37) x 1.72414 clamped to 0..1, along the stick's own direction. Live DSR agrees: no move at 0.35, a walk from
+ * 0.40 (scripted stick magnitudes and ramps, 2026-12-04) */
+#define STICK_DEAD 0.37f
+#define STICK_SCALE 1.72414f
 void input_move(float x, float y, float *mx, float *my)
 {
-    *mx = input_axis(x), *my = input_axis(y);  /* each axis on its own */
+    float r = sqrtf(x * x + y * y), m = (r - STICK_DEAD) * STICK_SCALE;
+    if (m <= 0) {
+        *mx = *my = 0;
+        return;
+    }
+    if (m > 1)
+        m = 1;
+    *mx = x / r * m, *my = y / r * m;
 }
 
 void cam_input(const Player *pl, const Input *in, float *cam_yaw, float *cam_pitch, float dt)

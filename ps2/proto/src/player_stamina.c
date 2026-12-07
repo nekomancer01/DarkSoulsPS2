@@ -69,7 +69,7 @@ void set_stamina(Player *p, int v)
  * animation's TAE 225 percent, integer part applied and the fraction carried */
 void stamina_tick(Player *p, int anim, float t, float dt)
 {
-    int dashing = p->state == ST_MOVE && p->loco == ANIM_DASH;
+    int dashing = p->state == ST_MOVE && IS_DASH(p->loco);
     if (dashing) {
         p->dash_acc += dt;
         if (p->dash_acc >= DASH_TICK) {

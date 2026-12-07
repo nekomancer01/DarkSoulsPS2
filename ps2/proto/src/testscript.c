@@ -278,8 +278,7 @@ static int teleport(Player *pl, float x, float y, float z, float yaw)
     pl->pos = v3(x, ok ? h.y : y, z);
     if (yaw != SPAWN_KEEP_YAW)
         pl->yaw = yaw;
-    pl->vel = v3(0, 0, 0);
-    pl->airborne = 0;
+    player_stand(pl);  /* a new leg: nothing of the last one (a dash, its stop, a fall) carries over */
     pl->fall_y0 = pl->pos.y;
     printf("TEST spawn %.2f %.2f %.2f floor %s %.2f\n", x, y, z, ok ? "hit" : "MISS", pl->pos.y);
     return ok;

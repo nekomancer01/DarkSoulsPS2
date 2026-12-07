@@ -1,5 +1,6 @@
 /* The player's ESD side: the ESD program and its context, the request model (the pad's request slots latched
- * through the TAE windows), the character's env functions and commands, and the event anims. */
+ * through the TAE windows), the character's env functions and commands, the event anims, and the ESD step that ends
+ * each frame (notes/MOVEMENT.md, "The frame"). */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -202,6 +203,30 @@ void update_requests(Player *p)
 
 }
 
+/* One ESD step, the last thing in the frame: it may start or end an action (player_esd_cmd) for the next frame to
+ * play. DSR's frame is input -> the character's update and the proxy -> the ESD (live DSR: the ESD enters a fall /
+ * landing state on the frame its proxy goes airborne / grounds, all 13 such transitions recorded; an action out of the
+ * loop moves by the loop on its first frame, and nothing of an action the ESD ends moves twice), so the anims step,
+ * the locomotion moves and constrain() runs before it (notes/MOVEMENT.md, "The frame"). */
+void esd_step(Player *p, const Input *in, float dt)
+{
+    esd.p = esd.chr = p, esd.in = in, esd.dt = dt;
+    if (p->quick_turn)  /* last frame's quick turn, for this ESD step (f211 / f253; live DSR: ctx+0x1DC bit 1 on the
+                         * frame after the swing, together with 640) */
+        p->ctx_1dc |= p->quick_turn == 1 ? 1u : 2u;
+    esd_update(&esd);
+    if (!(esd_action(p) && IS_QTURN(p->anim)))  /* (the request holds while the quick turn plays) */
+        p->ctx_1dc &= ~3u, p->quick_turn = 0;
+    if (test_active()) {  /* test runs: the action group's state changes, for scripts that check a move */
+        static int last1 = -1;
+        int s1 = esd_state(&esd, 1);
+        if (s1 != last1)
+            printf("player: esd 1 state %d (anim %s t %.2f) at %.2f %.2f yaw %.2f\n", s1,
+                   esd_action(p) ? anims[p->anim].name : "-", p->t, p->pos.x, p->pos.z, p->yaw);
+        last1 = s1;
+    }
+}
+
 int player_esd_state(int group) { return esd_ok ? esd_state(&esd, group) : -1; }
 
 /* Back to the ESD's start states with no pending requests (respawn) */
@@ -265,7 +290,9 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
             break;
         }
         v = !(esd_action(p) || p->state == ST_DEAD) || p->t >= anims[p->anim].length ||
-            (esd_moving && (p->ctx_a0 & 0x20));
+            (esd_moving && in_window(p->anim, FLAG_MOVE_CANCEL, p->t));
+        /* (the move cancel at the anim's time, not a frame ahead: live DSR plays a run's quick turn a00 640 for 6
+         * frames, its window from 0.1 s; the rolls' and attacks' exits are the same either way in every recording) */
         break;
     case 100: v = slot && gate(p, s) && p->trig[s]; break;                      /* IsButtonTriggered */
     case 101: v = slot && !p->pad_held[s] && p->pad_prev[s]; break;            /* IsButtonReleased */
@@ -292,7 +319,7 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
         break;
     case 207: v = p->hold_style; break;  /* GetWeaponHoldStyle: chr+0x198[0] */
     case 211: v = p->ctx_1dc & 1; break;
-    case 219: v = p->state != ST_MOVE ? 0 : p->loco == ANIM_DASH ? 3 : p->loco == ANIM_RUN ? 2 : 1; break;
+    case 219: v = p->state != ST_MOVE ? 0 : loco_gait(p->loco); break;
     case 225:   /* GetWeaponMotionCategory(hand): FUN_1403261d0 returns the hold style for -1 when one-handed; 2 reads
                  * chr+0x198 [3], 0 one-handed (ASSUMED: the parry anim c1_3(0, 5100 + f225(2)) is a48 5100) */
         v = s == 1 ? WEAPON_MOTION_R : s == 0 ? WEAPON_MOTION_L : s == -1 ? (p->hold_style == 3 ? WEAPON_MOTION_R :
@@ -394,6 +421,14 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
             int oa = (int)a[1] < 0 ? -1 : anim_for((int)a[0], (int)a[1]);
             if (oa != p->ovl_anim || (int)a[1] < 0)
                 p->ovl_t = 0;
+            /* lowering the guard while the locomotion's clips play: DSR plays the lowering in two pool slots and the
+             * one not excluded from root motion counts in the blend's total weight with no motion of its own, from
+             * full weight fading over the standing clip's time - a stop under the guard slides out at about half the
+             * speed (live anim pool, a run under the guard: weight sums give DSR's 1.78 / 1.74 / 1.56 m/s to 0.01) */
+            if (oa != p->ovl_anim && (oa == ANIM_GUARD_END || oa == ANIM_GUARD_MOVE_END) && p->nlb > 0 &&
+                p->nlb < LB_MAX && !esd_moving)  /* (with the stick let go: lowered on the run, the run goes on) */
+                p->lb[p->nlb++] = (struct LocoClip){.kind = 3, .anim = (short)oa, .out = 1, .fresh = 1,
+                                                    .blend = IDLE_BLEND, .w0 = 1, .w = 1};
             p->ovl_anim = oa, p->ovl_cmd = id == 3 ? 3 : 4, p->ovl_missing = oa < 0 && (int)a[1] >= 0;
             p->ovl_loop = id == 13 ? (n > 4 && a[4] != 0) : (n > 4 && a[4] != 0) || (oa >= 0 && anims[oa].loop);
             return 1;
@@ -420,7 +455,7 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
         p->esd_layer = layer, p->esd_group = c->group;
         if (dead) {
             if (p->state != ST_DEAD || p->anim != anim)
-                start_anim(p, ST_DEAD, anim, 0);
+                start_anim(p, ST_DEAD, anim, 0), p->anim_src = 1;
             return 1;
         }
         PlayerState st = anim == ANIM_JUMP ? ST_JUMP : anims[anim].key >= 10000 ? ST_ATTACK : ST_ROLL;
@@ -428,10 +463,17 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
         if (player_lock_target(p, tp) && !(anim >= ANIM_ROLL_B && anim <= ANIM_STEP_O) && anim != ANIM_ROLL &&
             anim != ANIM_BACKSTEP)
             p->yaw = atan2f(tp[0] - p->pos.x, tp[2] - p->pos.z);  /* attacks go at the target */
-        else if (esd_moving && anim != ANIM_BACKSTEP && !p->lock)  /* locked: rolls keep the facing */
+        else if (esd_moving && anim != ANIM_BACKSTEP && !p->lock && !(p->ctx_1dc & 3u))
+            /* (locked: rolls keep the facing; a quick turn's request (ctx+0x1DC bits 0 / 1) stops the turn code: a00
+             * 640 turns by its own root motion, live DSR) */
             p->yaw = esd_stick_yaw;
         /* attack stamina: BehaviorParam_PC of the anim's AttackBehavior, taken at the start (TECH_DEBT esd-3) */
         start_anim(p, st, anim, anims[anim].stamina);
+        p->anim_src = 1;
+        if (IS_QTURN(anim)) {  /* the quick turn comes in as a clip over the loops still fading (live pool) */
+            lb_push(p, 2, anim, 0, 1);  /* (its fade counting at once: it moves on its first step, live) */
+            p->lb[p->nlb - 1].born = 0;  /* (its time with p->t: from the next frame's step) */
+        }
         /* a new ESD anim clears the buffered requests unless ctx+0x1DC bit 19 is set (FUN_140388670) */
         if (!(p->ctx_1dc & 0x80000))
             memset(p->latch, 0, sizeof p->latch), memset(p->hold_latch, 0, sizeof p->hold_latch);

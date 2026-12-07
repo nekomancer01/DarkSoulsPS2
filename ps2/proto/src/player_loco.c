@@ -1,5 +1,5 @@
-/* The player's locomotion helpers: root motion of any anim and the movement loops' lengths, the turn rate, and the
- * movement set by equipment load (the walk / run / dash itself runs in player_update). */
+/* The player's locomotion, DSR's WalkAnim / TurnAnim side: root motion and loop lengths, the turn rate and facing
+ * snap, the movement set, and the anim blender the loops move by (notes/MOVEMENT.md, "Locomotion"). */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,9 +27,14 @@
 #include "world.h"
 #include "player_i.h"
 
-/* Turn rate: PlayerCtrl vtable+0xC8 FUN_140381fe0 sets TurnAnim+0x3C to 180 deg/s in the walk gait, else 720; the
- * TurnAnim step FUN_14039fcc0 limits the yaw change to rate * dt. Player TAEs have no SetTurnSpeed (224) override. */
+#define LB_WMIN 0.025f
+
+/* Turn rate: PlayerCtrl vtable+0xC8 FUN_140381fe0 sets TurnAnim+0x3C to 180 deg/s in the walk gait, else 720 (from the
+ * previous frame's gait). Without lock-on the facing itself snaps to the stick and the rate limits the drawn body
+ * (TurnAnim+0x74 -> SpinJoints on Upper_Root / Lower_Root: player_body_yaw); locked on, FUN_14039fcc0 limits the facing
+ * (turn_toward). Player TAEs have no SetTurnSpeed (224) override. */
 #define TURN_WALK (180.0f * PI / 180.0f)
+
 #define TURN_OTHER (720.0f * PI / 180.0f)
 
 /* Root-motion forward/side offset at time t (30 fps samples, linear between them); anim forward is -z */
@@ -59,13 +64,213 @@ void turn_toward(Player *p, float target, float dt)
     p->yaw = wrap(p->yaw + (d > step ? step : d < -step ? -step : d));
 }
 
-/* Movement set (MoveParam row of f110, TECH_DEBT gameplay-13): by equip load, light <= 25 %, medium <= 50 %, heavy
- * <= 100 %, overloaded above (ASSUMED: DS1's roll thresholds; the exe's ChrCtrl+0x210 selection was not decoded;
- * rows 1 / 6 / 16 are ring variants) */
+/* The facing snaps to `yaw`; the drawn body stays where it was and follows at the turn rate (body_turn) */
+void face_snap(Player *p, float yaw)
+{
+    /* (the difference taken in DSR's yaw, the heading + pi: a 180 deg reversal is a tie, which DSR's drawn body
+     * breaks clockwise, live DSR's skeleton walking a 180 deg reversal; any other turn is the same either way) */
+    p->yaw_lag = wrap(p->yaw_lag + wrap(wrap(p->yaw + PI) - wrap(yaw + PI)));
+    p->yaw = wrap(yaw);
+}
+
+/* One frame of the drawn body closing on the facing: at most the turn rate of the previous frame's gait (TurnAnim+0x74,
+ * FUN_1403A0DC0) */
+void body_turn(Player *p, float dt)
+{
+    /* (after a swing's restart the standing rate holds until the body has caught up, walking or not: live DSR's drawn
+     * hips close a walking 180 deg reversal at about 720 deg/s over 14 frames, where the walk's 180 deg/s took the port
+     * 45 frames with the feet sweeping round) */
+    const float step = (p->gait_prev == 0 && !p->lag_fast ? TURN_WALK : TURN_OTHER) * dt;
+    if (p->yaw_lag == 0)
+        return;  /* (the swing's own frame: the facing snaps on the next, its lag closes from there) */
+    p->yaw_lag = fabsf(p->yaw_lag) <= step ? 0 : p->yaw_lag - copysignf(step, p->yaw_lag);
+    if (p->yaw_lag == 0)
+        p->lag_fast = 0;
+}
+
+float player_body_yaw(const Player *p) { return wrap(p->yaw + p->yaw_lag); }
+
+/* Root yaw of an anim at time t (rad from its start; 30 fps samples, linear between them, as root_at) */
+float root_yaw_at(int anim, float t)
+{
+    const AnimData *a = &anims[anim];
+    float f = t * 30.0f;
+    int i = (int)f;
+    if (i >= a->nroot - 1)
+        return a->root[a->nroot - 1].yaw;
+    return a->root[i].yaw + (a->root[i + 1].yaw - a->root[i].yaw) * (f - i);
+}
+
+/* Movement set (MoveParam row of f110, TECH_DEBT gameplay-13): by equip load against 40 + END, light <= 25 %, medium
+ * <= 50 %, heavy <= 100 %, overloaded above, a boundary itself in the lighter class. Read live (2026-12-04): the
+ * object at ChrCtrl+0x390 holds a table of 20 MoveParam rows at +0x1C0 (16 | 0 5 10 15 | 36 | 20 25 30 35 | 56 | ...)
+ * and the index at +0x210 GetRollAnimId reads (FUN_14037AAE0); saves at 24.5 / 25.0 / 25.5 %, 49.1 / 50.0 / 51.0 %,
+ * 97.9 / 100.0 / 102.2 % and 121 % give indices 1 1 2, 2 2 3, 3 3 4, 4. The code that picks the index was not found
+ * (its setters are virtual, FUN_140380E30 / FUN_140381C80). Rows 1 / 6 / 16 are ring variants */
 int move_set(void)
 {
     if (!chr_stats.valid || chr_stats.equip_max <= 0)
         return 0;
     float r = chr_stats.equip_weight / chr_stats.equip_max;
     return r <= 0.25f ? 0 : r <= 0.5f ? 1 : r <= 1.0f ? 2 : 3;
+}
+
+/* The locomotion loops of each movement set (MoveParam walkF / dashF / superDash of rows 0 / 5 / 10; row 15 has no
+ * run or dash: it walks the heavy walk) and the gait of a loop (ESD f219: 1 walk, 2 run, 3 dash) */
+const int loco_anim[4][3] = {{ANIM_WALK, ANIM_RUN, ANIM_DASH}, {ANIM_WALK_M, ANIM_RUN_M, ANIM_DASH_M},
+                                    {ANIM_WALK_H, ANIM_RUN_H, ANIM_DASH_H}, {ANIM_WALK_H, ANIM_WALK_H, ANIM_WALK_H}};
+
+/* two-handing plays the a10 set (export_player.py WALK_2H ..; a10 has no heavy dash: a00's 770) */
+const int loco_anim_2h[4][3] = {{ANIM_WALK_2H, ANIM_RUN_2H, ANIM_DASH_2H},
+                                       {ANIM_WALK_M_2H, ANIM_RUN_M_2H, ANIM_DASH_M_2H},
+                                       {ANIM_WALK_H_2H, ANIM_RUN_H_2H, ANIM_DASH_H},
+                                       {ANIM_WALK_H_2H, ANIM_WALK_H_2H, ANIM_WALK_H_2H}};
+
+int loco_gait(int a)
+{
+    for (int s = 0; s < 3; s++)
+        for (int g = 0; g < 3; g++)
+            if (loco_anim[s][g] == a || loco_anim_2h[s][g] == a)
+                return g + 1;
+    return 1;  /* (not a loop of the sets: the lock-on strafes walk / run B / L / R, which f219 counts as walking) */
+}
+
+/* The dash stop by movement set: the light set's a00 511, the medium and heavy sets' 761 (live DSR's anim pool: the
+ * dashes 760 and 770 both fade into it, there is no 771; it holds regen to 1.333 s against 511's 1.0, its move cancel
+ * from 0.8 s). The overloaded set does not dash */
+int dash_stop_anim(void) { return move_set() >= 1 ? ANIM_DASH_STOP_M : ANIM_DASH_STOP; }
+
+int player_move_set(void)
+{
+    static const int rows[4] = {0, 5, 10, 15};
+    return rows[move_set()];
+}
+
+/* One frame of a locomotion loop's root motion from loop time t (wrapping at the loop's end): forward / side metres */
+static void loop_step(int anim, float t, float dt, float *df, float *ds)
+{
+    float loop = loop_len(anim), t0 = fmodf(t, loop), t1 = t0 + dt, f0, s0, f1, s1;
+    root_at(anim, t0, &f0, &s0);
+    if (t1 <= loop) {
+        root_at(anim, t1, &f1, &s1);
+    } else {  /* wrapped: rest of this cycle + start of the next */
+        float fe, se, fw, sw;
+        root_at(anim, loop, &fe, &se);
+        root_at(anim, t1 - loop, &fw, &sw);
+        f1 = fe + fw, s1 = se + sw;
+    }
+    *df = f1 - f0, *ds = s1 - s0;
+}
+
+float smooth01(float x)
+{
+    x = clampf(x, 0, 1);
+    return x * x * (3 - 2 * x);
+}
+
+/* ---- the locomotion's blend (LB_MAX clips, DSR's anim blender: see LB_WMIN) ---- */
+
+float lb_blend_of(int kind, int anim)
+{
+    float b = kind == 0 ? IDLE_BLEND : anims[anim].blend;
+    return b > 0 ? b : IDLE_BLEND;
+}
+
+/* The current clip: the last one not fading out, NULL when standing at full weight with nothing else */
+struct LocoClip *lb_main(Player *p)
+{
+    for (int i = p->nlb - 1; i >= 0; i--)
+        if (!p->lb[i].out)
+            return &p->lb[i];
+    return 0;
+}
+
+/* A new clip (kind, anim, from clip time t): what was current fades out from full weight over its fade, older fading
+ * clips go on. From standing (no clips) the standing clip is the one fading out. now: the fades count from this frame
+ * (live DSR: a stop's is a frame in on the release frame; a start's and a gait change's count from the next frame) */
+void lb_push(Player *p, int kind, int anim, float t, int now)
+{
+    const float blend = lb_blend_of(kind, anim);
+    struct LocoClip *m = lb_main(p);
+    if (!m && p->nlb == 0) {  /* standing at full weight: it becomes a clip, fading out */
+        p->lb[0] = (struct LocoClip){.kind = 0, .anim = -1, .w = 1};
+        p->nlb = 1;
+        m = &p->lb[0];
+    }
+    /* (a loop fades out from full weight, as a short run's release shows; the standing clip from the weight it has:
+     * live anim pool: after a 90 deg swing a00 804 at 0.034 went on 0.032, 0.031 ... under the new run) */
+    for (int i = 0; i < p->nlb; i++)
+        if (!p->lb[i].out)
+            p->lb[i].out = 1, p->lb[i].fresh = !now, p->lb[i].e = 0, p->lb[i].blend = blend,
+            p->lb[i].w0 = p->lb[i].kind == 1 ? 1 : p->lb[i].w;
+    if (p->nlb == LB_MAX) {  /* (the pool is full: the oldest goes at once, as FROM's recycling does) */
+        memmove(&p->lb[0], &p->lb[1], (LB_MAX - 1) * sizeof p->lb[0]);
+        p->nlb--;
+    }
+    p->lb[p->nlb++] = (struct LocoClip){.kind = (short)kind, .anim = (short)anim, .fresh = (unsigned char)!now,
+                                        .born = 1, .t = t, .blend = blend,
+                                        .ya = p->yaw - (kind == 2 ? root_yaw_at(anim, t) : 0)};
+}
+
+/* One frame of the clips: their fades and times, and the blended root motion in world metres (*dx, *dz): a loop's along
+ * the facing (sideways only for the lock-on strafes), an action's in its own start frame (c->ya: the facing its anim
+ * began at) */
+void lb_step(Player *p, float dt, float *dx, float *dz, int act)
+{
+    int steps = (int)(dt / DSR_FRAME + 0.5f);
+    if (steps < 1)
+        steps = 1;
+    const float sub = dt / steps;
+    *dx = *dz = 0;
+    for (int s = 0; s < steps; s++) {
+        float sx = 0, sz = 0, wsum = 0;
+        for (int i = 0; i < p->nlb; i++) {
+            struct LocoClip *c = &p->lb[i];
+            float f = 0, d = 0;
+            if (c->fresh)  /* (its fade's first step: no fade yet) */
+                c->fresh = 0;
+            else
+                c->e += sub;
+            if (c->born)  /* (a new clip's first step: no time either) */
+                c->born = 0;
+            else {
+                if (c->kind == 1)
+                    loop_step(c->anim, c->t, sub, &f, &d);
+                else if (c->kind == 3)  /* (the guard's lowering: weight, no motion) */
+                    f = d = 0;
+                else if (c->kind == 2) {
+                    float f0, s0, f1, s1;
+                    root_at(c->anim, c->t, &f0, &s0), root_at(c->anim, c->t + sub, &f1, &s1);
+                    f = f1 - f0, d = s1 - s0;
+                }
+                c->t += sub;
+            }
+            const float u = c->blend > 0 ? c->e / c->blend : 1;
+            c->w = c->out ? c->w0 * (1 - smooth01(u)) : smooth01(u);
+            if (c->kind == 1 && p->strafe < 2)
+                d = 0;
+            if (act && c->out)  /* (under an ESD action the fading clips move nothing: pool byte +0x7C 0, live) */
+                continue;
+            const float y = c->kind == 2 ? c->ya : p->yaw, sy = sinf(y), cy = cosf(y);
+            sx += c->w * (sy * f + cy * d), sz += c->w * (cy * f - sy * d), wsum += c->w;
+        }
+        wsum = wsum > LB_WMIN ? wsum : LB_WMIN;
+        *dx += sx / wsum, *dz += sz / wsum;
+        /* faded-out clips leave; the current one alone at full weight: standing again is the empty list */
+        int n = 0;
+        for (int i = 0; i < p->nlb; i++)
+            if (!(p->lb[i].out && !p->lb[i].fresh && p->lb[i].e >= p->lb[i].blend))
+                p->lb[n++] = p->lb[i];
+        p->nlb = n;
+        if (n == 1 && p->lb[0].kind == 0 && !p->lb[0].out && p->lb[0].e >= p->lb[0].blend)
+            p->nlb = 0;
+    }
+}
+
+/* The current loop's clip time for the pose and the loop's own requests (p->loco_t follows it) */
+void lb_sync(Player *p)
+{
+    struct LocoClip *m = lb_main(p);
+    if (m && m->kind == 1)
+        p->loco_t = m->t;
 }

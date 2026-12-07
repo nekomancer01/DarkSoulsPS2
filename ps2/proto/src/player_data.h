@@ -2,7 +2,7 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef PLAYER_DATA_H
 #define PLAYER_DATA_H
-#define PLAYER_LAYOUT 0xe00010c4u
+#define PLAYER_LAYOUT 0xf0557323u
 
 #include <stddef.h>
 
@@ -18,7 +18,7 @@
 #define EZ_MESSAGE (-300)  /* Window type of TAE 231 EzState message n: EZ_MESSAGE - n */
 #define ITEM_USE (-600)  /* Window type of TAE 65: the quick item takes effect */
 
-enum { ANIM_WALK, ANIM_RUN, ANIM_DASH, ANIM_ROLL, ANIM_R1_1, ANIM_R1_2, ANIM_R1_3, ANIM_BACKSTEP, ANIM_JUMP, ANIM_FALL_DEATH, ANIM_FALL_DEATH_LOOP, ANIM_FALL_DEATH_LAND, ANIM_ESD_FALL_START, ANIM_ESD_FALL_LOOP, ANIM_ESD_LAND_1750, ANIM_ESD_LAND_1755, ANIM_ESD_LAND_1760, ANIM_ESD_FALL_IMPACT, ANIM_ESD_FALL_IMPACT_END, ANIM_ESD_LAND_DEATH, ANIM_ESD_LAND_DEATH_END, ANIM_R1_DASH, ANIM_R1_ROLL, ANIM_PLUNGE, ANIM_PLUNGE_LAND, ANIM_DAMAGE_2000, ANIM_DAMAGE_2001, ANIM_DAMAGE_2002, ANIM_DAMAGE_2003, ANIM_DAMAGE_2004, ANIM_DAMAGE_2005, ANIM_DAMAGE_2006, ANIM_DAMAGE_2007, ANIM_GUARD, ANIM_GUARD_END, ANIM_GUARD_MOVE, ANIM_GUARD_MOVE_END, ANIM_GUARD_HOLD, ANIM_GUARD_WALK, ANIM_GUARD_RUN, ANIM_GUARD_DASH, ANIM_GUARD_HIT_S, ANIM_GUARD_HIT_L, ANIM_GUARD_BREAK, ANIM_R2_1, ANIM_R2_2, ANIM_R2_3, ANIM_KICK, ANIM_JUMP_ATK, ANIM_PLUNGE_LAND_ATK, ANIM_PARRY, ANIM_BACKSTAB, ANIM_ESTUS_RAISE, ANIM_ESTUS_DRINK, ANIM_ESTUS_LOWER, ANIM_ESTUS_EMPTY, ANIM_ITEM_NONE, ANIM_ITEM_7500, ANIM_ITEM_7501, ANIM_ITEM_7502, ANIM_ITEM_7530, ANIM_ITEM_7540, ANIM_ITEM_7550, ANIM_ITEM_7560, ANIM_ITEM_7561, ANIM_ITEM_7562, ANIM_ITEM_7570, ANIM_ITEM_7571, ANIM_ITEM_7580, ANIM_ITEM_6212, ANIM_ITEM_6412, ANIM_SWITCH_L, ANIM_SWITCH_R, ANIM_SWITCH_END, ANIM_HOLD_1H_END, ANIM_R1_2H_1, ANIM_R1_2H_2, ANIM_R1_2H_3, ANIM_KICK_2H, ANIM_R2_2H_1, ANIM_R2_2H_2, ANIM_R2_2H_3, ANIM_JUMP_ATK_2H, ANIM_ROLL_B, ANIM_ROLL_L, ANIM_ROLL_R, ANIM_ROLL_M_F, ANIM_ROLL_M_B, ANIM_ROLL_M_L, ANIM_ROLL_M_R, ANIM_ROLL_H_F, ANIM_ROLL_H_B, ANIM_ROLL_H_L, ANIM_ROLL_H_R, ANIM_ROLL_O_F, ANIM_ROLL_O_B, ANIM_ROLL_O_L, ANIM_ROLL_O_R, ANIM_STEP_M, ANIM_STEP_H, ANIM_STEP_O, ANIM_WALK_B, ANIM_WALK_L, ANIM_WALK_R, ANIM_RUN_B, ANIM_RUN_L, ANIM_RUN_R, ANIM_RIPOSTE, ANIM_EVENT_FOG_WALK, ANIM_BONFIRE_LIGHT, ANIM_BONFIRE_KINDLE, ANIM_BONFIRE_SIT_0, ANIM_BONFIRE_LOOP_0, ANIM_BONFIRE_STAND_0, ANIM_BONFIRE_SIT_1, ANIM_BONFIRE_LOOP_1, ANIM_BONFIRE_STAND_1, ANIM_BONFIRE_SIT_2, ANIM_BONFIRE_LOOP_2, ANIM_BONFIRE_STAND_2, ANIM_PICKUP, ANIM_COUNT };
+enum { ANIM_WALK, ANIM_RUN, ANIM_DASH, ANIM_ROLL, ANIM_R1_1, ANIM_R1_2, ANIM_R1_3, ANIM_BACKSTEP, ANIM_JUMP, ANIM_FALL_DEATH, ANIM_FALL_DEATH_LOOP, ANIM_FALL_DEATH_LAND, ANIM_ESD_FALL_START, ANIM_ESD_FALL_LOOP, ANIM_ESD_LAND_1750, ANIM_ESD_LAND_1755, ANIM_ESD_LAND_1760, ANIM_ESD_FALL_IMPACT, ANIM_ESD_FALL_IMPACT_END, ANIM_ESD_LAND_DEATH, ANIM_ESD_LAND_DEATH_END, ANIM_R1_DASH, ANIM_R1_ROLL, ANIM_PLUNGE, ANIM_PLUNGE_LAND, ANIM_DAMAGE_2000, ANIM_DAMAGE_2001, ANIM_DAMAGE_2002, ANIM_DAMAGE_2003, ANIM_DAMAGE_2004, ANIM_DAMAGE_2005, ANIM_DAMAGE_2006, ANIM_DAMAGE_2007, ANIM_GUARD, ANIM_GUARD_END, ANIM_GUARD_MOVE, ANIM_GUARD_MOVE_END, ANIM_GUARD_HOLD, ANIM_GUARD_WALK, ANIM_GUARD_RUN, ANIM_GUARD_DASH, ANIM_GUARD_HIT_S, ANIM_GUARD_HIT_L, ANIM_GUARD_BREAK, ANIM_R2_1, ANIM_R2_2, ANIM_R2_3, ANIM_KICK, ANIM_JUMP_ATK, ANIM_PLUNGE_LAND_ATK, ANIM_PARRY, ANIM_BACKSTAB, ANIM_ESTUS_RAISE, ANIM_ESTUS_DRINK, ANIM_ESTUS_LOWER, ANIM_ESTUS_EMPTY, ANIM_ITEM_NONE, ANIM_ITEM_7500, ANIM_ITEM_7501, ANIM_ITEM_7502, ANIM_ITEM_7530, ANIM_ITEM_7540, ANIM_ITEM_7550, ANIM_ITEM_7560, ANIM_ITEM_7561, ANIM_ITEM_7562, ANIM_ITEM_7570, ANIM_ITEM_7571, ANIM_ITEM_7580, ANIM_ITEM_6212, ANIM_ITEM_6412, ANIM_SWITCH_L, ANIM_SWITCH_R, ANIM_SWITCH_END, ANIM_HOLD_1H_END, ANIM_R1_2H_1, ANIM_R1_2H_2, ANIM_R1_2H_3, ANIM_KICK_2H, ANIM_R2_2H_1, ANIM_R2_2H_2, ANIM_R2_2H_3, ANIM_JUMP_ATK_2H, ANIM_ROLL_B, ANIM_ROLL_L, ANIM_ROLL_R, ANIM_ROLL_M_F, ANIM_ROLL_M_B, ANIM_ROLL_M_L, ANIM_ROLL_M_R, ANIM_ROLL_H_F, ANIM_ROLL_H_B, ANIM_ROLL_H_L, ANIM_ROLL_H_R, ANIM_ROLL_O_F, ANIM_ROLL_O_B, ANIM_ROLL_O_L, ANIM_ROLL_O_R, ANIM_STEP_M, ANIM_STEP_H, ANIM_STEP_O, ANIM_WALK_B, ANIM_WALK_L, ANIM_WALK_R, ANIM_RUN_B, ANIM_RUN_L, ANIM_RUN_R, ANIM_RIPOSTE, ANIM_EVENT_FOG_WALK, ANIM_BONFIRE_LIGHT, ANIM_BONFIRE_KINDLE, ANIM_BONFIRE_SIT_0, ANIM_BONFIRE_LOOP_0, ANIM_BONFIRE_STAND_0, ANIM_BONFIRE_SIT_1, ANIM_BONFIRE_LOOP_1, ANIM_BONFIRE_STAND_1, ANIM_BONFIRE_SIT_2, ANIM_BONFIRE_LOOP_2, ANIM_BONFIRE_STAND_2, ANIM_PICKUP, ANIM_DASH_STOP, ANIM_WALK_M, ANIM_RUN_M, ANIM_DASH_M, ANIM_WALK_H, ANIM_RUN_H, ANIM_DASH_H, ANIM_TURN, ANIM_QUICK_TURN, ANIM_DASH_TURN, ANIM_WALK_2H, ANIM_RUN_2H, ANIM_DASH_2H, ANIM_WALK_M_2H, ANIM_RUN_M_2H, ANIM_DASH_M_2H, ANIM_WALK_H_2H, ANIM_RUN_H_2H, ANIM_DASH_STOP_M, ANIM_COUNT };
 
 /* type: ChrActionFlag id, or -1 hit, -2 - sp regen % */
 typedef struct {
@@ -46,7 +46,7 @@ typedef struct {
 } Grad;
 _Static_assert(sizeof(Grad) == 20 && offsetof(Grad, type) == 0 && offsetof(Grad, start) == 4 && offsetof(Grad, end) == 8 && offsetof(Grad, v0) == 12 && offsetof(Grad, v1) == 16, "Grad layout differs from tools/gamedata.py");
 
-/* key: ESD anim id as resolved by c1_3: a00 ids as they are, weapon-motion files (aNN) NN * 10000 + id */
+/* key: ESD anim id as resolved by c1_3: a00 ids as they are, weapon-motion files (aNN) NN * 10000 + id; blend: the default blend time (s) a new play of the anim fades in over, -1 none (tae_blend) */
 typedef struct {
     const char *name;
     int id;
@@ -61,12 +61,14 @@ typedef struct {
     int nroot;
     const Grad *grad;
     int ngrad;
+    float blend;
 } AnimData;
-_Static_assert(sizeof(AnimData) == 52 && offsetof(AnimData, name) == 0 && offsetof(AnimData, id) == 4 && offsetof(AnimData, key) == 8 && offsetof(AnimData, length) == 12 && offsetof(AnimData, loop) == 16 && offsetof(AnimData, speed) == 20 && offsetof(AnimData, stamina) == 24 && offsetof(AnimData, win) == 28 && offsetof(AnimData, nwin) == 32 && offsetof(AnimData, root) == 36 && offsetof(AnimData, nroot) == 40 && offsetof(AnimData, grad) == 44 && offsetof(AnimData, ngrad) == 48, "AnimData layout differs from tools/gamedata.py");
+_Static_assert(sizeof(AnimData) == 56 && offsetof(AnimData, name) == 0 && offsetof(AnimData, id) == 4 && offsetof(AnimData, key) == 8 && offsetof(AnimData, length) == 12 && offsetof(AnimData, loop) == 16 && offsetof(AnimData, speed) == 20 && offsetof(AnimData, stamina) == 24 && offsetof(AnimData, win) == 28 && offsetof(AnimData, nwin) == 32 && offsetof(AnimData, root) == 36 && offsetof(AnimData, nroot) == 40 && offsetof(AnimData, grad) == 44 && offsetof(AnimData, ngrad) == 48 && offsetof(AnimData, blend) == 52, "AnimData layout differs from tools/gamedata.py");
 
 /* Warrior (CharaInitParam 3000) with the Longsword; move_escape = f110(n) per movement set (equip load: MoveParam rows 0 / 5 / 10 / 15, 6 each): escapeF/B/L/R, stepMove, dashEscapeF */
 typedef struct {
     int start_end;
+    float idle_blend;
     int weapon_id;
     float weapon_weight;
     int weapon_atk_phys;
@@ -75,12 +77,13 @@ typedef struct {
     int weapon_motion_l;
     int guard_motion_r;
     int guard_motion_l;
-    AnimData anims[121];
+    AnimData anims[140];
 } PlayerData;
-_Static_assert(sizeof(PlayerData) == 6372 && offsetof(PlayerData, start_end) == 0 && offsetof(PlayerData, weapon_id) == 4 && offsetof(PlayerData, weapon_weight) == 8 && offsetof(PlayerData, weapon_atk_phys) == 12 && offsetof(PlayerData, move_escape) == 16 && offsetof(PlayerData, weapon_motion_r) == 64 && offsetof(PlayerData, weapon_motion_l) == 68 && offsetof(PlayerData, guard_motion_r) == 72 && offsetof(PlayerData, guard_motion_l) == 76 && offsetof(PlayerData, anims) == 80, "PlayerData layout differs from tools/gamedata.py");
+_Static_assert(sizeof(PlayerData) == 7924 && offsetof(PlayerData, start_end) == 0 && offsetof(PlayerData, idle_blend) == 4 && offsetof(PlayerData, weapon_id) == 8 && offsetof(PlayerData, weapon_weight) == 12 && offsetof(PlayerData, weapon_atk_phys) == 16 && offsetof(PlayerData, move_escape) == 20 && offsetof(PlayerData, weapon_motion_r) == 68 && offsetof(PlayerData, weapon_motion_l) == 72 && offsetof(PlayerData, guard_motion_r) == 76 && offsetof(PlayerData, guard_motion_l) == 80 && offsetof(PlayerData, anims) == 84, "PlayerData layout differs from tools/gamedata.py");
 
 extern const PlayerData *player_data;  /* NULL until gamedata_init() */
 #define START_END (player_data->start_end)  /* Warrior END */
+#define IDLE_BLEND (player_data->idle_blend)  /* the standing anim a00 0's default blend time (tae_blend) */
 #define WEAPON_ID (player_data->weapon_id)  /* EquipParamWeapon: Longsword */
 #define WEAPON_WEIGHT (player_data->weapon_weight)
 #define WEAPON_ATK_PHYS (player_data->weapon_atk_phys)

@@ -148,8 +148,9 @@ int chrstat_recalc(void)
     c.hp_max = (int)combat_graph(graph_100, s[ST_VIT]);
     int m = (int)(80.0f + 80.0f * powf(s[ST_END] / 40.0f, 1.4f) + 0.5f);
     c.stamina_max = m < 80 ? 80 : m > 160 ? 160 : m;
-    /* equip load: everything in a weapon / ammo / armour / ring slot (as the Status screen); max 40 + END, ASSUMED
-     * (TECH_DEBT menu-4) */
+    /* equip load: everything in a weapon / ammo / armour / ring slot (as the Status screen); max 40 + END (live DSR
+     * 2026-12-04: saves of 13.0 / 26.0 / 47.0 weight at END 11-13 / 6-8 switch movement set exactly at 25 / 50 / 100 %
+     * of 40 + END, player_loco.c move_set; rings that change the load are not checked, TECH_DEBT menu-4) */
     for (int k = 0; k < EQ_QUICK1; k++) {
         const ItemRow *r = item_row(equip_item(k));
         if (r)
