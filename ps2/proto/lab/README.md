@@ -38,9 +38,9 @@ in order with `-j 1`).
 With `LAB_FID=1` in the environment the Lab prints, after each frame's `state` line, a `row` line with what a
 recording of the original game (DSR) holds per frame, for comparing the port with such a recording: a `rowcols`
 line names the columns once (pose, ESD states, the action's anim key / who started it / time / length, the
-locomotion loop, stamina, HP, movement set, equipment load, hold style, lock-on, the large turn), and the ESD request
-layer comes last (`cond`, see
-`state_line` in lab_main.c). Use it with script runs (`lab ROOT AREA SCRIPT`); leave it unset when driving the
+locomotion loop, stamina, HP, the regen register, movement set, equipment load, hold style, lock-on, the large turn),
+and the ESD request layer comes last (`cond`, see `state_line` in lab_main.c). Use it with script runs
+(`lab ROOT AREA SCRIPT`); leave it unset when driving the
 REPL through `tools/lab.py`'s Lab class, whose commands read each answer only up to the state line.
 
 ## Stubs: presentation and read-back

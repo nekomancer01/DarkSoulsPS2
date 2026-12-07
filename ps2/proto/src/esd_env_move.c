@@ -4,8 +4,8 @@
  * The physics itself (the character proxy: collision, gravity, airborne velocity, landing) runs every frame in
  * player_move.c (pxproxy.c) and leaves its result in the Player (airborne, vel, fall_y0, land_h, hp). The ESD sees it
  * through the env functions below, on the proxy's own frame (the ESD steps last: notes/MOVEMENT.md, "The frame"), and
- * plays the falls and landings itself: group 0 states 14 / 15 (a00 1550 / 1500), the landings 31-33 (1750 / 1755 /
- * 1760), the lethal ones 97 / 99, the fall death 57-59 (6065 / 6066 / 6067). */
+ * plays the falls and landings itself: group 0 states 14 / 15 (a00 1550 / 1500), a jump's 13 (1580), the landings
+ * 31-34 (1750 / 1755 / 1760 / 1790), the lethal ones 97 / 99, the fall death 57-59 (6065 / 6066 / 6067). */
 #include "esd.h"
 #include "player.h"
 #include "combat.h"
