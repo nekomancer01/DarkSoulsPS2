@@ -1,5 +1,6 @@
 # Ame's play report 2026-11-17 21:31: z-fighting with the Undead Burg's copy of the aqueduct below Firelink (t 61.1,
-# t 80.1; MAP_PEER_ZBIAS), the slippery grass slope (t 71.9: player drift between the two stats lines; SLIDE_SUPPORT).
+# t 80.1; MAP_PEER_ZBIAS), the slippery grass slope (t 71.9: player drift between the two stats lines; then
+# SLIDE_SUPPORT, since the character proxy's support).
 # Spots from the report's eye lines; waits long enough for Burg west / centre to turn on (WORLD_REACH).
 #   tools/test-run.py build/proto.sym.elf ps2/proto/tests/iso_report1117b.txt <out> --iso build/proto.iso --timeout 900
 option god

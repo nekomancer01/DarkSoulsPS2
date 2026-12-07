@@ -90,7 +90,7 @@
 #define CHR_PUSH_WEIGHT 1  /* the player / enemy capsule push shared by NpcParam weight (0 = the enemy takes it all) */
 #endif
 #define PLAYER_WEIGHT 100.0f  /* kg (ASSUMED: the human NpcParam rows) */
-float enemy_player_push[2];  /* this frame's capsule pushes on the player (player_move.c constrain walks them) */
+float enemy_player_push[2];  /* this frame's capsule pushes on the player (player_move.c constrain_px walks them) */
 #ifndef ENEMY_TMP_GENTLE
 #define ENEMY_TMP_GENTLE 1  /* arena_get: never clear drawn cells while the heap has room (0 = the old order) */
 #endif
@@ -1872,8 +1872,8 @@ static void fall_step(Enemy *e, float dt)
 }
 
 /* ENEMY_ROOT_Y (default 1; DEFS=-DENEMY_ROOT_Y=0 = the old flat root motion): inside a TAE IGNORE_GRAVITY (27)
- * window the root motion's height moves the character, as the player's gravity_scale reads the same flag. The Taurus
- * Demon's entry (m10_01 event 11015382: 2003[18] Force Animation 9061 on 1010700) leaps up 3.3 m and comes down
+ * window the root motion's height moves the character (the player's proxy reads the same flag, player_move.c). The
+ * Taurus Demon's entry (m10_01 event 11015382: 2003[18] Force Animation 9061 on 1010700) leaps up 3.3 m and comes down
  * 11.5 m onto the bridge inside its 0-1.73 s window; its 3008 jump attack the same. Coming down, the first collision
  * floor stops it (it lands there, no fall damage: DSR's anims carry DISABLE_FALL_MOTION 51 over the same window);
  * the window over in the air, gravity takes it from there (fall_step). ASSUMED: DSR's ChrProxy is not decoded for

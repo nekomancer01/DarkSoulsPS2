@@ -247,6 +247,7 @@ tools/test-all.sh                    # full test suite
 | Understand the engine (Polaris) | `docs/polaris/README.md` |
 | Look up file formats and engine decisions | `notes/PORTING.md` |
 | Look up values from the game's exe | `notes/EXE_FINDINGS.md` |
+| See how the player moves, and how each rule is known | `notes/MOVEMENT.md` |
 | Contribute (people and AI agents) | `AGENTS.md` |
 | Ask questions or share test results | [Join the Discord](https://discord.gg/V4zMzPyQhs) |
 
