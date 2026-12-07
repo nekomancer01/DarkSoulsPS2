@@ -74,8 +74,9 @@ def spec_terms(sp, uv):
 TEX_MAX = 256
 # (TAE file prefix, anim id, archive): the same anims as export_player.py's ANIMS, plus idle first (the item anims
 # are appended here but sit after BACKSTAB there; lookups go by anim id, so the order does not matter)
-# medium / heavy walk run dash, the large turn, the quick turns (run 640, dash 610)
-MOVE_ANIMS = (300, 550, 760, 310, 560, 770, 620, 640, 610)
+# medium / heavy walk run dash, the large turn, the quick turns (run 640, dash 610), the standing clip after a stop
+# (804: player_draw.c STOP_STAND)
+MOVE_ANIMS = (300, 550, 760, 310, 560, 770, 620, 640, 610, 804)
 # Item use by goodsUseAnim (group 1 states 1-23: Estus 7585-7588, the other goods' anims, 7510 = nothing to use)
 ITEM_ANIMS = (7585, 7586, 7587, 7588, 7510, 7500, 7501, 7502, 7530, 7540, 7550, 7560, 7561, 7562, 7570, 7571, 7580,
               6212, 6412)

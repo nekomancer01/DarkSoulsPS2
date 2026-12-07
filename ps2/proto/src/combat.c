@@ -353,8 +353,9 @@ static const float *dummy_pos(int id)
     return 0;
 }
 
-/* the pose at t (no crossfade: attack windows start long after the 0.15 s blend), R_Weapon to world as model_draw
- * places the model: rotate by yaw + pi (model faces -Z), translate to the feet; world[SK_R_WEAPON] after the call */
+/* the action's clip at t, not the drawn pose (no pose blend: attack windows start after the action's fade-in; no foot
+ * placement offset: TECH_DEBT combat-15), R_Weapon to world as model_draw places the model: rotate by yaw + pi (model
+ * faces -Z), translate to the feet; world[SK_R_WEAPON] after the call */
 static M34 world[SK_BONES_MAX];  /* gamedata_init refuses more bones */
 static void weapon_world(const Player *p, int anim_id, float t)
 {

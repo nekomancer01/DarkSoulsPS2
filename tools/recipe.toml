@@ -247,7 +247,7 @@ scope = "shared"
 tool = "export_player.py"
 args = ["{GAME}", "{G}/player.gd"]
 out = ["{G}/player.gd"]
-tools = ["export_player.py", "gamedata.py", "souls.py"]
+tools = ["export_player.py", "gamedata.py", "havok_anim.py", "souls.py"]
 
 # HP / damage core: stats, CalcCorrectGraph rows, weapon dummy polys, AtkParam windows, the debug dummy's NpcParam
 [[step]]

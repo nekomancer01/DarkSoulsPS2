@@ -1,5 +1,5 @@
-/* The player's drawn pose: the playing anim crossfaded from the last one, the upper-body (guard) layer over it, and
- * the anim's TAE sound events (player_draw). */
+/* The player's drawn pose: the blended clips, the standing clip, and DSR's foot placement (notes/MOVEMENT.md, "The
+ * drawn pose"). */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,41 +27,343 @@
 #include "world.h"
 #include "player_i.h"
 
-/* Crossfade length when the playing animation changes; the ESD's c1_3 blend argument is 0.1-0.2 s */
-#define BLEND_TIME 0.15f
+/* The drawn pose is DSR's pose blend: Havok's weight-normalised mix of the anim pool's controls, with the same
+ * weights the root motion uses. While the locomotion's clips are in play (p->lb: the standing
+ * clip, loops, an action fading out under them) the pose is their mix at their weights, so the feet go with the
+ * motion: a pose crossfade of its own (it was a flat 0.15 s) drew the run's stride over a speed still ramping up
+ * from standing and the standing pose over a stop still sliding out. An action replacing them fades in by smoothstep
+ * over its own blend time (p->pose_blend) from the pose last drawn. */
+/* STOP_STAND: the standing clip a stop (or a run's swing) brings in is a00 804, not the idle: DSR's control pool
+ * (live, a long stop 2026-12-04) shows 804 from time 0 at the release, holding its last frame at 1.33 s, then the
+ * idle a00 0 coming in from time 0 over its 0.30 s blend. 804 settles the arms (the shield hand moves 0.36 m); it has
+ * no root motion (the stops match DSR to 1 mm without it) */
+#define STOP_STAND 804
+
+static void stand_pose(const Player *p, BoneLocal *out)
+{
+    static BoneLocal idle[MAX_BONES];
+    const int a = p->stand_stop ? model_anim(STOP_STAND) : -1;
+    if (a < 0) {
+        model_sample(model_anim(0), p->idle_t, 1, out);
+        return;
+    }
+    const float len = model_anim_length(a);
+    model_sample(a, p->stand_t < len ? p->stand_t : len, 0, out);
+    if (p->stand_t > len) {
+        model_sample(model_anim(0), p->stand_t - len, 1, idle);
+        model_blend(out, idle, smooth01((p->stand_t - len) / IDLE_BLEND), out);
+    }
+}
+
+static void lb_pose(const Player *p, BoneLocal *out)
+{
+    static BoneLocal one[MAX_BONES];
+    float wsum = 0;
+    for (int i = 0; i < p->nlb; i++) {
+        const struct LocoClip *c = &p->lb[i];
+        if (c->w <= 1e-4f || c->kind == 3)  /* (the guard's lowering weighs in the motion only: the overlay draws it) */
+            continue;
+        if (c->kind == 0)
+            stand_pose(p, one);
+        else
+            model_sample(model_anim(anims[c->anim].id), c->t, c->kind == 1 || anims[c->anim].loop, one);
+        wsum += c->w;
+        model_blend(out, one, wsum > 0 ? c->w / wsum : 1, out);  /* (the first one: k = 1, a copy) */
+    }
+    if (wsum <= 0)
+        stand_pose(p, out);
+}
+
+/* ---- foot placement (DSR: hkaFootPlacementIkSolver per leg, FUN_1402A0200, set up from SkeletonParam row 0 by
+ * FUN_140380170, its rays through FrpgFootIkRaycastInterface into the collision). The port's own solve of the same
+ * setup: per leg a ray under the animated ankle (raycastDistanceUp / Down about the character's ground) finds the
+ * ground's offset from the character's (the ankle height kept in min..max). The body follows the lowest ground of the
+ * feet not raised (the ankle's lift over its rest height past the raised height), up or down; each leg reaches its
+ * ground from the body with a hip / knee bend (knee angle within cosineMin / MaxKneeAngle), at once when planted
+ * (footPlantedGain), slower lifting (footRaisedGain), held while raised. Measured against DSR's drawn model and
+ * solvers (a dash up the stairs from the shrine: TECH_DEBT char-23). onOffGain fades it in and out (off in the air).
+ * Gains are per 60 Hz step (DSR's frame). No foot locking (useFootLocking 0) */
+enum { FIK_MIN, FIK_MAX, FIK_COS_MAX, FIK_COS_MIN, FIK_PLANTED, FIK_RAISED, FIK_UP, FIK_DOWN, FIK_ONOFF, FIK_ASC,
+       FIK_DESC, FIK_RAISED_GAIN, FIK_PLANTED_GAIN, FIK_ON };
+
+/* pelvis: the body's offset; off: each leg's from the body */
+static struct { float on, pelvis, off[2], planted[2], pitch[2]; } fik;
+#define FIK_BODY_GAIN 0.2f  /* per 60 Hz step: EMPIRICAL, fitted to live DSR (foot_ik) */
+#define FIK_PITCH_MAX 0.4363f  /* 25 deg: ASSUMED (the pitch-only feet, a divergence: see foot_ik) */
+#define FIK_PITCH_GAIN 0.2f    /* per 60 Hz step: ASSUMED (the same) */
+
+static float fik_gain(float g, float dt) { return g >= 1 ? 1 : g <= 0 ? 0 : 1 - powf(1 - g, dt * 60); }
+
+static void v3_of(const float *w, float *o) { o[0] = w[9], o[1] = w[10], o[2] = w[11]; }
+
+static void to_local(const float *w, const float *v, float *o)  /* R^T v for the rotation rows of w */
+{
+    o[0] = w[0] * v[0] + w[3] * v[1] + w[6] * v[2];
+    o[1] = w[1] * v[0] + w[4] * v[1] + w[7] * v[2];
+    o[2] = w[2] * v[0] + w[5] * v[1] + w[8] * v[2];
+}
+
+static void q_axis(const float *axis, float ang, float *q)
+{
+    const float s = sinf(ang * 0.5f);
+    q[0] = axis[0] * s, q[1] = axis[1] * s, q[2] = axis[2] * s, q[3] = cosf(ang * 0.5f);
+}
+
+static void rot_axis(const float *axis, float ang, const float *v, float *o)  /* Rodrigues */
+{
+    float c = cosf(ang), s = sinf(ang), kv[3], kd = dot3(axis, v);
+    cross3(axis, v, kv);
+    for (int i = 0; i < 3; i++)
+        o[i] = v[i] * c + kv[i] * s + axis[i] * kd * (1 - c);
+}
+
+/* lift leg (hip, knee, ankle) so its ankle reaches its position + rise (world, after the body's drop) */
+static void fik_leg(BoneLocal *pose, float (*w)[12], int hip, int knee, int ankle, float rise)
+{
+    const float *f = player_data->foot_ik;
+    float H[3], K[3], A[3], T[3], a[3], b[3], n[3];
+    v3_of(w[hip], H), v3_of(w[knee], K), v3_of(w[ankle], A);
+    T[0] = A[0], T[1] = A[1] + rise, T[2] = A[2];
+    sub3(H, K, a), sub3(A, K, b);
+    const float l1 = sqrtf(dot3(a, a)), l2 = sqrtf(dot3(b, b));
+    if (l1 < 1e-4f || l2 < 1e-4f)
+        return;
+    cross3(a, b, n);
+    if (norm3(n) < 1e-6f)
+        return;  /* (a straight leg: no bend plane) */
+    float c0 = dot3(a, b) / (l1 * l2), ht[3];
+    sub3(T, H, ht);
+    float dT = sqrtf(dot3(ht, ht));
+    dT = clampf(dT, fabsf(l1 - l2) * 1.001f, (l1 + l2) * 0.999f);
+    float c1 = (l1 * l1 + l2 * l2 - dT * dT) / (2 * l1 * l2);
+    c1 = clampf(c1, fminf(f[FIK_COS_MAX], c0), fmaxf(f[FIK_COS_MIN], c0));  /* (the limits only where it moves past) */
+    const float d_knee = acosf(clampf(c1, -1, 1)) - acosf(clampf(c0, -1, 1));
+    float ax[3], q[4], b2[3], A2[3];
+    /* the knee: its bend about n, in the thigh's frame. The thigh's other children at the knee turn with it: the calf's
+     * twist bone (R/LCalfTwist, at the knee but parented to the thigh, carries the lower calf's skin; left behind, the
+     * shin broke at the ankle, a play report 2026-12-04). A child elsewhere on the thigh keeps its pose */
+    to_local(w[hip], n, ax), norm3(ax), q_axis(ax, d_knee, q);
+    for (int c = 0; c < SK_BONES; c++) {
+        float C[3], kc[3];
+        v3_of(w[c], C), sub3(C, K, kc);
+        if (sk_parent[c] == hip && dot3(kc, kc) < 0.02f * 0.02f)
+            q_mul(q, pose[c].q, pose[c].q);
+    }
+    rot_axis(n, d_knee, b, b2);
+    A2[0] = K[0] + b2[0], A2[1] = K[1] + b2[1], A2[2] = K[2] + b2[2];
+    /* the hip: the leg's line onto the target, in the pelvis's frame */
+    float u1[3], u2[3], m[3];
+    sub3(A2, H, u1), sub3(T, H, u2);
+    if (norm3(u1) < 1e-6f || norm3(u2) < 1e-6f)
+        return;
+    cross3(u1, u2, m);
+    float psi = 0;
+    if (norm3(m) > 1e-6f) {
+        psi = acosf(clampf(dot3(u1, u2), -1, 1));
+        to_local(w[sk_parent[hip]], m, ax), norm3(ax), q_axis(ax, psi, q), q_mul(q, pose[hip].q, pose[hip].q);
+    }
+    /* the foot keeps its world orientation: the two turns undone in its parent's (the calf's) frame */
+    float qa[4], qb[4];
+    const float *wp = w[sk_parent[ankle]];
+    to_local(wp, n, ax), norm3(ax), q_axis(ax, -d_knee, qa);
+    if (psi != 0) {
+        to_local(wp, m, ax), norm3(ax), q_axis(ax, -psi, qb), q_mul(qa, qb, qa);
+    }
+    q_mul(qa, pose[ankle].q, pose[ankle].q);
+}
+
+/* the drawn pose's feet on the ground under them: adjusts pose, returns the body's drop (added to pos.y to draw) */
+static float foot_ik(const Player *p, BoneLocal *pose, float yaw)
+{
+    static int bones_ok = -1;  /* the exported leg bones fit the skeleton (else no foot placement) */
+    if (bones_ok < 0 && player_data) {
+        bones_ok = SK_BONES <= MAX_BONES;
+        for (int i = 0; i < 6; i++) {
+            const int b = player_data->foot_bones[i];
+            bones_ok &= b >= 0 && b < SK_BONES && sk_parent[b] >= 0;
+        }
+    }
+    if (!player_data || player_data->foot_ik[FIK_ON] == 0 || bones_ok != 1)
+        return 0;
+    const float *f = player_data->foot_ik, dt = p->frame_dt;
+    const int *fb = player_data->foot_bones;
+    /* a stand (respawn, a test script's spawn): the solve starts afresh at the new spot, at its targets at once */
+    static unsigned stand_seen;
+    const int snap = p->stand_serial != stand_seen;
+    stand_seen = p->stand_serial;
+#define FIK_GAIN(g) (snap ? 1.0f : fik_gain((g), dt))
+    /* (with no collision loaded the rays find nothing: the feet ease back to the clip's) */
+    const int active = !p->airborne && p->state != ST_FALL && p->state != ST_JUMP && p->state != ST_DEAD;
+    fik.on += ((active ? 1.0f : 0.0f) - fik.on) * FIK_GAIN(f[FIK_ONOFF]);
+    static float w[MAX_BONES][12];
+    static float rest[2] = {-1, -1};  /* the ankles' height in the reference pose */
+    if (rest[0] < 0) {
+        static BoneLocal ref[MAX_BONES];
+        model_sample(-1, 0, 0, ref);
+        model_world(ref, v3(0, 0, 0), 0, w);
+        for (int k = 0; k < 2; k++)
+            rest[k] = w[fb[3 * k + 2]][10];
+    }
+    model_world(pose, p->pos, yaw, w);
+    float o[2], r[2];
+    for (int k = 0; k < 2; k++) {
+        float A[3];
+        v3_of(w[fb[3 * k + 2]], A);
+        const float h = A[1] - p->pos.y;  /* the animated ankle above the character's ground */
+        ColHit hit;
+        o[k] = 0;
+        /* (DSR's rays take its h* collision, the capsule l*: at the end of a 180 deg run turn the live solver's ground
+         * heights +0.047 / -0.253 are h*'s +0.061 / -0.241 under the feet, l* has +0.065 / -0.150 there; the port has
+         * only l* in memory, TECH_DEBT char-23) */
+        /* the ray spans raycastDistanceUp / Down about the character's ground, not the ankle: DSR's solver reads the
+         * ground under a raised foot (+0xA4: -0.212 m under an ankle 0.56 m up, dashing up stairs), out of reach of a
+         * ray 0.55 m down from the ankle */
+        if (col_floor(A[0], A[2], p->pos.y + f[FIK_UP], p->pos.y - f[FIK_DOWN], COL_SOLID, &hit))
+            o[k] = clampf(h + (hit.y - p->pos.y), f[FIK_MIN], f[FIK_MAX]) - h;
+        /* raised: the ankle's lift over its rest height, planted .. raised height (0 planted, 1 raised) */
+        r[k] = clampf((h - rest[k] - f[FIK_PLANTED]) / fmaxf(f[FIK_RAISED] - f[FIK_PLANTED], 1e-3f), 0, 1);
+        fik.planted[k] = 1 - r[k];
+    }
+    /* the body follows the lowest ground of the feet that are not raised, up as well as down; with both feet up it
+     * holds (measured in DSR, dashing up stairs: the drawn model's offset from the capsule, read live, is that rule
+     * smoothed at 0.20 a 60 Hz step to 0.033 m rms, the lower of both feet's 0.136; it rose to +0.15 m with the planted
+     * foot on the step above) */
+    float target = 1e9f;
+    for (int k = 0; k < 2; k++)
+        if (r[k] < 1 && o[k] < target)
+            target = o[k];
+    if (target < 1e8f)
+        fik.pelvis += (target - fik.pelvis) * FIK_GAIN(FIK_BODY_GAIN);
+    /* each leg reaches its ground from the body; a raised foot keeps its displacement (DSR's solver output +0xC0
+     * holds to 1e-4 for the 10-15 frames a foot is up in the dash), a planted one follows it at once */
+    for (int k = 0; k < 2; k++) {
+        const float want = o[k] - fik.pelvis;
+        if (r[k] < 1 || snap) {
+            const float g = f[FIK_PLANTED_GAIN] + (f[FIK_RAISED_GAIN] - f[FIK_PLANTED_GAIN]) * r[k];
+            fik.off[k] += (want - fik.off[k]) * FIK_GAIN(g * (want > fik.off[k] ? f[FIK_ASC] : f[FIK_DESC]));
+        }
+    }
+    if (fik.on < 1e-3f)
+        return 0;
+    V3 at = v3(p->pos.x, p->pos.y + fik.pelvis * fik.on, p->pos.z);
+    model_world(pose, at, yaw, w);
+    for (int k = 0; k < 2; k++) {
+        const float rise = fik.off[k] * fik.on;
+        if (fabsf(rise) > 1e-3f)
+            fik_leg(pose, w, fb[3 * k], fb[3 * k + 1], fb[3 * k + 2], rise);
+    }
+    /* The planted feet pitch to the ground along their length - a known divergence from DSR: its solver aligns the
+     * foot with the ground's normal (pitch within 45 deg, roll within 20 deg: live setup +0x74 / +0x7C) on its fine h*
+     * collision; on the port's coarse l* the normal of the one triangle under the ankle rolled the feet sideways while
+     * the shins stayed upright (a turned ankle when standing on a slant, a play report 2026-12-04). Here: rays at the
+     * ankle and the toe, the foot turned about its own horizontal cross axis so the toe follows the ground's rise
+     * (no roll), within +-25 deg, smoothed (the coarse ground's steps), weighted by how planted the foot is */
+    model_world(pose, at, yaw, w);
+    for (int k = 0; k < 2; k++) {
+        const int ankle = fb[3 * k + 2];
+        int toe = -1;
+        for (int b = 0; b < SK_BONES && toe < 0; b++)
+            if (sk_parent[b] == ankle)
+                toe = b;
+        float A[3], T[3], target = 0;
+        if (toe >= 0) {
+            v3_of(w[ankle], A), v3_of(w[toe], T);
+            ColHit ha, ht;
+            const float dx = T[0] - A[0], dz = T[2] - A[2], dh = sqrtf(dx * dx + dz * dz);
+            if (dh > 0.03f && col_floor(A[0], A[2], A[1] + f[FIK_UP], A[1] - f[FIK_DOWN], COL_SOLID, &ha) &&
+                col_floor(T[0], T[2], T[1] + f[FIK_UP], T[1] - f[FIK_DOWN], COL_SOLID, &ht))
+                target = clampf(atan2f(ht.y - ha.y, dh), -FIK_PITCH_MAX, FIK_PITCH_MAX) * fik.planted[k];
+        }
+        fik.pitch[k] += (target - fik.pitch[k]) * FIK_GAIN(FIK_PITCH_GAIN);
+        const float ang = fik.pitch[k] * fik.on;
+        if (toe < 0 || fabsf(ang) < 1e-4f)
+            continue;
+        /* the axis: the foot's horizontal direction crossed with up (a positive turn raises the toe) */
+        float d[3] = {T[0] - A[0], 0, T[2] - A[2]}, kx[3], ax[3], q[4];
+        if (norm3(d) < 1e-4f)
+            continue;
+        kx[0] = -d[2], kx[1] = 0, kx[2] = d[0];  /* d x up */
+        to_local(w[sk_parent[ankle]], kx, ax), norm3(ax), q_axis(ax, ang, q);
+        q_mul(q, pose[ankle].q, pose[ankle].q);
+    }
+    return fik.pelvis * fik.on;
+#undef FIK_GAIN
+}
 
 void player_draw(const Player *p)
 {
     static BoneLocal cur[MAX_BONES], from[MAX_BONES], target[MAX_BONES];
-    static int last_anim = -2;
-    static float blend = 1;
+    static long last_key = -2;
+    static float fade = 1, fade_len = 1;
+    /* the action drawn last frame; the one fading out */
+    static int last_anim = -1, last_loop, from_anim = -1, from_loop;
+    static float last_t, from_t;
     int anim, loop;
     float t;
+    long key;  /* what the pose shows: -3 the locomotion's clips, -1 standing, else the playing anim's start */
+    const int clips = p->nlb > 0 && p->state != ST_DEAD && p->state != ST_FALL;
     switch (p->state) {
-    case ST_MOVE: anim = model_anim(anims[p->loco].id), t = p->loco_t, loop = 1; break;
+    case ST_MOVE: anim = model_anim(anims[p->loco].id), t = p->loco_t, loop = 1, key = -1; break;
     case ST_ATTACK:
     case ST_ROLL:
     case ST_JUMP:
     case ST_LAND:
     case ST_FALL:
-    case ST_DEAD: anim = model_anim(anims[p->anim].id), t = p->t, loop = anims[p->anim].loop; break;
-    default: anim = model_anim(0), t = p->idle_t, loop = 1;
+    case ST_DEAD:
+        anim = model_anim(anims[p->anim].id), t = p->t, loop = anims[p->anim].loop;
+        key = (long)(p->anim_serial & 0xFFFFF) * 1024 + p->anim;
+        break;
+    default: anim = model_anim(0), t = p->idle_t, loop = 1, key = -1;
     }
     {  /* the playing anim's TAE sound events (footsteps, swings, armor, voice: src/sound.c) */
-        int key = p->state == ST_MOVE ? anims[p->loco].key : p->state == ST_IDLE ? 0 : anims[p->anim].key;
+        int skey = p->state == ST_MOVE ? anims[p->loco].key : p->state == ST_IDLE ? 0 : anims[p->anim].key;
         float len = anim >= 0 ? model_anim_length(anim) : 0, st = loop && len > 0 ? fmodf(t, len) : t;
-        snd_anim(SND_OWNER_PLAYER, 0, key, st, (const float *)&p->pos);  /* V3 as float[3] */
+        snd_anim(SND_OWNER_PLAYER, 0, skey, st, (const float *)&p->pos);  /* V3 as float[3] */
     }
-    if (anim != last_anim) {
-        if (last_anim != -2)
+    if (clips)
+        key = -3;
+    static unsigned stand_seen;
+    if (p->stand_serial != stand_seen)  /* a stand: no fade from the pose at the old spot */
+        stand_seen = p->stand_serial, last_key = -2;
+    if (key != last_key) {
+        /* into the clips: they carry their own weights (what was drawn is among them), the fade in progress goes on */
+        int carried = last_key == -1;  /* (standing is their standing clip; an action fading out is a clip of theirs) */
+        for (int i = 0; i < p->nlb && !carried; i++)
+            carried = p->lb[i].kind == 2;
+        if (last_key != -2 && (key != -3 || !carried)) {  /* (a large turn's cut: the run comes in over 620's pose) */
             memcpy(from, cur, sizeof cur);
-        blend = last_anim == -2 ? 1 : 0;
-        last_anim = anim;
+            /* an action fading out goes on playing under what comes in (Havok's easing-out controls); a frozen last
+             * pose under the run made the feet glide with the body for the whole fade (a run after the large turn's
+             * cut: DSR's drawn feet plant at once, measured on its skeleton) */
+            from_anim = last_key >= 0 && last_anim >= 0 ? last_anim : -1, from_t = last_t, from_loop = last_loop;
+            fade = 0, fade_len = key == -1   ? IDLE_BLEND
+                                 : key == -3 ? lb_blend_of(p->lb[p->nlb - 1].kind, p->lb[p->nlb - 1].anim)
+                                             : p->pose_blend;  /* (the clip's own blend: a cut's run enters at full
+                                                                * weight, .blend 1, but DSR draws it in over its
+                                                                * 0.333 s) */
+        } else if (last_key == -2)
+            fade = 1;
+        last_key = key;
     }
-    model_sample(anim, t, loop, target);
-    blend += p->frame_dt / BLEND_TIME;
-    if (blend < 1)
-        model_blend(from, target, blend, cur);
+    if (clips)
+        lb_pose(p, target);
+    else if (key == -1)
+        stand_pose(p, target);
+    else {
+        model_sample(anim, t, loop, target);
+        if (p->sync_b >= 0 && p->sync_w > 0 && key >= 0) {  /* c1_12's second clip at its synced time */
+            static BoneLocal second[MAX_BONES];
+            const float la = anims[p->anim].length, lb = anims[p->sync_b].length;
+            model_sample(model_anim(anims[p->sync_b].id), la > 0 ? t * lb / la : 0, 0, second);
+            model_blend(target, second, p->sync_w, target);
+        }
+    }
+    last_anim = key >= 0 ? anim : -1, last_t = t, last_loop = loop;
+    fade += fade_len > 0 ? p->frame_dt / fade_len : 1;
+    if (fade < 1 && from_anim >= 0)
+        from_t += p->frame_dt, model_sample(from_anim, from_t, from_loop, from);
+    if (fade < 1)
+        model_blend(from, target, smooth01(fade), cur);
     else
         memcpy(cur, target, sizeof cur);
     /* upper-body layer (guard poses, ESD layer 4): its pose replaces the Spine bone and every bone below it,
@@ -87,13 +389,18 @@ void player_draw(const Player *p)
             if (upper[i])
                 cur[i] = mixed[i];
     }
-    /* the body at its drawn yaw: the facing plus the turn lag (player_loco.c body_turn) */
-    const float yaw = player_body_yaw(p);
+    /* foot placement on the drawn pose (a copy: cur is the next frame's fade base) */
+    static BoneLocal drawn[MAX_BONES];
+    memcpy(drawn, cur, sizeof drawn);
+    const float drop = foot_ik(p, drawn, player_body_yaw(p));
+    const V3 at = v3(p->pos.x, p->pos.y + drop, p->pos.z);
     /* the player's shadow (shadow.c): the silhouette, drawn from the sun into its target first; else a blob */
     if (shadow_sil_begin(p->pos)) {
-        model_draw(cur, p->pos, yaw, 0);
+        model_draw(drawn, at, player_body_yaw(p), 0);
         shadow_sil_end();
     } else
         shadow_add(p->pos, COL_PLAYER_R, 1);
-    model_draw(cur, p->pos, yaw, p->invincible);
+    /* the body at its drawn yaw: DSR turns Upper_Root and Lower_Root (the children of Master that carry the whole body)
+     * by the lag, the same as turning the model about its feet while Master stays over them */
+    model_draw(drawn, at, player_body_yaw(p), p->invincible);
 }

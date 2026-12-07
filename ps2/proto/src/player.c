@@ -154,15 +154,25 @@ float win_start(int anim, int type)
     return -1;
 }
 
+/* the drawn pose's fade-in for anims with no TAE event 16 and no ESD blend argument (damage, riposte, events):
+ * ASSUMED (the old crossfade's) */
+#define POSE_BLEND_NONE 0.15f
+
 /* The action's stamina leaves when its first AttackBehavior / PCBehavior event fires (the exporter's STAMINA_AT
  * window), as in DSR (live trace: a23 3000's 20 at 0.534 s, its event at 0.533 s; TECH_DEBT esd-3); an action cut
  * before that event never pays. Anims with a cost but no such window pay at the start. */
+
 void start_anim(Player *p, PlayerState st, int anim, int stamina_cost)
 {
     p->state = st;
     p->anim = anim;
     p->t = 0;
     p->speed = 0;
+    p->anim_serial++;
+    p->stand_stop = 0;  /* (standing after an action is the idle) */
+    p->idle_t = 0;  /* (the idle clip starts again when the action ends: live anim pool, a00 0 enters at its time 1/60
+                     * the frame after a landing; it had run on from boot, its head turned anywhere) */
+    p->pose_blend = anims[anim].blend >= 0 ? anims[anim].blend : POSE_BLEND_NONE;
     p->sync_b = -1, p->sync_w = 0, p->sync_rate = 1;
     if (!IS_QTURN(anim))  /* the action replaces the locomotion's clips */
         p->nlb = 0;
@@ -266,6 +276,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     V3 old = p->pos;
     p->frame_dt = dt;
     p->dash_t = p->state == ST_MOVE && IS_DASH(p->loco) ? p->dash_t + dt : 0;  /* (WalkAnim's dash timer) */
+    p->stand_t += dt;
     /* stats / equipment changed in a menu (level up, armour): new maxima at once (chrstat.c) */
     if (chr_stats.valid && (p->hp_max != chr_stats.hp_max || p->stamina_max != chr_stats.stamina_max)) {
         if (p->hp > 0)
