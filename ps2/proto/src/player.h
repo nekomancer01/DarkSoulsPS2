@@ -47,7 +47,9 @@ typedef struct Player {
     float loco_t;       /* time in the looping walk/run/dash animation, advanced by speed */
     float idle_t;
     int stamina, stamina_max;  /* int, as chr+0x3F8 / +0x3FC in the game */
+    int stamina_due;    /* the playing action's stamina cost, taken at its STAMINA_AT window (TECH_DEBT esd-3) */
     float regen_acc;    /* fractional regen carried between frames (chr+0x1E0) */
+    float regen_off;    /* the TAE 225 regen register as the cut (1 - ctx+0x9C / 100): player_stamina.c regen_step */
     float dash_acc;     /* dash time since the last -1 tick (chr+0x1F0) */
     float dash_lock;    /* no-dash timer after a dash emptied stamina (chr+0x1F4) */
     int gait;           /* -1 no stick, 0 walk, 1 run (WalkAnim_Twist +0x140) */
@@ -105,6 +107,11 @@ typedef struct Player {
     int esd_layer, esd_group;  /* c1_3 layer (anim slot priority) and ESD group of the playing ESD anim */
     int esd_loco;       /* ESD c1_101: locomotion (WalkAnim) enabled */
     float circle_held;  /* seconds Circle has been down: tap = roll / backstep, hold = dash */
+    /* Circle's stick memory (player.c roll_memory): the stick of the last frames (tilt, world heading, age in s),
+     * the backstep armed at the press (stick centred), a step already fired this press, the roll's heading */
+    float stick_mem_tilt[6], stick_mem_yaw[6], stick_mem_age[6];
+    int step_armed, step_fired, roll_yaw_set;
+    float roll_yaw;
     /* the locomotion's clips as DSR's anim blender keeps them (player_loco.c lb_*): the standing clip, the loops, an
      * action fading out under them; the last one not fading out is the current one. Empty = standing, full weight */
     struct LocoClip {
@@ -126,7 +133,9 @@ typedef struct Player {
                          * shows), 2 the engine (events, throws, the large turn, the dash stop), 0 none */
     int invincible, hitting;
     float frame_dt;     /* last update's dt, for animation blending in player_draw */
-    float dash_t;          /* s in the dash loop (WalkAnim's dash timer: the dash quick turn) */
+    int sync_b;            /* c1_12's second clip (an anims index) played with the action, synced to it; -1 none */
+    float sync_w, sync_rate; /* its weight (f272), and the action's time rate that ends both at their blended length */
+    float dash_t;          /* s in the dash loop (WalkAnim's dash timer: the jump, the dash quick turn) */
     int on_map;         /* walk on the map's navmesh instead of the infinite plane */
     int hp, hp_max;     /* max from VIT (combat_player_hp_max, 594 for the Warrior); < 0 when dead (ESD f1000() < 0) */
     int last_fall_damage;  /* HP lost on the latest landing (HUD) */
@@ -150,6 +159,7 @@ void cam_input(const Player *p, const Input *in, float *cam_yaw, float *cam_pitc
 /* The yaw the body is drawn (and the weapon placed) at: the facing plus the turn lag (Player.yaw_lag) */
 float player_body_yaw(const Player *p);
 int player_move_set(void);                  /* MoveParam row of the load class: 0 / 5 / 10 / 15 */
+int player_regen_pct(const Player *p);      /* TAE 225 regen percent in force now (DSR ctx+0x9C) */
 /* The orbit camera behind the player (frame.c's simulate phase): the follow height (*cam_y) and wall pull-in
  * (*cam_dist) carried between frames, the eye and target out, then r_camera */
 void cam_follow(const Player *p, float cam_yaw, float cam_pitch, float dt, int col_ok, float *cam_y, float *cam_dist,

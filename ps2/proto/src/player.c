@@ -47,6 +47,21 @@
 
 #define ROLL_TAP 0.40f         /* FUN_140398920: Circle held > 0.4 s (0x141A2C0A0) = dash request, shorter = roll */
 
+/* Measured in DSR (scripted recordings, three identical frame-locked runs each): an armed backstep (stick centred at
+ * the press) fires 8 DSR frames after the press if Circle is still held; the roll direction is the stick over the
+ * release frame and the 4 frames before it, as a max decayed 0.9 per 60 Hz frame */
+/* the backstep's box: FUN_140398920 arms it at the press, and takes it over a roll at the release, with both stick axes
+ * (the rescaled stick, its smaller axis zeroed) within 0.45 (DAT_141A2C09C); the roll memory's decayed stick counts
+ * only beyond it (0.9^k > 0.45 up to 7 frames: the live 7 / 8-frame boundary). Live DSR backsteps with the stick at
+ * 0.40-0.48 (walking), where a centred-stick test rolls */
+#define STEP_BOX 0.45f
+
+#define STEP_HOLD (8.0f / 60)  /* = FUN_140398920's 0.12 s timer (DAT_141A2C0B4) run down at 60 Hz: the 8th frame */
+
+#define ROLL_MEM_AGE (4.0f / 60)
+
+#define ROLL_MEM_DECAY 0.9f
+
 #define HALF_DSR_FRAME (0.5f / 60)
 
 /* Turning on the spot without lock-on (TurnAnim's free path FUN_1403A0440): standing (no move input) for more than
@@ -114,6 +129,7 @@ void player_init(Player *p)
     p->loco = ANIM_WALK;
     p->gait = p->gait_prev = -1;
     p->lb_act = -1;
+    p->sync_b = -1, p->sync_rate = 1;
     p->esd_loco = 1;
     /* c0000.esd, packed by tools/export_esd.py; the blob stays allocated for the ESD tables */
     static void *blob;
@@ -138,24 +154,36 @@ float win_start(int anim, int type)
     return -1;
 }
 
+/* The action's stamina leaves when its first AttackBehavior / PCBehavior event fires (the exporter's STAMINA_AT
+ * window), as in DSR (live trace: a23 3000's 20 at 0.534 s, its event at 0.533 s; TECH_DEBT esd-3); an action cut
+ * before that event never pays. Anims with a cost but no such window pay at the start. */
 void start_anim(Player *p, PlayerState st, int anim, int stamina_cost)
 {
     p->state = st;
     p->anim = anim;
     p->t = 0;
     p->speed = 0;
+    p->sync_b = -1, p->sync_w = 0, p->sync_rate = 1;
     if (!IS_QTURN(anim))  /* the action replaces the locomotion's clips */
         p->nlb = 0;
     p->loco_pending = 0;
     p->loco_cut = 0;
     p->turning = 0; /* (an action cuts a large turn short; the turn sets it again after starting its anim) */
     p->anim_src = 2;  /* the engine, unless the ESD's command marks it (player_esd_cmd) */
-    set_stamina(p, p->stamina - stamina_cost);
+    p->stamina_due = 0;
+    if (stamina_cost > 0 && win_start(anim, STAMINA_AT) > 0)
+        p->stamina_due = stamina_cost;
+    else
+        set_stamina(p, p->stamina - stamina_cost);
 }
 
 /* Running jump: Circle released while dashing opens a 0.2 s window (FUN_140398920 +0x340 = 0x3E4CCCCD); pressing it
  * again requests slot 42 -> ESD group 1 state 36: f1001() > 10, c1_1001(-30), anim f110(5) = MoveParam dashEscapeF */
 #define JUMP_WINDOW 0.2f
+
+/* ...and only from a dash, as FUN_14037BB60 tells it: WalkAnim dashing with its dash timer over 0.3 s (DAT_1412E9AAC);
+ * a shorter dash's re-press is a roll (live DSR: 0.17 s of dash, Circle again -> a00 700) */
+#define DASH_STATE_T 0.3f
 
 /* the dash's quick turn wants the dash timer at 0.4 s or more (TurnAnim FUN_140381FE0 / FUN_14039F980) */
 #define QUICK_DASH_T 0.4f
@@ -202,6 +230,35 @@ static int guard_up(const Player *p)
     /* (and the lowering's first frame: the pool's byte goes back to 1 a frame after the release, live) */
     return p->ovl_anim >= 0 && ((p->ovl_anim != ANIM_GUARD_END && p->ovl_anim != ANIM_GUARD_MOVE_END) ||
                                 p->ovl_t < HALF_DSR_FRAME);
+}
+
+/* c1_12's second clip (the landings: 1755 with 1760 by the equip load). DSR's f272 (FUN_1403607B0) is the load
+ * percentage of FUN_1402DF510 (inventory weight / max load x 100 x a ring factor, not modelled) truncated to an
+ * integer, / 100, clamped to 0..1; the pair is time-synced (Havok's sync blend): length (1 - w) LA + w LB, each clip
+ * at its own length's share of it, so the first clip's time runs at LA / that */
+float esd_f272(void)
+{
+    if (!chr_stats.valid || chr_stats.equip_max <= 0)
+        return 0;
+    const float pct = (float)(int)(chr_stats.equip_weight / chr_stats.equip_max * 100.0f) / 100.0f;
+    return pct < 0 ? 0 : pct > 1 ? 1 : pct;
+}
+
+/* The roll direction from the stick memory: the strongest stick of the frames within ROLL_MEM_AGE (this frame
+ * included), its tilt decayed ROLL_MEM_DECAY per 60 Hz frame of age; 0 when none of them left the dead zone */
+static int roll_memory(const Player *p, float *yaw)
+{
+    float best = 0;
+    int k = -1;
+    for (int i = 0; i < 6 && p->stick_mem_age[i] < ROLL_MEM_AGE + HALF_DSR_FRAME; i++) {
+        float v = p->stick_mem_tilt[i] * powf(ROLL_MEM_DECAY, p->stick_mem_age[i] * 60);
+        if (p->stick_mem_tilt[i] > 0 && v > STEP_BOX && v > best)
+            best = v, k = i;
+    }
+    if (k < 0)
+        return 0;
+    *yaw = p->stick_mem_yaw[k];
+    return 1;
 }
 
 void player_update(Player *p, const Input *in, float cam_yaw, float dt)
@@ -258,18 +315,42 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     p->still_t = moving ? 0 : p->still_t + dt;
 
     /* Circle: tap (release before ROLL_TAP) = roll / backstep, hold = dash, as in DS1; released while dashing and
-     * pressed again within JUMP_WINDOW = running jump (FUN_140398920; the DSR L3-jump option is not modelled) */
-    int roll_pressed = 0, jump_pressed = in->circle && p->circle_held == 0 && p->jump_window > 0;
+     * pressed again within JUMP_WINDOW = running jump (FUN_140398920; the DSR L3-jump option is not modelled).
+     * Which step, measured in DSR (scripted recordings, frame-locked): a roll goes the way of the stick over the
+     * release frame and the 4 DSR frames before it (roll_memory); without one, a backstep only if the stick was centred
+     * on the press frame (armed), else nothing. An armed backstep also fires STEP_HOLD after the press while Circle is
+     * still held. */
+    for (int i = 5; i > 0; i--)
+        p->stick_mem_tilt[i] = p->stick_mem_tilt[i - 1], p->stick_mem_yaw[i] = p->stick_mem_yaw[i - 1],
+        p->stick_mem_age[i] = p->stick_mem_age[i - 1] + dt;
+    p->stick_mem_tilt[0] = tilt, p->stick_mem_yaw[0] = stick_yaw, p->stick_mem_age[0] = 0;
+    /* the jump (FUN_140398920): Circle down with its hold time (+0x260) above 0 and under the dash threshold while the
+     * window (+0x340) is open. The hold time is added at the end of the manipulator's update, so the press frame reads
+     * 0 and the jump comes on the next frame (live DSR: pressed on one frame, a00 900 on the next); the window is set
+     * on the release frame and counted down at the end of that same frame */
     if (p->jump_window > 0)
         p->jump_window -= dt;
-    if (in->circle)
+    int roll_pressed = 0, step_back = 0,
+        jump_pressed = in->circle && p->circle_held > 0 && p->circle_held < ROLL_TAP && p->jump_window > 0;
+    float roll_yaw = stick_yaw;
+    if (in->circle) {
+        if (p->circle_held == 0)
+            p->step_armed = fmaxf(fabsf(in->mx), fabsf(in->my)) <= STEP_BOX, p->step_fired = 0;
         p->circle_held += dt;
-    else {
-        if (p->circle_held > 0 && p->circle_held < ROLL_TAP && p->stamina > STEP_RELEASE_MIN)
-            roll_pressed = 1;
-        if (p->circle_held >= ROLL_TAP && p->state == ST_MOVE && IS_DASH(p->loco) && moving)
-            p->jump_window = JUMP_WINDOW;
-        p->circle_held = 0;
+        if (p->step_armed && !p->step_fired && p->circle_held - dt > STEP_HOLD - HALF_DSR_FRAME &&
+            p->stamina > STEP_RELEASE_MIN && !roll_memory(p, &roll_yaw))
+            step_back = 1, p->step_fired = 1;
+    } else {
+        if (p->circle_held > 0 && p->circle_held < ROLL_TAP && !p->step_fired && p->stamina > STEP_RELEASE_MIN) {
+            if (roll_memory(p, &roll_yaw))
+                roll_pressed = 1;
+            else if (p->step_armed)
+                step_back = 1;
+        }
+        if (p->circle_held >= ROLL_TAP && p->state == ST_MOVE && IS_DASH(p->loco) && p->dash_t > DASH_STATE_T && moving)
+            p->jump_window = JUMP_WINDOW;  /* (the next frame counts it down before the check, as DSR's release frame
+                                            * does at its end) */
+        p->circle_held = 0, p->step_armed = 0;
     }
     int dashing = in->circle && p->circle_held >= ROLL_TAP && p->gait == 1 && p->run_t > DASH_RUN_TIME &&
                   p->stamina >= 1 && p->dash_lock <= 0;
@@ -338,14 +419,16 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             /* locked on, the PadManipulator picks the roll by the stick against the facing: 15 forward, 16 back,
              * 17 left, 18 right (group 1 states 32 / 33 / 35 / 34 play f110(0 / 1 / 2 / 3)) */
             int slot = REQ_ROLL_F;
-            if (p->lock && moving) {
-                float d = stick_yaw - p->yaw;
+            if (p->lock) {
+                float d = roll_yaw - p->yaw;
                 while (d > 3.14159265f) d -= 6.2831853f;
                 while (d < -3.14159265f) d += 6.2831853f;
                 slot = fabsf(d) < 0.785f ? 15 : fabsf(d) > 2.356f ? 16 : d > 0 ? 18 : 17;
             }
-            p->trig[moving ? slot : REQ_BACKSTEP] = 1;
-        }
+            p->trig[slot] = 1;
+            p->roll_yaw = roll_yaw, p->roll_yaw_set = 1;  /* the roll turns this way (not the release frame's stick) */
+        } else if (step_back)
+            p->trig[REQ_BACKSTEP] = 1;
     }
     /* R1 next to an enemy's back (or a parried enemy's front) throws instead of attacking: the engine starts the
      * ThrowParam pair, outside the ESD (c0000.esd has no state for a23 3400 / 3201) */
@@ -457,7 +540,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         if (p->hitstop > 0)  /* hit stop: the anim (and its root motion) holds for hitStopTime (TECH_DEBT combat-12) */
             p->hitstop -= dt;
         else
-            p->t += dt;
+            p->t += dt * p->sync_rate;  /* (c1_12's synced pair: the first clip's time at its share of their length) */
+        stamina_due_tick(p);
         root_at(p->anim, p->t, &f1, &s1);
         /* the root's rotation turns the facing (the large / quick turns 620 / 640); its translation is in the anim's
          * own start frame, so it goes along the facing the anim started from (live DSR: 620 moves straight back from
@@ -504,7 +588,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             p->lb_act = p->anim, p->lb_act_t = p->t;  /* (it fades out under what follows it) */
         p->invincible = in_window(p->anim, FLAG_INVINCIBLE, p->t);
         p->hitting = in_window(p->anim, -1, p->t);
-        stamina_tick(p, p->anim, p->t, dt);
+        stamina_tick(p, p->anim, p->t, dt);  /* (the TAE 225 register: regen_step) */
         ticked = 1;
         /* landing is engine-driven (not an ESD state): it ends by itself or by a move cancel. Its last frame has
          * moved by its clip: the locomotion takes it over next frame (lb_act, fading out), as after an action the ESD

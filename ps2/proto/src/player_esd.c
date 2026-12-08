@@ -90,7 +90,9 @@ static void apply_flag(Player *p, int f)
 {
     static const unsigned char lh[] = {1, 19, 20, 51, 52}, magic[] = {2, 3},
         steps[] = {9, 10, 11, 12, 15, 16, 17, 18, 42},
-        common[] = {0, 1, 2, 3, 9, 10, 11, 12, 15, 16, 17, 18, 19, 20, 42, 51, 52},
+        /* live DSR (a request-layer trace of a backstep): Common Key Input opens slot 14 (item) with the rest, on the
+         * same frame (ctx+0x1A0); flag 97 still hides 2 / 3 / 14 where an anim sets it (no_magic) */
+        common[] = {0, 1, 2, 3, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 42, 51, 52},
         guard[] = {1, 21, 51, 52}, common_hold[] = {0, 1, 5, 21, 51, 52};
     static const struct { unsigned char flag; unsigned bit; } a0[] = {
         {7, 1}, {3, 2}, {5, 4}, {6, 8}, {8, 0x10}, {11, 0x20}, {78, 0x20}, {17, 0x40}, {18, 0x80}, {56, 0x100},
@@ -131,6 +133,15 @@ static void apply_flag(Player *p, int f)
             p->ctx_a4 |= a4[i].bit;
 }
 
+/* A ChrActionFlag window active at anim time t. TAE times sit on the 30 fps grid and t sums 1/30 steps in float, so
+ * the start compares with 1/60 s of slack, half a 30 Hz frame (a window must not start a frame late by rounding; in
+ * the Lab at 60 Hz the slack is a whole DSR frame, and the 60 Hz results were measured with it). (The Anim Cancel
+ * windows of anims with flag 72 arrive already advanced by its ArgA: tools/export_player.py, TECH_DEBT esd-14.) */
+static int flag_on(const Window *w, float t)
+{
+    return t >= w->start - 1 / 60.0f && t < w->end;
+}
+
 /* Before the ESD steps: this frame's flags from the playing anim's TAE windows, then the request latches */
 void update_requests(Player *p)
 {
@@ -144,9 +155,13 @@ void update_requests(Player *p)
     int anim = flag_anim(p);
     if (anim >= 0) {
         const AnimData *a = &anims[anim];
-        float t = playing_anim(p) ? p->t : fmodf(p->loco_t, loop_len(anim));
+        /* the anim time this frame reaches (the ESD steps after the anim advances): live DSR buffers an R1 pressed on
+         * the frame its Key Input window opens (a second R1 0.50 s into the first chains, 0.45 s does not); the time
+         * before the advance was a 30 Hz frame stale and missed it */
+        float adv = p->hitstop > 0 ? 0 : p->frame_dt;
+        float t = playing_anim(p) ? p->t + adv : fmodf(p->loco_t + p->frame_dt, loop_len(anim));
         for (int i = 0; i < a->nwin; i++)
-            if (a->win[i].type > 0 && t >= a->win[i].start && t < a->win[i].end)
+            if (a->win[i].type > 0 && flag_on(&a->win[i], t))
                 apply_flag(p, a->win[i].type);
     }
     /* an upper-body anim the archives lack (the two-hand changes a00 30 / 42 / 90): its state waits for flags that
@@ -161,7 +176,7 @@ void update_requests(Player *p)
     if (p->ovl_anim >= 0) {
         const AnimData *a = &anims[p->ovl_anim];
         for (int i = 0; i < a->nwin; i++)
-            if (a->win[i].type > 0 && p->ovl_t >= a->win[i].start && p->ovl_t < a->win[i].end)
+            if (a->win[i].type > 0 && flag_on(&a->win[i], p->ovl_t))
                 apply_flag(p, a->win[i].type);
     }
     /* FUN_140388020: no stamina, no buffered requests */
@@ -201,6 +216,18 @@ void update_requests(Player *p)
             p->held[i] = 1;
     }
 
+}
+
+static void c1_12_sync(Player *p, int anim, int sel, int anim_b, float w)
+{
+    const int b = anim_b >= 0 ? anim_for(sel, anim_b) : -1;
+    if (b < 0 || model_anim(anims[b].id) < 0 || w <= 0)
+        return;
+    w = w > 1 ? 1 : w;
+    const float la = anims[anim].length, lb = anims[b].length, len = (1 - w) * la + w * lb;
+    if (la <= 0 || len <= 0)
+        return;
+    p->sync_b = b, p->sync_w = w, p->sync_rate = la / len;
 }
 
 /* One ESD step, the last thing in the frame: it may start or end an action (player_esd_cmd) for the next frame to
@@ -352,6 +379,7 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
     case 257: v = 0; break;      /* movement set (MoveParam row): row 0, as f110 */
     case 267: v = p->ctx_1e0; break;
     case 271: v = (p->ctx_a4 >> 10) & 1; break;    /* flag 66 Special Transition */
+    case 272: v = esd_f272(); break;    /* the equip load 0..1 (FUN_1403607B0): c1_12's blend weight */
     case 278: v = s == 0 ? GUARD_MOTION_L : s == 1 || (s == -1 && p->hold_style == 3) ? GUARD_MOTION_R : 0;
         break;  /* guardmotionCategory (-1: the two-handed weapon's) */
     case 287: v = (p->ctx_1dc >> 15) & 1; break;
@@ -408,8 +436,10 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
         }
         return 1;
     case 3:     /* SetAnim(weaponSel, animId, layer, blend, loop) */
-    case 12:    /* (weaponSel, animA, animB, layer, blend, loop, f272()): landings 1750 / 1755 (group 0 states 31 / 32);
-                 * animA is played, the animB blend by f272 is not modelled (TECH_DEBT esd-6) */
+    case 12:    /* (weaponSel, animA, animB, layer, blend, loop, f272()): the landings (group 0 states 31-33). DSR plays
+                 * both clips, animB at weight f272 (the equip load), time-synced to their weighted length (live anim
+                 * pool, a dash off a 7.9 m drop: 1755 at 0.79 and 1760 at 0.21 run at 0.845x and 1.584x and end
+                 * together at 1.58 s; c1_12_sync above) */
     case 4:     /* SetMoveSyncAnim: same here (the speed sync is not modelled) */
     case 13: {  /* (weaponSel, animId, layer, blend, loop, ...): a looping c1_4, the guard holds (group 1 states 77,
                  * 80-82) */
@@ -463,13 +493,19 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
         if (player_lock_target(p, tp) && !(anim >= ANIM_ROLL_B && anim <= ANIM_STEP_O) && anim != ANIM_ROLL &&
             anim != ANIM_BACKSTEP)
             p->yaw = atan2f(tp[0] - p->pos.x, tp[2] - p->pos.z);  /* attacks go at the target */
+        else if ((anim == ANIM_ROLL || (anim >= ANIM_ROLL_B && anim <= ANIM_STEP_O)) && p->roll_yaw_set && !p->lock)
+            p->yaw = p->roll_yaw;  /* the remembered stick (roll_memory): it may be centred by now */
         else if (esd_moving && anim != ANIM_BACKSTEP && !p->lock && !(p->ctx_1dc & 3u))
             /* (locked: rolls keep the facing; a quick turn's request (ctx+0x1DC bits 0 / 1) stops the turn code: a00
              * 640 turns by its own root motion, live DSR) */
             p->yaw = esd_stick_yaw;
-        /* attack stamina: BehaviorParam_PC of the anim's AttackBehavior, taken at the start (TECH_DEBT esd-3) */
+        p->roll_yaw_set = 0;
+        /* attack stamina: BehaviorParam_PC of the anim's AttackBehavior, taken at its first such event (start_anim,
+         * TECH_DEBT esd-3) */
         start_anim(p, st, anim, anims[anim].stamina);
         p->anim_src = 1;
+        if (id == 12 && n > 6)
+            c1_12_sync(p, anim, (int)a[0], (int)a[2], a[6]);
         if (IS_QTURN(anim)) {  /* the quick turn comes in as a clip over the loops still fading (live pool) */
             lb_push(p, 2, anim, 0, 1);  /* (its fade counting at once: it moves on its first step, live) */
             p->lb[p->nlb - 1].born = 0;  /* (its time with p->t: from the next frame's step) */
