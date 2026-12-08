@@ -271,7 +271,10 @@ int test_frozen(void) { return frozen || shot_wait; }
 static int teleport(Player *pl, float x, float y, float z, float yaw)
 {
     ColHit h;
-    int ok = col_floor(x, z, y + 3, y - 10, COL_SOLID, &h);
+    /* a given height the player's ground sweep holds (its 0.32 m sphere, pxproxy.c, on an edge with the centre past
+     * it: DSR's own position from a recording) stands; else the floor under the point */
+    int ok = col_sphere_floor(x, z, y + 0.1f, y - 0.1f, COL_PLAYER_R * 0.8f, COL_SOLID, &h) ||
+             col_floor(x, z, y + 3, y - 10, COL_SOLID, &h);
     pl->pos = v3(x, ok ? h.y : y, z);
     if (yaw != SPAWN_KEEP_YAW)
         pl->yaw = yaw;

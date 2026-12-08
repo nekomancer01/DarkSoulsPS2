@@ -8,7 +8,8 @@ Layout (little-endian, offsets from the start of the file):
           f32 grid_x0, f32 grid_z0, f32 cell, u32 gw, u32 gd,
           u32 off_verts, u32 off_tris, u32 off_cells, u32 off_list, u32 nlist, pad to 80 bytes
   verts   s16 x, y, z per vertex: world = origin + v * scale (shared, deduplicated after quantization)
-  tris    u16 a, b, c; u8 hit_filter (MSB1 HitFilterID, 8 = Normal); u8 material (hkx subpart material id)
+  tris    u16 a, b, c; u8 hit_filter (MSB1 HitFilterID, 8 = Normal); u8 material (hkx subpart material id; ids over
+          255 by the character proxy's slide class: 254 for 300-399, 253 for 400-599, else 255)
   cells   u32[gw * gd + 1]: triangles of cell (ix, iz) are list[cells[iz * gw + ix] .. cells[iz * gw + ix + 1]]
   list    u16 triangle indices; a triangle is listed in every x/z cell its footprint overlaps
 """
@@ -67,7 +68,10 @@ def build(subs, cell):
         return vidx[q]
 
     for s in subs:
-        mat = s["material"] if 0 <= s["material"] < 256 else 255
+        # (one byte: ids over 255 keep the class the proxy's slide reads, FUN_1402BDCD0: 300-399 no slide -> 254,
+        # 400-599 always slide -> 253, the rest 255; 100-199, the other no-slide class, fit as they are)
+        m = s["material"]
+        mat = m if 0 <= m < 256 else 254 if 300 <= m < 400 else 253 if 400 <= m < 600 else 255
         for t in s["tris"]:
             a, b, c = (vert(p) for p in t)
             if a != b and b != c and a != c:

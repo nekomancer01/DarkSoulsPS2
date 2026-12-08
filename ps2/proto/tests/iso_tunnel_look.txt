@@ -22,6 +22,9 @@ approach -36.6,-0.8 0.8 1
 shot t_07
 approach -42.6,-4.5 0.8 1
 shot t_08
+# (round the aqueduct wall's crease: two contact planes 8 deg apart, where the character proxy's solver stops a
+# straight walk)
+approach -43.9,-5.4 0.8 1
 approach -44.8,-8.4 0.8 1
 shot t_09
 approach -48.9,-11.0 0.8 1

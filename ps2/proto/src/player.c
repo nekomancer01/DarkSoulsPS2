@@ -119,7 +119,7 @@ void start_anim(Player *p, PlayerState st, int anim, int stamina_cost)
 #define MOBILITY 0.9f
 
 /* Value of a TAE ramp (Grad) of this type at t, or `none` outside every window */
-static float grad_at(int anim, int type, float t, float none)
+float grad_at(int anim, int type, float t, float none)
 {
     const AnimData *a = &anims[anim];
     for (int i = 0; i < a->ngrad; i++) {
@@ -136,14 +136,6 @@ int playing_anim(const Player *p)
            p->state == ST_FALL || p->state == ST_DEAD;
 }
 
-float gravity_scale(const Player *p)
-{
-    if (!playing_anim(p))
-        return 1;
-    if (in_window(p->anim, FLAG_IGNORE_GRAVITY, p->t))
-        return 0;
-    return grad_at(p->anim, 27, p->t, 1);
-}
 
 /* For combat.c: the TAE id of the attack animation playing, or -1 */
 int player_attack_anim(const Player *p)
