@@ -146,10 +146,54 @@ ANIMS = [
     # Item pickup (src/pickup.c PICKUP_ANIM: treasures, enemy drops): a00 7503, the crouch with the right hand to the
     # floor (ASSUMED, TECH_DEBT item-2; 8000, ObjActParam row 0, is a lever pull)
     ("PICKUP", "a00", 7503, False),
+    # Dash stop (player.c: the stick centred while dashing): a00 511, clip 1.367 s, TAE 225 regen 0 % 0-1.0 s, move
+    # cancel (flag 11) from 0.267 s. Live DSR: centring the stick mid-dash holds regen 1.03 s; releasing only Circle
+    # (still moving) holds none (TECH_DEBT gameplay-14)
+    ("DASH_STOP", "a00", 511, False),
+    # Locomotion of the medium / heavy movement sets (MoveParam rows 5 / 10: walkF, dashF = the run, superDash). Live
+    # DSR (saves edited to 38 % / 76 % load): the run is slower and its speed pulses with the stride (3.40 / 2.75 m/s
+    # median against 3.66), as these loops' own root motion. Row 15 (overloaded) walks 310 only.
+    ("WALK_M", "a00", 300, True),
+    ("RUN_M", "a00", 550, True),
+    ("DASH_M", "a00", 760, True),
+    ("WALK_H", "a00", 310, True),
+    ("RUN_H", "a00", 560, True),
+    ("DASH_H", "a00", 770, True),
+    # Turning on the spot without lock-on: a00 620 (the free-movement turn FUN_1403A0440 plays this one id, through the
+    # remap FUN_140325F70, for either side, when the stick is more than 135 deg (0x141A2C150) from the facing after
+    # more than 0.2 s standing). Its root motion is DSR's live large turn to the 60 Hz frame (2026-12-04: yaw -0.139
+    # rad a frame, the 0.0225 m a frame back, -pi in all after the stick is let go); the move cancel (flag 11) from
+    # 0.233 s is where a held stick snaps the rest and runs (MoveParam largeTurnL / R 604 / 605 are the lock-on turns)
+    ("TURN", "a00", 620, False),
+    # The run / dash quick turn: ESD group 0 state 38 plays a00 640 when the stick heading jumps more than 105 deg
+    # between two frames while running (ctx+0x1DC bit 1, f253; live DSR: 6 frames of its root yaw, then the move
+    # cancel and the run again)
+    ("QUICK_TURN", "a00", 640, False),
+    # The dash's quick turn: group 0 state 37 (f211, ctx+0x1DC bit 0) plays a00 610 the same way (live DSR, a 180 deg
+    # swing mid-dash: 610 for 1.32 s)
+    ("DASH_TURN", "a00", 610, False),
+    # Two-handed movement: the a10 file holds a whole locomotion set, which DSR plays while two-handing (live DSR: the
+    # two-handed run is key 100500, a10's 500, coming in over its TAE 16 0.2 s, not a00 500's 0.333)
+    ("WALK_2H", "a10", 200, True),
+    ("RUN_2H", "a10", 500, True),
+    ("DASH_2H", "a10", 510, True),
+    ("WALK_M_2H", "a10", 300, True),
+    ("RUN_M_2H", "a10", 550, True),
+    ("DASH_M_2H", "a10", 760, True),
+    ("WALK_H_2H", "a10", 310, True),
+    ("RUN_H_2H", "a10", 560, True),
+    # The medium and heavy sets' dash stop (player.c, the stick centred mid-dash): a00 761, regen 0 % 0-1.333 s, move
+    # cancel (flag 11) from 0.8 s. Live DSR's anim pool: the medium dash 760 and the heavy dash 770 both fade into 761
+    # (there is no 771); the light set's is 511 (DASH_STOP)
+    ("DASH_STOP_M", "a00", 761, False),
 ]
 # Played by the event Lua, which goes on at OnChrAnimEnd: the Havok clip's end, not the TAE's last event (their sound
-# events run past it, e.g. 7700: clip 66 frames = 2.17 s, TAE to 5.2 s)
+# events run past it, e.g. 7700: clip 66 frames = 2.17 s, TAE to 5.2 s). (Every one-shot anim now ends at its clip:
+# main() below; these are listed for the loops among them too.)
 CLIP_LENGTH = {7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721, 7722}
+# The death anims keep the TAE's last event as their length: player.c respawns once they have played, a wait that
+# stands in for DSR's event-script timing (TECH_DEBT a4-4), not for their clips (6170 / 6173 are 1-frame poses)
+DEATH_TAE_LENGTH = {6065, 6067, 6070, 6170, 6073, 6173}
 # ChrActionFlag (TAE event 0) values the controller reads; names from DSAnimStudio's TAE.Template.DS1.xml
 FLAGS = {4: "RH_ATTACK_CANCEL", 7: "DISABLE_TURNING", 8: "INVINCIBLE", 11: "MOVE_CANCEL", 26: "STEP_CANCEL",
          27: "IGNORE_GRAVITY", 32: "GENERIC_CANCEL", 51: "DISABLE_FALL_MOTION"}
@@ -168,10 +212,11 @@ GRAD = Struct("Grad", [("type", S16), ("start", FLOAT), ("end", FLOAT), ("v0", F
               "value ramp from v0 at start to v1 at end: type 27 gravity multiplier, 236 root-motion reduction")
 ANIM = Struct("AnimData", [("name", Ptr(CHAR)), ("id", INT), ("key", INT), ("length", FLOAT), ("loop", INT),
                            ("speed", FLOAT), ("stamina", INT), ("win", Ptr(WINDOW)), ("nwin", INT), ("root", Ptr(ROOT)),
-                           ("nroot", INT), ("grad", Ptr(GRAD)), ("ngrad", INT)],
-              "key: ESD anim id as resolved by c1_3: a00 ids as they are, weapon-motion files (aNN) NN * 10000 + id")
+                           ("nroot", INT), ("grad", Ptr(GRAD)), ("ngrad", INT), ("blend", FLOAT)],
+              "key: ESD anim id as resolved by c1_3: a00 ids as they are, weapon-motion files (aNN) NN * 10000 + id; "
+              "blend: the default blend time (s) a new play of the anim fades in over, -1 none (tae_blend)")
 RECORD = Struct("PlayerData", [
-    ("start_end", INT), ("weapon_id", INT), ("weapon_weight", FLOAT), ("weapon_atk_phys", INT),
+    ("start_end", INT), ("idle_blend", FLOAT), ("weapon_id", INT), ("weapon_weight", FLOAT), ("weapon_atk_phys", INT),
     ("move_escape", S16, 24), ("weapon_motion_r", INT), ("weapon_motion_l", INT), ("guard_motion_r", INT),
     ("guard_motion_l", INT), ("anims", ANIM, len(ANIMS))],
     f"Warrior (CharaInitParam {WARRIOR}) with the Longsword; move_escape = f110(n) per movement set (equip load: MoveParam rows 0 / 5 / 10 / 15, 6 each): escapeF/B/L/R, "
@@ -183,7 +228,9 @@ def HEADER():
               [f"#define EZ_MESSAGE ({EZ_MESSAGE})  /* Window type of TAE 231 EzState message n: EZ_MESSAGE - n */",
                f"#define ITEM_USE ({ITEM_USE})  /* Window type of TAE 65: the quick item takes effect */"] +
               ["", "enum { " + ", ".join(f"ANIM_{c}" for c, *_ in ANIMS) + ", ANIM_COUNT };"])
-    names = [("START_END", "start_end", "Warrior END"), ("WEAPON_ID", "weapon_id", "EquipParamWeapon: Longsword"),
+    names = [("START_END", "start_end", "Warrior END"),
+             ("IDLE_BLEND", "idle_blend", "the standing anim a00 0's default blend time (tae_blend)"),
+             ("WEAPON_ID", "weapon_id", "EquipParamWeapon: Longsword"),
              ("WEAPON_WEIGHT", "weapon_weight", None), ("WEAPON_ATK_PHYS", "weapon_atk_phys", None),
              ("WEAPON_MOTION_R", "weapon_motion_r", "EquipParamWeapon.wepmotionCategory, right hand"),
              ("WEAPON_MOTION_L", "weapon_motion_l", "left hand (Kite Shield)"),
@@ -192,6 +239,14 @@ def HEADER():
     macros = [f"#define {m} (player_data->{f}){f'  /* {c} */' if c else ''}" for m, f, c in names]
     macros.append("/* player.c reads player_data->anims[] (a bare `anims` macro would clash with model.h's field) */")
     return gamedata.header("player", [WINDOW, ROOT, GRAD, ANIM, RECORD], RECORD, (consts, macros))
+
+
+def tae_blend(events):
+    """An anim's default blend time: the end of its TAE event 16 (FUN_140434F70 builds it; a c1_3 blend argument of -1
+    and the locomotion's clip changes use it): idle / walk 0.30 s, run 0.333, dash 0.5, a00 620 0.033, 640 0.067. -1
+    without one"""
+    ends = [e for t, s, e, p in events if t == 16]
+    return ends[0] if ends else -1.0
 
 
 def clip_length(hkx):
@@ -208,7 +263,8 @@ def main():
     taes = {souls.basename(n)[:-4]: souls.tae(d) for _, n, d in souls.bnd3(souls.read(f"{chr_dir}/c0000.anibnd.dcx"))
             if n.endswith(".tae")}
     hkx = {}
-    for f in ("c0000_a00_lo.anibnd.dcx", "c0000_a00_md.anibnd.dcx", "c0000_a2x.anibnd.dcx", "c0000_a4x.anibnd.dcx"):
+    for f in ("c0000_a00_lo.anibnd.dcx", "c0000_a00_md.anibnd.dcx", "c0000_a1x.anibnd.dcx", "c0000_a2x.anibnd.dcx",
+              "c0000_a4x.anibnd.dcx"):
         for _, n, d in souls.bnd3(souls.read(f"{chr_dir}/{f}")):
             hkx[souls.basename(n)[:-4]] = d
     P = souls.game_params(game)
@@ -223,7 +279,12 @@ def main():
         events = taes[tfile][aid]["events"]
         root = souls.root_motion(hkx[f"{tfile}_{aid:04d}"])
         length = max([e[2] for e in events] + [(len(root) - 1) / 30])
-        if aid in CLIP_LENGTH:
+        if aid in CLIP_LENGTH or (not loop and aid not in DEATH_TAE_LENGTH):
+            # A one-shot anim ends at its Havok clip's end, not at the TAE's last event: c0000's ChrActionFlag windows
+            # run past the clip (a00 700: clip 1.667 s, TAE to 2.367 s; a23 3002: 2.500 / 3.333 s), and live DSR
+            # leaves both ESD states by IsAnimEnd one 60 Hz frame after the clip end. No exported one-shot anim has a
+            # hit / stamina / item / EzState / regen event after its clip end. The root samples are no measure of it:
+            # many anims carry 0 or 2 (damage, guard, items, bonfire).
             length = clip_length(hkx[f"{tfile}_{aid:04d}"])
         wins, stamina, grads = [], 0, []
         for etype, s, e, p in sorted(events, key=lambda e: e[1]):
@@ -250,7 +311,9 @@ def main():
         # values rounded as the old generated header printed them (%.3f / %.4f), so the engine sees the same numbers
         r3, r4 = (lambda v: round(v, 3)), (lambda v: round(v, 4))
         anims.append({
-            "name": cname, "id": aid, "key": key, "length": r3(length), "loop": int(loop), "speed": r3(speed),
+            # (id: the model's anim id; a10 shares a00's ids, the model keys it by its key)
+            "name": cname, "id": key if tfile == "a10" else aid, "key": key, "length": r3(length), "loop": int(loop),
+            "speed": r3(speed),
             "stamina": stamina,
             "win": [{"type": t, "start": r3(s), "end": r3(e)} for t, s, e in wins] or [{"type": 0, "start": 0, "end": 0}],
             "nwin": len(wins),
@@ -259,13 +322,14 @@ def main():
             "nroot": max(1, len(root)),
             "grad": [{"type": t, "start": r3(s), "end": r3(e), "v0": r3(a), "v1": r3(b)} for t, s, e, a, b in grads]
                     or [{"type": 0, "start": 0, "end": 0, "v0": 0, "v1": 0}],
-            "ngrad": len(grads)})
+            "ngrad": len(grads), "blend": r4(tae_blend(events))})
     # ESD f110(n) (EzStateActionEnv case 0x6E -> FUN_14037aae0 -> FUN_14052dea0 case n): MoveParam fields of the
     # movement set (ChrCtrl+0x1C0[+0x210]); the set selection by equip load is not decoded, row 0 is used
     mp = P["MoveParam"][0][1]
     left = P["EquipParamWeapon"][init["equip_Wep_Left"]][1]
     n = gamedata.write(out, "player", RECORD, {
-        "start_end": init["baseEnd"], "weapon_id": init["equip_Wep_Right"], "weapon_weight": round(wep["weight"], 2),
+        "start_end": init["baseEnd"], "idle_blend": round(tae_blend(taes["a00"][0]["events"]), 4),
+        "weapon_id": init["equip_Wep_Right"], "weapon_weight": round(wep["weight"], 2),
         "weapon_atk_phys": wep["attackBasePhysics"],
         "move_escape": [P["MoveParam"][row][1][k] for row in MOVE_SETS
                         for k in ("escapeF", "escapeB", "escapeL", "escapeR", "stepMove", "dashEscapeF")],

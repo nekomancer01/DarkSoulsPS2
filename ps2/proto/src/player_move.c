@@ -64,6 +64,22 @@ static void constrain_navmesh(Player *p, V3 old)
 
 int respawn_src;  /* this death's respawn point is a streaming source (world_source) */
 
+void player_stand(Player *p)
+{
+    p->state = ST_IDLE;
+    p->airborne = 0;
+    p->vel = v3(0, 0, 0);
+    p->slide = v3(0, 0, 0);
+    p->floor_n[0] = p->floor_n[1] = p->floor_n[2] = 0;
+    /* the locomotion standing afresh: no clips fading, no turn or its lag, no request pending */
+    p->nlb = 0, p->lb_act = -1, p->yaw_lag = 0, p->lag_fast = 0, p->quick_turn = 0, p->turning = 0;
+    p->loco_pending = 0, p->loco_cut = 0, p->cam_prev_ok = 0, p->dash_t = 0, p->gait = p->gait_prev = -1;
+    /* no guard raised, hit stop, lock-on, throw or knockback carried to the new spot */
+    p->ovl_anim = p->motion_mode = -1, p->guarding = 0, p->hitstop = 0, p->speed = 0, p->lock = 0, p->throw_cc = 0;
+    combat_player()->knock_v = 0;
+    player_esd_reset(p);  /* both ESD groups back to their start states, no pending requests */
+}
+
 void respawn(Player *p)
 {
     int died = p->hp < 0;
@@ -84,12 +100,7 @@ void respawn(Player *p)
            died ? "died" : "fell out of the world (kill plane)", at.x, at.y, at.z, world_current(), p->pos.x, p->pos.y,
            p->pos.z, (int)p->deaths);
     p->hp = p->hp_max;
-    p->state = ST_IDLE;
-    p->airborne = 0;
-    p->vel = v3(0, 0, 0);
-    p->slide = v3(0, 0, 0);
-    p->floor_n[0] = p->floor_n[1] = p->floor_n[2] = 0;
-    player_esd_reset(p);  /* both ESD groups back to their start states, no pending requests */
+    player_stand(p);
     if (died)
         bonfire_revive(p);  /* Estus, enemies, events as a rest */
 }

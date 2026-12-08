@@ -6,8 +6,9 @@ doesn't, it points to the row in `notes/TECH_DEBT.md`. Facts only (addresses, co
 decompiled code, as everywhere in `notes/`. Read "The decisions behind it" first: the collision set, exact rules on a
 quantized world, and the other choices that explain most remaining differences.
 
-So far this covers DSR's character proxy: how a move goes through the map collision (`src/player_move.c`, and
-`pxproxy.c` / `pxgeom.c` / `pxsolve.c`).
+So far this covers the frame (`src/player.c`), the stick and locomotion (`player_loco.c`: walk / run / dash and
+turning) and DSR's character proxy, how a move goes through the map collision (`player_move.c`, and `pxproxy.c` /
+`pxgeom.c` / `pxsolve.c`).
 
 ## Evidence labels
 
@@ -80,10 +81,10 @@ stays. The port reproduces DSR's *behaviour* on top of it instead of changing it
 
 ### DSR's update rate inside the port's frame
 
-DSR updates the proxy, the slide, the air drag and the gravity ramps once per 60 Hz frame. Its 30 fps option changes
-only the display (LIVE: still 60 updates a second, dt 1/60). Those rules are per update and do not scale linearly with
-time (a 0.975 drag per update, a two-update velocity carry). So the port runs them per 60 Hz step: two proxy updates
-per 30 Hz console frame (DERIVED).
+DSR updates the proxy, the slide, the air drag, the gravity ramps and the animation blender once per 60 Hz frame. Its
+30 fps option changes only the display (LIVE: still 60 updates a second, dt 1/60). Those rules are per update and do
+not scale linearly with time (a 0.975 drag per update, a smoothstep fade, a two-update velocity carry). So the port
+runs them per 60 Hz step: two proxy updates and two blender steps per 30 Hz console frame (DERIVED).
 
 ### Same behaviour, not the same bits
 
@@ -108,6 +109,67 @@ them. A concession like the grid is a row in `TECH_DEBT.md`, so it can be revisi
 - **Not yet through the proxy:** enemies still move with collision.c's simpler `col_move` (collision-2), and keyframed
   object bodies (the Firelink lift's cars, doors) are not in the proxy's world (collision-20). Their rules are
   measured; the port's code is not written yet.
+
+## The frame
+
+DSR's frame, as the port runs it (`player_update`):
+
+1. **Input** → the pad's requests (roll, dash, jump, attack slots).
+2. **Animations step**: the playing action's root motion; the locomotion's clips (walk / run / dash and the blend
+   between them).
+3. **The proxy**: the frame's move goes through the character proxy, one update per 60 Hz step (two per 30 Hz frame).
+4. **The ESD steps last** (`esd_step`): it sees this frame's proxy (on the ground or not) and decides what the next
+   frame plays.
+
+Why this order:
+
+- **The ESD reacts to the proxy on the same frame** (LIVE). At every fall start and landing recorded with the proxy
+  (13 transitions), DSR's ESD enters its fall state (14) on the frame its proxy goes airborne and its landing state
+  (31-34) on the frame it grounds. The ESD stepping before the move was a frame late at every one.
+- **An action out of the loop moves by the loop on its first frame** (LIVE): a roll out of a run covers the run's
+  distance on its first frame. With the ESD last this falls out: the loop moved before the ESD started the roll.
+- **Nothing of an ended action moves twice** (LIVE): on the frame the ESD ends a roll cancelled into a run, DSR moves
+  1.62 m/s; the ESD stepping first moved 3.26 (the action's last step plus its fade's first).
+
+Kept by hand, each because DSR's recordings show it (`player.c`, `player_esd.c`):
+
+- The quick turn's request (ctx+0x1DC bit 1) is set the frame *after* the stick swing (LIVE: the bit and anim 640 on
+  the frame after the swing).
+- WalkAnim starts a loop clip after one frame stopped with the stick (from standing, after a swing's stop frame), but at
+  once when an action re-enables locomotion (ESD `c1_101`) (EMPIRICAL: WalkAnim's states were not decoded).
+
+The one-shot animations end where DSR's do: at their Havok clip's end, where the ESD's IsAnimEnd sees them (LIVE: both
+ESD states left one 60 Hz frame after the clip end), not at the TAE's last event, which often runs past it (a00 700:
+clip 1.667 s, TAE to 2.367 s). The death anims keep the TAE's length: the respawn waits on it (`tools/export_player.py`).
+
+## Input
+
+- **Stick**: a radial dead zone of 0.37, the magnitude rescaled to reach 1 at 0.95 (READ `FUN_1401AD530`; LIVE: no
+  move at 0.35, a walk from 0.40). The stick's heading uses the camera of the frame before (LIVE: DSR moves the
+  character before its camera).
+
+## Locomotion (walk / run / dash, turning)
+
+Walking is the engine's, not the ESD's: DSR's WalkAnim / TurnAnim run while the ESD enables locomotion (`c1_101`).
+
+- **Gait**: run above 0.98 of the move vector's length, kept down to 0.96, then held 0.1 s before the walk (READ
+  WalkAnim_Twist +0x21C / +0x220 / +0x270; LIVE thresholds).
+- **The anim blender** (READ `FUN_14043F1E0` / `FUN_14043F270`; LIVE through DSR's anim control pool): every clip
+  change starts a new clip that fades in by a smoothstep over its default blend time (TAE event 16: walk 0.30 s, run
+  0.333, dash 0.50, CONST), while the clip it replaces fades out from full weight. The root motion is the weighted mean
+  of the clips' root motions over their total weight (floored at 0.025; the standing clip counts with no motion). That
+  one rule gives DSR's start ramp, its stop, a short run's release (8 frames in: 2.22 m/s, live 2.18-2.26) and every
+  gait change.
+- **Turning**: without lock-on the facing snaps to the stick and the *drawn* body follows at 180 deg/s walking, 720
+  otherwise (READ `FUN_140381FE0`, TurnAnim+0x74). A swing past 45 deg in a frame (CONST `DAT_14132BD00`) is a frame
+  of stop. Past 105 deg while running (> 0.2 s) or dashing (> 0.4 s) it is a quick turn (anims 640 / 610 through ESD
+  group 0 states 38 / 37). From standing, more than 135 deg after 0.2 s still: the large turn a00 620 (LIVE).
+- **The dash stop**: centring the stick mid-dash plays a00 511 (761 in the medium and heavy sets), a new clip of the
+  blend that the dash fades out under (LIVE: its time 1/60 on the release frame); letting go of Circle while still
+  moving just runs on.
+- **Movement sets** by equip load (MoveParam rows 0 / 5 / 10 / 15 at ≤ 25 / 50 / 100 % / over, the boundary in the
+  lighter class) choose the loops and the dash stop (LIVE through the movement-set object, ChrCtrl+0x390). Two-handed,
+  the a10 file's loops play (LIVE: the two-handed run is a10's 500).
 
 ## The character proxy
 
@@ -187,3 +249,4 @@ the animation; the proxy carries the take-off velocity under a reduced gravity.
 | collision-19 | DSR reports a face's own normal where the port's sweep reports an edge contact's |
 | collision-20 | Moving platforms (keyframed object bodies, the Firelink lift) are not in the port's proxy |
 | collision-21 | The proxy's cost on the EE: pressed into a concave crease, Havok's 10 integrate iterations every update |
+| gameplay-23 | The frame after the quick turn 640 ends: DSR still moves 1.26 m/s, the port 0.62 |

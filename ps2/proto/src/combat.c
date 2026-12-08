@@ -360,7 +360,8 @@ static void weapon_world(const Player *p, int anim_id, float t)
 {
     static BoneLocal pose[MAX_BONES];
     model_sample(model_anim(anim_id), t, 0, pose);
-    float c = cosf(p->yaw + 3.14159265f), s = sinf(p->yaw + 3.14159265f);
+    const float by = player_body_yaw(p);  /* the drawn body's yaw: the weapon hangs on its bones */
+    float c = cosf(by + 3.14159265f), s = sinf(by + 3.14159265f);
     M34 place = {{c, 0, s, 0, 1, 0, -s, 0, c, p->pos.x, p->pos.y, p->pos.z}};
     for (int i = 0; i <= SK_R_WEAPON; i++) {
         M34 local = m34_from_qt(pose[i].q, pose[i].t);
