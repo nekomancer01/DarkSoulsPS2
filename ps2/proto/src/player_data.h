@@ -2,7 +2,7 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef PLAYER_DATA_H
 #define PLAYER_DATA_H
-#define PLAYER_LAYOUT 0xf3072be3u
+#define PLAYER_LAYOUT 0xf3d3da6du
 
 #include <stddef.h>
 
@@ -79,8 +79,10 @@ typedef struct {
     int guard_motion_r;
     int guard_motion_l;
     AnimData anims[142];
+    float foot_ik[14];
+    int foot_bones[6];
 } PlayerData;
-_Static_assert(sizeof(PlayerData) == 8036 && offsetof(PlayerData, start_end) == 0 && offsetof(PlayerData, idle_blend) == 4 && offsetof(PlayerData, weapon_id) == 8 && offsetof(PlayerData, weapon_weight) == 12 && offsetof(PlayerData, weapon_atk_phys) == 16 && offsetof(PlayerData, move_escape) == 20 && offsetof(PlayerData, weapon_motion_r) == 68 && offsetof(PlayerData, weapon_motion_l) == 72 && offsetof(PlayerData, guard_motion_r) == 76 && offsetof(PlayerData, guard_motion_l) == 80 && offsetof(PlayerData, anims) == 84, "PlayerData layout differs from tools/gamedata.py");
+_Static_assert(sizeof(PlayerData) == 8116 && offsetof(PlayerData, start_end) == 0 && offsetof(PlayerData, idle_blend) == 4 && offsetof(PlayerData, weapon_id) == 8 && offsetof(PlayerData, weapon_weight) == 12 && offsetof(PlayerData, weapon_atk_phys) == 16 && offsetof(PlayerData, move_escape) == 20 && offsetof(PlayerData, weapon_motion_r) == 68 && offsetof(PlayerData, weapon_motion_l) == 72 && offsetof(PlayerData, guard_motion_r) == 76 && offsetof(PlayerData, guard_motion_l) == 80 && offsetof(PlayerData, anims) == 84 && offsetof(PlayerData, foot_ik) == 8036 && offsetof(PlayerData, foot_bones) == 8092, "PlayerData layout differs from tools/gamedata.py");
 
 extern const PlayerData *player_data;  /* NULL until gamedata_init() */
 #define START_END (player_data->start_end)  /* Warrior END */
