@@ -8,6 +8,7 @@
 #include "testscript.h"
 #include "collision.h"
 #include "render.h"
+#include "combat.h"
 
 #define CAM_WALL (R_NEAR > 0.25f ? R_NEAR + 0.05f : 0.3f)  /* camera margin in front of walls (m) */
 
@@ -67,7 +68,7 @@ void input_move(float x, float y, float *mx, float *my)
  * Not modelled: the push-out spheres around characters (+0x2C4), the wall-avoid rotation of the other options value,
  * moving platforms (+0x110), LockCamParam rows other than 0 (Firelink's row 102: the lift's house and shaft). The
  * lock point: the target's root + LOCK_POINT_Y (EMPIRICAL, the hollow's dummy 220 is 1.2 m up; TECH_DEBT esd-7) */
-#define LOCK_POINT_Y 1.2f
+#define LOCK_POINT_Y COMBAT_LOCK_Y
 #define CAM_PIVOT_Y 1.42f /* LockCamParam row 0 chrOrgOffset_Y */
 #define CAM_DIST 4.0f     /* LockCamParam row 0 camDistTarget */
 #define CAM_CAST_R 0.05f  /* +0x18C: the casts' sphere radius */
@@ -279,6 +280,15 @@ static void cam_step(V3 pos, float facing, float dt, int col_ok, int snap)
 
 V3 cam_shown(void) { return cs.cd; }
 
+static int view_ok;
+static V3 view_eye, view_fwd;
+int cam_view(float eye[3], float fwd[3])
+{
+    eye[0] = view_eye.x, eye[1] = view_eye.y, eye[2] = view_eye.z;
+    fwd[0] = view_fwd.x, fwd[1] = view_fwd.y, fwd[2] = view_fwd.z;
+    return view_ok;
+}
+
 void cam_follow(const Player *pl, float cam_yaw, float cam_pitch, float dt, int col_ok, float *cam_y, float *cam_dist,
                 V3 *eye, V3 *target)
 {
@@ -351,6 +361,12 @@ void cam_follow(const Player *pl, float cam_yaw, float cam_pitch, float dt, int 
         *cam_dist = cs.eye_d;
         *eye = v3add(*target, v3(-sinf(cs.yaw) * cosf(cs.pitch) * cs.eye_d, sinf(cs.pitch) * cs.eye_d,
                                  -cosf(cs.yaw) * cosf(cs.pitch) * cs.eye_d));
+    }
+    {  /* the view the lock-on manager reads next frame: DSR's shown camera (a test script's: the eye as placed) */
+        const V3 f = v3sub(*target, *eye);
+        const float l = v3len(f);
+        if (l > 1e-5f)
+            view_fwd = v3scale(f, 1 / l), view_eye = cs.held ? *eye : cs.cd, view_ok = 1;
     }
     test_build_camera(eye, target);  /* ENEMY_VIEW check build */
     r_camera(*eye, *target);

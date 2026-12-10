@@ -54,6 +54,10 @@ typedef struct CombatChr {
     int dead;              /* hp reached 0 (hp itself goes below 0 for the ESD's f1000() < 0 tests) */
     int new_hit;           /* a hit landed since the owner last cleared it (the player's: cleared in
                             * combat_player_frame, after its ESD saw it as f236) */
+    float fall;            /* owner-set: metres fallen since it last stood on the ground (0 grounded; lock-on) */
+    /* combat-set by the lock-on manager: in range last frame, its line of sight blocked, the time to the next cast */
+    unsigned char lock_in, lock_blocked;
+    float lock_los_t;
 } CombatChr;
 
 /* An attack: what the attacker's TAE AttackBehavior window + BehaviorParam/AtkParam rows resolve to */
@@ -103,10 +107,19 @@ void combat_update(float dt);
 typedef struct { CombatChr *cc; int atk_anim; float hit_t, corr, yaw; } ThrowStart;
 extern int (*combat_throw_hook)(const float pos[3], float yaw, ThrowStart *out);
 
-/* Lock-on (player.c): the enemy hurtbox nearest to the line of view (yaw) within range, NULL none; whether a target
- * is still registered and alive */
-CombatChr *combat_lock_pick(const float pos[3], float yaw, float range);
+/* Lock-on (player.c; combat.c has DSR's rules). The view the manager measures from: the player's chest and facing,
+ * the camera's eye and look direction (unit vectors) */
+typedef struct LockView { float chest[3], facing[3], eye[3], fwd[3]; } LockView;
+#define COMBAT_LOCK_Y 1.2f  /* the lock point above the feet (EMPIRICAL: the hollow's dummy 220, live 1.204 m) */
+/* One frame of DSR's lock-on manager: the candidates' range and line of sight, and the best eligible one. cur: the
+ * lock target (locked) or last frame's best; hold: cur wins while it is in range (locked, or R3's frame). *cur_state:
+ * 2 cur in range, 1 only inside the pick sphere, 0 outside it (or gone) */
+CombatChr *combat_lock_frame(const LockView *v, const CombatChr *cur, int hold, float dt, int *cur_state);
+/* The right stick's switch from cur: the in-range, visible candidate nearest on the screen along the stick (sx > 0
+ * right, sy > 0 up), NULL none */
+CombatChr *combat_lock_switch(const LockView *v, const CombatChr *cur, float sx, float sy);
 int combat_lock_alive(const CombatChr *c);
+int combat_lockable(const CombatChr *c);
 
 /* Knockback this frame (owners move the character by it through their collision): x / z metres */
 void combat_knock_step(CombatChr *c, float dt, float out[2]);

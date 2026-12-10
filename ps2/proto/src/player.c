@@ -150,7 +150,22 @@ static int in_window_turn(int anim, int type, float t_prev)
     return 0;
 }
 
-#define LOCK_RANGE 15.0f  /* LockCamParam row 0 chrLockRangeMaxRadius */
+/* DSR's lock-on manager (LockTgtManImp, constructor FUN_14040AD70; combat.c has the pick) */
+#define LOCK_CHEST_Y 1.2f    /* the chest: 0.8 x the 1.5 m capsule (+0x1514, ChrProxy+0x224) */
+#define LOCK_DEATH_T 0.8f    /* 0x141A2D7E0: a dead or unlockable target stays locked this long */
+#define LOCK_SW_PUSH 0.95f   /* 0x141340A58: the stick's switch */
+#define LOCK_SW_REARM 0.5f   /* 0x141615C68: under it the switch re-arms at once */
+#define LOCK_SW_COOL 0.5f    /* FUN_14040C2C0: +0x1440 after a switch */
+/* TAE ChrActionFlag 55 (FUN_140340580 case 0x37: ctx+0xA0 bit 22), on the player's throws and critical hits, given
+ * (each weapon's ripostes and backstabs, a2x 3201-3203 / 3400-3402 / 4400-4402) and taken (a00 6000-6221, 6960,
+ * 9000-9463): while it is on, the camera step FUN_14024F6B0 zeroes the lock request (+0x1431, 0x14024FD5C) that the
+ * pass copies into the lock (+0x1430): no lock starts and a held one drops, with no auto lock-on re-pick (that needs
+ * the lock on). No fall, jump or other c0000 anim carries it: DSR locks on in the air. */
+#define LOCK_OFF_FLAG 0x400000u
+/* DSR's auto lock-on option (LockTgtManImp +0x1571, copied each frame from the options byte +0x15): when the target
+ * is lost, 1 moves the lock to the best other target, 0 drops it (live DSR: both). 0 in the reference save; which
+ * menu item it is was not checked. Test scripts: "option autolock 1" */
+int player_lock_auto = 0;
 
 int player_lock_target(const Player *p, float out[3])
 {
@@ -476,23 +491,76 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     /* Pad -> ESD request slots (PadManipulator FUN_140398920 / FUN_140396860: byte +0x84 + slot): R1 = 0, Circle tap
      * with the stick = roll 15 (forward; 16-18 are the lock-on directions), without = backstep 10, the running jump 42.
      * Nothing is requested in the air or while dead. */
-    /* lock-on (R3): LockCamParam row 0 chrLockRangeMaxRadius 15 m to pick; lost when the target dies or goes past
-     * that range x 1.3 (ASSUMED; DSR's release distance was not decoded). R3 while locked: the lock byte reads 1 on
-     * the press frame and 0 from the next, where the locomotion still strafes (live DSR lk_release: the free walk
-     * two frames after R3) */
+    /* lock-on: DSR's lock-on manager, each frame (combat.c combat_lock_frame). R3 locks the best target in range (the
+     * last frame's best while it stays in range); with none it turns the camera behind the player (cam_input.c).
+     * Locked, the target holds while it stays in range, seen or not. Out of the cones but within 15 m, the lock moves
+     * to the best other target, or drops with none. Past 15 m, or 0.8 s after it died or fell more than 0.5 m
+     * (0x141A2D7E0, combat_lockable), it is lost: dropped, or moved to the best other target with DSR's auto lock-on
+     * option (player_lock_auto). R3 while locked: the lock byte reads 1 on the press frame and 0 from the next, where
+     * the locomotion still strafes (live DSR lk_release: the free walk two frames after R3). The right stick, as the
+     * camera reads it (the radial 0.37 / 0.95 scale), switches past 0.95 (FUN_14040C150: combat_lock_switch), the lock
+     * moving the next frame; then a switch waits 0.5 s unless the stick comes back under 0.5. Live DSR 2026-12-10
+     * (hollows warped round the player): the picks, the drop or the jump at 15 m and 0.8 s after a death by the option,
+     * the switch's raw edges (0.92 no, 0.93 yes; re-armed at 0.64, not 0.68), the 30-frame repeat of a held stick, up
+     * and down on the screen. (DSR runs the pass after the characters move: here before, with the facing and camera of
+     * the frame before.) */
     void *keep = 0;
     if (p->lock_rel)
         keep = p->lock, p->lock = 0, p->lock_rel = 0;
-    if (in->r3 && p->lock)
+    /* (ctx_a0 is the last frame's here: whether DSR's camera step reads this frame's flags is the open frame order) */
+    const int lock_off = (p->ctx_a0 & LOCK_OFF_FLAG) != 0;
+    if (lock_off)
+        p->lock = 0, p->lock_next = 0;
+    LockView lv;
+    lv.facing[0] = sinf(p->yaw), lv.facing[1] = 0, lv.facing[2] = cosf(p->yaw);
+    lv.chest[0] = p->pos.x, lv.chest[1] = p->pos.y + LOCK_CHEST_Y, lv.chest[2] = p->pos.z;
+    if (!cam_view(lv.eye, lv.fwd))
+        for (int k = 0; k < 3; k++)
+            lv.fwd[k] = lv.facing[k], lv.eye[k] = lv.chest[k] - 4 * lv.facing[k];
+    if (p->lock && p->lock_next)
+        p->lock = p->lock_next;  /* last frame's switch */
+    p->lock_next = 0;
+    CombatChr *cur = p->lock;
+    const int r3_lock = in->r3 && !p->lock && !keep && !lock_off;
+    int cst;
+    p->lock_dead_t = cur && !combat_lockable(cur) ? p->lock_dead_t + dt : 0;
+    const CombatChr *soft =
+        p->lock_soft && combat_lock_alive(p->lock_soft) && combat_lockable(p->lock_soft) ? p->lock_soft : 0;
+    CombatChr *best = combat_lock_frame(&lv, cur ? cur : soft, cur || r3_lock, dt, &cst);
+    if (cur) {
+        if (cur->dead)  /* (enemy.c lets a dead character's combat slot go at once) */
+            cst = p->lock_dead_t < LOCK_DEATH_T ? 2 : 0, best = cst ? cur : best;
+        else if (!combat_lock_alive(cur))
+            cst = 0;  /* gone (its block let it go) */
+        else if (p->lock_dead_t >= LOCK_DEATH_T)
+            cst = 0;  /* fallen more than 0.5 m, 0.8 s ago */
+        if (cst == 0)
+            best = player_lock_auto ? combat_lock_frame(&lv, 0, 0, 0, &cst) : 0;
+        p->lock = best;
+        if (p->lock != cur)
+            p->lock_dead_t = 0;
+    } else {
+        if (r3_lock)
+            p->lock = best;
+        p->lock_soft = best;
+    }
+    if (p->hp < 0)
+        p->lock = 0;
+    if (in->r3 && cur)
         p->lock_rel = 1;
-    else if (in->r3 && !keep)
-        p->lock = (void *)combat_lock_pick((const float *)&p->pos, cam_yaw, LOCK_RANGE);
     p->lock_keep = keep;
-    if (p->lock) {
-        const CombatChr *c = p->lock;
-        float dx = c->pos[0] - p->pos.x, dz = c->pos[2] - p->pos.z;
-        if (!combat_lock_alive(c) || dx * dx + dz * dz > LOCK_RANGE * LOCK_RANGE * 1.69f || p->hp < 0)
-            p->lock = 0;
+    if (!p->lock) {
+        p->lock_cool = 0;
+    } else {
+        float sx, sy;
+        input_move(in->cx, in->cy, &sx, &sy);
+        const float sm = sqrtf(sx * sx + sy * sy);
+        p->lock_cool = sm < LOCK_SW_REARM ? 0 : p->lock_cool - dt > 0 ? p->lock_cool - dt : 0;
+        if (p->lock_cool <= 0 && sm > LOCK_SW_PUSH && !p->lock_rel) {
+            CombatChr *n = combat_lock_switch(&lv, p->lock, in->cx, -in->cy);
+            if (n)
+                p->lock_next = n, p->lock_cool = LOCK_SW_COOL;
+        }
     }
     memset(p->trig, 0, sizeof p->trig);
     /* R1 also counts in the air: group 0's fall loop (state 15) turns it into the plunging attack (19 / 20) */
