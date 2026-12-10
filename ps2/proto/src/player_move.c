@@ -66,6 +66,7 @@ int respawn_src;  /* this death's respawn point is a streaming source (world_sou
 
 void player_stand(Player *p)
 {
+    cam_snap();  /* (a spawn, a respawn: the camera starts behind the player, as DSR's after a load) */
     p->state = ST_IDLE;
     p->airborne = 0;
     p->vel = v3(0, 0, 0);

@@ -177,17 +177,23 @@ typedef struct Player {
 void player_init(Player *p);
 /* lock-on target position (feet), 0 when not locked */
 int player_lock_target(const Player *p, float out[3]);
-/* The camera's yaw and pitch from this frame's right stick and the lock-on target (src/cam_input.c: the frame's input
- * phase, and the Lab's script runner) */
+/* The camera's view for this frame's move, and this frame's right stick and R3 for the camera's update after it
+ * (src/cam_input.c: the frame's input phase, and the Lab's script runner) */
 void cam_input(const Player *p, const Input *in, float *cam_yaw, float *cam_pitch, float dt);
 /* The yaw the body is drawn (and the weapon placed) at: the facing plus the turn lag (Player.yaw_lag) */
 float player_body_yaw(const Player *p);
 int player_move_set(void);                  /* MoveParam row of the load class: 0 / 5 / 10 / 15 */
 int player_regen_pct(const Player *p);      /* TAE 225 regen percent in force now (DSR ctx+0x9C) */
-/* The orbit camera behind the player (frame.c's simulate phase): the follow height (*cam_y) and wall pull-in
- * (*cam_dist) carried between frames, the eye and target out, then r_camera */
+/* DSR's follow camera after the player's move (frame.c's simulate phase; cam_input.c): the eye and target out, then
+ * r_camera. *cam_y = the smoothed player height, *cam_dist = the eye's distance from the target. A test script's camera
+ * (cam / tape ... cam) is placed as given instead */
 void cam_follow(const Player *p, float cam_yaw, float cam_pitch, float dt, int col_ok, float *cam_y, float *cam_dist,
                 V3 *eye, V3 *target);
+/* The camera's position as DSR's would show it (before the eye drawn is pulled in front of a wall for the near plane):
+ * the Lab's LAB_CAM rows */
+V3 cam_shown(void);
+/* The next frame's camera snaps behind the player (player_stand: spawns, respawns) */
+void cam_snap(void);
 /* cam_yaw: camera heading, so stick input is camera-relative */
 void player_update(Player *p, const Input *in, float cam_yaw, float dt);
 void player_draw(const Player *p);
@@ -211,7 +217,8 @@ int player_event_anim_id(const Player *p);  /* the event anim playing (its a00 i
 /* Time of TAE 231 EzState message `msg` (the event Lua's OnCheckEzStateMessage) in anim `id`, -1 if it has none */
 float player_anim_message(int id, int msg);
 
-/* The pads' dead zones (cam_input.c): input_axis for one axis (the right stick), input_move for the left stick's
+/* The pads' dead zones (cam_input.c): input_axis for one axis (main.c's idle check; the right stick is read raw and
+ * scaled by the camera as DSR's), input_move for the left stick's
  * move vector from its raw x / y. main.c's pad read, the test scripts' stick and approach and the Lab's replay
  * all pass the left stick through input_move, so a script or a recorded trace plays like a real pad */
 float input_axis(float v);

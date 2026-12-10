@@ -107,6 +107,9 @@ unsigned short test_pad(void);
 void test_build_spawn(Player *pl, int col_ok);
 /* This frame's input / camera angles (after test_input) */
 void test_build_input(Input *in, const Player *pl, float *cam_yaw, float *cam_pitch, float dt);
+/* 1 in a check build whose camera test_build_input sets (COL_TEST / CHAR_CLOSEUP / ESD_TEST): the camera takes it as
+ * given, as a test script's */
+int test_build_cam(void);
 /* Orbit distance (CHAR_CLOSEUP), else d */
 float test_build_cam_dist(float d);
 /* Replaces the camera eye and target (ENEMY_VIEW) */

@@ -339,6 +339,10 @@ static void run_script(unsigned max_frames, int states)
             unsigned f = frame;
             step();
             frame = f;
+            if (getenv("LAB_CAM") && *getenv("LAB_CAM") == '1') {  /* (the camera this frame's follow placed) */
+                const V3 c = cam_shown();
+                printf("cameye %u %.4f %.4f %.4f\n", frame, c.x, c.y, c.z);
+            }
         } else {
             world_step(), lab_dg_step();  /* (frame.c: the world phase runs on frozen frames too) */
         }
