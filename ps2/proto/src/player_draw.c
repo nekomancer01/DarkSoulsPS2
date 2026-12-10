@@ -33,7 +33,7 @@
  * motion: a pose crossfade of its own (it was a flat 0.15 s) drew the run's stride over a speed still ramping up
  * from standing and the standing pose over a stop still sliding out. An action replacing them fades in by smoothstep
  * over its own blend time (p->pose_blend) from the pose last drawn. */
-/* STOP_STAND: the standing clip a stop (or a run's swing) brings in is a00 804, not the idle: DSR's control pool
+/* STOP_STAND: the standing clip a run's stop (or a run's swing) brings in is a00 804, not the idle: DSR's control pool
  * (live, a long stop 2026-12-04) shows 804 from time 0 at the release, holding its last frame at 1.33 s, then the
  * idle a00 0 coming in from time 0 over its 0.30 s blend. 804 settles the arms (the shield hand moves 0.36 m); it has
  * no root motion (the stops match DSR to 1 mm without it) */
@@ -42,7 +42,10 @@
 static void stand_pose(const Player *p, BoneLocal *out)
 {
     static BoneLocal idle[MAX_BONES];
-    const int a = p->stand_stop ? model_anim(STOP_STAND) : -1;
+    /* (a walk's stop brings in the idle, not 804: live DSR's pool, cv_walkturn_90 and lk_walk_90) */
+    const int a = !p->stand_stop || p->stop_anim == STOP_IDLE ? -1
+                  : p->stop_anim >= 0                        ? model_anim(anims[p->stop_anim].id)
+                                                             : model_anim(STOP_STAND);
     if (a < 0) {
         model_sample(model_anim(0), p->idle_t, 1, out);
         return;
@@ -170,6 +173,60 @@ static void fik_leg(BoneLocal *pose, float (*w)[12], int hip, int knee, int ankl
         to_local(wp, m, ax), norm3(ax), q_axis(ax, -psi, qb), q_mul(qa, qb, qa);
     }
     q_mul(qa, pose[ankle].q, pose[ankle].q);
+}
+
+/* ---- the SpinJoints DSR turns after the animation (PlayerCtrl vt+0xD8 FUN_140382500), each a rotation about the
+ * model's up axis multiplied into the bone's own (FUN_1404425D0):
+ * - WalkAnim_Twist (FUN_1403A6170 / FUN_1403A5BE0): Master by the move's twist (p->twist: drawn as the body's yaw plus
+ *   it), Upper_Root back by half of it (Turn Gain +0x288 0.5) and Neck back by the rest (0.5 - 1): the legs on the
+ *   move, the chest half way, the head on the facing
+ * - TurnAnim's head / spine distributor (FUN_1404400A0 / FUN_140440220): the look angle T (p->look_t, locked on) handed
+ *   out greedily, Head up to 65 deg, then Spine1 15, Spine 5 (the player's limits 0x1413301FC / 0x1412C80B0 /
+ *   0x1412DDCCC), each closing on its share at 0.2 / 0.1 / 0.1 per 60 Hz frame */
+#define LOOK_HEAD (65.0f * PI / 180.0f)
+#define LOOK_SPINE1 (15.0f * PI / 180.0f)
+#define LOOK_SPINE (5.0f * PI / 180.0f)
+
+static void twist_pose(const Player *p, BoneLocal *pose, float yaw)
+{
+    static int bones_ok = -1;
+    if (bones_ok < 0 && player_data) {
+        bones_ok = SK_BONES <= MAX_BONES;
+        for (int i = 0; i < 6; i++) {
+            const int b = player_data->twist_bones[i];
+            bones_ok &= b >= 0 && b < SK_BONES && (i == 0 || sk_parent[b] >= 0);
+        }
+    }
+    if (bones_ok != 1)
+        return;
+    static float look[3];  /* Head, Spine1, Spine: their angles now */
+    static const float lim[3] = {LOOK_HEAD, LOOK_SPINE1, LOOK_SPINE}, gain[3] = {0.2f, 0.1f, 0.1f};
+    float rest = fabsf(p->look_t);
+    for (int i = 0; i < 3; i++) {
+        const float share = copysignf(fminf(rest, lim[i]), p->look_t);
+        rest -= fabsf(share);
+        look[i] += (share - look[i]) * fik_gain(gain[i], p->frame_dt);
+    }
+    const float ang[5] = {-0.5f * p->twist, -0.5f * p->twist, look[0], look[1], look[2]};
+    int any = 0;
+    for (int i = 0; i < 5; i++)
+        any |= fabsf(ang[i]) >= 1e-5f;
+    if (!any)
+        return;
+    static float w[MAX_BONES][12];
+    model_world(pose, v3(0, 0, 0), yaw, w);
+    const float up[3] = {0, 1, 0};
+    for (int i = 0; i < 5; i++) {
+        if (fabsf(ang[i]) < 1e-5f)
+            continue;
+        /* (the up axis in the parent's frame: turns about the vertical leave it the same for the bones below) */
+        const int b = player_data->twist_bones[i + 1];
+        float ax[3], q[4];
+        to_local(w[(int)sk_parent[b]], up, ax);
+        norm3(ax);
+        q_axis(ax, ang[i], q);
+        q_mul(q, pose[b].q, pose[b].q);
+    }
 }
 
 /* the drawn pose's feet on the ground under them: adjusts pose, returns the body's drop (added to pos.y to draw) */
@@ -392,15 +449,17 @@ void player_draw(const Player *p)
     /* foot placement on the drawn pose (a copy: cur is the next frame's fade base) */
     static BoneLocal drawn[MAX_BONES];
     memcpy(drawn, cur, sizeof drawn);
-    const float drop = foot_ik(p, drawn, player_body_yaw(p));
+    const float yaw = player_body_yaw(p) + p->twist;  /* (the Master twist: the whole body about its feet) */
+    twist_pose(p, drawn, yaw);
+    const float drop = foot_ik(p, drawn, yaw);
     const V3 at = v3(p->pos.x, p->pos.y + drop, p->pos.z);
     /* the player's shadow (shadow.c): the silhouette, drawn from the sun into its target first; else a blob */
     if (shadow_sil_begin(p->pos)) {
-        model_draw(drawn, at, player_body_yaw(p), 0);
+        model_draw(drawn, at, yaw, 0);
         shadow_sil_end();
     } else
         shadow_add(p->pos, COL_PLAYER_R, 1);
     /* the body at its drawn yaw: DSR turns Upper_Root and Lower_Root (the children of Master that carry the whole body)
      * by the lag, the same as turning the model about its feet while Master stays over them */
-    model_draw(drawn, at, player_body_yaw(p), p->invincible);
+    model_draw(drawn, at, yaw, p->invincible);
 }

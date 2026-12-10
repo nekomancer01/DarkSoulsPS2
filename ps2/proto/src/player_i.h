@@ -17,6 +17,8 @@
 
 /* player.c */
 void start_anim(Player *p, PlayerState st, int anim, int stamina_cost);
+void lock_turn(Player *p, float want);
+void twist_step(Player *p, float target, int at_once, float dt);
 int playing_anim(const Player *p);
 float grad_at(int anim, int type, float t, float none);  /* a TAE ramp's value at t, `none` outside its windows */
 int esd_action(const Player *p);
@@ -42,10 +44,17 @@ int move_set(void);
  * two-handed, 2 left / 3 right, plays a10's), and a loop's gait (ESD f219: 1 walk, 2 run, 3 dash) */
 extern const int loco_anim[4][3], loco_anim_2h[4][3];
 #define loco_set(p) ((p)->hold_style >= 2 ? loco_anim_2h : loco_anim)
+/* locked on: [movement set][walk, run][forward, back, left, right] */
+extern const int strafe_anim[4][2][4], strafe_anim_2h[4][2][4];
+#define strafe_set(p) ((p)->hold_style >= 2 ? strafe_anim_2h : strafe_anim)
+#define STOP_IDLE (-2)  /* p->stop_anim: a walk's stop, drawn as the idle (not a00 804) */
 int loco_gait(int a);
 #define IS_RUN(a) (loco_gait(a) == 2)
 #define IS_DASH(a) (loco_gait(a) == 3)
 /* the quick turns: run a00 640 (group 0 state 38), dash a00 610 (state 37) */
+int is_side_strafe(int a);  /* a locked strafe's left / right loop (any movement set) */
+#define IS_SIDE_STRAFE(a) is_side_strafe(a)
+#define IS_LOCK_TURN(a) ((a) >= ANIM_LOCK_TURN_L && (a) <= ANIM_LOCK_TURN_LR)
 #define IS_QTURN(a) ((a) == ANIM_QUICK_TURN || (a) == ANIM_DASH_TURN)
 int dash_stop_anim(void);  /* a00 511 in the light movement set, 761 in the medium and heavy ones */
 /* Locomotion moves as DSR's anim blender does (notes/MOVEMENT.md, "Locomotion"): every clip change (idle, walk, run,

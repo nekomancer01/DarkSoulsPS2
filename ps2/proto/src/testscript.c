@@ -35,7 +35,7 @@ volatile TestMailbox test_mb __attribute__((aligned(64))) = {.magic = 0x4D545354
 int test_god;
 
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_BEHIND, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
-       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE };
+       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE, C_AI };
 
 /* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
  * read as a huge finite value), so a NaN marker would pass for the yaw, and wrap() (vmath.h) never ends on it */
@@ -116,6 +116,7 @@ static int parse(Prog *p, char *text)
         {"status", C_STATUS, 4},  /* status <0 poison .. 3 curse> <buildup> <hp per tick> <hp % at once> */  /* one R3 press: lock-on toggle */
         {"behind", C_BEHIND, 1},  /* behind <m>: the player that far behind the nearest living enemy, same facing */
         {"hit", C_HIT, 2},  /* hit <physical attack> <stamina damage>: a parryable enemy hit from 1 m in front */   {"wait", C_WAIT, 1},   {"frames", C_FRAMES, 1},
+        {"ai", C_AI, 1},  /* ai 0: every character's logic off (enemy_ai_all_off, DSR's ChrDbg AllNoUpdateAI) */
         {"approach", C_APPROACH, 3}, {"freeze", C_FREEZE, 1}, {"pitch", C_PITCH, 1}, {"stats", C_STATS, 0}, {"shot", C_SHOT, 0},
         {"log", C_LOG, 0}, {"loop", C_LOOP, 0}, {"end", C_END, 0},
         {"park", C_PARK, 0},  /* warm start (tools/warmstate.py): wait here for the next script from the host */
@@ -134,6 +135,7 @@ static int parse(Prog *p, char *text)
     };
     int opts = 0, cap = 0, line = 0;
     memset(p, 0, sizeof *p);
+    enemy_ai_all_off = 0;  /* ("ai 0" holds for its own script only) */
     for (char *s = text; *s;) {
         char *e = s;
         while (*e && *e != '\n')
@@ -266,6 +268,7 @@ int test_init(int argc, char **argv)
 
 int test_active(void) { return script.n && !script.done; }
 int test_frozen(void) { return frozen || shot_wait; }
+int test_cam_held(void) { return test_active() && script.cam_on; }
 
 /* Returns 0 when there is no collision floor under the point */
 static int teleport(Player *pl, float x, float y, float z, float yaw)
@@ -544,6 +547,7 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             break;
         }
         case C_FREEZE: frozen = c->a[0] != 0; break;
+        case C_AI: enemy_ai_all_off = c->a[0] == 0; break;
         case C_STATS: seg_reset(); break;
         case C_LOG: printf("TEST log %s\n", c->text); break;
         case C_SND:

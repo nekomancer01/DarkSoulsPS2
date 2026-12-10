@@ -91,6 +91,7 @@ extern int test_god;  /* "option god" */
 int test_init(int argc, char **argv);
 int test_active(void);  /* a script is loaded and not finished */
 int test_frozen(void);  /* world updates paused (shot marker / freeze 1) */
+int test_cam_held(void);  /* the script sets the camera each frame (cam, approach, tape ... cam) */
 /* Fills *in for this frame from the script (or the built-in demo when demo != 0 and no script); may set the camera
  * and teleport the player. Returns 1 if it produced the input. */
 int test_input(Input *in, Player *pl, float *cam_yaw, float *cam_pitch, float dt, int demo);

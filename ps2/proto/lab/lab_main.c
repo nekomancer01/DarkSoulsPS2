@@ -327,6 +327,13 @@ static void run_script(unsigned max_frames, int states)
             LAB_COUNT("pad (no menu open: no effect)");
         test_input(&in, &pl, &yaw, &pitch, dt, 0);
         cam_input(&pl, &in, &yaw, &pitch, dt);
+        {   /* LAB_CAM=1: the camera's yaw / pitch each frame (comparing the port's own camera with a recording's) */
+            static int cam = -1;
+            if (cam < 0)
+                cam = getenv("LAB_CAM") && *getenv("LAB_CAM") == '1';
+            if (cam)
+                printf("camrow %u %.4f %.4f\n", frame, yaw, pitch);
+        }
         test_mb.shot_ack = test_mb.shot_seq;  /* shots: nothing to capture, the host answers at once */
         if (!test_frozen()) {
             unsigned f = frame;

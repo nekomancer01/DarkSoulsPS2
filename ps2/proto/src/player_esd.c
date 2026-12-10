@@ -493,9 +493,10 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
         if (player_lock_target(p, tp) && !(anim >= ANIM_ROLL_B && anim <= ANIM_STEP_O) && anim != ANIM_ROLL &&
             anim != ANIM_BACKSTEP)
             p->yaw = atan2f(tp[0] - p->pos.x, tp[2] - p->pos.z);  /* attacks go at the target */
-        else if ((anim == ANIM_ROLL || (anim >= ANIM_ROLL_B && anim <= ANIM_STEP_O)) && p->roll_yaw_set && !p->lock)
+        else if ((anim == ANIM_ROLL || (anim >= ANIM_ROLL_B && anim <= ANIM_STEP_O)) && p->roll_yaw_set && !p->lock &&
+                 !p->lock_keep)
             p->yaw = p->roll_yaw;  /* the remembered stick (roll_memory): it may be centred by now */
-        else if (esd_moving && anim != ANIM_BACKSTEP && !p->lock && !(p->ctx_1dc & 3u))
+        else if (esd_moving && anim != ANIM_BACKSTEP && !p->lock && !p->lock_keep && !(p->ctx_1dc & 3u))
             /* (locked: rolls keep the facing; a quick turn's request (ctx+0x1DC bits 0 / 1) stops the turn code: a00
              * 640 turns by its own root motion, live DSR) */
             p->yaw = esd_stick_yaw;

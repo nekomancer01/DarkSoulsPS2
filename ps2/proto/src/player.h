@@ -89,13 +89,27 @@ typedef struct Player {
     float fwd_flick;       /* time since the stick went from the dead zone to forward (f212, kick / jump attack) */
     float prev_tilt;
     /* a backstab / riposte in progress (ThrowParam, combat_throw_hook): its target, damage time and motion value */
-    void *lock;            /* lock-on target (CombatChr), NULL none */
+    void *lock;            /* lock-on target (CombatChr), NULL none (DSR's lock byte, PlayerIns+0x1A0) */
+    void *lock_keep;       /* the target the locomotion still strafes on the frame after the lock dropped */
+    int lock_rel;          /* R3 let the lock go this frame: it drops at the next */
     int hold_style, hold_req;  /* ESD f207 (1 one-handed, 3 the right weapon two-handed) / f104 request (0 none) */
     int switch_req;        /* ESD f109 this frame: 1 right weapon switch, 2 left (states 217 / 218) */
     float hitstop;         /* s the playing action anim stays frozen (AtkParam hitStopTime of a hit that landed) */
     int item_used;         /* ANIM_* + 1 of the item anim whose TAE 65 effect was applied, 0 none */
     float item_t;          /* its anim time then (a restart of the same anim re-arms it) */
     int strafe;            /* locked locomotion direction: 0 forward, 1 back, 2 left, 3 right */
+    int strafe_cls;        /* last frame's locked direction class (WalkAnim +0x13C), -1 none (standing, not locked) */
+    float strafe_a;        /* the move's angle from its class's clip direction (WalkAnim_Twist's A, rad): turns the
+                            * clip's motion onto the stick and the legs (player_draw) */
+    float twist;           /* the Master SpinJoint's angle (WalkAnim_Twist): closes on strafe_a while moving locked on,
+                            * on 0 otherwise, TWIST_RATE per 60 Hz frame; every root motion turns by it */
+    float look_t;          /* locked on: the target's heading from the facing, handed to the head and spine (TurnAnim
+                            * +0x68's T: player_draw); 0 otherwise (free movement zeroes it every frame) */
+    float twist_to;        /* the target handed to twist_step last frame */
+    int twist_on, twist_was; /* moving locked on (an A for the joint) this frame / last frame */
+    int twist_done;        /* stepped this frame (player_update clears it: one step a frame) */
+    float lock_ref;        /* locked on, standing: the facing the standing turn is measured from (TurnAnim +0x70) */
+    int lock_ref_on;       /* lock_ref set (TurnAnim +0x38) */
     void *throw_cc;
     float throw_hit_t, throw_corr;
     int throw_anim, throw_done;
@@ -110,6 +124,7 @@ typedef struct Player {
     /* Circle's stick memory (player.c roll_memory): the stick of the last frames (tilt, world heading, age in s),
      * the backstep armed at the press (stick centred), a step already fired this press, the roll's heading */
     float stick_mem_tilt[6], stick_mem_yaw[6], stick_mem_age[6];
+    float stick_mem_x[6], stick_mem_y[6];  /* the stick's own axes (lateral, forward) per frame: the locked roll's */
     int step_armed, step_fired, roll_yaw_set;
     float roll_yaw;
     /* the locomotion's clips as DSR's anim blender keeps them (player_loco.c lb_*): the standing clip, the loops, an
@@ -120,6 +135,7 @@ typedef struct Player {
         short anim;
         unsigned char out, fresh, born;  /* fading out; its fade started this frame (no fade yet); the clip itself
                                           * started this frame (no time yet) */
+        unsigned char held; /* an action the ESD left: its time stays, its last frame's root motion goes on */
         float t, e, blend, w0, w;  /* clip time, fade time, fade length, weight at the fade's start, weight now */
         float ya;       /* an action's: the facing its anim began at (its root motion's frame) */
     } lb[8];            /* (LB_MAX, player_i.h) */
@@ -139,6 +155,8 @@ typedef struct Player {
     float sync_w, sync_rate; /* its weight (f272), and the action's time rate that ends both at their blended length */
     int stand_stop;        /* the standing clip came from a stop: drawn as a00 804, then the idle (player_draw.c
                             * STOP_STAND) */
+    int stop_anim;         /* that stop's own clip (ANIM_STOP_B / L / R, a run strafe's), -1: a00 804 (a run's), -2: the
+                            * idle (a walk's) */
     float stand_t;         /* s since that standing clip came in */
     unsigned stand_serial; /* player_stand's count: the drawn pose starts afresh (no fade from the old spot) */
     float dash_t;          /* s in the dash loop (WalkAnim's dash timer: the jump, the dash quick turn) */

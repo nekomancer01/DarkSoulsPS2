@@ -35,9 +35,10 @@ void input_move(float x, float y, float *mx, float *my)
 void cam_input(const Player *pl, const Input *in, float *cam_yaw, float *cam_pitch, float dt)
 {
     *cam_yaw += in->cx * 2.5f * dt;
-    {   /* lock-on: the camera turns to put the target behind the player (LockCamParam row 0; turn rate ASSUMED) */
+    {   /* lock-on: the camera turns to put the target behind the player (LockCamParam row 0; turn rate ASSUMED); not
+         * while a script sets the camera (a DSR recording's tape carries DSR's own lock camera) */
         float tp[3];
-        if (player_lock_target(pl, tp)) {
+        if (!test_cam_held() && player_lock_target(pl, tp)) {
             float want = atan2f(tp[0] - pl->pos.x, tp[2] - pl->pos.z), d = want - *cam_yaw;
             while (d > 3.14159265f) d -= 6.2831853f;
             while (d < -3.14159265f) d += 6.2831853f;

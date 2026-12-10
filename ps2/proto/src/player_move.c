@@ -75,7 +75,9 @@ void player_stand(Player *p)
     p->nlb = 0, p->lb_act = -1, p->yaw_lag = 0, p->lag_fast = 0, p->quick_turn = 0, p->turning = 0;
     p->loco_pending = 0, p->loco_cut = 0, p->cam_prev_ok = 0, p->dash_t = 0, p->gait = p->gait_prev = -1;
     /* no guard raised, hit stop, lock-on, throw or knockback carried to the new spot */
-    p->ovl_anim = p->motion_mode = -1, p->guarding = 0, p->hitstop = 0, p->speed = 0, p->lock = 0, p->throw_cc = 0;
+    p->ovl_anim = p->motion_mode = -1, p->guarding = 0, p->hitstop = 0, p->speed = 0, p->throw_cc = 0;
+    p->lock = p->lock_keep = 0, p->lock_rel = 0;
+    p->strafe_cls = -1, p->strafe_a = 0, p->twist = p->twist_to = 0, p->twist_on = 0, p->lock_ref_on = 0;
     combat_player()->knock_v = 0;
     p->roll_yaw_set = 0, p->stamina_due = 0, p->sync_b = -1, p->sync_w = 0, p->sync_rate = 1;
     /* a Circle press from before the stand does nothing here: no armed backstep, roll or jump (a held Circle still

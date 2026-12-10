@@ -190,6 +190,30 @@ ANIMS = [
     # cancel (flag 11) from 0.8 s. Live DSR's anim pool: the medium dash 760 and the heavy dash 770 both fade into 761
     # (there is no 771); the light set's is 511 (DASH_STOP)
     ("DASH_STOP_M", "a00", 761, False),
+    # Locked-on turns on the spot (TurnAnim FUN_14039FCC0, MoveParam row 0 turnL / turnR / largeTurnL / largeTurnR, the
+    # exe's defaults 602-605 at 0x14132C9B0): standing locked on, the target 90 deg or more off the facing (pi/2,
+    # 0x141615C70) plays turnL / R, 150 deg or more (0x141330FC8) largeTurnL / R; the clip turns the character
+    ("LOCK_TURN_L", "a00", 602, False), ("LOCK_TURN_R", "a00", 603, False),
+    ("LOCK_TURN_LL", "a00", 604, False), ("LOCK_TURN_LR", "a00", 605, False),
+    # A run strafe's stop (live DSR's anim pool, locked on: the stick let go out of a00 501 / 502 / 503 brings in
+    # 805 / 806 / 807 over the standing clip's 0.30 s, as a run forward brings in 804; a walk strafe brings in the
+    # idle): 804 + the direction class. Unlike 804 they carry root motion, the stop's last step (807: 0.35 m to
+    # the right, 1.66 m/s falling to 0 over 0.47 s)
+    ("STOP_B", "a00", 805, False), ("STOP_L", "a00", 806, False), ("STOP_R", "a00", 807, False),
+    # The locked strafes of the medium / heavy movement sets (MoveParam rows 5 / 10 walkB / L / R, dashB / L / R)
+    ("WALK_M_B", "a00", 301, True), ("WALK_M_L", "a00", 302, True), ("WALK_M_R", "a00", 303, True),
+    ("RUN_M_B", "a00", 551, True), ("RUN_M_L", "a00", 552, True), ("RUN_M_R", "a00", 553, True),
+    ("WALK_H_B", "a00", 311, True), ("WALK_H_L", "a00", 312, True), ("WALK_H_R", "a00", 313, True),
+    ("RUN_H_B", "a00", 561, True), ("RUN_H_L", "a00", 562, True), ("RUN_H_R", "a00", 563, True),
+    # Two-handed, locked on: a10's own strafes and run-strafe stops (live DSR lk_2h_walk_90 / _m90 / _180 play keys
+    # 100203 / 100202 / 100201, lk_2h_run_90 / _180 100503 / 100501), per movement set as the one-handed ones
+    ("WALK_2H_B", "a10", 201, True), ("WALK_2H_L", "a10", 202, True), ("WALK_2H_R", "a10", 203, True),
+    ("RUN_2H_B", "a10", 501, True), ("RUN_2H_L", "a10", 502, True), ("RUN_2H_R", "a10", 503, True),
+    ("STOP_2H_B", "a10", 805, False), ("STOP_2H_L", "a10", 806, False), ("STOP_2H_R", "a10", 807, False),
+    ("WALK_M_2H_B", "a10", 301, True), ("WALK_M_2H_L", "a10", 302, True), ("WALK_M_2H_R", "a10", 303, True),
+    ("RUN_M_2H_B", "a10", 551, True), ("RUN_M_2H_L", "a10", 552, True), ("RUN_M_2H_R", "a10", 553, True),
+    ("WALK_H_2H_B", "a10", 311, True), ("WALK_H_2H_L", "a10", 312, True), ("WALK_H_2H_R", "a10", 313, True),
+    ("RUN_H_2H_B", "a10", 561, True), ("RUN_H_2H_L", "a10", 562, True), ("RUN_H_2H_R", "a10", 563, True),
 ]
 # Played by the event Lua, which goes on at OnChrAnimEnd: the Havok clip's end, not the TAE's last event (their sound
 # events run past it, e.g. 7700: clip 66 frames = 2.17 s, TAE to 5.2 s). (Every one-shot anim now ends at its clip:
@@ -233,11 +257,14 @@ FOOT_IK = ("minAnkleHeightMS", "maxAnkleHeightMS", "cosineMaxKneeAngle", "cosine
            "onOffGain", "groundAscendingGain", "groundDescendingGain", "footRaisedGain", "footPlantedGain",
            "footPlacementOn")
 FOOT_BONES = ("L_Thigh", "L_Calf", "L_Foot", "R_Thigh", "R_Calf", "R_Foot")
+# The SpinJoints DSR turns after the animation (player_draw twist_pose): WalkAnim_Twist's Master / Upper_Root / Neck
+# (FUN_1403A4E30) and TurnAnim's head / spine distributor on Head / Spine1 / Spine (FUN_1404400A0)
+TWIST_BONES = ("Master", "Upper_Root", "Neck", "Head", "Spine1", "Spine")
 RECORD = Struct("PlayerData", [
     ("start_end", INT), ("idle_blend", FLOAT), ("weapon_id", INT), ("weapon_weight", FLOAT), ("weapon_atk_phys", INT),
     ("move_escape", S16, 24), ("weapon_motion_r", INT), ("weapon_motion_l", INT), ("guard_motion_r", INT),
     ("guard_motion_l", INT), ("anims", ANIM, len(ANIMS)), ("foot_ik", FLOAT, len(FOOT_IK)),
-    ("foot_bones", INT, len(FOOT_BONES))],
+    ("foot_bones", INT, len(FOOT_BONES)), ("twist_bones", INT, len(TWIST_BONES))],
     f"Warrior (CharaInitParam {WARRIOR}) with the Longsword; move_escape = f110(n) per movement set (equip load: MoveParam rows 0 / 5 / 10 / 15, 6 each): escapeF/B/L/R, "
     "stepMove, dashEscapeF")
 
@@ -380,7 +407,8 @@ def main():
                         for k in ("escapeF", "escapeB", "escapeL", "escapeR", "stepMove", "dashEscapeF")],
         "weapon_motion_r": wep["wepmotionCategory"], "weapon_motion_l": left["wepmotionCategory"],
         "guard_motion_r": wep["guardmotionCategory"], "guard_motion_l": left["guardmotionCategory"], "anims": anims,
-        "foot_ik": foot_ik, "foot_bones": [sk[n] for n in FOOT_BONES]})
+        "foot_ik": foot_ik, "foot_bones": [sk[n] for n in FOOT_BONES],
+        "twist_bones": [sk[n] for n in TWIST_BONES]})
     for a in anims:
         print(a["name"], a["id"], a["key"], a["length"], a["loop"], a["speed"])
     print(f"{out}: {len(anims)} anims, {n} B")

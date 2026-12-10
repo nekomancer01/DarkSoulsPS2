@@ -91,6 +91,7 @@
 #endif
 #define PLAYER_WEIGHT 100.0f  /* kg (ASSUMED: the human NpcParam rows) */
 float enemy_player_push[2];  /* this frame's capsule pushes on the player (player_move.c constrain_px walks them) */
+int enemy_ai_all_off;
 #ifndef ENEMY_TMP_GENTLE
 #define ENEMY_TMP_GENTLE 1  /* arena_get: never clear drawn cells while the heap has room (0 = the old order) */
 #endif
@@ -2149,7 +2150,7 @@ static void update_one(Enemy *e, Player *pl, float dt)
         e->parried_t -= dt;
     else if (e->cc.parried)  /* the AI (its parried reaction) clears cc.parried */
         e->parried_t = PARRIED_TIME;
-    if (!e->cc.dead && !e->sp_on && !e->thrown && !(e->ev && e->ev->ai_off)) {
+    if (!e->cc.dead && !e->sp_on && !e->thrown && !(e->ev && e->ev->ai_off) && !enemy_ai_all_off) {
         int st0 = e->ai.state;
         ai_update(&e->ai, f);
         if (test_active() && e->ai.state != st0)  /* perception A/B (AI_PERCEPT): every state change, test runs */

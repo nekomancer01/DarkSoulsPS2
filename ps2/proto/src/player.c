@@ -95,6 +95,41 @@
 
 #define QUICK_RUN_T 0.2f
 
+/* Locked on, the directional clips (WalkAnim FUN_1403A5030, +0x20C / +0x210): forward under STRAFE_EDGE + STRAFE_MARGIN
+ * from the facing when last frame's class was forward, else under STRAFE_EDGE - STRAFE_MARGIN; back past 180 deg less
+ * the same (+0x214 / +0x218) */
+#define STRAFE_EDGE (60.0f * PI / 180.0f)
+#define STRAFE_MARGIN (5.0f * PI / 180.0f)
+
+/* Locked on and standing (TurnAnim FUN_14039FCC0): the facing stays while the target is within LOCK_TURN_MIN of the
+ * facing the standing began with (pi / 2, 0x141615C70; the head turns to it, player_draw); from there a turn clip, its
+ * root turning the character: turnL / R under LOCK_TURN_LARGE (150 deg, 0x141330FC8), largeTurnL / R from it */
+#define LOCK_TURN_MIN (PI / 2)
+#define LOCK_TURN_LARGE 2.6179939f
+
+/* The Master SpinJoint (WalkAnim_Twist FUN_1403A6170 / FUN_1403A5BE0): its angle closes on its target (the locked
+ * move's A, else 0: WalkAnim off or idle) by TWIST_RATE (+0x208, 0.35) per 60 Hz frame, and the root motion turns with
+ * it (live DSR: the back-left roll out of a back strafe leaves along the stick for its first frames, then straight
+ * back; a side strafe's stop drifts from the stick's 95 deg back to the clip's 90) */
+#define TWIST_RATE 0.35f
+
+void twist_step(Player *p, float target, int at_once, float dt)
+{
+    if (p->twist_done)
+        return;
+    p->twist_done = 1;
+    /* the joint closes on the target of the frame before (live DSR lk_runcircle_cw: the motion swings onto a new
+     * class's clip a frame after it starts and trails the circling stick by a frame; lk_switch_lr: no swing on a
+     * straight reversal; lk_roll_135: a roll out of a strafe keeps its A a frame), at_once on this frame's: the first
+     * A from standing, and 0 when the walk stops (WalkAnim_Twist zeroes the joints when the strafe ends, lk_run_135) */
+    const float to = at_once ? target : p->twist_to;
+    p->twist_to = target;
+    p->twist += wrap(to - p->twist) * (1 - powf(1 - TWIST_RATE, dt * 60));
+}
+
+/* locked on, the back and side rolls want stamina over this (FUN_140398920 step 6: PlayerIns+0x3F8 > 9) */
+#define LOCK_ROLL_STAMINA 9
+
 int in_window(int anim, int type, float t)
 {
     const AnimData *a = &anims[anim];
@@ -104,13 +139,24 @@ int in_window(int anim, int type, float t)
     return 0;
 }
 
+/* a TAE flag window as an action's turning reads it: on the anim time the frame began at, the end inclusive (live DSR
+ * lk_roll_90 / lk_dash_90: a00 703, flag 7 over 0.133 - 0.6, turns through its 9th frame and again from its 39th) */
+static int in_window_turn(int anim, int type, float t_prev)
+{
+    const AnimData *a = &anims[anim];
+    for (int i = 0; i < a->nwin; i++)
+        if (a->win[i].type == type && t_prev >= a->win[i].start - 1e-4f && t_prev <= a->win[i].end + 1e-4f)
+            return 1;
+    return 0;
+}
+
 #define LOCK_RANGE 15.0f  /* LockCamParam row 0 chrLockRangeMaxRadius */
 
 int player_lock_target(const Player *p, float out[3])
 {
-    if (!p->lock)
+    const CombatChr *c = p->lock ? p->lock : p->lock_keep;
+    if (!c)
         return 0;
-    const CombatChr *c = p->lock;
     out[0] = c->pos[0], out[1] = c->pos[1], out[2] = c->pos[2];
     return 1;
 }
@@ -122,6 +168,7 @@ void player_init(Player *p)
     p->hp = p->hp_max = combat_player_hp_max();  /* CalcCorrectGraph row 100 at VIT (FUN_1402df9a0): 594 */
     p->state = ST_IDLE;
     p->ovl_anim = p->motion_mode = -1;
+    p->strafe_cls = -1;
     p->hold_style = 1;
     p->fwd_flick = 1;
     for (int i = 0; i < REQ_SLOTS; i++)
@@ -185,6 +232,29 @@ void start_anim(Player *p, PlayerState st, int anim, int stamina_cost)
         p->stamina_due = stamina_cost;
     else
         set_stamina(p, p->stamina - stamina_cost);
+}
+
+/* Locked on, standing (TurnAnim FUN_14039FCC0's standing path): the reference facing is taken on the first standing
+ * frame; the target's heading LOCK_TURN_MIN or more from it plays the turn clip of its side and size (played as the
+ * large turn and the landings are: engine-driven, its root turning the character, ended by its end or a move cancel);
+ * under it nothing turns */
+void lock_turn(Player *p, float want)
+{
+    if (!p->lock_ref_on)
+        p->lock_ref = p->yaw, p->lock_ref_on = 1;
+    const float d = wrap(want - p->lock_ref), ad = fabsf(d);
+    if (ad < LOCK_TURN_MIN)
+        return;
+    /* (the side by the clips' own rotation: the one that turns the way the target is) */
+    const int small[2] = {ANIM_LOCK_TURN_L, ANIM_LOCK_TURN_R}, large[2] = {ANIM_LOCK_TURN_LL, ANIM_LOCK_TURN_LR};
+    const int *set = ad < LOCK_TURN_LARGE ? small : large;
+    int a = set[0];
+    if (model_anim(anims[set[0]].id) < 0 || model_anim(anims[set[1]].id) < 0)
+        return;
+    if ((root_yaw_at(set[0], anims[set[0]].length) > 0) != (d > 0))
+        a = set[1];
+    start_anim(p, ST_LAND, a, 0);
+    p->lock_ref_on = 0;
 }
 
 /* Running jump: Circle released while dashing opens a 0.2 s window (FUN_140398920 +0x340 = 0x3E4CCCCD); pressing it
@@ -271,8 +341,35 @@ static int roll_memory(const Player *p, float *yaw)
     return 1;
 }
 
+/* Locked on, the roll's request slot (FUN_140398920 steps 1, 3, 6): the stick memory per axis in the camera's frame (no
+ * turn into the character's while locked): each frame keeps its larger axis only, each axis its strongest decayed
+ * sample (F forward, L lateral); then the lateral wins only if |F| + 0.1 < |L| (live DSR: a 45 deg stick rolls forward,
+ * lk_roll_45 a00 700, and a 135 deg one back, lk_roll_135 a00 701), and F > thr -> 15, L > thr -> 18 (right),
+ * L < -thr -> 17, F < -thr -> 16, F tested first. thr (0x141C78AD8) was not read: ASSUMED the stick box STEP_BOX, as
+ * the roll's own trigger here (TECH_DEBT esd-7). Returns 0 when no axis passes it */
+static int roll_slot_locked(const Player *p)
+{
+    float F = 0, L = 0;
+    for (int i = 0; i < 6 && p->stick_mem_age[i] < ROLL_MEM_AGE + HALF_DSR_FRAME; i++) {
+        /* (the stick's own axes: a tie, the 45 deg diagonals, keeps the forward one) */
+        const float w = powf(ROLL_MEM_DECAY, p->stick_mem_age[i] * 60), f = w * p->stick_mem_y[i],
+                    l = w * p->stick_mem_x[i];
+        if (fabsf(f) >= fabsf(l)) {
+            if (fabsf(f) > fabsf(F))
+                F = f;
+        } else if (fabsf(l) > fabsf(L))
+            L = l;
+    }
+    if (fabsf(F) + 0.1f < fabsf(L))
+        F = 0;
+    else
+        L = 0;
+    return F > STEP_BOX ? REQ_ROLL_F : L > STEP_BOX ? 18 : L < -STEP_BOX ? 17 : F < -STEP_BOX ? 16 : 0;
+}
+
 void player_update(Player *p, const Input *in, float cam_yaw, float dt)
 {
+    p->twist_done = 0, p->look_t = 0, p->twist_was = p->twist_on, p->twist_on = 0;
     V3 old = p->pos;
     p->frame_dt = dt;
     p->dash_t = p->state == ST_MOVE && IS_DASH(p->loco) ? p->dash_t + dt : 0;  /* (WalkAnim's dash timer) */
@@ -333,8 +430,10 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
      * still held. */
     for (int i = 5; i > 0; i--)
         p->stick_mem_tilt[i] = p->stick_mem_tilt[i - 1], p->stick_mem_yaw[i] = p->stick_mem_yaw[i - 1],
-        p->stick_mem_age[i] = p->stick_mem_age[i - 1] + dt;
+        p->stick_mem_age[i] = p->stick_mem_age[i - 1] + dt, p->stick_mem_x[i] = p->stick_mem_x[i - 1],
+        p->stick_mem_y[i] = p->stick_mem_y[i - 1];
     p->stick_mem_tilt[0] = tilt, p->stick_mem_yaw[0] = stick_yaw, p->stick_mem_age[0] = 0;
+    p->stick_mem_x[0] = in->mx, p->stick_mem_y[0] = in->my;
     /* the jump (FUN_140398920): Circle down with its hold time (+0x260) above 0 and under the dash threshold while the
      * window (+0x340) is open. The hold time is added at the end of the manipulator's update, so the press frame reads
      * 0 and the jump comes on the next frame (live DSR: pressed on one frame, a00 900 on the next); the window is set
@@ -344,9 +443,17 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     int roll_pressed = 0, step_back = 0,
         jump_pressed = in->circle && p->circle_held > 0 && p->circle_held < ROLL_TAP && p->jump_window > 0;
     float roll_yaw = stick_yaw;
+    int press_roll = 0;
     if (in->circle) {
-        if (p->circle_held == 0)
+        if (p->circle_held == 0) {
             p->step_armed = fmaxf(fabsf(in->mx), fabsf(in->my)) <= STEP_BOX, p->step_fired = 0;
+            /* locked on: the roll decision (FUN_140398920 step 6) runs on the press frame and takes the back and
+             * side rolls there, with stamina over 9 (live DSR: a00 701 / 703 on the press frame; the forward roll
+             * waits for the release, the step 4 path, as unlocked) */
+            const int s = p->lock && p->stamina > LOCK_ROLL_STAMINA ? roll_slot_locked(p) : 0;
+            if (s && s != REQ_ROLL_F)
+                press_roll = s, p->step_fired = 1, p->step_armed = 0;
+        }
         p->circle_held += dt;
         if (p->step_armed && !p->step_fired && p->circle_held - dt > STEP_HOLD - HALF_DSR_FRAME &&
             p->stamina > STEP_RELEASE_MIN && !roll_memory(p, &roll_yaw))
@@ -370,9 +477,17 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
      * with the stick = roll 15 (forward; 16-18 are the lock-on directions), without = backstep 10, the running jump 42.
      * Nothing is requested in the air or while dead. */
     /* lock-on (R3): LockCamParam row 0 chrLockRangeMaxRadius 15 m to pick; lost when the target dies or goes past
-     * that range x 1.3 (ASSUMED; DSR's release distance was not decoded) */
-    if (in->r3)
-        p->lock = p->lock ? 0 : (void *)combat_lock_pick((const float *)&p->pos, cam_yaw, LOCK_RANGE);
+     * that range x 1.3 (ASSUMED; DSR's release distance was not decoded). R3 while locked: the lock byte reads 1 on
+     * the press frame and 0 from the next, where the locomotion still strafes (live DSR lk_release: the free walk
+     * two frames after R3) */
+    void *keep = 0;
+    if (p->lock_rel)
+        keep = p->lock, p->lock = 0, p->lock_rel = 0;
+    if (in->r3 && p->lock)
+        p->lock_rel = 1;
+    else if (in->r3 && !keep)
+        p->lock = (void *)combat_lock_pick((const float *)&p->pos, cam_yaw, LOCK_RANGE);
+    p->lock_keep = keep;
     if (p->lock) {
         const CombatChr *c = p->lock;
         float dx = c->pos[0] - p->pos.x, dz = c->pos[2] - p->pos.z;
@@ -426,16 +541,16 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     if (p->state != ST_FALL && p->state != ST_DEAD && !p->airborne) {
         if (jump_pressed && moving)
             p->trig[REQ_JUMP] = 1, p->jump_window = 0;
-        else if (roll_pressed) {
-            /* locked on, the PadManipulator picks the roll by the stick against the facing: 15 forward, 16 back,
-             * 17 left, 18 right (group 1 states 32 / 33 / 35 / 34 play f110(0 / 1 / 2 / 3)) */
-            int slot = REQ_ROLL_F;
-            if (p->lock) {
-                float d = roll_yaw - p->yaw;
-                while (d > 3.14159265f) d -= 6.2831853f;
-                while (d < -3.14159265f) d += 6.2831853f;
-                slot = fabsf(d) < 0.785f ? 15 : fabsf(d) > 2.356f ? 16 : d > 0 ? 18 : 17;
-            }
+        else if (press_roll) {
+            p->trig[press_roll] = 1;
+            p->roll_yaw = roll_yaw, p->roll_yaw_set = 1;
+        } else if (roll_pressed) {
+            /* locked on, the PadManipulator picks the roll by the stick's axes in the camera's frame
+             * (roll_slot_locked): 15 forward, 16 back, 17 left, 18 right (group 1 states 32 / 33 / 35 / 34 play
+             * f110(0 / 1 / 2 / 3)) */
+            int slot = p->lock ? roll_slot_locked(p) : REQ_ROLL_F;
+            if (!slot)  /* (a diagonal under thr on both axes: forward, as the release path's F test) */
+                slot = REQ_ROLL_F;
             p->trig[slot] = 1;
             p->roll_yaw = roll_yaw, p->roll_yaw_set = 1;  /* the roll turns this way (not the release frame's stick) */
         } else if (step_back)
@@ -557,7 +672,24 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         /* the root's rotation turns the facing (the large / quick turns 620 / 640); its translation is in the anim's
          * own start frame, so it goes along the facing the anim started from (live DSR: 620 moves straight back from
          * where it began while it turns) */
-        const float ry0 = root_yaw_at(p->anim, t_prev), ry1 = root_yaw_at(p->anim, p->t), ya = p->yaw - ry0;
+        if (!p->turning && (moving || p->lock || p->lock_keep) &&
+            !in_window_turn(p->anim, FLAG_DISABLE_TURNING, t_prev) && p->anim != event_anim && !(p->ctx_1dc & 3u) &&
+            !IS_LOCK_TURN(p->anim)) {
+            /* locked on, actions turn to the target outside TAE flag 7, the stick held or not (live DSR: the side
+             * rolls a00 702 / 703 follow the target for their first 0.133 s, 700 / 701 for 0.067 s: their flag 7
+             * windows); the locked turns' clips turn by their root alone (TurnAnim: the clip plays, the facing is
+             * not steered). Before the frame's root motion, which goes along the turned facing (live DSR
+             * lk_roll_hold_90: the roll's step stays 90 deg off the facing through its 12 deg a frame turn back) */
+            float tp[3];
+            if (!player_lock_target(p, tp))
+                turn_toward(p, stick_yaw, dt);
+            else  /* (the target's heading from where the frame began, as the strafes' turn: live DSR lk_roll_90's
+                   * facing a frame behind the roll's sideways step) */
+                turn_toward(p, atan2f(tp[0] - old.x, tp[2] - old.z), dt);
+        }
+        twist_step(p, 0, 0, dt);
+        const float ry0 = root_yaw_at(p->anim, t_prev), ry1 = root_yaw_at(p->anim, p->t),
+                    ya = p->yaw - ry0 + p->twist;
         float df = (f1 - f0) * keep, ds = (s1 - s0) * keep, sy = sinf(ya), cy = cosf(ya);
         p->yaw = wrap(p->yaw + ry1 - ry0);
         if (p->nlb && (p->anim == ANIM_DASH_STOP || p->anim == ANIM_DASH_STOP_M || IS_QTURN(p->anim))) {
@@ -573,10 +705,11 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         if (p->turning) {  /* the large turn (a00 620): the stick is not read until its move cancel or its end */
             const float cut = win_start(ANIM_TURN, FLAG_MOVE_CANCEL);
             if (moving && cut >= 0 && p->t > cut + HALF_DSR_FRAME) {
-                /* the rest snaps (the drawn body follows at the turn rate); the run at full speed, a dead stop when
-                 * the stick is let go (loco_cut) */
+                /* the rest snaps (the drawn body follows at the turn rate); the walk or the run at full speed by the
+                 * stick (live DSR fc_walk_180: the walk loop at its own speed from the cut), a dead stop when the
+                 * stick is let go (loco_cut) */
                 face_snap(p, stick_yaw);
-                const int run = loco_set(p)[move_set()][1];
+                const int run = loco_set(p)[move_set()][p->gait == 1 ? 1 : 0];
                 /* (its time from the next frame: this frame moves by 620's root motion alone, live DSR 1.07 m/s) */
                 p->lb[0] = (struct LocoClip){.kind = 1, .anim = (short)run, .born = 1, .t = 0, .e = 1, .blend = 1,
                                              .w = 1};
@@ -584,16 +717,6 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                 p->turning = 0, p->state = ST_IDLE, p->lb_act = -1;
             } else if (p->t >= anims[p->anim].length)
                 p->turning = 0;  /* (it ends as the landings do, below) */
-        } else if (moving && !in_window(p->anim, FLAG_DISABLE_TURNING, p->t) && p->anim != event_anim &&
-                   !(p->ctx_1dc & 3u)) {
-            /* locked on, actions turn to the target and rolls / steps keep their facing (the side roll went with
-             * the stick before) */
-            float tp[3];
-            if (!player_lock_target(p, tp))
-                turn_toward(p, stick_yaw, dt);
-            else if (!(p->anim >= ANIM_ROLL_B && p->anim <= ANIM_STEP_O) && p->anim != ANIM_ROLL &&
-                     p->anim != ANIM_BACKSTEP)
-                turn_toward(p, atan2f(tp[0] - p->pos.x, tp[2] - p->pos.z), dt);
         }
         if (p->state != ST_IDLE)  /* (not after the large turn's cut: the run is full) */
             p->lb_act = p->anim, p->lb_act_t = p->t;  /* (it fades out under what follows it) */
@@ -621,14 +744,14 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         if (p->lb_act >= 0) {  /* the action the ESD ended last frame fades out under whatever comes next, moving on */
             if (!p->nlb)
                 p->lb[0] = (struct LocoClip){.kind = 2, .anim = (short)p->lb_act, .t = p->lb_act_t, .e = 1, .blend = 1,
-                                             .w = 1, .ya = p->yaw - root_yaw_at(p->lb_act, p->lb_act_t)},
+                                             .w = 1, .held = 1, .ya = p->yaw - root_yaw_at(p->lb_act, p->lb_act_t)},
                 p->nlb = 1;
             p->lb_act = -1;
         }
         float turn_d = stick_yaw - p->yaw;
         while (turn_d > 3.14159265f) turn_d -= 6.2831853f;
         while (turn_d < -3.14159265f) turn_d += 6.2831853f;
-        if (moving && p->esd_loco && p->state == ST_IDLE && !p->lock && still_before > TURN_STILL &&
+        if (moving && p->esd_loco && p->state == ST_IDLE && !p->lock && !p->lock_keep && still_before > TURN_STILL &&
             fabsf(turn_d) > TURN_LARGE + 1e-3f) {
             /* from standing, the stick more than 135 deg away: the large turn a00 620 (TURN_LARGE), its first frame's
              * root motion now (DSR turns and moves from the frame the stick is pushed): the turn from the facing it
@@ -644,19 +767,39 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                 stamina_tick(p, -1, 0, dt);
         } else if (moving && p->esd_loco) {
             int loco = loco_set(p)[move_set()][dashing ? 2 : p->gait == 1 ? 1 : 0];
-            /* locked on (not sprinting): face the target and strafe with MoveParam row 0 walk / run B / L / R */
+            /* locked on (not dashing): face the target and strafe with the movement set's MoveParam walk / dash
+             * F / B / L / R (strafe_anim) */
             float tp[3], face = stick_yaw;
-            p->strafe = 0;
-            if (!dashing && player_lock_target(p, tp)) {
-                face = atan2f(tp[0] - p->pos.x, tp[2] - p->pos.z);
-                float d = stick_yaw - face;
-                while (d > 3.14159265f) d -= 6.2831853f;
-                while (d < -3.14159265f) d += 6.2831853f;
-                p->strafe = fabsf(d) < 0.785f ? 0 : fabsf(d) > 2.356f ? 1 : d > 0 ? 3 : 2;
-                static const int walk[4] = {ANIM_WALK, ANIM_WALK_B, ANIM_WALK_L, ANIM_WALK_R},
-                                 run[4] = {ANIM_RUN, ANIM_RUN_B, ANIM_RUN_L, ANIM_RUN_R};
-                loco = p->gait == 1 ? run[p->strafe] : walk[p->strafe];
+            p->strafe = 0, p->strafe_a = 0, p->lock_ref_on = 0;
+            int cls = -1;
+            if (player_lock_target(p, tp)) {
+                const float d = wrap(stick_yaw - p->yaw), ad = fabsf(d);
+                const float fw = p->strafe_cls == 0 ? STRAFE_EDGE + STRAFE_MARGIN : STRAFE_EDGE - STRAFE_MARGIN,
+                            bk = p->strafe_cls == 1 ? STRAFE_EDGE + STRAFE_MARGIN : STRAFE_EDGE - STRAFE_MARGIN;
+                cls = ad < fw ? 0 : ad > PI - bk ? 1 : d > 0 ? 3 : 2;
+                /* (WalkAnim plays the dash only in the forward class: locked on, Circle held with the stick to the
+                 * side runs the strafe on, live DSR lk_dash_90: a00 503 after the roll, Circle still held) */
+                if (dashing && cls != 0)
+                    dashing = 0, loco = loco_set(p)[move_set()][p->gait == 1 ? 1 : 0];
             }
+            if (!dashing && cls >= 0) {
+                face = atan2f(tp[0] - p->pos.x, tp[2] - p->pos.z);
+                /* the directional clip (WalkAnim FUN_1403A5030): the move's direction in the character's frame (last
+                 * frame's facing) is forward under 60 +- 5 deg (+0x20C / +0x210: 65 when last frame's class was
+                 * forward, else 55), back over 180 - (60 +- 5) (+0x214 / +0x218), else left / right by its side. The
+                 * move's angle from its class's clip (WalkAnim_Twist's A, FUN_1403A6170) turns the legs and the clip's
+                 * motion onto the stick: live DSR (lk_walk_45) walks the forward clip 44 deg off the facing, along the
+                 * stick, and the right strafe (lk_walk_90) along the camera's right, 6 deg past the facing's */
+                p->strafe = cls;
+                static const float class_dir[4] = {0, PI, -PI / 2, PI / 2};
+                p->strafe_a = wrap(wrap(stick_yaw - p->yaw) - class_dir[p->strafe]);
+                /* (two-handed: a10's, the forward class its loops: live DSR lk_2h_walk_0 / _90 walk a10 200 / 203) */
+                loco = strafe_set(p)[move_set()][p->gait == 1][p->strafe];
+            }
+            const int cls_last = p->strafe_cls;
+            p->strafe_cls = !dashing && (p->lock || p->lock_keep) ? p->strafe : -1;
+            p->twist_on = cls >= 0 && !dashing;
+            twist_step(p, p->strafe_a, !p->twist_was, dt);
             const struct LocoClip *m = lb_main(p);
             const int cur = m && m->kind == 1 ? m->anim : -1;
             if (loco != cur && cur < 0 && !p->loco_pending && !after_act)
@@ -673,13 +816,17 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                  * in the old loop's stride phase (the loops are aligned at frame 0), except dash -> run: live DSR
                  * starts the run from its time 0 (1/60 one frame after Circle is let go) */
                 float t0 = 0;
+                /* a direction class changed (locked on): the new strafe fades in from this frame, a frame ahead of
+                 * the old loop's time (live DSR pool, lk_runcircle_cw: 500 -> 503 on the class's frame, 503 at weight
+                 * smoothstep(1 / 20) and time 0.35 with 500 at 0.333; both fades 0.333 s) */
+                const int cls_sw = cur >= 0 && cls_last >= 0 && cls_last != p->strafe_cls;
                 if (cur >= 0 && !(IS_DASH(cur) && !IS_DASH(loco))) {
-                    const float ph = m->t / loop_len(cur);
+                    const float ph = (m->t + (cls_sw ? dt : 0)) / loop_len(cur);
                     t0 = (ph - floorf(ph)) * loop_len(loco);
                 }
                 if (cur < 0)
                     p->loco_cut = 0;
-                lb_push(p, 1, loco, t0, cur < 0);
+                lb_push(p, 1, loco, t0, cur < 0 || cls_sw);
                 p->lb[p->nlb - 1].born = 0;  /* (its time runs from this frame: the old loop's stride goes on) */
                 p->loco_pending = 0;
             }
@@ -688,15 +835,16 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
              * asks the ESD for a00 640 (ctx+0x1DC bit 1 running, bit 0 dashing; group 0 state 38) */
             int quick = 0;
             const int was_moving = p->state == ST_MOVE;
-            if (p->state == ST_MOVE && !p->strafe && fabsf(wrap(stick_yaw - p->want_yaw_prev)) > QUICK_TURN &&
+            if (p->state == ST_MOVE && p->strafe_cls < 0 && fabsf(wrap(stick_yaw - p->want_yaw_prev)) > QUICK_TURN &&
                 ((IS_DASH(loco) && p->dash_t >= QUICK_DASH_T) || (p->gait == 1 && p->run_t > QUICK_RUN_T)))
                 quick = 1, quick_set = IS_DASH(loco) ? 1 : 2;
             /* a swing of more than RUN_SWING in one frame (quick turns too): the frame counts as a stop, the standing
              * clip (a00 804, standing's 0.30 s) comes in, and the loop starts again as from standing (live DSR, a 90
              * deg swing while running: the locomotion field -1 for 2 frames, the run clip new; 45 deg runs on, 46
-             * restarts: the forward clip's +-45 deg sector, FUN_1403A6170) */
+             * restarts: the forward clip's +-45 deg sector, FUN_1403A6170). Not strafing locked on, the forward class
+             * too (live DSR lk_runzigzag: back to forward runs on, the motion turning under the twist) */
             int swing = 0;
-            if (was_moving && !p->strafe && fabsf(wrap(stick_yaw - p->want_yaw_prev)) > RUN_SWING) {
+            if (was_moving && p->strafe_cls < 0 && fabsf(wrap(stick_yaw - p->want_yaw_prev)) > RUN_SWING) {
                 lb_push(p, 0, -1, 0, 1);
                 p->loco_pending = 0, swing = 1, p->lag_fast = 1;
             }
@@ -704,8 +852,10 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             /* (the facing snaps to the stick on its frame: live DSR at 60 Hz, turns of 45 / 90 / 135 deg and stick
              * flicks; up to TURN_LARGE from standing, beyond it the large turn. A swing's frame is a stop: the facing
              * waits for the next) */
-            if (player_lock_target(p, tp) && !dashing)
+            if (player_lock_target(p, tp) && !dashing) {
                 turn_toward(p, face, dt);  /* locked on: FUN_14039fcc0 turns the facing at the rate */
+                p->look_t = wrap(face - p->yaw);  /* (the head on the rest of the way) */
+            }
             else if (!quick && !swing && !p->quick_turn)  /* free: the facing snaps, the drawn body follows (body_turn);
                                                           * not while last frame's quick turn waits for the ESD */
                 face_snap(p, face);
@@ -724,6 +874,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
              * Letting go of Circle while still moving just runs on (live DSR trace; TECH_DEBT gameplay-14). 511 is a
              * new clip of the blend: the dash fades out under it (live DSR at 60 Hz: 511's time 1/60 on the release
              * frame) */
+            twist_step(p, 0, 1, dt);
             struct LocoClip keep[LB_MAX];
             const int nkeep = p->nlb, stop = dash_stop_anim();
             memcpy(keep, p->lb, sizeof keep);
@@ -747,8 +898,28 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             const struct LocoClip *m = lb_main(p);
             if (p->loco_cut && m && m->kind == 1)  /* a run out of a large turn: a dead stop */
                 p->nlb = 0, p->loco_cut = 0;
-            else if (m && m->kind != 0)  /* the stick let go: the standing clip comes in (the blend's stop) */
-                lb_push(p, 0, -1, 0, 1);
+            else if (m && m->kind != 0) {  /* the stick let go: the standing clip comes in (the blend's stop) */
+                /* (a run strafe's: its own stop clip, 804 + the class, with root motion, its time from this frame as
+                 * the dash stop's: live DSR, a00 807 at 1/60 on the release frame) */
+                int stop = -1, walk = 0;  /* (every movement set's run strafes: the medium set's the same way, live) */
+                for (int s = 0; s < 3 && m->kind == 1; s++) {
+                    walk |= m->anim == loco_anim[s][0] || m->anim == loco_anim_2h[s][0];
+                    for (int c = 0; c < 4; c++) {  /* (two-handed: a10's 805-807) */
+                        walk |= m->anim == strafe_anim[s][0][c] || m->anim == strafe_anim_2h[s][0][c];
+                        if (c && m->anim == strafe_anim[s][1][c])
+                            stop = ANIM_STOP_B + c - 1;
+                        if (c && m->anim == strafe_anim_2h[s][1][c])
+                            stop = ANIM_STOP_2H_B + c - 1;
+                    }
+                }
+                if (guard_up(p))  /* (under the guard the stop is dead: live DSR lk_guard_run_90, no 807 step) */
+                    stop = -1;
+                lb_push(p, 0, stop >= 0 && model_anim(anims[stop].id) >= 0 ? stop : -1, 0, 1);
+                if (p->stop_anim >= 0)
+                    p->lb[p->nlb - 1].born = 0;
+                else if (walk)  /* a walk's stop brings in the idle from its start, not a00 804 (live DSR's pool) */
+                    p->stop_anim = STOP_IDLE, p->idle_t = 0;
+            }
             p->state = ST_IDLE;
             p->speed = 0;
             if (p->nlb) {  /* the clips fading out move on, along the facing */
@@ -759,9 +930,17 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                 p->speed = sqrtf(dx * dx + dz * dz) / dt;
             }
             p->idle_t += dt;
-            float tp[3];  /* locked on: standing turns to the target */
-            if (player_lock_target(p, tp))
-                turn_toward(p, atan2f(tp[0] - p->pos.x, tp[2] - p->pos.z), dt);
+            p->strafe_cls = -1, p->strafe_a = 0;
+            twist_step(p, 0, 1, dt);
+            float tp[3];
+            if (player_lock_target(p, tp) && p->esd_loco && p->state == ST_IDLE && !p->nlb) {
+                const float want = atan2f(tp[0] - p->pos.x, tp[2] - p->pos.z);
+                lock_turn(p, want);
+                if (p->state == ST_IDLE)  /* (standing on: the head and spine take the target's heading) */
+                    p->look_t = wrap(want - p->yaw);
+            }
+            else
+                p->lock_ref_on = 0;
             if (!ticked)
                 stamina_tick(p, -1, 0, dt);
         }

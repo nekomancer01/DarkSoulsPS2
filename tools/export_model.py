@@ -75,8 +75,12 @@ TEX_MAX = 256
 # (TAE file prefix, anim id, archive): the same anims as export_player.py's ANIMS, plus idle first (the item anims
 # are appended here but sit after BACKSTAB there; lookups go by anim id, so the order does not matter)
 # medium / heavy walk run dash, the large turn, the quick turns (run 640, dash 610), the standing clip after a stop
-# (804: player_draw.c STOP_STAND)
-MOVE_ANIMS = (300, 550, 760, 310, 560, 770, 620, 640, 610, 804)
+# (804: player_draw.c STOP_STAND), the locked-on turns on the spot (602-605), the run strafes' stops (805-807), the
+# medium / heavy sets' locked strafes (301-303, 551-553, 311-313, 561-563)
+MOVE_ANIMS = (300, 550, 760, 310, 560, 770, 620, 640, 610, 804, 602, 603, 604, 605, 805, 806, 807, 301, 302, 303, 551,
+              552, 553, 311, 312, 313, 561, 562, 563)
+# The two-handed (a10) locked strafes and run-strafe stops of the light / medium / heavy sets
+STRAFE_2H = (201, 202, 203, 501, 502, 503, 805, 806, 807, 301, 302, 303, 551, 552, 553, 311, 312, 313, 561, 562, 563)
 # Item use by goodsUseAnim (group 1 states 1-23: Estus 7585-7588, the other goods' anims, 7510 = nothing to use)
 ITEM_ANIMS = (7585, 7586, 7587, 7588, 7510, 7500, 7501, 7502, 7530, 7540, 7550, 7560, 7561, 7562, 7570, 7571, 7580,
               6212, 6412)
@@ -121,7 +125,9 @@ ANIMS = [("a00", 0, "c0000_a00_lo"), ("a00", 200, "c0000_a00_lo"), ("a00", 500, 
          ("a00", aid, "c0000_a00_lo") for aid in MOVE_ANIMS] + [
          # the two-handed movement set (export_player.py WALK_2H ..), keyed 100000 + id in the model (a10 shares a00's
          # ids; stored at 30 fps: the keys 100000 + id are not in COMPACT)
-         ("a10", aid, "c0000_a1x") for aid in (200, 500, 510, 300, 550, 760, 310, 560)]
+         ("a10", aid, "c0000_a1x") for aid in (200, 500, 510, 300, 550, 760, 310, 560)] + [
+         # its locked strafes and run-strafe stops (export_player.py WALK_2H_B ..), compact as a00's
+         ("a10", aid, "c0000_a1x") for aid in STRAFE_2H]
 # Anims written in the compact layout (export_chr.append_compact_anims: 15 fps, only the bones that move; model.c reads
 # both kinds): long, slow anims whose poses interpolate well
 COMPACT = {7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721, 7722}
@@ -138,6 +144,7 @@ COMPACT |= {701, 702, 703, 710, 711, 712, 713, 720, 721, 722, 723, 730, 731, 732
             501, 502, 503, 80, 81, 86, 85, 4000, 4001, 4002,
             4100, 4300, 4301, 4310, 4600}  # lock-on rolls / steps / strafes, weapon switch
 COMPACT |= set(ITEM_ANIMS)  # item use
+COMPACT |= {100000 + aid for aid in STRAFE_2H}  # two-handed locked strafes / stops
 
 
 def bake(files, prefix, aid, ref):
