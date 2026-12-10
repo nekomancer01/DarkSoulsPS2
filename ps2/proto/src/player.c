@@ -38,6 +38,7 @@
 #include "sound.h"
 #include "world.h"
 #include "player_i.h"
+#include "drawgrp.h"
 
 /* Action costs come from the ESD itself: c1_1001(n) = AddStamina (FUN_14038dae0 case 0x3E9), rolls -30, backstep
  * -20, jump -30; its roll/backstep transitions require f1001() > 10 */
@@ -156,15 +157,21 @@ static int in_window_turn(int anim, int type, float t_prev)
 #define LOCK_SW_PUSH 0.95f   /* 0x141340A58: the stick's switch */
 #define LOCK_SW_REARM 0.5f   /* 0x141615C68: under it the switch re-arms at once */
 #define LOCK_SW_COOL 0.5f    /* FUN_14040C2C0: +0x1440 after a switch */
+#define LOCK_RANGE0 15.0f    /* +0x152C before any row (the constructor) */
 /* TAE ChrActionFlag 55 (FUN_140340580 case 0x37: ctx+0xA0 bit 22), on the player's throws and critical hits, given
  * (each weapon's ripostes and backstabs, a2x 3201-3203 / 3400-3402 / 4400-4402) and taken (a00 6000-6221, 6960,
  * 9000-9463): while it is on, the camera step FUN_14024F6B0 zeroes the lock request (+0x1431, 0x14024FD5C) that the
  * pass copies into the lock (+0x1430): no lock starts and a held one drops, with no auto lock-on re-pick (that needs
  * the lock on). No fall, jump or other c0000 anim carries it: DSR locks on in the air. */
 #define LOCK_OFF_FLAG 0x400000u
+/* which of the floor part's two LockCamParamIDs: the map block's slot (FUN_14024F6B0; 0 from the load, EMEVD 2008[03]
+ * sets 1 in Anor Londo after Gwynevere and around Izalith's boss: not wired, no ported map uses it, TECH_DEBT esd-7);
+ * an id the param lacks (-1) is row 0 */
+#define LOCKCAM_SLOT 0
+#define LOCKCAM_ID(ids) ((ids)[LOCKCAM_SLOT])
 /* DSR's auto lock-on option (LockTgtManImp +0x1571, copied each frame from the options byte +0x15): when the target
- * is lost, 1 moves the lock to the best other target, 0 drops it (live DSR: both). 0 in the reference save; which
- * menu item it is was not checked. Test scripts: "option autolock 1" */
+ * is lost, 1 moves the lock to the best other target, 0 drops it (live DSR: both). It is the game option "Auto
+ * Lock-On", ON by default; 0 here, as in the reference save (TECH_DEBT esd-17). Test scripts: "option autolock 1" */
 int player_lock_auto = 0;
 
 int player_lock_target(const Player *p, float out[3])
@@ -172,8 +179,36 @@ int player_lock_target(const Player *p, float out[3])
     const CombatChr *c = p->lock ? p->lock : p->lock_keep;
     if (!c)
         return 0;
-    out[0] = c->pos[0], out[1] = c->pos[1], out[2] = c->pos[2];
+    if (!combat_lock_point(c, p->lock ? p->lock_pt : p->lock_keep_pt, out))
+        out[0] = c->pos[0], out[1] = c->pos[1] + COMBAT_LOCK_Y, out[2] = c->pos[2];
     return 1;
+}
+
+/* The LockCamParam row of the collision part under the player (drawgrp.c dg_floor_lockcam; FUN_14040B0F0: an
+ * override if set, else the floor part's id, else row 0): the lock-on's range and the follow camera's values */
+static const LockCamRow *lockcam_row(void)
+{
+    int ids[2];
+    dg_floor_lockcam(ids);
+    const int id = LOCKCAM_ID(ids);
+    const LockCamRow *r0 = NULL;
+    for (int i = 0; player_data && i < player_data->nlockcam; i++) {
+        if (player_data->lockcam[i].id == id)
+            return &player_data->lockcam[i];
+        if (player_data->lockcam[i].id == 0)
+            r0 = &player_data->lockcam[i];
+    }
+    return r0;
+}
+
+int player_lockcam(float v[6])
+{
+    const LockCamRow *r = lockcam_row();
+    if (!r)
+        return -1;
+    v[0] = r->lock_range, v[1] = r->cam_dist, v[2] = r->org_y, v[3] = r->rot_min_x, v[4] = r->shift_ratio;
+    v[5] = r->fov_y;
+    return r->id;
 }
 
 void player_init(Player *p)
@@ -506,43 +541,48 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
      * the frame before.) */
     void *keep = 0;
     if (p->lock_rel)
-        keep = p->lock, p->lock = 0, p->lock_rel = 0;
+        keep = p->lock, p->lock_keep_pt = p->lock_pt, p->lock = 0, p->lock_rel = 0;
     /* (ctx_a0 is the last frame's here: whether DSR's camera step reads this frame's flags is the open frame order) */
     const int lock_off = (p->ctx_a0 & LOCK_OFF_FLAG) != 0;
     if (lock_off)
         p->lock = 0, p->lock_next = 0;
+    const LockCamRow *row = lockcam_row();
+    const float range = row ? row->lock_range : LOCK_RANGE0;
+    p->lock_range = p->lock_range > 0 ? p->lock_range + (range - p->lock_range) * (1 - powf(0.9f, dt * 60)) : range;
     LockView lv;
+    lv.range = p->lock_range;
     lv.facing[0] = sinf(p->yaw), lv.facing[1] = 0, lv.facing[2] = cosf(p->yaw);
     lv.chest[0] = p->pos.x, lv.chest[1] = p->pos.y + LOCK_CHEST_Y, lv.chest[2] = p->pos.z;
     if (!cam_view(lv.eye, lv.fwd))
         for (int k = 0; k < 3; k++)
             lv.fwd[k] = lv.facing[k], lv.eye[k] = lv.chest[k] - 4 * lv.facing[k];
     if (p->lock && p->lock_next)
-        p->lock = p->lock_next;  /* last frame's switch */
+        p->lock = p->lock_next, p->lock_pt = p->lock_next_pt;  /* last frame's switch */
     p->lock_next = 0;
     CombatChr *cur = p->lock;
     const int r3_lock = in->r3 && !p->lock && !keep && !lock_off;
-    int cst;
+    int cst, bpt;
     p->lock_dead_t = cur && !combat_lockable(cur) ? p->lock_dead_t + dt : 0;
     const CombatChr *soft =
         p->lock_soft && combat_lock_alive(p->lock_soft) && combat_lockable(p->lock_soft) ? p->lock_soft : 0;
-    CombatChr *best = combat_lock_frame(&lv, cur ? cur : soft, cur || r3_lock, dt, &cst);
+    CombatChr *best = combat_lock_frame(&lv, cur ? cur : soft, cur ? p->lock_pt : p->lock_soft_pt, cur || r3_lock, 0,
+                                        dt, &cst, &bpt);
     if (cur) {
         if (cur->dead)  /* (enemy.c lets a dead character's combat slot go at once) */
-            cst = p->lock_dead_t < LOCK_DEATH_T ? 2 : 0, best = cst ? cur : best;
+            cst = p->lock_dead_t < LOCK_DEATH_T ? 2 : 0, best = cst ? cur : best, bpt = cst ? p->lock_pt : bpt;
         else if (!combat_lock_alive(cur))
             cst = 0;  /* gone (its block let it go) */
         else if (p->lock_dead_t >= LOCK_DEATH_T)
             cst = 0;  /* fallen more than 0.5 m, 0.8 s ago */
-        if (cst == 0)
-            best = player_lock_auto ? combat_lock_frame(&lv, 0, 0, 0, &cst) : 0;
-        p->lock = best;
-        if (p->lock != cur)
+        if (cst == 0)  /* lost: lockDist counts for nothing in the re-pick (+0x1572) */
+            best = player_lock_auto ? combat_lock_frame(&lv, 0, 0, 0, 1, 0, &cst, &bpt) : 0;
+        if (best != cur || bpt != p->lock_pt)
             p->lock_dead_t = 0;
+        p->lock = best, p->lock_pt = bpt;
     } else {
         if (r3_lock)
-            p->lock = best;
-        p->lock_soft = best;
+            p->lock = best, p->lock_pt = bpt;
+        p->lock_soft = best, p->lock_soft_pt = bpt;
     }
     if (p->hp < 0)
         p->lock = 0;
@@ -557,9 +597,10 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         const float sm = sqrtf(sx * sx + sy * sy);
         p->lock_cool = sm < LOCK_SW_REARM ? 0 : p->lock_cool - dt > 0 ? p->lock_cool - dt : 0;
         if (p->lock_cool <= 0 && sm > LOCK_SW_PUSH && !p->lock_rel) {
-            CombatChr *n = combat_lock_switch(&lv, p->lock, in->cx, -in->cy);
+            int npt;
+            CombatChr *n = combat_lock_switch(&lv, p->lock, p->lock_pt, in->cx, -in->cy, &npt);
             if (n)
-                p->lock_next = n, p->lock_cool = LOCK_SW_COOL;
+                p->lock_next = n, p->lock_next_pt = npt, p->lock_cool = LOCK_SW_COOL;
         }
     }
     memset(p->trig, 0, sizeof p->trig);

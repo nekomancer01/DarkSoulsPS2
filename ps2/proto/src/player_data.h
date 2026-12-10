@@ -2,7 +2,7 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef PLAYER_DATA_H
 #define PLAYER_DATA_H
-#define PLAYER_LAYOUT 0xc251807eu
+#define PLAYER_LAYOUT 0x4ce8ed97u
 
 #include <stddef.h>
 
@@ -66,6 +66,18 @@ typedef struct {
 } AnimData;
 _Static_assert(sizeof(AnimData) == 56 && offsetof(AnimData, name) == 0 && offsetof(AnimData, id) == 4 && offsetof(AnimData, key) == 8 && offsetof(AnimData, length) == 12 && offsetof(AnimData, loop) == 16 && offsetof(AnimData, speed) == 20 && offsetof(AnimData, stamina) == 24 && offsetof(AnimData, win) == 28 && offsetof(AnimData, nwin) == 32 && offsetof(AnimData, root) == 36 && offsetof(AnimData, nroot) == 40 && offsetof(AnimData, grad) == 44 && offsetof(AnimData, ngrad) == 48 && offsetof(AnimData, blend) == 52, "AnimData layout differs from tools/gamedata.py");
 
+/* LockCamParam: camDistTarget (m), rotRangeMinX (deg), lockRotXShiftRatio, chrOrgOffset_Y (m), chrLockRangeMaxRadius (m), camFovY (deg) */
+typedef struct {
+    int id;
+    float cam_dist;
+    float rot_min_x;
+    float shift_ratio;
+    float org_y;
+    float lock_range;
+    float fov_y;
+} LockCamRow;
+_Static_assert(sizeof(LockCamRow) == 28 && offsetof(LockCamRow, id) == 0 && offsetof(LockCamRow, cam_dist) == 4 && offsetof(LockCamRow, rot_min_x) == 8 && offsetof(LockCamRow, shift_ratio) == 12 && offsetof(LockCamRow, org_y) == 16 && offsetof(LockCamRow, lock_range) == 20 && offsetof(LockCamRow, fov_y) == 24, "LockCamRow layout differs from tools/gamedata.py");
+
 /* Warrior (CharaInitParam 3000) with the Longsword; move_escape = f110(n) per movement set (equip load: MoveParam rows 0 / 5 / 10 / 15, 6 each): escapeF/B/L/R, stepMove, dashEscapeF */
 typedef struct {
     int start_end;
@@ -82,8 +94,10 @@ typedef struct {
     float foot_ik[14];
     int foot_bones[6];
     int twist_bones[6];
+    const LockCamRow *lockcam;
+    int nlockcam;
 } PlayerData;
-_Static_assert(sizeof(PlayerData) == 10380 && offsetof(PlayerData, start_end) == 0 && offsetof(PlayerData, idle_blend) == 4 && offsetof(PlayerData, weapon_id) == 8 && offsetof(PlayerData, weapon_weight) == 12 && offsetof(PlayerData, weapon_atk_phys) == 16 && offsetof(PlayerData, move_escape) == 20 && offsetof(PlayerData, weapon_motion_r) == 68 && offsetof(PlayerData, weapon_motion_l) == 72 && offsetof(PlayerData, guard_motion_r) == 76 && offsetof(PlayerData, guard_motion_l) == 80 && offsetof(PlayerData, anims) == 84 && offsetof(PlayerData, foot_ik) == 10276 && offsetof(PlayerData, foot_bones) == 10332 && offsetof(PlayerData, twist_bones) == 10356, "PlayerData layout differs from tools/gamedata.py");
+_Static_assert(sizeof(PlayerData) == 10388 && offsetof(PlayerData, start_end) == 0 && offsetof(PlayerData, idle_blend) == 4 && offsetof(PlayerData, weapon_id) == 8 && offsetof(PlayerData, weapon_weight) == 12 && offsetof(PlayerData, weapon_atk_phys) == 16 && offsetof(PlayerData, move_escape) == 20 && offsetof(PlayerData, weapon_motion_r) == 68 && offsetof(PlayerData, weapon_motion_l) == 72 && offsetof(PlayerData, guard_motion_r) == 76 && offsetof(PlayerData, guard_motion_l) == 80 && offsetof(PlayerData, anims) == 84 && offsetof(PlayerData, foot_ik) == 10276 && offsetof(PlayerData, foot_bones) == 10332 && offsetof(PlayerData, twist_bones) == 10356 && offsetof(PlayerData, lockcam) == 10380 && offsetof(PlayerData, nlockcam) == 10384, "PlayerData layout differs from tools/gamedata.py");
 
 extern const PlayerData *player_data;  /* NULL until gamedata_init() */
 #define START_END (player_data->start_end)  /* Warrior END */

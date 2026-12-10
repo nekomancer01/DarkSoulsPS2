@@ -122,8 +122,8 @@ static int parse(Prog *p, char *text)
         {"log", C_LOG, 0}, {"loop", C_LOOP, 0}, {"end", C_END, 0},
         {"park", C_PARK, 0},  /* warm start (tools/warmstate.py): wait here for the next script from the host */
         {"kill", C_KILL, 0},
-        {"chrwarp", C_CHRWARP, 0},  /* chrwarp X0 Y0 Z0 X Y Z: the living enemy nearest (X0, Y0, Z0) moved to X Y Z */
-        {"chrdrop", C_CHRDROP, 0},  /* chrdrop X0 Y0 Z0 X Y Z: as chrwarp, left in the air at X Y Z to fall */
+        {"chrwarp", C_CHRWARP, 0},  /* chrwarp X0 Y0 Z0 X Y Z [YAW]: the enemy nearest (X0, Y0, Z0) moved to X Y Z */
+        {"chrdrop", C_CHRDROP, 0},  /* chrdrop X0 Y0 Z0 X Y Z [YAW]: as chrwarp, left in the air at X Y Z to fall */
         {"chrkill", C_CHRKILL, 3},  /* chrkill X Y Z: the living enemy nearest it dies (within 0.5 m across) */
         {"loadscreen", C_LOADSCR, 1},  /* the loading screen held open for n s (src/loading.c), for screenshots */
         {"pad", C_PAD, 0},  /* one press of the named buttons (menus, bonfire): test_pad() */  /* player HP below 0, as EMEVD's kill of the player (event.c OP_KILL): ESD death, respawn */
@@ -568,9 +568,9 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_KILL: pl->hp = -1; break;
         case C_CHRWARP:
         case C_CHRDROP: {
-            float v[6];
-            if (sscanf(c->text, "%f %f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6 ||
-                !enemy_warp_near(v, v + 3, c->op == C_CHRDROP))
+            float v[7];
+            const int got = sscanf(c->text, "%f %f %f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
+            if (got < 6 || !enemy_warp_near(v, v + 3, got == 7, got == 7 ? v[6] : 0, c->op == C_CHRDROP))
                 printf("TEST error %s: %s\n", c->op == C_CHRDROP ? "chrdrop" : "chrwarp", c->text);
             break;
         }

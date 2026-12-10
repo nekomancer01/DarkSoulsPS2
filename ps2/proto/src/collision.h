@@ -8,10 +8,14 @@
 #define COL_SOLID 0x1FFu              /* 0-8: solid to the player (8 = Normal) */
 #define COL_WATER ((1u << 9) | (1u << 16))
 #define COL_DEATH ((1u << 13) | (1u << 14) | (1u << 15)) /* death camera, lethal fall, kill plane */
-/* what DSR's camera casts stop at: the solid filters and HitFilterID 9 (soulstruct's "Water_A"; at Firelink it is
- * h7000B2, 264 near-level triangles over the whole map that only the camera meets: live DSR fc_wall300_up, the camera
- * looking up stops on it 0.5 m above the upper level's floor) */
-#define COL_CAMERA (COL_SOLID | (1u << 9))
+/* DSR's map collision layers (FUN_1403E1FB0: an l* body's layer by HitFilterID; FrpgCollisionFilter's table, filled
+ * by FUN_14029F2B0, run in an emulator): HitFilterIDs 0-8, 10 and 24-31 put l* on layers 27 / 28, which the camera's
+ * casts (filter 0x24, layer 36) and the lock-on's sight ray (0x65, layer 37) both hit; 9 is layer 29, hit by the camera
+ * only; 11-23 by neither. The camera stops at 9 too (soulstruct's "Water_A"; at Firelink h7000B2, 264 near-level
+ * triangles over the whole map that only the camera meets: live DSR fc_wall300_up, the camera looking up stops on it
+ * 0.5 m above the upper level's floor) */
+#define COL_SIGHT (COL_SOLID | (1u << 10) | 0xFF000000u)
+#define COL_CAMERA (COL_SIGHT | (1u << 9))
 
 #define COL_WALKABLE_NY 0.7f /* normal.y at or above this is floor (about 45 degrees); below it is wall */
 

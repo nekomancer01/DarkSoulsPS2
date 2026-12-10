@@ -124,7 +124,7 @@ int combat_register(CombatChr *c)
     for (int i = 0; i < COMBAT_MAX_CHRS; i++)
         if (!chrs[i]) {
             chrs[i] = c, hit_window[i] = -1, since_hit[i] = 99;
-            c->lock_in = c->lock_blocked = 0, c->lock_los_t = 0;
+            memset(c->lock_in, 0, sizeof c->lock_in), memset(c->lock_blocked, 0, sizeof c->lock_blocked);
             if (c->poise_max > 0 && c->poise <= 0)
                 c->poise = c->poise_max;
             return i;
@@ -159,21 +159,24 @@ float combat_damage_on(const CombatChr *t, const CombatAttack *atk)
 
 /* Lock-on: DSR's lock target manager LockTgtManImp ([0x141C7A138]; FUN_14040B0F0 once a frame, the score
  * FUN_14040BE00, the stick's switch FUN_14040C150 / FUN_14040C2C0; the constants from its constructor FUN_14040AD70,
- * all read again from the running game). Measured from the player's chest (the feet + 0.8 x the 1.5 m capsule) and its
- * facing, and from the camera's eye and look direction, all in 3-D:
- *  - in range: within R = 15 m (LockCamParam row 0 chrLockRangeMaxRadius) and either within 4 m, or within 30 deg of
- *    the facing, or within 60 deg of the camera's look and 15 m of its eye (the camera's cone is why a target beside
- *    the player locks);
- *  - visible: a ray from the camera's eye to the lock point, cast when a candidate comes into range and every 0.5 s
- *    after (COL_SOLID here: DSR's ray filter 0x65 is not mapped, TECH_DEBT esd-7);
+ * all read again from the running game; notes/CAMERA.md). Each candidate is one lock point of a character (its dummy
+ * polys 220-227 on the posed model, FUN_140810180), measured from the player's chest (the feet + 0.8 x the 1.5 m
+ * capsule) and facing and from the camera's eye and look, all in 3-D:
+ *  - in range: within R (LockCamParam chrLockRangeMaxRadius: 15 m, 7 in the dark rows) + x, and within 4 m + x, or 30
+ *    deg of the facing and 15 m + x, or 60 deg of the camera's look and 15 m + x of its eye; x = NpcParam lockDist,
+ *    full on the camera's axis, nothing from 40 deg off it (+0x1524 / +0x1528). The camera's cone is why a target
+ *    beside the player locks;
+ *  - visible: a ray from the camera's eye to the point, cast when it comes into range and every 0.5 s after; DSR's
+ *    filter 0x65 meets the map's l* collision of HitFilterIDs 0-8, 10, 24-31 (COL_SIGHT), not the camera-only 9;
  *  - the score (R - d) + 10 x clamp((cos + 1) / (cos 30 deg + 1), 0, 1), d and cos to the facing: the nearest within 30
  *    deg of the facing; a target 90 deg off pays 4.64 m, one behind 10 m. The current target (the lock, or on R3's
  *    frame the last frame's best) wins while it stays in range, visible or not.
  * Live DSR (two to four hollows warped round the player, 2026-12-10): every one of 56 picks as this, ties to 0.02 */
-#define LOCK_R 15.0f          /* +0x152C */
 #define LOCK_NEAR 4.0f        /* +0x1530 */
+#define LOCK_CONE_R 15.0f     /* +0x1538 / +0x1550: the facing's and the camera's cone radius */
 #define LOCK_PCOS 0.8660254f  /* +0x1534 / +0x1540: cos 30 deg */
 #define LOCK_CCOS 0.5f        /* +0x154C: cos 60 deg */
+#define LOCK_TAPER 0.7660444f /* +0x1528: cos 40 deg, where lockDist has tapered to nothing */
 #define LOCK_ANG_W 10.0f      /* +0x153C */
 #define LOCK_LOS_T 0.5f       /* +0x1518 */
 /* A target is lockable while it lives and has not fallen more than 0.5 m (FUN_140810180, each character each frame:
@@ -183,63 +186,89 @@ float combat_damage_on(const CombatChr *t, const CombatAttack *atk)
  * lock for the 0.8 s grace, as a dead one (player.c), and is no candidate for a new one */
 #define LOCK_FALL_MAX 0.5f
 
-static void lock_point(const CombatChr *c, float p[3])
+int combat_lock_point(const CombatChr *c, int pt, float out[3])
 {
-    p[0] = c->pos[0], p[1] = c->pos[1] + COMBAT_LOCK_Y, p[2] = c->pos[2];
+    if (!c->lock_points) {
+        out[0] = c->pos[0], out[1] = c->pos[1] + COMBAT_LOCK_Y, out[2] = c->pos[2];
+        return 1;
+    }
+    float p[COMBAT_LOCK_PTS][3];
+    const int n = c->lock_points(c, p);
+    if (n <= 0)
+        return 0;
+    pt = pt < n ? pt : n - 1;
+    out[0] = p[pt][0], out[1] = p[pt][1], out[2] = p[pt][2];
+    return 1;
 }
 
-/* the distance from the chest; whether in range, and the score */
-static float lock_measure(const LockView *v, const CombatChr *c, int *in_range, float *score)
+/* one point: the distance from the chest; whether in range (*in) and inside the pick sphere (return), the score */
+static int lock_measure(const LockView *v, const CombatChr *c, const float p[3], int no_extra, int *in, float *score)
 {
-    float p[3], vp[3], vc[3];
-    lock_point(c, p);
+    float vp[3], vc[3];
     for (int k = 0; k < 3; k++)
         vp[k] = p[k] - v->chest[k], vc[k] = p[k] - v->eye[k];
     const float dp = sqrtf(vp[0] * vp[0] + vp[1] * vp[1] + vp[2] * vp[2]);
     const float dc = sqrtf(vc[0] * vc[0] + vc[1] * vc[1] + vc[2] * vc[2]);
     const float cp = dp > 1e-6f ? (vp[0] * v->facing[0] + vp[1] * v->facing[1] + vp[2] * v->facing[2]) / dp : 1;
     const float cc = dc > 1e-6f ? (vc[0] * v->fwd[0] + vc[1] * v->fwd[1] + vc[2] * v->fwd[2]) / dc : 1;
-    *in_range = dp <= LOCK_R && (dp <= LOCK_NEAR || cp >= LOCK_PCOS || (cc >= LOCK_CCOS && dc <= LOCK_R));
+    const float x = no_extra || cc <= LOCK_TAPER ? 0 : c->lock_dist * (cc - LOCK_TAPER) / (1 - LOCK_TAPER);
+    *in = dp <= v->range + x && (dp <= LOCK_NEAR + x || (cp >= LOCK_PCOS && dp <= LOCK_CONE_R + x) ||
+                                 (cc >= LOCK_CCOS && dc <= LOCK_CONE_R + x));
     float t = (cp + 1) / (LOCK_PCOS + 1);
     t = t < 0 ? 0 : t > 1 ? 1 : t;
-    *score = LOCK_R - dp + LOCK_ANG_W * t;
-    return dp;
+    *score = v->range - dp + LOCK_ANG_W * t;
+    return dp < v->range + c->lock_dist;
 }
 
-CombatChr *combat_lock_frame(const LockView *v, const CombatChr *cur, int hold, float dt, int *cur_state)
+CombatChr *combat_lock_frame(const LockView *v, const CombatChr *cur, int cur_pt, int hold, int no_extra, float dt,
+                             int *cur_state, int *pt)
 {
     CombatChr *best = 0;
     float bs = -1e30f;
-    *cur_state = 0;
+    *cur_state = 0, *pt = 0;
     for (int i = 0; i < COMBAT_MAX_CHRS; i++) {
         CombatChr *c = chrs[i];
         if (!c || c->team != TEAM_ENEMY || (!combat_lockable(c) && c != cur))
             continue;
-        int in;
-        float s;
-        const float d = lock_measure(v, c, &in, &s);
-        if (c == cur)
-            *cur_state = in ? 2 : d < LOCK_R ? 1 : 0;
-        if (!in) {
-            c->lock_in = 0;
+        /* (the posed points cost a skeleton: none for a character well out of reach) */
+        const float fx = c->pos[0] - v->chest[0], fz = c->pos[2] - v->chest[2], far = v->range + c->lock_dist + 4;
+        if (c != cur && fx * fx + fz * fz > far * far) {
+            memset(c->lock_in, 0, sizeof c->lock_in);
             continue;
         }
-        /* the line of sight: at once on coming into range, then every 0.5 s */
-        c->lock_los_t -= dt;
-        if (!c->lock_in || c->lock_los_t <= 0) {
-            float p[3];
-            ColHit h;
-            lock_point(c, p);
-            c->lock_blocked = (unsigned char)col_ray(v->eye, p, COL_SOLID, &h);
-            c->lock_los_t = LOCK_LOS_T;
+        float p[COMBAT_LOCK_PTS][3];
+        int n = 1;
+        if (c->lock_points)
+            n = c->lock_points(c, p);
+        else
+            p[0][0] = c->pos[0], p[0][1] = c->pos[1] + COMBAT_LOCK_Y, p[0][2] = c->pos[2];
+        const int cpt = c != cur ? -1 : cur_pt < n ? cur_pt : n - 1;
+        for (int k = 0; k < n; k++) {
+            int in;
+            float s;
+            const int gather = lock_measure(v, c, p[k], no_extra, &in, &s);
+            const int is_cur = k == cpt;
+            if (is_cur)
+                *cur_state = in ? 2 : gather;
+            if (!in) {
+                c->lock_in[k] = 0;
+                continue;
+            }
+            /* the line of sight: at once on coming into range, then every 0.5 s */
+            c->lock_los_t[k] -= dt;
+            if (!c->lock_in[k] || c->lock_los_t[k] <= 0) {
+                ColHit h;
+                c->lock_blocked[k] = (unsigned char)col_ray(v->eye, p[k], COL_SIGHT, &h);
+                c->lock_los_t[k] = LOCK_LOS_T;
+            }
+            c->lock_in[k] = 1;
+            if (is_cur && hold)
+                s = 1e30f;
+            else if (c->lock_blocked[k])
+                continue;
+            if (s > bs)
+                bs = s, best = c, *pt = k;
         }
-        c->lock_in = 1;
-        if (c == cur && hold)
-            s = 1e30f;
-        else if (c->lock_blocked)
-            continue;
-        if (s > bs)
-            bs = s, best = c;
     }
     return best;
 }
@@ -247,14 +276,13 @@ CombatChr *combat_lock_frame(const LockView *v, const CombatChr *cur, int hold, 
 /* The switch (FUN_14040C2C0): each candidate's offset from the target on the screen (ChrCam's view and projection,
  * the x and y divided by the clip z rather than w) scores cos(its angle to the stick) / |offset|; the best above 0
  * wins: the nearest on the screen within 90 deg of the stick. The projection: a 43 deg vertical field of view at 16:9
- * and a 0.1 m near plane (ChrCam +0x50..+0x58; the aspect is DSR's window's, not the PS2's) */
+ * and DSR's 0.05 m near plane (ChrCam +0x50..+0x58, live: 43 deg, the window's aspect, 0.05 m; TECH_DEBT esd-7) */
 #define LOCK_SW_COT 2.5466f     /* 1 / tan(43 deg / 2) */
 #define LOCK_SW_ASPECT 1.7778f
 #define LOCK_SW_NEAR 0.05f
-static int lock_screen(const LockView *v, const CombatChr *c, float out[2])
+static int lock_screen(const LockView *v, const float p[3], float out[2])
 {
-    float p[3], d[3];
-    lock_point(c, p);
+    float d[3];
     for (int k = 0; k < 3; k++)
         d[k] = p[k] - v->eye[k];
     /* right = up x look, then up = look x right */
@@ -273,26 +301,39 @@ static int lock_screen(const LockView *v, const CombatChr *c, float out[2])
     return 1;
 }
 
-CombatChr *combat_lock_switch(const LockView *v, const CombatChr *cur, float sx, float sy)
+CombatChr *combat_lock_switch(const LockView *v, const CombatChr *cur, int cur_pt, float sx, float sy, int *pt)
 {
-    float s0[2];
+    float s0[2], p0[3];
     const float m = sqrtf(sx * sx + sy * sy);
-    if (!cur || m < 1e-6f || !lock_screen(v, cur, s0))
+    if (!cur || m < 1e-6f || !combat_lock_point(cur, cur_pt, p0) || !lock_screen(v, p0, s0))
         return 0;
     CombatChr *best = 0;
     float bs = 0;
     for (int i = 0; i < COMBAT_MAX_CHRS; i++) {
         CombatChr *c = chrs[i];
-        float s1[2];
-        if (!c || c == cur || c->team != TEAM_ENEMY || !combat_lockable(c) || !c->lock_in || c->lock_blocked ||
-            !lock_screen(v, c, s1))
+        int any = 0;
+        for (int k = 0; c && k < COMBAT_LOCK_PTS; k++)
+            any |= c->lock_in[k];
+        if (!c || c->team != TEAM_ENEMY || !combat_lockable(c) || !any)
             continue;
-        const float dx = s1[0] - s0[0], dy = s1[1] - s0[1], d2 = dx * dx + dy * dy;
-        if (d2 <= 1e-7f)
-            continue;
-        const float s = (dx * sx + dy * sy) / m / d2;
-        if (s > bs)
-            bs = s, best = c;
+        float p[COMBAT_LOCK_PTS][3];
+        int n = 1;
+        if (c->lock_points)
+            n = c->lock_points(c, p);
+        else
+            p[0][0] = c->pos[0], p[0][1] = c->pos[1] + COMBAT_LOCK_Y, p[0][2] = c->pos[2];
+        const int cpt = c != cur ? -1 : cur_pt < n ? cur_pt : n - 1;
+        for (int k = 0; k < n; k++) {
+            float s1[2];
+            if (k == cpt || !c->lock_in[k] || c->lock_blocked[k] || !lock_screen(v, p[k], s1))
+                continue;
+            const float dx = s1[0] - s0[0], dy = s1[1] - s0[1], d2 = dx * dx + dy * dy;
+            if (d2 <= 1e-7f)
+                continue;
+            const float s = (dx * sx + dy * sy) / m / d2;
+            if (s > bs)
+                bs = s, best = c, *pt = k;
+        }
     }
     return best;
 }

@@ -64,6 +64,15 @@ the movement's per-update rules).
   until both are within 1°, or the stick moves after 0.3 s; the lock factors (below) meanwhile.
 - **A load or a warp snaps it** (READ): S = the player, P = 0, Y = the facing, C = F.
 
+### The LockCamParam row
+
+The camera reads the floor's LockCamParam row every frame, the same id as the lock-on's (below; `FUN_14024F6B0` hands
+it to +0x31C), and blends each field toward it 0.05 a frame (+0x320, READ): camDistTarget (the camera's distance from
+the pivot), chrOrgOffset_Y (the pivot's height), rotRangeMinX (the pitch's upper limit), lockRotXShiftRatio and camFovY
+(the lock's pitch shift). Row 0 is 4 m, 1.42 m, −40°, 0.6, 43°. Firelink's lift house and shaft use 102 (3.2 m, 1.32
+m), as do 20 parts of the Burg and 15 of the Depths; other Burg parts 101 and 103. EMEVD's ChangeCamera (2008[01])
+overrides the camera's row for a frame at a time (boss arenas), not the lock-on's; the port does not run it.
+
 ### The lock camera
 
 The lock flag is read a frame late: the lock-on manager writes ChrCam +0xA0 / +0x90, the next camera update copies
@@ -109,8 +118,9 @@ right stick. Its constants were read from the constructor and again from the run
 - **The player's chest:** the feet + 0.8 × min(H, 10), H the character proxy's capsule height (1.5 m): + 1.2 m.
 - **The player's facing** (the character's rotation, horizontal), and **the camera's eye and look direction** (ChrCam's
   matrix: the shown camera Cd and D − C).
-- **Each candidate's lock point:** the world position of its dummy poly 220 (a character can have several, 220-227,
-  each its own candidate), the posed skeleton's, every frame.
+- **Each candidate's lock point:** the world position of one of the character's dummy polys 220-227 on its animated
+  skeleton, recomputed every update (`FUN_140810180`). Every such dummy is its own candidate, a repeated id too; 228 is
+  the camera's push-out sphere, not a point. A Lua method can mask points (ChrIns +0x2A4); no DSR script calls it.
 - All in 3-D. LIVE: DSR's stored distance and cone cosines for each candidate equal the ones computed from these to
   4-5 digits.
 
@@ -123,13 +133,31 @@ A candidate is **in range** when its distance d from the chest is at most R = 15
 - within 60° of the camera's look and 15 m of the camera's eye.
 
 The camera's cone is measured from the eye, about 4 m behind the player: it is why a hollow 5 m to the player's side
-(98° off the facing) locks (LIVE). R is LockCamParam's chrLockRangeMaxRadius, blended 0.1 a frame toward the floor's
-row (15 m but in rows 110-113, 1511, 10003 and 10004: 7). NpcParam lockDist adds to the radii (tapered to 0 at 40° off
-the camera's look); it is 0 for 506 of 556 rows (CONST).
+(98° off the facing) locks (LIVE).
+
+**R** is LockCamParam's chrLockRangeMaxRadius, blended 0.1 a frame toward the row of the floor:
+- 15 m in most rows, 7 m in rows 110-113, 1511, 10003 and 10004 (CONST);
+- the row is the floor part's LockCamParamID in its map block's slot (READ, `FUN_14024F6B0`);
+- the slot is 0 from the load, set by EMEVD 2008[03]: Anor Londo after Gwynevere and around Izalith's boss, where the
+  second ids are the dark rows;
+- the floor is the part the character proxy last stood on, kept in the air; parts of HitFilterID 9, 11-21 and 23 are
+  never a floor;
+- an id the param lacks (-1) is row 0;
+- the follow camera reads the same id.
+
+**NpcParam lockDist** (m) adds to every radius above, in full on the camera's axis and tapered to nothing 40° off it
+(+0x1524 / +0x1528). It is 0 for 506 of 556 rows (CONST); in the port's areas the Burg's and the Depths' bosses carry
+5-15 m. When a lost target is replaced (the auto lock-on option), it counts for nothing.
 
 **Line of sight:** a ray from the camera's eye to the lock point, cast when a candidate comes into range and every 0.5 s
 after. A candidate that cannot be seen is never picked or switched to; it never releases a lock (the 2 s lost-sight
-countdown exists but is disabled: +0x1574 = 0).
+countdown exists but is disabled: +0x1574 = 0). What stops it (READ): DSR's collision filter is its own
+(`NS_FRPG::FrpgCollisionFilter`, a 64-layer table filled by `FUN_14029F2B0`, which an emulator ran on the exe):
+- the ray (filter 0x65, layer 37) meets the map's l\* collision of HitFilterIDs 0-8, 10 and 24-31 (layers 27 / 28), not
+  their h\* copies, not the camera-only filter 9, not 11-23;
+- the camera's casts (0x24, layer 36) meet the same plus filter 9;
+- characters are most likely not in the ray's layers (OPEN in the exe: their layer is set in obfuscated code); objects
+  OPEN.
 
 ### The pick (READ; LIVE)
 
@@ -153,7 +181,9 @@ took the one straight ahead of the player.
 - LIVE: a hollow walked away 0.25 m a step lost the lock at 15.01 m from the chest; killed, it stayed locked 48-49
   frames (0.8 s); both dropped with the option off and moved to the other hollow on the same frames with it on.
 - The option is LockTgtManImp +0x1571, copied every frame from the options byte +0x15 (READ, LIVE). The reference save
-  has it off; which menu item it is was not checked (`player_lock_auto`; test scripts: `option autolock 1`).
+  has it off. It is the game option "Auto Lock-On", ON by default (the Steam community guide "Mastering the camera" describes it as
+  locking another enemy once the target dies or leaves lock-on range); the port keeps the reference save's 0
+  (`player_lock_auto`; test scripts: `option autolock 1`).
 - R3 while locked lets go: the lock byte reads 1 on the press frame and 0 from the next (LIVE).
 
 ### When it cannot lock (READ)
@@ -195,16 +225,19 @@ took the one straight ahead of the player.
 
 ### What the port does
 
-`combat_lock_frame` / `combat_lock_switch` and the block in `player_update` follow the rules above. The port's own
-choices:
+`combat_lock_frame` / `combat_lock_switch` and the block in `player_update` follow the rules above:
 
-- **The lock point is the feet + 1.2 m** (EMPIRICAL: the hollow's dummy 220 in its idle pose), not each character's
-  posed dummy 220: enemy dummy polys are not exported (esd-7). It moves the switch's near-90° edge and score ties by a
-  few centimetres.
-- **The line of sight is the map's COL_SOLID ray**: DSR's ray filter (0x65) is not mapped to hit filters (esd-7).
-- **R is 15 m everywhere:** LockCamParam rows other than 0 are not applied (collision-6), nor NpcParam lockDist.
+- **The lock points** are the model's dummy polys 220-227 (chr.bin v14, `tools/export_chr.py`) on the enemy's current
+  pose (`enemy.c` `lock_points`); a character without a pose or points uses its feet + 1.2 m (the NPC stand-ins). The
+  facing's turn toward the target and the lock camera track the point, as DSR's do.
+- **The line of sight** casts against `COL_SIGHT` (HitFilterIDs 0-8, 10, 24-31 of the l\* set the port holds).
+- **The range** follows the floor part's row (`dg.bin`'s CLCM section, `drawgrp.c` `dg_floor_lockcam`; slot 0 always,
+  esd-7); lockDist comes from the variant's NpcParam.
+- **The switch's projection** is 43°, 16:9 and a 0.05 m near plane: DSR's own uses its window's aspect (1.6 on the
+  reference PC). Either aspect gives DSR's choice on every recorded case; 4:3 misses one.
+- **The floor** is the collision part under the feet (`dg_player`), not the proxy's last contact.
 - **The pass runs before the player moves** (with the frame before's facing and camera); DSR's runs after the characters
-  (OPEN which camera it reads, ±1 frame).
+  and reads R3 a frame late (READ).
 - The locked target stays in `enemy.c`'s active set whatever the budget (only the 16 nearest characters update).
 - **ChrActionFlag 55** is read from the frame before's flags. In the Lab, a backstab drops the lock on its second
   frame, and R3 inside the window does not lock. The forced release is not modelled (esd-7): the port has no aim mode
@@ -213,11 +246,12 @@ choices:
   falls 8.9 m is lost 48 frames (0.8 s) after its fall passes 0.5 m, still in the air. Over a 3 m fall it stays locked,
   and R3 during a fall does not lock.
 
-LIVE vs the port (the same trials in the Lab, the port's own camera): every pick but one score tie decided by 0.02;
-every release (at the same 15 m step, 0.8 s after a death, with and without the auto lock-on option); every switch's
-target and frame within two frames (thresholds, re-arm, cooldown, the held repeat, up / down), but for three
-geometries 86-88° off the stick, where DSR's per-character lock points put the candidate past 90° and the port's
-feet + 1.2 m does not.
+LIVE vs the port (the same trials in the Lab, the hollows facing as DSR's were warped, the port's own camera): every
+pick, every release (at the same 15 m step, 0.8 s after a death, with and without the auto lock-on option), and every
+switch's target and frame within two frames (thresholds, re-arm, cooldown, the held repeat, up / down), but two
+switches 86-88° off the stick: there DSR's second hollow stood in another pose (its lock point 1.03-1.28 m up, the
+port's idle 1.22 m). The 7 m rows and lockDist follow the decode; no recording covers them (no ported floor names a 7 m
+row).
 
 ## Results
 
@@ -231,6 +265,8 @@ The port's own camera, steered by DSR's recorded inputs in the Lab (worst frame 
 | Pitch, 90th percentile | 4.4° | 0.26° |
 | Lock-on pitch while locked, median | 0.96° | 0.15° |
 
+- With the floor's LockCamParam rows and the posed lock points: the medians the same, yaw's 90th percentile 0.30°,
+  pitch's 0.33° (the lock-on recordings move both ways: the facing and the lock camera now track the posed point).
 - At the console's 30 Hz: yaw median 0.22° (90th percentile 1.22°), pitch 0.12° (0.50°). Part of it is the half rate
   itself: the stick lands a frame ahead mid-turn.
 - The camera's internal state is within about 1 mm and 0.006° of DSR's wherever the two players agree.
@@ -241,7 +277,7 @@ The port's own camera, steered by DSR's recorded inputs in the Lab (worst frame 
 
 | Row | What |
 |---|---|
-| gameplay-32 | Not modelled: the push-out spheres round characters, the wall-avoid mode of the other options value, platform motion (+0x110); obstacles DSR's camera meets by the spawn and over the Firelink stairs that no collision part explains |
-| collision-20 | Moving platforms: the lift's cars are not obstacles to the camera (and the lift's LockCamParam row 102 is not applied) |
-| collision-6 | LockCamParam rows other than 0 (the lock range 7 m in the dark rows, the lift's camera) |
-| esd-7 | The lock point (dummy 220 per character), the line of sight's filter, NpcParam lockDist, the auto lock-on option's menu item |
+| gameplay-32 | Not modelled: the push-out spheres round characters, the wall-avoid mode of the other options value, platform motion (+0x110), ChangeCamera (EMEVD 2008[01]), the casts' skipped materials; obstacles DSR's camera meets by the spawn and over the Firelink stairs that no collision part explains |
+| collision-20 | Moving platforms: the lift's cars are not obstacles to the camera |
+| esd-7 | The map block's LockCamParam slot (2008[03]); the floor from the feet, not the proxy's contact; objects against the sight ray |
+| esd-17 | The "Auto Lock-On" option: DSR defaults it ON, the port runs it OFF (the reference save's) |

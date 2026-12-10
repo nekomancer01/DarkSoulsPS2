@@ -94,6 +94,8 @@ typedef struct Player {
     int lock_rel;          /* R3 let the lock go this frame: it drops at the next */
     void *lock_soft;       /* not locked: last frame's best target (R3 takes it while it stays in range) */
     void *lock_next;       /* the right stick's switch: the lock moves to it next frame */
+    int lock_pt, lock_keep_pt, lock_soft_pt, lock_next_pt;  /* which of the target's lock points (dummy 220-227) */
+    float lock_range;      /* LockCamParam chrLockRangeMaxRadius of the floor's row, blended 0.1 a frame (+0x152C) */
     float lock_cool;       /* the switch's cooldown (LockTgtManImp +0x1440) */
     float lock_dead_t;     /* the locked target's time since it died or fell past 0.5 m (DSR keeps it 0.8 s) */
     int hold_style, hold_req;  /* ESD f207 (1 one-handed, 3 the right weapon two-handed) / f104 request (0 none) */
@@ -179,7 +181,8 @@ typedef struct Player {
 } Player;
 
 void player_init(Player *p);
-/* lock-on target position (feet), 0 when not locked */
+/* the lock-on target's lock point (its dummy poly on the posed model; DSR's facing and camera track it), 0 when not
+ * locked */
 int player_lock_target(const Player *p, float out[3]);
 /* The camera's view for this frame's move, and this frame's right stick and R3 for the camera's update after it
  * (src/cam_input.c: the frame's input phase, and the Lab's script runner) */
@@ -201,6 +204,10 @@ void cam_snap(void);
 /* Last frame's camera as the lock-on manager measures from it: the shown eye and the unit look direction; 0 before
  * the first camera */
 int cam_view(float eye[3], float fwd[3]);
+/* The floor's LockCamParam row (player.c): v = lock range (m), camera distance (m), pivot height (m), the free pitch's
+ * lower limit (deg), the lock pitch shift ratio, the vertical field of view (deg); returns the row id (0 also before
+ * any floor), -1 without the game data */
+int player_lockcam(float v[6]);
 /* DSR's auto lock-on option (player.c): a lost target hands the lock to the best other one */
 extern int player_lock_auto;
 /* cam_yaw: camera heading, so stick input is camera-relative */

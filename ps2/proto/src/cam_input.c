@@ -66,11 +66,29 @@ void input_move(float x, float y, float *mx, float *my)
  *    which changes no state;
  *  - a load or warp snaps it: S = the player, P = 0, Y = the facing, C = F.
  * Not modelled: the push-out spheres around characters (+0x2C4), the wall-avoid rotation of the other options value,
- * moving platforms (+0x110), LockCamParam rows other than 0 (Firelink's row 102: the lift's house and shaft). The
- * lock point: the target's root + LOCK_POINT_Y (EMPIRICAL, the hollow's dummy 220 is 1.2 m up; TECH_DEBT esd-7) */
-#define LOCK_POINT_Y COMBAT_LOCK_Y
-#define CAM_PIVOT_Y 1.42f /* LockCamParam row 0 chrOrgOffset_Y */
-#define CAM_DIST 4.0f     /* LockCamParam row 0 camDistTarget */
+ * moving platforms (+0x110), EMEVD's ChangeCamera override (2008[01]). The lock point L is the target's lock point
+ * (player_lock_target: its dummy poly on the posed model).
+ * LockCamParam: the row of the collision part the player stands on (player_lockcam; FUN_14024F6B0 hands the camera
+ * the same id as the lock-on, +0x31C), each field blended toward it 0.05 a frame (+0x320): camDistTarget (the camera's
+ * distance), chrOrgOffset_Y (the pivot's height), rotRangeMinX (the pitch's upper limit), lockRotXShiftRatio and
+ * camFovY (the lock's pitch shift). Row 0 (4 m, 1.42 m, -40 deg, 0.6, 43 deg) everywhere but the parts that name
+ * another: Firelink's lift house and shaft (102: 3.2 m, 1.32 m), much of the Burg and the Depths */
+static struct { float dist, org_y, rot_min, shift, fov; int ok; } row;
+#define CAM_PIVOT_Y row.org_y
+#define CAM_DIST row.dist
+
+/* the row's values, blended 0.05 a 60 Hz frame (snap: set at once) */
+static void row_step(float dt, int snap)
+{
+    float v[6];
+    if (player_lockcam(v) < 0)  /* (no game data: row 0's values) */
+        v[1] = 4.0f, v[2] = 1.42f, v[3] = -40.0f, v[4] = 0.6f, v[5] = 43.0f;
+    const float k = snap || !row.ok ? 1 : 1 - powf(0.95f, dt * 60);
+    row.dist += (v[1] - row.dist) * k, row.org_y += (v[2] - row.org_y) * k;
+    row.rot_min += (v[3] * 0.017453292f - row.rot_min) * k, row.shift += (v[4] - row.shift) * k;
+    row.fov += (v[5] * 0.017453292f - row.fov) * k;
+    row.ok = 1;
+}
 #define CAM_CAST_R 0.05f  /* +0x18C: the casts' sphere radius */
 #define DEG 0.017453292f
 static struct {
@@ -130,7 +148,7 @@ void cam_input(const Player *pl, const Input *in, float *cam_yaw, float *cam_pit
  * and eases the pitch 3 % a frame toward the push's vertical part (70 deg down / 40 deg up at 60 deg off sideways) */
 static void stick_step(const float in[2], int active, float dt)
 {
-    const float base = 120 * DEG, top = 260 * DEG, lo = -40 * DEG, hi = 70 * DEG;
+    const float base = 120 * DEG, top = 260 * DEG, lo = row.rot_min, hi = 70 * DEG;
     const float mag = sqrtf(in[0] * in[0] + in[1] * in[1]);
     if (mag <= 0.998f || fabsf(in[1]) <= 0.5f)
         cs.ramp = 0;
@@ -154,12 +172,12 @@ static void stick_step(const float in[2], int active, float dt)
 /* The lock law (the lock branch 0x140237AB6..0x140237EB0): the orbit's angles step toward L seen from D */
 static void lock_step(V3 d, V3 l, float dt)
 {
-    const float s = 0.6f * 0.75049f * 0.5f, r = 0.05235988f, k = k60(0.3f, dt);  /* (fovY 43 deg = 0.75049 rad) */
+    const float s = row.shift * row.fov * 0.5f, r = 0.05235988f, k = k60(0.3f, dt);
     const V3 vt = v3sub(l, d);
     const float lt = v3len(vt), sa = sinf(s) * v3dist(cs.e, d);
     float pt = pitch_of(vt) + s + (lt > sa ? asinf(sa / lt) : 1.5707963f);
     const float t = clampf((fabsf(vt.y) - 0.5f) / 1.5f, 0, 1);
-    pt = clampf(pt, -0.6981317f, 0.6981317f + t * (1.2217305f - 0.6981317f));
+    pt = clampf(pt, -0.6981317f + t * (row.rot_min + 0.6981317f), 0.6981317f + t * (1.2217305f - 0.6981317f));
     float dp = wrapa(pt - cs.por), dy = wrapa(yaw_of(vt, cs.yor) - cs.yor);
     const float dd = sqrtf(dp * dp + dy * dy);
     if (dd >= r) {
@@ -188,6 +206,7 @@ static float cast_len(V3 d, V3 v, float len, float margin, float floor, int col_
 /* One frame of the camera after the player's move (frame.c's simulate phase): DSR's order */
 static void cam_step(V3 pos, float facing, float dt, int col_ok, int snap)
 {
+    row_step(dt, snap);
     float in[2];
     cam_stick(cs.cx, cs.cy, in);
     const int active = !snap && (in[0] != 0 || in[1] != 0);
@@ -230,7 +249,7 @@ static void cam_step(V3 pos, float facing, float dt, int col_ok, int snap)
         cs.u = cs.u - dt > 0 ? cs.u - dt : 0;
     const int rigid = cs.locked || cs.turn;  /* (turning: the frame's turn already ran) */
     if (cs.locked) {
-        lock_step(d, v3(cs.lp[0], cs.lp[1] + LOCK_POINT_Y, cs.lp[2]), dt);
+        lock_step(d, v3(cs.lp[0], cs.lp[1], cs.lp[2]), dt);
     } else if (!cs.turn && !snap) {
         if (active) {  /* the stick turns from the shown camera's angles */
             const V3 v = v3sub(d, cs.c);
@@ -294,6 +313,7 @@ void cam_follow(const Player *pl, float cam_yaw, float cam_pitch, float dt, int 
 {
     if (test_cam_held() || test_build_cam()) {  /* a test script's camera (a recording's tape) or a check build's:
                                                 * placed as given, no camera state */
+        row_step(dt, 0);
         float ky = 1 - expf(-dt / 0.15f);
         *cam_y = fabsf(pl->pos.y - *cam_y) > 3 ? pl->pos.y : *cam_y + (pl->pos.y - *cam_y) * ky;
         *target = v3(pl->pos.x, *cam_y + CAM_PIVOT_Y, pl->pos.z);
