@@ -260,11 +260,18 @@ FOOT_BONES = ("L_Thigh", "L_Calf", "L_Foot", "R_Thigh", "R_Calf", "R_Foot")
 # The SpinJoints DSR turns after the animation (player_draw twist_pose): WalkAnim_Twist's Master / Upper_Root / Neck
 # (FUN_1403A4E30) and TurnAnim's head / spine distributor on Head / Spine1 / Spine (FUN_1404400A0)
 TWIST_BONES = ("Master", "Upper_Root", "Neck", "Head", "Spine1", "Spine")
+# LockCamParam, every row (the floor's collision part names one; row 0 elsewhere): the follow camera's distance, pitch
+# limit, lock pitch shift, pivot height and field of view, and the lock-on's range (FUN_140236C60, FUN_14040B0F0)
+LOCKCAM = Struct("LockCamRow", [("id", INT), ("cam_dist", FLOAT), ("rot_min_x", FLOAT), ("shift_ratio", FLOAT),
+                                ("org_y", FLOAT), ("lock_range", FLOAT), ("fov_y", FLOAT)],
+                 "LockCamParam: camDistTarget (m), rotRangeMinX (deg), lockRotXShiftRatio, chrOrgOffset_Y (m), "
+                 "chrLockRangeMaxRadius (m), camFovY (deg)")
 RECORD = Struct("PlayerData", [
     ("start_end", INT), ("idle_blend", FLOAT), ("weapon_id", INT), ("weapon_weight", FLOAT), ("weapon_atk_phys", INT),
     ("move_escape", S16, 24), ("weapon_motion_r", INT), ("weapon_motion_l", INT), ("guard_motion_r", INT),
     ("guard_motion_l", INT), ("anims", ANIM, len(ANIMS)), ("foot_ik", FLOAT, len(FOOT_IK)),
-    ("foot_bones", INT, len(FOOT_BONES)), ("twist_bones", INT, len(TWIST_BONES))],
+    ("foot_bones", INT, len(FOOT_BONES)), ("twist_bones", INT, len(TWIST_BONES)), ("lockcam", Ptr(LOCKCAM)),
+    ("nlockcam", INT)],
     f"Warrior (CharaInitParam {WARRIOR}) with the Longsword; move_escape = f110(n) per movement set (equip load: MoveParam rows 0 / 5 / 10 / 15, 6 each): escapeF/B/L/R, "
     "stepMove, dashEscapeF")
 
@@ -286,7 +293,7 @@ def HEADER():
              ("GUARD_MOTION_L", "guard_motion_l", None), ("move_escape", "move_escape", None)]
     macros = [f"#define {m} (player_data->{f}){f'  /* {c} */' if c else ''}" for m, f, c in names]
     macros.append("/* player.c reads player_data->anims[] (a bare `anims` macro would clash with model.h's field) */")
-    return gamedata.header("player", [WINDOW, ROOT, GRAD, ANIM, RECORD], RECORD, (consts, macros))
+    return gamedata.header("player", [WINDOW, ROOT, GRAD, ANIM, LOCKCAM, RECORD], RECORD, (consts, macros))
 
 
 def tae_blend(events):
@@ -399,6 +406,10 @@ def main():
     sp = P["SkeletonParam"]
     foot_ik = [float(sp[0][1][k]) if k == "footPlacementOn" else sp[0][1][k] / 100.0 for k in FOOT_IK]
     left = P["EquipParamWeapon"][init["equip_Wep_Left"]][1]
+    lockcam = [{"id": rid, "cam_dist": f["camDistTarget"], "rot_min_x": f["rotRangeMinX"],
+                "shift_ratio": f["lockRotXShiftRatio"], "org_y": f["chrOrgOffset_Y"],
+                "lock_range": f["chrLockRangeMaxRadius"], "fov_y": f["camFovY"]}
+               for rid, (_, f) in sorted(P["LockCamParam"].items())]
     n = gamedata.write(out, "player", RECORD, {
         "start_end": init["baseEnd"], "idle_blend": round(tae_blend(taes["a00"][0]["events"]), 4),
         "weapon_id": init["equip_Wep_Right"], "weapon_weight": round(wep["weight"], 2),
@@ -408,7 +419,7 @@ def main():
         "weapon_motion_r": wep["wepmotionCategory"], "weapon_motion_l": left["wepmotionCategory"],
         "guard_motion_r": wep["guardmotionCategory"], "guard_motion_l": left["guardmotionCategory"], "anims": anims,
         "foot_ik": foot_ik, "foot_bones": [sk[n] for n in FOOT_BONES],
-        "twist_bones": [sk[n] for n in TWIST_BONES]})
+        "twist_bones": [sk[n] for n in TWIST_BONES], "lockcam": lockcam, "nlockcam": len(lockcam)})
     for a in anims:
         print(a["name"], a["id"], a["key"], a["length"], a["loop"], a["speed"])
     print(f"{out}: {len(anims)} anims, {n} B")

@@ -343,8 +343,10 @@ static void run_script(unsigned max_frames, int states)
                 const V3 c = cam_shown();
                 printf("cameye %u %.4f %.4f %.4f\n", frame, c.x, c.y, c.z);
                 float lp[3];
-                if (pl.lock && player_lock_target(&pl, lp))  /* the lock target's feet (DSR's lock byte: pl.lock) */
+                if (pl.lock && player_lock_target(&pl, lp))  /* the lock target's lock point (DSR's lock byte) */
                     printf("locktgt %u %.3f %.3f %.3f\n", frame, lp[0], lp[1], lp[2]);
+                float lc[6];
+                printf("lockcam %u row %d range %.3f\n", frame, player_lockcam(lc), pl.lock_range);
             }
         } else {
             world_step(), lab_dg_step();  /* (frame.c: the world phase runs on frozen frames too) */

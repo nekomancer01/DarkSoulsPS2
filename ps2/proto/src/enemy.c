@@ -108,7 +108,7 @@ int enemy_ai_all_off;
 static const float enemy_gov_pose_m[4] = {ANIM_LOD_DIST, 10.0f, 6.0f, 3.0f};
 #define TEAM_NEUTRAL 2      /* NpcParam teamType of the bonfire dummy, NPCs and Frampt */
 
-/* chr.bin v13 (tools/export_chr.py) */
+/* chr.bin v14 (tools/export_chr.py) */
 typedef struct {
     char magic[4];
     unsigned version, anims, windows, variants, anim_off, win_off, root_off, var_off, hide_bits;
@@ -116,8 +116,13 @@ typedef struct {
     unsigned bones;     /* skeleton bones (model.bin's count; parents come before their children) */
     unsigned rag_off, rag_n;     /* ragdoll bodies (RagBody, src/ragdoll.h) */
     float rag_reach, rag_top;    /* their bind-pose bounds around the root */
+    unsigned lock_off, lock_n;   /* the lock-on points (ChrLock) */
 } ChrHdr;
-_Static_assert(sizeof(ChrHdr) == 64, "export_chr.py chr.bin header");
+_Static_assert(sizeof(ChrHdr) == 72, "export_chr.py chr.bin header");
+/* a lock-on point: the model's dummy poly 220-227 (DSR's candidates, one per point: FUN_140810180), in a bone's
+ * space */
+typedef struct { short bone, id; float p[3]; } ChrLock;
+_Static_assert(sizeof(ChrLock) == 16, "export_chr.py chr.bin lock point");
 typedef struct {
     int npc, think, hp, logic, battle, anim_offset;
     unsigned show_bits;
@@ -132,7 +137,8 @@ typedef struct {
     float nose_dist, ear_ang_x, ear_ang_y;  /* NpcThinkParam (read by the AI) */
     int skip_arrival_visible_check;
     float weight;             /* NpcParam weight (kg): how far the player's capsule pushes it (CHR_PUSH_WEIGHT) */
-    int pad[3];
+    float lock_dist;          /* NpcParam lockDist (m): the lock-on's extra radius (combat.c) */
+    int pad[2];
 } ChrVar;
 _Static_assert(sizeof(ChrVar) == 272, "export_chr.py chr.bin variant record");
 typedef struct { int id; float length; unsigned first_win, nwin, first_root, nroot; int first_y; } ChrAnim;
@@ -190,6 +196,8 @@ typedef struct {
     float walk_speed, run_speed;
     const RagBody *rag;  /* hkx ragdoll bodies (hit capsules, death ragdoll); NULL none (c1000) */
     int nrag;
+    const ChrLock *locks;  /* the lock-on points (resident, after the variants); nlock 0: none in the model */
+    int nlock;
     /* WORLD_CHR_LITE (world_i.h): types made when a block turns on (enemy_block_types_lite) */
     short refs;              /* on blocks placing it (counted once per block) */
     unsigned char stub;      /* name + pack only: its chr.bin head is still to be read (head_poll); never placed */
@@ -211,6 +219,9 @@ typedef struct {
     BoneLocal *pose, *from;
     int pose_slot;
     int posed;             /* pose holds a pose sampled from its type's current model (POSE_FILL) */
+    float lpt[COMBAT_LOCK_PTS][3];  /* lock_points of enemy_update call lpt_at - 1 (0: none yet) */
+    int lpt_n;
+    unsigned lpt_at;
     unsigned pose_serial;  /* new value (pose_gen) at every write of pose: keys its world matrices in wcache */
     Omit om;               /* update omission level (src/omit.c, CHR_OMIT) */
     float blend, blend_time;
@@ -662,13 +673,14 @@ static int chr_same(const ChrType *t, const void *cb, unsigned size)
 static int type_head(ChrType *t, void *cb, unsigned csize, unsigned hash)
 {
     const ChrHdr *h = cb;
-    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 13 || h->bones > MDL_MAX_BONES ||
-        !h->variants || h->var_off + h->variants * sizeof(ChrVar) > csize) {
+    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 14 || h->bones > MDL_MAX_BONES ||
+        !h->variants || h->var_off + h->variants * sizeof(ChrVar) > csize || h->lock_n > COMBAT_LOCK_PTS ||
+        h->lock_off + h->lock_n * sizeof(ChrLock) > csize) {
         printf("enemy: %.8s: bad chr.bin\n", t->name);
         return 0;
     }
-    /* the resident part: header + variants */
-    unsigned head_n = sizeof *h + h->variants * sizeof(ChrVar);
+    /* the resident part: header + variants + lock points */
+    unsigned head_n = sizeof *h + h->variants * sizeof(ChrVar) + h->lock_n * sizeof(ChrLock);
     char *head = malloc(head_n);
     if (!head) {
         printf("enemy: %.8s: no RAM for its chr.bin header\n", t->name);
@@ -676,6 +688,15 @@ static int type_head(ChrType *t, void *cb, unsigned csize, unsigned hash)
     }
     memcpy(head, h, sizeof *h);
     memcpy(head + sizeof *h, (const char *)cb + h->var_off, h->variants * sizeof(ChrVar));
+    memcpy(head + sizeof *h + h->variants * sizeof(ChrVar), (const char *)cb + h->lock_off,
+           h->lock_n * sizeof(ChrLock));
+    t->locks = (const ChrLock *)(head + sizeof *h + h->variants * sizeof(ChrVar));
+    t->nlock = (int)h->lock_n;
+    for (int k = 0; k < t->nlock; k++)
+        if (t->locks[k].bone < 0 || (unsigned)t->locks[k].bone >= h->bones) {
+            printf("enemy: %.8s: lock point %d on bone %d of %u: none kept\n", t->name, k, t->locks[k].bone, h->bones);
+            t->nlock = 0;
+        }
     t->chr_size = csize;
     t->chr_hash = hash;
     t->h = (const ChrHdr *)head;
@@ -920,6 +941,31 @@ static void rag_release(Enemy *e)
     e->rag = NULL;
 }
 
+/* combat.c's lock-on points (CombatChr.lock_points): the model's dummy polys 220-227 on the current pose (DSR's
+ * FUN_140810180 rewrites them every frame from the drawn skeleton); without a pose or a model's points, one at the feet
+ * + COMBAT_LOCK_Y */
+static int lock_points(const CombatChr *c, float out[][3])
+{
+    Enemy *e = c->owner;
+    if (e->lpt_at != frame + 1) {  /* (once a frame: a skeleton's world matrices each time) */
+        const ChrType *t = e->ct;
+        const float (*w)[12] = t->nlock && t->loaded && e->pose && e->posed ? enemy_world(e, 1) : NULL;
+        if (!w) {
+            e->lpt[0][0] = c->pos[0], e->lpt[0][1] = c->pos[1] + COMBAT_LOCK_Y, e->lpt[0][2] = c->pos[2];
+            e->lpt_n = 1;
+        } else {
+            for (int k = 0; k < t->nlock; k++) {
+                const V3 p = mdl_point(w[t->locks[k].bone], t->locks[k].p);
+                e->lpt[k][0] = p.x, e->lpt[k][1] = p.y, e->lpt[k][2] = p.z;
+            }
+            e->lpt_n = t->nlock;
+        }
+        e->lpt_at = frame + 1;
+    }
+    memcpy(out, e->lpt, (size_t)e->lpt_n * sizeof out[0]);
+    return e->lpt_n;
+}
+
 /* combat.c hurtbox test (CombatChr.hit_test): the attack capsule against the ragdoll capsules in the current pose */
 static int hit_test(CombatChr *c, const float a[3], const float b[3], float r)
 {
@@ -990,6 +1036,7 @@ static void place(ChrType *t, const unsigned char *r, int i, int block, int seed
         cc->def_el[k] = e->var->def_el[k], cc->def_typed[k] = e->var->def_phys * (100 + e->var->def_type_pct[k]) / 100;
     cc->has_typed = 1;
     cc->poise_max = e->var->poise;
+    cc->owner = e, cc->lock_points = lock_points, cc->lock_dist = e->var->lock_dist;
     if (t->h->rag_n) {  /* + margin for poses reaching past the bind pose (ASSUMED 0.5 m / 0.3 m) */
         cc->hit_test = hit_test, cc->owner = e;
         cc->reach = t->h->rag_reach + 0.5f, cc->top = t->h->rag_top + 0.3f;
@@ -3082,8 +3129,8 @@ int enemy_entity_kill(int entity, int award)
 }
 
 /* test hook (test scripts' chrwarp / chrdrop): the living enemy nearest `at` across (within 1.5 m, 4 m up or down)
- * moves to `to`, its floor under it; with `fall`, at `to` in the air, to fall from there */
-int enemy_warp_near(const float at[3], const float to[3], int fall)
+ * moves to `to`, its floor under it, facing yaw if set_yaw; with `fall`, at `to` in the air, to fall from there */
+int enemy_warp_near(const float at[3], const float to[3], int set_yaw, float yaw, int fall)
 {
     Enemy *best = 0;
     float bd = 1.5f * 1.5f;
@@ -3099,6 +3146,8 @@ int enemy_warp_near(const float at[3], const float to[3], int fall)
     const int ok = !fall && col_floor(to[0], to[2], to[1] + 1, to[1] - 2, COL_SOLID, &h);
     best->pos = v3(to[0], ok ? h.y : to[1], to[2]);
     best->air = fall != 0, best->vy = 0, best->root_fly = 0, best->fall_y0 = best->pos.y;
+    if (set_yaw)
+        best->yaw = best->cc.yaw = yaw;
     best->cc.pos[0] = best->pos.x, best->cc.pos[1] = best->pos.y, best->cc.pos[2] = best->pos.z;
     return 1;
 }
