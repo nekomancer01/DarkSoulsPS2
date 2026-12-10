@@ -35,7 +35,8 @@ volatile TestMailbox test_mb __attribute__((aligned(64))) = {.magic = 0x4D545354
 int test_god;
 
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_BEHIND, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
-       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE, C_AI };
+       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE, C_AI,
+       C_CHRWARP, C_CHRDROP, C_CHRKILL };
 
 /* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
  * read as a huge finite value), so a NaN marker would pass for the yaw, and wrap() (vmath.h) never ends on it */
@@ -121,6 +122,9 @@ static int parse(Prog *p, char *text)
         {"log", C_LOG, 0}, {"loop", C_LOOP, 0}, {"end", C_END, 0},
         {"park", C_PARK, 0},  /* warm start (tools/warmstate.py): wait here for the next script from the host */
         {"kill", C_KILL, 0},
+        {"chrwarp", C_CHRWARP, 0},  /* chrwarp X0 Y0 Z0 X Y Z: the living enemy nearest (X0, Y0, Z0) moved to X Y Z */
+        {"chrdrop", C_CHRDROP, 0},  /* chrdrop X0 Y0 Z0 X Y Z: as chrwarp, left in the air at X Y Z to fall */
+        {"chrkill", C_CHRKILL, 3},  /* chrkill X Y Z: the living enemy nearest it dies (within 0.5 m across) */
         {"loadscreen", C_LOADSCR, 1},  /* the loading screen held open for n s (src/loading.c), for screenshots */
         {"pad", C_PAD, 0},  /* one press of the named buttons (menus, bonfire): test_pad() */  /* player HP below 0, as EMEVD's kill of the player (event.c OP_KILL): ESD death, respawn */
         /* game state (save.c save_test_cmd): event flags, souls, items, stats, equipment, checks, save / load */
@@ -135,7 +139,7 @@ static int parse(Prog *p, char *text)
     };
     int opts = 0, cap = 0, line = 0;
     memset(p, 0, sizeof *p);
-    enemy_ai_all_off = 0;  /* ("ai 0" holds for its own script only) */
+    enemy_ai_all_off = 0, player_lock_auto = 0;  /* ("ai 0" and "option autolock" hold for their own script only) */
     for (char *s = text; *s;) {
         char *e = s;
         while (*e && *e != '\n')
@@ -160,6 +164,8 @@ static int parse(Prog *p, char *text)
                       : !strcmp(rest, "holes") ? TEST_HOLES : !strcmp(rest, "demo") ? TEST_DEMO
                       : !strcmp(rest, "objafterfx") ? TEST_OBJ_AFTER_FX : 0;
                 skipmiss |= !strcmp(rest, "skipmiss");
+                if (!strncmp(rest, "autolock ", 9))
+                    player_lock_auto = atoi(rest + 9) != 0;  /* DSR's auto lock-on option (player.c) */
                 test_god |= !strcmp(rest, "god");
                 if (!strncmp(rest, "save ", 5))
                     save_select(rest + 5);  /* "option save mc|host [name]": saves on in this run (save.h) */
@@ -196,7 +202,8 @@ static int parse(Prog *p, char *text)
                     c->a[3] = c->op == C_SPAWN ? SPAWN_KEEP_YAW : NAN;  /* spawn without yaw keeps the facing */
                     if (c->op == C_CAM && !strcmp(rest, "off"))
                         c->op = C_CAMOFF;
-                    else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP || c->op == C_TAPE)
+                    else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP || c->op == C_TAPE
+                             || c->op == C_CHRWARP || c->op == C_CHRDROP)
                         c->text = dupstr(rest, len);
                     else if (c->op == C_GAME)  /* the whole line: 8-digit flag ids do not fit a float */
                         c->text = dupstr(s + used - strlen(word), rest + len - (s + used - strlen(word)));
@@ -559,6 +566,23 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_EV: event_test_cmd(c->text); break;
         case C_PICKUP: pickup_test_cmd(c->text); break;
         case C_KILL: pl->hp = -1; break;
+        case C_CHRWARP:
+        case C_CHRDROP: {
+            float v[6];
+            if (sscanf(c->text, "%f %f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6 ||
+                !enemy_warp_near(v, v + 3, c->op == C_CHRDROP))
+                printf("TEST error %s: %s\n", c->op == C_CHRDROP ? "chrdrop" : "chrwarp", c->text);
+            break;
+        }
+        case C_CHRKILL: {  /* the enemy nearest across: moved there by chrwarp, its feet on the floor */
+            const float at[3] = {c->a[0], c->a[1], c->a[2]};
+            V3 e;
+            float ey;
+            if (!enemy_nearest_live(at, &e, &ey) || (e.x - at[0]) * (e.x - at[0]) + (e.z - at[2]) * (e.z - at[2]) > 0.25f ||
+                !enemy_kill_near(e, 0.1f))
+                printf("TEST error chrkill: none near %.2f %.2f %.2f\n", (double)at[0], (double)at[1], (double)at[2]);
+            break;
+        }
         case C_LOADSCR: loading_show(c->a[0]); break;
         case C_TAPE: {
             char name[128] = "";

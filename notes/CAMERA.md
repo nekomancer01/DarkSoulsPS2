@@ -1,12 +1,13 @@
-# How the camera works, and how we know
+# How the camera and the lock-on work, and how we know
 
-**What this is:** the follow camera (free and locked) and its collision as the port does them, and where each rule
-comes from. The sister of `notes/MOVEMENT.md`, with the same aim (DSR's behaviour to the
+**What this is:** the follow camera (free and locked), its collision, and the lock-on's choice of target as the port
+does them, and where each rule comes from. The sister of `notes/MOVEMENT.md`, with the same aim (DSR's behaviour to the
 60 Hz frame) and the same evidence labels (READ, EMU, CONST, LIVE, EMPIRICAL, DERIVED, ASSUMED, OPEN: the table at the
 top of MOVEMENT.md). Facts only (addresses, constants, formulas, measurements), no decompiled code. Where the port
 differs, the row in `notes/TECH_DEBT.md` is named.
 
-The code: `src/cam_input.c` (the camera; the pads' dead zones).
+The code: `src/cam_input.c` (the camera; the pads' dead zones), `src/combat.c` (`combat_lock_frame`,
+`combat_lock_switch`: the lock-on manager's rules), `src/player.c` (the lock state each frame).
 
 As in MOVEMENT.md, the recordings and the tools that compare them are not in this repo (AGENTS.md §1): the repo keeps
 the rules, their sources and the numbers below.
@@ -20,6 +21,11 @@ the rules, their sources and the numbers below.
 - **The camera bench.** Every recording (463, walks, runs, turns, rolls, falls, walls, stairs, the stick, lock-on) is
   played into the port's Lab with DSR's inputs, the port steering its own camera; the worst frame of each recording
   is compared with DSR's view (yaw and pitch).
+- **The lock-on rig.** DSR with the enemies' AI off (DSR's own debug flags), up to four hollows moved by their warp
+  request to chosen places around the player, R3 and the right stick sent frame by frame, and the lock-on manager's
+  state read every frame: its candidate list (each lock point, the distances and cone cosines it measured, its flags),
+  the lock byte, the camera's lock point and DSR's camera matrix and projection. The same trials then run in the
+  Lab (`chrwarp` / `chrdrop` / `chrkill` place, drop and kill the hollows) and the lock target is compared frame by frame.
 
 ## The camera
 
@@ -92,6 +98,127 @@ saves use (the options byte at 0x141A29320 = 0):
 - **The PS2's near plane is 0.5 m** (DSR's camera stops 0.05 m off a wall), so the eye drawn is pulled CAM_WALL in front
   of walls on top of that. This changes no state.
 
+## The lock-on
+
+DSR's lock target manager (LockTgtManImp at `[0x141C7A138]`, constructor `FUN_14040AD70`; READ) runs once a frame
+(`FUN_14040B0F0`): it measures every candidate, keeps the line of sight, scores them, commits the lock, then reads the
+right stick. Its constants were read from the constructor and again from the running game (CONST, LIVE).
+
+### What it measures from (READ; LIVE)
+
+- **The player's chest:** the feet + 0.8 × min(H, 10), H the character proxy's capsule height (1.5 m): + 1.2 m.
+- **The player's facing** (the character's rotation, horizontal), and **the camera's eye and look direction** (ChrCam's
+  matrix: the shown camera Cd and D − C).
+- **Each candidate's lock point:** the world position of its dummy poly 220 (a character can have several, 220-227,
+  each its own candidate), the posed skeleton's, every frame.
+- All in 3-D. LIVE: DSR's stored distance and cone cosines for each candidate equal the ones computed from these to
+  4-5 digits.
+
+### Range and line of sight (READ; LIVE)
+
+A candidate is **in range** when its distance d from the chest is at most R = 15 m and one of:
+
+- d ≤ 4 m (any direction);
+- within 30° of the facing;
+- within 60° of the camera's look and 15 m of the camera's eye.
+
+The camera's cone is measured from the eye, about 4 m behind the player: it is why a hollow 5 m to the player's side
+(98° off the facing) locks (LIVE). R is LockCamParam's chrLockRangeMaxRadius, blended 0.1 a frame toward the floor's
+row (15 m but in rows 110-113, 1511, 10003 and 10004: 7). NpcParam lockDist adds to the radii (tapered to 0 at 40° off
+the camera's look); it is 0 for 506 of 556 rows (CONST).
+
+**Line of sight:** a ray from the camera's eye to the lock point, cast when a candidate comes into range and every 0.5 s
+after. A candidate that cannot be seen is never picked or switched to; it never releases a lock (the 2 s lost-sight
+countdown exists but is disabled: +0x1574 = 0).
+
+### The pick (READ; LIVE)
+
+Score = (R − d) + 10 × clamp((cos θ + 1) / (cos 30° + 1), 0, 1), θ the angle to the **facing**: the nearest target
+within 30° of the facing wins; one 90° off pays 4.64 m, one behind 10 m. The camera only enters through the range test
+and the ray.
+
+Every frame the best candidate is marked; on R3's frame that one wins while it stays in range. With nothing in range, R3
+turns the camera behind the player instead.
+
+LIVE: 56 picks with two to four hollows (sides, distances, the camera turned away, the cone edges, range 15 m), every
+one as the score; the closest decided by 0.02. With the camera pointed 3.6° from one hollow and 31° from another, R3
+took the one straight ahead of the player.
+
+### Keeping it (READ; LIVE)
+
+- The lock target wins every frame while it stays in range, seen or not.
+- Out of the cones but inside 15 m: the lock moves to the best other candidate, or drops with none (READ).
+- Past 15 m, or 0.8 s after it died (0x141A2D7E0): **lost**. Then DSR's auto lock-on option decides: off, the lock
+  drops; on, it moves to the best other candidate. There is no release radius beyond the pick's 15 m.
+- LIVE: a hollow walked away 0.25 m a step lost the lock at 15.01 m from the chest; killed, it stayed locked 48-49
+  frames (0.8 s); both dropped with the option off and moved to the other hollow on the same frames with it on.
+- The option is LockTgtManImp +0x1571, copied every frame from the options byte +0x15 (READ, LIVE). The reference save
+  has it off; which menu item it is was not checked (`player_lock_auto`; test scripts: `option autolock 1`).
+- R3 while locked lets go: the lock byte reads 1 on the press frame and 0 from the next (LIVE).
+
+### When it cannot lock (READ)
+
+- **TAE ChrActionFlag 55** (`FUN_140340580` case 0x37: ctx+0xA0 bit 22): while it is on, the camera step
+  (`FUN_14024F6B0`, 0x14024FD5C) zeroes the lock request, which the pass copies into the lock. No lock starts, and a
+  held one drops, with no auto lock-on re-pick. The player's TAE carries it on throws and critical hits, given (each
+  weapon's ripostes and backstabs, a2x 3201-3203, 3400-3402, 4400-4402) and taken (a00 6000-6221, 6960, 9000-9463: the
+  ESD's thrown states). No fall, jump, roll or other anim carries it, and nothing else gates R3: DSR locks on in the air.
+- **A forced release** (+0x1432, set by `FUN_140356840`) while PlayerIns+0x2A6 bit 4 or spEffect state 15 is on. The
+  bit is a pad toggle (`FUN_140388020`) that ChrActionFlag 88 clears and blocks, and the camera step reads it to choose
+  its camera. GUESS: the bow's aim mode.
+- **Targets** must be alive (HP 1 or more) and lockable by the team table, with their lock dummy enabled (`FUN_140810180`,
+  each character each frame).
+- **A falling target** is not lockable once it has fallen more than 0.5 m. The fall (`FUN_14037AC30`) is ChrProxy
+  +0x114 − +0x14, where +0x110 is the position at which the character last stood on the ground. It is compared with
+  [0x141C77E88]+0xAC (only when that is above 0). LIVE (2026-12-10): +0xAC reads 0.5 in the game, and through a 3 m
+  drop of the player the fall grew from 0 to 3.0 m and went back to 0 on landing.
+- **Not lockable** is the death's rule: no new lock, and a held one stays for the 0.8 s grace, then is lost (dropped, or
+  moved on by the auto lock-on option). A target that lands within the grace keeps the lock. ChrActionFlag 49 on the
+  target skips the grace; no player anim carries it.
+
+### Switching with the right stick (READ; LIVE)
+
+- **The trigger:** the stick as the camera reads it (the radial 0.37 / 0.95 scale above) past 0.95. Then the switch
+  waits 0.5 s, unless the stick comes back under 0.5 first. LIVE: raw 0.92 never switches, 0.93 does (0.95 on the
+  scaled stick is 0.921 raw); back to 0.64 re-arms at once, 0.68 waits (0.5 scaled is 0.66 raw); held, the stick steps
+  one target every 30 frames.
+- **The choice** (`FUN_14040C2C0`): each in-range, visible candidate's offset Δ from the current target on the screen
+  (ChrCam's view and projection, x and y divided by the clip z rather than w) scores cos(the angle between Δ and the
+  stick) / |Δ|; the best above 0 wins: the nearest on the screen within 90° of the stick. Up, down and the diagonals all
+  switch; up is up on the screen.
+- **The projection:** ChrCam +0x50..+0x5C: 43° vertical field of view, the window's aspect (1.6 on the reference PC),
+  near 0.05 m, far 3100 m (LIVE). The port uses DSR's 43° and 0.05 m and 16:9 (the aspect is the window's, not a constant).
+- **The lock moves the next frame** (READ; LIVE within the rig's one-frame input jitter).
+- LIVE: every switch's target as the rule on the candidates' recorded lock points (DSR's own, from the manager's list).
+  Four switches 86-88° off the stick looked like a narrower cone until those were used: one hollow's dummy 220 stands
+  1.28 m up and 21 cm forward of its feet, the others 1.22 m and 4 cm back.
+
+### What the port does
+
+`combat_lock_frame` / `combat_lock_switch` and the block in `player_update` follow the rules above. The port's own
+choices:
+
+- **The lock point is the feet + 1.2 m** (EMPIRICAL: the hollow's dummy 220 in its idle pose), not each character's
+  posed dummy 220: enemy dummy polys are not exported (esd-7). It moves the switch's near-90° edge and score ties by a
+  few centimetres.
+- **The line of sight is the map's COL_SOLID ray**: DSR's ray filter (0x65) is not mapped to hit filters (esd-7).
+- **R is 15 m everywhere:** LockCamParam rows other than 0 are not applied (collision-6), nor NpcParam lockDist.
+- **The pass runs before the player moves** (with the frame before's facing and camera); DSR's runs after the characters
+  (OPEN which camera it reads, ±1 frame).
+- The locked target stays in `enemy.c`'s active set whatever the budget (only the 16 nearest characters update).
+- **ChrActionFlag 55** is read from the frame before's flags. In the Lab, a backstab drops the lock on its second
+  frame, and R3 inside the window does not lock. The forced release is not modelled (esd-7): the port has no aim mode
+  and no spEffect states.
+- **The fall cut-off** uses the enemy's height when it left the ground (`fall_y0`). In the Lab, a held hollow that
+  falls 8.9 m is lost 48 frames (0.8 s) after its fall passes 0.5 m, still in the air. Over a 3 m fall it stays locked,
+  and R3 during a fall does not lock.
+
+LIVE vs the port (the same trials in the Lab, the port's own camera): every pick but one score tie decided by 0.02;
+every release (at the same 15 m step, 0.8 s after a death, with and without the auto lock-on option); every switch's
+target and frame within two frames (thresholds, re-arm, cooldown, the held repeat, up / down), but for three
+geometries 86-88° off the stick, where DSR's per-character lock points put the candidate past 90° and the port's
+feet + 1.2 m does not.
+
 ## Results
 
 The port's own camera, steered by DSR's recorded inputs in the Lab (worst frame per recording, against DSR's view):
@@ -116,5 +243,5 @@ The port's own camera, steered by DSR's recorded inputs in the Lab (worst frame 
 |---|---|
 | gameplay-32 | Not modelled: the push-out spheres round characters, the wall-avoid mode of the other options value, platform motion (+0x110); obstacles DSR's camera meets by the spawn and over the Firelink stairs that no collision part explains |
 | collision-20 | Moving platforms: the lift's cars are not obstacles to the camera (and the lift's LockCamParam row 102 is not applied) |
-| collision-6 | LockCamParam rows other than 0 (the lift's camera) |
-| esd-7 | The lock point: the target's feet + 1.2 m (EMPIRICAL), not its dummy 220 |
+| collision-6 | LockCamParam rows other than 0 (the lock range 7 m in the dark rows, the lift's camera) |
+| esd-7 | The lock point (dummy 220 per character), the line of sight's filter, NpcParam lockDist, the auto lock-on option's menu item |

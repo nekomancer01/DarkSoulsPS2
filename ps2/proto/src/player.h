@@ -92,6 +92,10 @@ typedef struct Player {
     void *lock;            /* lock-on target (CombatChr), NULL none (DSR's lock byte, PlayerIns+0x1A0) */
     void *lock_keep;       /* the target the locomotion still strafes on the frame after the lock dropped */
     int lock_rel;          /* R3 let the lock go this frame: it drops at the next */
+    void *lock_soft;       /* not locked: last frame's best target (R3 takes it while it stays in range) */
+    void *lock_next;       /* the right stick's switch: the lock moves to it next frame */
+    float lock_cool;       /* the switch's cooldown (LockTgtManImp +0x1440) */
+    float lock_dead_t;     /* the locked target's time since it died or fell past 0.5 m (DSR keeps it 0.8 s) */
     int hold_style, hold_req;  /* ESD f207 (1 one-handed, 3 the right weapon two-handed) / f104 request (0 none) */
     int switch_req;        /* ESD f109 this frame: 1 right weapon switch, 2 left (states 217 / 218) */
     float hitstop;         /* s the playing action anim stays frozen (AtkParam hitStopTime of a hit that landed) */
@@ -194,6 +198,11 @@ void cam_follow(const Player *p, float cam_yaw, float cam_pitch, float dt, int c
 V3 cam_shown(void);
 /* The next frame's camera snaps behind the player (player_stand: spawns, respawns) */
 void cam_snap(void);
+/* Last frame's camera as the lock-on manager measures from it: the shown eye and the unit look direction; 0 before
+ * the first camera */
+int cam_view(float eye[3], float fwd[3]);
+/* DSR's auto lock-on option (player.c): a lost target hands the lock to the best other one */
+extern int player_lock_auto;
 /* cam_yaw: camera heading, so stick input is camera-relative */
 void player_update(Player *p, const Input *in, float cam_yaw, float dt);
 void player_draw(const Player *p);

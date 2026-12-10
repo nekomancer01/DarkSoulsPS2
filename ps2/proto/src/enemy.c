@@ -2310,6 +2310,7 @@ static void update_one(Enemy *e, Player *pl, float dt)
     if (!attacking && (!on_screen || lod_skip)) {
         memcpy(e->cc.pos, &e->pos, 12);
         e->cc.yaw = e->yaw;
+        e->cc.fall = e->air ? e->fall_y0 - e->pos.y : 0;
         e->cc.invincible = in_window(e, F_INVINCIBLE) || (e->ev && e->ev->invincible);
         e->cc.super_armor = in_window(e, F_SUPER_ARMOR);
         e->blend += e->blend_time > 0 ? dt / e->blend_time : 1;
@@ -2344,6 +2345,7 @@ static void update_one(Enemy *e, Player *pl, float dt)
 
     memcpy(e->cc.pos, &e->pos, 12);
     e->cc.yaw = e->yaw;
+    e->cc.fall = e->air ? e->fall_y0 - e->pos.y : 0;
     e->cc.invincible = in_window(e, F_INVINCIBLE) || (e->ev && e->ev->invincible);
     e->cc.super_armor = in_window(e, F_SUPER_ARMOR);
     LG_BEGIN(hits);
@@ -2711,7 +2713,8 @@ void enemy_update(Player *pl, float dt)
         Enemy *e = &enemies[i];
         V3 d = v3sub(e->pos, pl->pos);
         int on = e->ct->loaded && e->pose && near(e, d) && e->dead_t <= CORPSE_TIME &&
-                 !ev_off[i] && dg_mask_shown(e->block, e->dg) && d3[i] <= lim;
+                 !ev_off[i] && dg_mask_shown(e->block, e->dg) && (d3[i] <= lim || pl->lock == &e->cc);  /* (the lock-on
+                  * target stays on whatever the budget: DSR's lock holds it to 15 m) */
         if (!on)
             e->wc_ok = 0;  /* frozen: the next update starts a new segment */
         if (!on && e->rag)
@@ -3076,6 +3079,28 @@ int enemy_entity_kill(int entity, int award)
         return 1;
     }
     return npc_entity_kill(entity);
+}
+
+/* test hook (test scripts' chrwarp / chrdrop): the living enemy nearest `at` across (within 1.5 m, 4 m up or down)
+ * moves to `to`, its floor under it; with `fall`, at `to` in the air, to fall from there */
+int enemy_warp_near(const float at[3], const float to[3], int fall)
+{
+    Enemy *best = 0;
+    float bd = 1.5f * 1.5f;
+    for (int i = 0; i < nenemies; i++) {
+        Enemy *e = &enemies[i];
+        const float dx = e->pos.x - at[0], dz = e->pos.z - at[2], d = dx * dx + dz * dz;
+        if (!e->cc.dead && e->registered && fabsf(e->pos.y - at[1]) < 4 && d < bd)
+            bd = d, best = e;
+    }
+    if (!best)
+        return 0;
+    ColHit h;
+    const int ok = !fall && col_floor(to[0], to[2], to[1] + 1, to[1] - 2, COL_SOLID, &h);
+    best->pos = v3(to[0], ok ? h.y : to[1], to[2]);
+    best->air = fall != 0, best->vy = 0, best->root_fly = 0, best->fall_y0 = best->pos.y;
+    best->cc.pos[0] = best->pos.x, best->cc.pos[1] = best->pos.y, best->cc.pos[2] = best->pos.z;
+    return 1;
 }
 
 /* Test hook (testscript `ev killnear R`): every placed, living enemy within r m of p dies at once (ESD death anim, then
