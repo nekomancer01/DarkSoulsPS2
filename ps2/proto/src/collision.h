@@ -8,7 +8,10 @@
 #define COL_SOLID 0x1FFu              /* 0-8: solid to the player (8 = Normal) */
 #define COL_WATER ((1u << 9) | (1u << 16))
 #define COL_DEATH ((1u << 13) | (1u << 14) | (1u << 15)) /* death camera, lethal fall, kill plane */
-#define COL_CAMERA COL_SOLID          /* what the camera ray should stop at */
+/* what DSR's camera casts stop at: the solid filters and HitFilterID 9 (soulstruct's "Water_A"; at Firelink it is
+ * h7000B2, 264 near-level triangles over the whole map that only the camera meets: live DSR fc_wall300_up, the camera
+ * looking up stops on it 0.5 m above the upper level's floor) */
+#define COL_CAMERA (COL_SOLID | (1u << 9))
 
 #define COL_WALKABLE_NY 0.7f /* normal.y at or above this is floor (about 45 degrees); below it is wall */
 

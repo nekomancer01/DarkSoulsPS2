@@ -1,8 +1,9 @@
-/* cam_input.c: the camera's yaw and pitch from the right stick and the lock-on target, and its follow behind the
- * player (moved out of frame.c's input and simulate phases so the Lab's script runner steers and places the camera the
- * same way; enemy updates read where it looks: player.h) */
+/* cam_input.c: the pads' dead zones and DSR's follow camera, free and locked (out of frame.c's input and simulate
+ * phases so the Lab's script runner steers and places the camera the same way; enemy updates read where it looks:
+ * player.h) */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "player.h"
 #include "testscript.h"
 #include "collision.h"
@@ -32,48 +33,325 @@ void input_move(float x, float y, float *mx, float *my)
     *mx = x / r * m, *my = y / r * m;
 }
 
+/* DSR's follow camera, free and locked (notes/CAMERA.md has the evidence): ChrExFollowCam's update FUN_140236C60 (one
+ * function runs both; constants from its constructor FUN_140236590). Every DSR factor is a fraction a 60 Hz frame,
+ * applied here as 1 - (1 - k)^(60 dt); the stick and the timers are in rad/s and seconds as in DSR. The state:
+ *  - S, the player's position smoothed by 0.1 a frame (+0x190); the pivot D = S + 1.42 m (LockCamParam row 0
+ *    chrOrgOffset_Y); the camera always looks at D, never at a target;
+ *  - the orbit point E (+0xE0) and its angles P / Y (the direction from E to D; P > 0 looks down). E follows only
+ *    0.3 + 0.7 w of the pivot's motion (+0x19C; w, +0x154, is 0 while the stick is held, 1 when it lets go, falling to
+ *    0 over 1 s), so a player walking across the view drags the camera round behind them: there is no other
+ *    "turn behind" logic. E sits at R = max(0.5, (1 - clamp(|sideways step| / 0.3 m, 0.1, 0.99)) x the shown
+ *    distance) (+0x170..+0x178): 0.9 x at rest, shorter while the pivot crosses the view or a wall is close;
+ *  - free: the right stick (below) turns P / Y from the shown camera's angles, sets the pitch memory and u = 1 (held
+ *    2 s, then falling over 1 s); every frame P is pulled back toward the memory, 70 % a frame (+0x1A0), so walking
+ *    never drifts the pitch; P is clamped to -40 deg (rotRangeMinX) .. 70 deg;
+ *  - locked (the lock flag read a frame late: the lock-on manager FUN_14040B0F0 writes ChrCam+0xA0 / +0x90, the next
+ *    camera update copies them): w = 1, the stick is not read (+0x276 is never set), and P / Y step 0.3 a frame
+ *    (+0x23C) toward the lock point L seen from D, the pitch target putting L lockRotXShiftRatio x fovY / 2
+ *    (0.6 x 43 / 2 = 12.9 deg) above the screen's centre (pT + s + asin(sin s |E - D| / |L - D|)) clamped by L's
+ *    height above D (40 deg up to 70 deg, -40 deg); within 3 deg (+0x240, pitch and yaw together) it holds, and a
+ *    step shorter than that closes on a point 3 deg short. Released, the free branch's memory pull brings the pitch
+ *    from before the lock back (the memory is frozen while locked);
+ *  - R3 with nothing to lock (ChrCam+0xA2 -> +0x262, a frame late as the lock): P / Y step 0.3 a frame toward the pitch
+ *    memory and the player's facing until both are within 1 deg, or the stick moves after 0.3 s (+0x268);
+ *  - the ideal camera F = D + 4 m (camDistTarget) along D -> E; the shown camera C eases toward it by 0.1 across and
+ *    0.03 up (+0x1A4 / +0x1B0; with an angular dead band of 0.01-0.02 deg across, +0x1B4 / +0x1B8), 0.4 / 0.3 and no
+ *    band while locked or turning (+0x1C0 / +0x1C4), each factor blended toward 1 by u; its distance by 0.4 (+0x1BC);
+ *  - collision (the options byte [0x141A29320] = 0 mode of the reference saves): sphere casts of radius 0.05 (+0x18C,
+ *    FUN_1402B0AF0) from D pull E and F in to the hit, and a last one from D to C clamps the shown position Cd only (C
+ *    and the view direction keep their values); Cd's distance feeds the next frame's R. The PS2's near plane is 0.5 m
+ *    (DSR's camera stops 0.05 m from a wall): the eye drawn is pulled CAM_WALL in front of the wall on top of that,
+ *    which changes no state;
+ *  - a load or warp snaps it: S = the player, P = 0, Y = the facing, C = F.
+ * Not modelled: the push-out spheres around characters (+0x2C4), the wall-avoid rotation of the other options value,
+ * moving platforms (+0x110), LockCamParam rows other than 0 (Firelink's row 102: the lift's house and shaft). The
+ * lock point: the target's root + LOCK_POINT_Y (EMPIRICAL, the hollow's dummy 220 is 1.2 m up; TECH_DEBT esd-7) */
+#define LOCK_POINT_Y 1.2f
+#define CAM_PIVOT_Y 1.42f /* LockCamParam row 0 chrOrgOffset_Y */
+#define CAM_DIST 4.0f     /* LockCamParam row 0 camDistTarget */
+#define CAM_CAST_R 0.05f  /* +0x18C: the casts' sphere radius */
+#define DEG 0.017453292f
+static struct {
+    int ok, held;          /* the state is valid / the last frame's camera was a test script's */
+    int locked;            /* this frame runs the lock law */
+    int want, r3_want;     /* the lock-on manager's last frame: locked, R3 with nothing to lock */
+    float lp[3];           /* last frame's lock point */
+    float cx, cy;          /* this frame's right stick as read (-1..1, cy > 0 = down) */
+    int r3;                /* R3 pressed this frame */
+    V3 s, e, c, cd;        /* S, E, the camera C and its shown position Cd */
+    float por, yor;        /* the orbit's pitch / yaw */
+    float yaw, pitch;      /* the view (D - C), handed to the next frame's cam_input */
+    float pmem;            /* pitch memory (+0x150) */
+    float w, u, ut, ramp;  /* trail weight (+0x154), stick rigidity (+0x130) and its hold timer (+0x134), stick ramp */
+    int latch;             /* the stick was active last frame (+0x15C) */
+    int turn;              /* the R3 turn (+0x263), its timer and targets */
+    float turn_t, turn_p, turn_y;
+    float eye_d;           /* the drawn eye's distance from D */
+    V3 ppos;               /* the player's position last frame */
+    int snap_req;          /* cam_snap: the next free frame snaps (DSR: ChrCam's reset request on loads and warps) */
+} cs;
+
+void cam_snap(void) { cs.snap_req = 1; }
+
+static float k60(float k, float dt) { return 1 - powf(1 - k, dt * 60); }
+static float wrapa(float a) { return a - 6.2831853f * floorf((a + 3.14159265f) / 6.2831853f); }
+static float pitch_of(V3 v) { return -atan2f(v.y, sqrtf(v.x * v.x + v.z * v.z)); }  /* positive looking down */
+static float yaw_of(V3 v, float fb) { return v.x == 0 && v.z == 0 ? fb : atan2f(v.x, v.z); }
+static V3 dir_of(float p, float y) { return v3(cosf(p) * sinf(y), -sinf(p), cosf(p) * cosf(y)); }
+
+/* The right stick as DSR's camera reads it (the pad manipulator's vector, EMPIRICAL: live DSR fc_stick_ramp fits a
+ * radial dead zone of 0.37 and full deflection at 0.95 within 0.003 a step; the manipulator's code is encrypted in the
+ * exe): in[0] the pitch input (> 0 looks down), in[1] the yaw input (> 0 turns right) */
+static void cam_stick(float x, float y_down, float in[2])
+{
+    float m = sqrtf(x * x + y_down * y_down), g = (m - 0.37f) / 0.58f;
+    if (m <= 0.37f) {
+        in[0] = in[1] = 0;
+        return;
+    }
+    g = (g > 1 ? 1 : g) / m;
+    in[0] = y_down * g, in[1] = x * g;
+}
+
 void cam_input(const Player *pl, const Input *in, float *cam_yaw, float *cam_pitch, float dt)
 {
-    *cam_yaw += in->cx * 2.5f * dt;
-    {   /* lock-on: the camera turns to put the target behind the player (LockCamParam row 0; turn rate ASSUMED); not
-         * while a script sets the camera (a DSR recording's tape carries DSR's own lock camera) */
-        float tp[3];
-        if (!test_cam_held() && player_lock_target(pl, tp)) {
-            float want = atan2f(tp[0] - pl->pos.x, tp[2] - pl->pos.z), d = want - *cam_yaw;
-            while (d > 3.14159265f) d -= 6.2831853f;
-            while (d < -3.14159265f) d += 6.2831853f;
-            *cam_yaw += d * (dt * 6 < 1 ? dt * 6 : 1);
-            static int lg;
-            if (test_active() && !(lg++ % 30))
-                printf("lock: cam %.2f want %.2f player %.2f target %.1f %.1f\n", *cam_yaw, want, pl->yaw, tp[0], tp[2]);
-        }
-    }
-    *cam_pitch += in->cy * 1.5f * dt;
-    /* LockCamParam row 0: rotRangeMinX -40 degrees (camera below the target, looking up) */
-    *cam_pitch = *cam_pitch < -0.698f ? -0.698f : *cam_pitch > 1.2f ? 1.2f : *cam_pitch;
+    (void)pl, (void)dt;
+    cs.cx = in->cx, cs.cy = in->cy, cs.r3 = in->r3;
+    if (test_cam_held() || test_build_cam())
+        cs.held = 1, cs.ok = 0;
+    else if (cs.ok)  /* (the camera's last view: the player moves against it this frame) */
+        *cam_yaw = cs.yaw, *cam_pitch = cs.pitch;
 }
+
+/* The camera's free stick (FUN_140236C60 0x14023841F..0x1402389E5): 120 deg/s (the speed options at 5 of 10:
+ * lerp(80, 240, 0.5^2)) times the input; a full push mostly sideways ramps the yaw to 260 deg/s over 0.6 s (+0x1E0)
+ * and eases the pitch 3 % a frame toward the push's vertical part (70 deg down / 40 deg up at 60 deg off sideways) */
+static void stick_step(const float in[2], int active, float dt)
+{
+    const float base = 120 * DEG, top = 260 * DEG, lo = -40 * DEG, hi = 70 * DEG;
+    const float mag = sqrtf(in[0] * in[0] + in[1] * in[1]);
+    if (mag <= 0.998f || fabsf(in[1]) <= 0.5f)
+        cs.ramp = 0;
+    else if (in[1] > 0)
+        cs.ramp = (cs.ramp <= 0 ? 0 : cs.ramp) + dt / 0.6f, cs.ramp = cs.ramp > 1 ? 1 : cs.ramp;
+    else
+        cs.ramp = (cs.ramp >= 0 ? 0 : cs.ramp) - dt / 0.6f, cs.ramp = cs.ramp < -1 ? -1 : cs.ramp;
+    if (cs.ramp == 0) {
+        cs.por = clampf(wrapa(cs.por + base * in[0] * dt), lo, hi);
+        cs.yor = wrapa(cs.yor + base * in[1] * dt);
+    } else {
+        const float spd = base + (top - base) * fabsf(cs.ramp), s60 = 0.8660254f;
+        cs.yor = wrapa(cs.yor + (in[1] > 0 ? spd : -spd) * dt);
+        const float t = in[0] <= 0 ? clampf(in[0] / -s60 * lo, lo, 0) : clampf(in[0] / s60 * hi, 0, hi);
+        cs.por = clampf(cs.por + (t - cs.por) * k60(0.03f, dt), lo, hi);
+    }
+    if (active)
+        cs.pmem = cs.por, cs.u = 1, cs.ut = 2;
+}
+
+/* The lock law (the lock branch 0x140237AB6..0x140237EB0): the orbit's angles step toward L seen from D */
+static void lock_step(V3 d, V3 l, float dt)
+{
+    const float s = 0.6f * 0.75049f * 0.5f, r = 0.05235988f, k = k60(0.3f, dt);  /* (fovY 43 deg = 0.75049 rad) */
+    const V3 vt = v3sub(l, d);
+    const float lt = v3len(vt), sa = sinf(s) * v3dist(cs.e, d);
+    float pt = pitch_of(vt) + s + (lt > sa ? asinf(sa / lt) : 1.5707963f);
+    const float t = clampf((fabsf(vt.y) - 0.5f) / 1.5f, 0, 1);
+    pt = clampf(pt, -0.6981317f, 0.6981317f + t * (1.2217305f - 0.6981317f));
+    float dp = wrapa(pt - cs.por), dy = wrapa(yaw_of(vt, cs.yor) - cs.yor);
+    const float dd = sqrtf(dp * dp + dy * dy);
+    if (dd >= r) {
+        if (k * dd < r)
+            dp *= 1 - r / dd, dy *= 1 - r / dd;
+        cs.por = wrapa(cs.por + k * dp), cs.yor = wrapa(cs.yor + k * dy);
+    }
+}
+
+/* The distance from d along v (unit) to the first wall within len + margin, where a sphere of radius `margin` moving
+ * along the ray touches the wall's plane (sphere: margin / cos of the angle to its normal, the 0.05 m sphere of DSR's
+ * casts stops well short of a wall it grazes; else margin along the ray); at least `floor`; len if nothing is in the way */
+static float cast_len(V3 d, V3 v, float len, float margin, float floor, int col_ok, int sphere)
+{
+    ColHit ch;
+    const V3 to = v3add(d, v3scale(v, len + margin));
+    float a[3] = {d.x, d.y, d.z}, b[3] = {to.x, to.y, to.z};
+    if (!col_ok || len < 1e-5f || !col_ray(a, b, COL_CAMERA, &ch))
+        return len;
+    const float c = fabsf(ch.n[0] * v.x + ch.n[1] * v.y + ch.n[2] * v.z);
+    float h = ch.t * (len + margin) - (sphere ? margin / (c > 0.05f ? c : 0.05f) : margin);
+    h = h < len ? h : len;
+    return h > floor ? h : floor;
+}
+
+/* One frame of the camera after the player's move (frame.c's simulate phase): DSR's order */
+static void cam_step(V3 pos, float facing, float dt, int col_ok, int snap)
+{
+    float in[2];
+    cam_stick(cs.cx, cs.cy, in);
+    const int active = !snap && (in[0] != 0 || in[1] != 0);
+    /* w: 0 while the stick is held, 1 when it lets go, then 1 -> 0 over 1 s; 1 while locked or snapping */
+    if (cs.locked || snap)
+        cs.w = 1;
+    else if (active)
+        cs.w = 0;
+    else if (!cs.latch)
+        cs.w = cs.w - dt > 0 ? cs.w - dt : 0;
+    else
+        cs.w = 1;
+    cs.latch = active;
+    /* S, D and the trail */
+    const V3 s_old = cs.s;
+    cs.s = snap ? pos : v3add(cs.s, v3scale(v3sub(pos, cs.s), k60(0.1f, dt)));
+    const V3 ds = v3sub(cs.s, s_old), d = v3add(cs.s, v3(0, CAM_PIVOT_Y, 0));
+    cs.e = v3add(cs.e, v3scale(ds, 0.3f + 0.7f * cs.w));
+    if (snap) {  /* behind the facing, level (+0x13C) */
+        cs.por = cs.pmem = 0, cs.yor = facing, cs.turn = 0, cs.ramp = 0;
+    } else if (cs.r3_want && !cs.locked) {  /* R3 with nothing to lock: the turn behind the player */
+        cs.turn = 1, cs.turn_t = 0.3f, cs.turn_p = cs.pmem, cs.turn_y = facing;
+    } else {
+        const V3 v = v3sub(d, cs.e);
+        cs.por = pitch_of(v), cs.yor = yaw_of(v, cs.yor);
+    }
+    if (cs.locked)
+        cs.turn = 0;
+    if (cs.turn) {  /* 0.3 a frame toward (memory, facing); ends within 1 deg, or on the stick after 0.3 s */
+        const float k = k60(0.3f, dt);
+        cs.turn_t = cs.turn_t - dt > 0 ? cs.turn_t - dt : 0;
+        cs.por = wrapa(cs.por + k * wrapa(cs.turn_p - cs.por)), cs.yor = wrapa(cs.yor + k * wrapa(cs.turn_y - cs.yor));
+        if ((fabsf(wrapa(cs.por - cs.turn_p)) < DEG && fabsf(wrapa(cs.yor - cs.turn_y)) < DEG) ||
+            (active && cs.turn_t <= 0))
+            cs.turn = 0, cs.turn_t = 0;
+    }
+    /* u: held 2 s after the stick, then 1 -> 0 over 1 s */
+    cs.ut = cs.ut - dt > 0 ? cs.ut - dt : 0;
+    if (cs.ut <= 0)
+        cs.u = cs.u - dt > 0 ? cs.u - dt : 0;
+    const int rigid = cs.locked || cs.turn;  /* (turning: the frame's turn already ran) */
+    if (cs.locked) {
+        lock_step(d, v3(cs.lp[0], cs.lp[1] + LOCK_POINT_Y, cs.lp[2]), dt);
+    } else if (!cs.turn && !snap) {
+        if (active) {  /* the stick turns from the shown camera's angles */
+            const V3 v = v3sub(d, cs.c);
+            cs.por = pitch_of(v), cs.yor = yaw_of(v, cs.yor);
+        }
+        stick_step(in, active, dt);
+        cs.por = wrapa(cs.pmem + powf(0.3f, dt * 60) * wrapa(cs.por - cs.pmem));  /* the pitch memory's pull */
+    }
+    /* E back on the orbit at R */
+    const float side = fabsf(cosf(cs.yaw) * ds.x - sinf(cs.yaw) * ds.z) / (dt * 60);
+    const float q = clampf(side / 0.3f, 0.1f, 0.99f), cdl = v3dist(cs.cd, d);
+    const float r = (1 - q) * cdl > 0.5f ? (1 - q) * cdl : 0.5f;
+    const V3 back = v3scale(dir_of(cs.por, cs.yor), -1);
+    cs.e = v3add(d, v3scale(back, snap ? 0.9f * CAM_DIST : r));
+    /* the casts pull E and F in to the wall; F at camDist */
+    cs.e = v3add(d, v3scale(back, cast_len(d, back, v3dist(cs.e, d), CAM_CAST_R, 1e-5f, col_ok, 1)));
+    const V3 f = v3add(d, v3scale(back, cast_len(d, back, CAM_DIST, CAM_CAST_R, 1e-5f, col_ok, 1)));
+    /* the shown camera C eases toward F */
+    if (snap || !cs.ok) {
+        cs.c = f;
+    } else {
+        const V3 vf = v3sub(f, d), vc = v3sub(cs.c, d);
+        const float lf = v3len(vf), lc = v3len(vc);
+        float h = rigid ? 0.4f : 0.1f;
+        const float v = rigid ? 0.3f : 0.03f;
+        if (!rigid && lf > 1e-5f && lc > 1e-5f) {  /* the 0.01-0.02 deg dead band across */
+            /* cos 0.01 / 0.02 deg as DSR's Cosf gives them in single precision: 1.0f and 0.99999994f, so the band
+             * is the last ulp below 1 (DSR's own float behaviour, kept) */
+            const float c = v3dot(vf, vc) / (lf * lc), clo = 0.99999998f, chi = 0.99999994f;
+            h = c > clo ? 0 : c > chi ? h * (c - clo) / (chi - clo) : h;
+        }
+        const float fx = k60(h + (1 - h) * cs.u, dt), fy = k60(v + (1 - v) * cs.u, dt);
+        const V3 n = v3(cs.c.x + (f.x - cs.c.x) * fx, cs.c.y + (f.y - cs.c.y) * fy, cs.c.z + (f.z - cs.c.z) * fx);
+        const float len = lc + k60(0.4f, dt) * (lf - lc), nl = v3dist(n, d);
+        cs.c = nl > 1e-5f ? v3add(d, v3scale(v3sub(n, d), len / nl)) : n;
+    }
+    const V3 fw = v3sub(d, cs.c);
+    cs.yaw = yaw_of(fw, cs.yaw), cs.pitch = pitch_of(fw);
+    /* the last cast clamps the shown position only; the eye drawn stays CAM_WALL in front of the wall */
+    const float cl = v3len(fw);
+    const V3 u = cl > 1e-5f ? v3scale(fw, -1 / cl) : back;
+    cs.cd = v3add(d, v3scale(u, cast_len(d, u, cl, CAM_CAST_R, 1e-5f, col_ok, 1)));
+    cs.eye_d = cast_len(d, u, cl, CAM_WALL, 0.2f, col_ok, 0);
+    if (cs.eye_d > cl)
+        cs.eye_d = cl;
+}
+
+V3 cam_shown(void) { return cs.cd; }
 
 void cam_follow(const Player *pl, float cam_yaw, float cam_pitch, float dt, int col_ok, float *cam_y, float *cam_dist,
                 V3 *eye, V3 *target)
 {
-    /* third-person orbit camera behind the player */
-    /* LockCamParam row 0: camDistTarget 4.0 m, chrOrgOffset_Y 1.42 m */
-    /* the follow height eases after the feet (steps, landings) instead of copying them; teleports snap */
-    float ky = 1 - expf(-dt / 0.15f);
-    *cam_y = fabsf(pl->pos.y - *cam_y) > 3 ? pl->pos.y : *cam_y + (pl->pos.y - *cam_y) * ky;
-    *target = v3(pl->pos.x, *cam_y + 1.42f, pl->pos.z);
-    float d = test_build_cam_dist(4.0f);
-    *eye = v3add(*target, v3(-sinf(cam_yaw) * cosf(cam_pitch) * d, sinf(cam_pitch) * d,
-                             -cosf(cam_yaw) * cosf(cam_pitch) * d));
-    /* camera collision: pull in at once in front of the first wall hit (CAM_WALL margin: the near plane plus
-     * 0.05 m, 0.3 m with the old 0.25 m plane), ease back out at 4 m/s */
-    float want = d;
-    ColHit ch;
-    float ray0[3] = {target->x, target->y, target->z}, ray1[3] = {eye->x, eye->y, eye->z};
-    if (col_ok && col_ray(ray0, ray1, COL_CAMERA, &ch))
-        want = ch.t * d - CAM_WALL > 0.2f ? ch.t * d - CAM_WALL : 0.2f;
-    *cam_dist = want < *cam_dist ? want : *cam_dist + 4.0f * dt > want ? want : *cam_dist + 4.0f * dt;
-    *eye = v3add(*target, v3scale(v3sub(*eye, *target), *cam_dist / d));
+    if (test_cam_held() || test_build_cam()) {  /* a test script's camera (a recording's tape) or a check build's:
+                                                * placed as given, no camera state */
+        float ky = 1 - expf(-dt / 0.15f);
+        *cam_y = fabsf(pl->pos.y - *cam_y) > 3 ? pl->pos.y : *cam_y + (pl->pos.y - *cam_y) * ky;
+        *target = v3(pl->pos.x, *cam_y + CAM_PIVOT_Y, pl->pos.z);
+        const float d = test_build_cam_dist(CAM_DIST);
+        *eye = v3add(*target, v3(-sinf(cam_yaw) * cosf(cam_pitch) * d, sinf(cam_pitch) * d,
+                                 -cosf(cam_yaw) * cosf(cam_pitch) * d));
+        float want = d;
+        ColHit ch;
+        float ray0[3] = {target->x, target->y, target->z}, ray1[3] = {eye->x, eye->y, eye->z};
+        if (col_ok && col_ray(ray0, ray1, COL_SOLID, &ch))
+            want = ch.t * d - CAM_WALL > 0.2f ? ch.t * d - CAM_WALL : 0.2f;
+        *cam_dist = want < *cam_dist ? want : *cam_dist + 4.0f * dt > want ? want : *cam_dist + 4.0f * dt;
+        *eye = v3add(*target, v3scale(v3sub(*eye, *target), *cam_dist / d));
+        cs.want = cs.r3_want = 0, cs.snap_req = 0;
+    } else {
+        int snap = 0;
+        if (!cs.ok) {
+            if (cs.held) {  /* handed over from a test script's camera: a load's snap (the orbit level, the pitch
+                             * memory 0), the shown camera at the given view (DSR's still settling toward level
+                             * after a load: live DSR fc_wall150_*) */
+                const V3 d = v3add(pl->pos, v3(0, CAM_PIVOT_Y, 0));
+                cs.s = cs.ppos = pl->pos, cs.por = cs.pmem = 0, cs.yor = cam_yaw;
+                cs.c = cs.cd = v3sub(d, v3scale(dir_of(cam_pitch, cam_yaw), CAM_DIST));
+                cs.e = v3sub(d, v3scale(dir_of(0, cam_yaw), 0.9f * CAM_DIST));
+                cs.yaw = cam_yaw, cs.pitch = cam_pitch, cs.w = cs.u = cs.ut = cs.ramp = 0, cs.latch = cs.turn = 0;
+                cs.ok = 1, cs.held = 0;
+            } else {
+                snap = 1;
+            }
+        } else if (cs.snap_req || v3dist(cs.ppos, pl->pos) > 3) {
+            snap = 1;  /* a spawn, respawn or warp (player_stand), or a jump of 3 m in a frame (event warps) */
+        }
+        if (snap)
+            cs.s = pl->pos;
+        /* the lock and the R3 turn as the lock-on manager left them last frame (live DSR lk_walk_90: the camera
+         * starts its swing the frame after the lock byte) */
+        cs.locked = cs.want && !snap;  /* (with cs.lp, last frame's point: replaced after the step) */
+        /* (the manager stops asserting the lock on the R3 press that lets it go: live DSR fcl_release, the camera
+         * free on the frame the lock byte drops, not the strafes' frame after it) */
+        float lp[3];
+        const int any = player_lock_target(pl, lp), want = any && pl->lock && !pl->lock_rel;
+        /* DSR's update runs once a 60 Hz frame: a longer frame runs it that many times, the player's position
+         * interpolated (the factors, the stick's ramp and the trail stay DSR's own) */
+        const int n = dt * 60 < 1.5f ? 1 : dt * 60 > 3.5f ? 4 : (int)(dt * 60 + 0.5f);
+        const V3 p0 = snap ? pl->pos : cs.ppos;
+        for (int i = 1; i <= n; i++) {
+            cam_step(v3add(p0, v3scale(v3sub(pl->pos, p0), (float)i / n)), pl->yaw, dt / n, col_ok, snap && i == 1);
+            cs.r3_want = 0;  /* (the turn arms once) */
+        }
+        cs.ppos = pl->pos;
+        cs.r3_want = cs.r3 && !any;
+        cs.want = want;
+        if (want)
+            cs.lp[0] = lp[0], cs.lp[1] = lp[1], cs.lp[2] = lp[2];
+        cs.ok = 1;
+#ifdef LAB  /* LAB_CAMST=1: the camera's state each frame (comparing it with a recording's cam_* columns) */
+        if (getenv("LAB_CAMST"))
+            printf("camst S %.3f %.3f %.3f E %.3f %.3f %.3f C %.3f %.3f %.3f Cd %.3f %.3f %.3f P %.4f Y %.4f m %.4f "
+                   "w %.3f u %.3f pl %.3f %.3f %.3f\n", cs.s.x, cs.s.y, cs.s.z, cs.e.x, cs.e.y, cs.e.z, cs.c.x, cs.c.y,
+                   cs.c.z, cs.cd.x,
+                   cs.cd.y, cs.cd.z, cs.por, cs.yor, cs.pmem, cs.w, cs.u, pl->pos.x, pl->pos.y, pl->pos.z);
+#endif
+        *cam_y = cs.s.y;
+        *target = v3add(cs.s, v3(0, CAM_PIVOT_Y, 0));
+        *cam_dist = cs.eye_d;
+        *eye = v3add(*target, v3(-sinf(cs.yaw) * cosf(cs.pitch) * cs.eye_d, sinf(cs.pitch) * cs.eye_d,
+                                 -cosf(cs.yaw) * cosf(cs.pitch) * cs.eye_d));
+    }
     test_build_camera(eye, target);  /* ENEMY_VIEW check build */
     r_camera(*eye, *target);
 }

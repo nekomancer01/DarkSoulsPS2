@@ -73,6 +73,7 @@ gmon.out
 # (HANDOFF.md, threads/, research/, milestones/, job and memwatch logs, generated sites), kept in the same checkout
 # but never committed. To publish a new note, add a ! line for it here.
 /notes/*
+!/notes/CAMERA.md
 !/notes/EXE_FINDINGS.md
 !/notes/MOVEMENT.md
 !/notes/PLAYTHROUGH.md

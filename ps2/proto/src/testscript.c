@@ -409,14 +409,15 @@ static void seg_reset(void)
 
 /* "tape FILE [cam]": one recorded Input per frame from FILE, a trace in option record's format (frame.c
  * record_frame: header DSRT version 2 / 3, then a record a frame: word 2-5 sticks, 6 the Input bits, 7 d-pad presses,
- * 8-9 camera yaw / pitch), resolved as the script's own path (host: unless it names a device). Word 6 bits 9-11 (not
- * written by the recorder) are Cross / Start / Select presses: Cross is DSR's action button (event_action, as
- * main.c's pad read), Start / Select go to main.c's pressed mask as "pad" does. With "cam" the camera takes each
- * frame's yaw / pitch from the tape and the right stick is ignored (a recording of DSR: its own camera, not the
- * port's, turned the stick into movement); without, the right stick turns the port's own camera. The script waits
- * on the tape, one record a frame, and goes on in the frame after the last. The tape gives input only: the recorded
- * dt and flags (frozen frames, a spawn or warp) are not replayed (option fixeddt for the recording's step), the
- * script's held input is replaced by the tape's, and with cam the camera stays where the tape left it. Tapes come
+ * 8-9 camera yaw / pitch; words 4-5, the right stick, as read since the follow camera scales it: earlier console
+ * recordings hold it through the old 0.18 axis dead zone), resolved as the script's own path (host: unless it names a
+ * device). Word 6 bits 9-11 (not written by the recorder) are Cross / Start / Select presses: Cross is DSR's action
+ * button (event_action, as main.c's pad read), Start / Select go to main.c's pressed mask as "pad" does. With "cam" the
+ * camera takes each frame's yaw / pitch from the tape and the right stick is ignored (a recording of DSR: its own
+ * camera, not the port's, turned the stick into movement); without, the right stick turns the port's own camera. The
+ * script waits on the tape, one record a frame, and goes on in the frame after the last. The tape gives input only: the
+ * recorded dt and flags (frozen frames, a spawn or warp) are not replayed (option fixeddt for the recording's step),
+ * the script's held input is replaced by the tape's, and with cam the camera stays where the tape left it. Tapes come
  * from option record (record NAME.trace: host:save/NAME.trace) or from a converter writing the same format. */
 typedef struct {
     unsigned char *data;
@@ -484,8 +485,8 @@ static int tape_frame(Prog *p, Input *mv, int cam)
         pad_pending |= PAD_SELECT;
     if (cam)
         p->cam_on = 1, p->cam_yaw = f[8], p->cam_pitch = f[9];
-    else  /* (the right stick is recorded after its dead zone; input_axis leaves it as it is) */
-        p->held.cx = input_axis(f[4]), p->held.cy = input_axis(f[5]);
+    else  /* (the right stick as read: the camera applies DSR's radial dead zone, cam_input.c) */
+        p->held.cx = f[4], p->held.cy = f[5];
     return 1;
 }
 
@@ -840,6 +841,15 @@ void test_build_input(Input *in, const Player *pl, float *cam_yaw, float *cam_pi
         *cam_yaw = tt > 7.0f && tt < 9.4f ? 5.1f + 3.14159f : 5.1f;
         *cam_pitch = 0.25f;
     }
+#endif
+}
+
+int test_build_cam(void)
+{
+#if defined(COL_TEST) || defined(CHAR_CLOSEUP) || defined(ESD_TEST)
+    return 1;
+#else
+    return 0;
 #endif
 }
 
