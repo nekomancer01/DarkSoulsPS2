@@ -86,6 +86,9 @@ LAYOUT = [
      ("hum_ring0", "F20-00/F20-02", "icon_ring_0")] + [
     (f"hum_num{k:02d}", "F20-00/F20-02", f"humanNum_{k:02d}") for k in range(20)] + [
     ("hum_stone", "F20-00/F20-02", "icon_stone"),
+    # the lock-on marker (F20_LockCursor's one sprite; additive: DRB sprite flag 0x200), placed at run time on the lock
+    # point (hud.c lock_marker)
+    ("lock", "F20-00/F20_LockCursor", "lock"),
 ]
 # MenuColorTableParam rows put into a sprite entry's r, g, b, a (a tint the runtime may apply; sprites are otherwise
 # drawn untinted): the humanity digits' FrpgMenuDlgObjFeColorPlate colour while Hollow (row 60 "FE人間性数値 亡者時グレーアウト用")
@@ -93,6 +96,12 @@ TINT = {f"hum_num{k:02d}": 60 for k in range(20)}
 # stored size factors (x, y) for long / large sprites that are drawn stretched (fits the atlas in 512x256)
 STORE = {"frame_hp": (0.5, 1), "frame_sp": (0.5, 1), "fill_hp": (0.5, 1), "fill_sp": (0.5, 1), "died_text": (0.5, 0.5),
          "lit_text": (0.5, 0.5), "rev_text": (0.5, 0.5)}
+# sub-dialogs DSR draws fitted into their parent's element box: the lock-on marker's dialog F20_LockCursor (102 x 102)
+# into F20-00's F20_LockCursor element (46 x 46). Layout name -> (parent dialog, element)
+FIT = {"lock": ("F20-00", "F20_LockCursor")}
+# drawn round: a 640 x 448 logical pixel on a 4:3 screen is (3 / 448) / (4 / 640) = 1.0714 times as tall as it is wide
+# (the rest of the HUD maps 1280 x 720 onto 640 x 448 as it is, 16:9 squeezed to 4:3)
+ROUND_X = (3 / 448) / (4 / 640)
 # menu panel pieces (not from a DRB dialog: a plain read-only screen built from Menu01's parts): texture, texel rect,
 # 1280x720 screen rect, stored scale (the leather panel is stored small and stretched, it has no fine detail)
 MENU_SPRITES = [
@@ -164,6 +173,16 @@ def drb_elements(b):
             els[s(o[0])] = (s(t), b[sec["SHPR"][0] + sp:sec["SHPR"][0] + sp + 48])
         out[s(v[0])] = els
     return out, tex
+
+
+def dlg_sizes(b):
+    """{dialog name: (w, h)}: DLG +0x2C u16 width, u16 height (F20-00: 1280 x 720)"""
+    s, sec = drb(b)
+    out = {}
+    for i in range(sec["DLG"][2]):
+        v = struct.unpack_from("<16I", b, sec["DLG"][0] + 64 * i)
+        out[s(v[0])] = (v[11] & 0xFFFF, v[11] >> 16)
+    return out
 
 
 def find(dlgs, path, elem):
@@ -307,6 +326,7 @@ def main():
     preview = sys.argv[3] if len(sys.argv) > 3 else None
     drb_bytes = souls.read(os.path.join(game, "menu", "menu.drb.dcx"))
     dlgs, tex_names = drb_elements(drb_bytes)
+    sizes = dlg_sizes(drb_bytes)
     cells = icon_cells(drb_bytes)
     want = []
     for name, path, elem in LAYOUT:
@@ -337,6 +357,13 @@ def main():
         w, h = max(1, round(x1 * SX) - x), max(1, round(y1 * SY) - y)
         if name in TINT:  # the two digit places share their ten sprites: one size for both
             w, h = max(1, round((x1 - x0) * SX)), max(1, round((y1 - y0) * SY))
+        if name in FIT:  # scaled into the parent's box, drawn round, placed at run time (x, y = 0)
+            par, el = FIT[name]
+            _, _, bx0, by0, bx1, by1 = find(dlgs, par, el)
+            dw, dh = sizes[el]
+            fw, fh = (x1 - x0) * (bx1 - bx0) / dw, (y1 - y0) * (by1 - by0) / dh
+            h = max(1, round(fh * SY))
+            x, y, w = 0, 0, max(1, round(fh * SY * ROUND_X * fw / fh))
         spr, col = -1, (255, 255, 255, 0x80)
         if t == "Sprite":
             tl, tt, tr, tb, ti = struct.unpack_from("<5h", raw, 16)

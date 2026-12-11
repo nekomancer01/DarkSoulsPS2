@@ -223,6 +223,22 @@ took the one straight ahead of the player.
   Four switches 86-88° off the stick looked like a narrower cone until those were used: one hollow's dummy 220 stands
   1.28 m up and 21 cm forward of its feet, the others 1.22 m and 4 cm back.
 
+### The marker (READ; LIVE)
+
+- **What it is:** menu.drb dialog `F20_LockCursor`. Its one sprite, `lock`, is a glowing ring from Menu08, drawn
+  additively (DRB sprite flag 0x200) at the lock point. F20-00 fits the 102 × 102 dialog into a 46 × 46 box, so the ring
+  is 34 of 720 UI pixels tall.
+- **Its animations** (DRB keys, 1/60 s a frame): `F20_lockon` plays when a lock starts. Its scale keys are 80, 250, 50
+  and 100 % at frames 0, 15, 25 and 30. Its alpha keys are 0, 0xB4, 0xFF and 0xFF. `F20_lockout` plays when the lock
+  ends: scale 100 to 20 % and alpha 0xFF to 0 over 11 frames, on the target it left.
+- LIVE (a Firelink hollow at 6 m, the screen grabbed every 3 frames; the HUD is options byte +0x11):
+  - The marker swells to its largest about 15 frames after the lock, is smallest about 10 frames later and is steady
+    from about 30.
+  - After R3 it shrinks away within about 11 frames.
+  - A switch moves it to the new target at its steady size, with no `F20_lockon`.
+  - Steady, it is about as bright as its texture: the animation's alpha replaces the sprite's own 0xB4.
+  - Its bright pixels span 3.7-3.8 % of the UI's height (the port: 3.9 %).
+
 ### What the port does
 
 `combat_lock_frame` / `combat_lock_switch` and the block in `player_update` follow the rules above:
@@ -245,6 +261,9 @@ took the one straight ahead of the player.
 - **The fall cut-off** uses the enemy's height when it left the ground (`fall_y0`). In the Lab, a held hollow that
   falls 8.9 m is lost 48 frames (0.8 s) after its fall passes 0.5 m, still in the air. Over a 3 m fall it stays locked,
   and R3 during a fall does not lock.
+- **The marker** (`hud.c` `lock_marker`): the `lock` sprite (`tools/export_menu.py`), drawn additively on the lock
+  point with the two animations' keys, taken as linear. It is round on the 4:3 screen: 21 lines tall, 23 HUD pixels
+  wide. On the console (Firelink, a hollow at 5 m) it swells, shrinks and settles as DSR's does, at 30 Hz.
 
 LIVE vs the port (the same trials in the Lab, the hollows facing as DSR's were warped, the port's own camera): every
 pick, every release (at the same 15 m step, 0.8 s after a death, with and without the auto lock-on option), and every
@@ -281,3 +300,4 @@ The port's own camera, steered by DSR's recorded inputs in the Lab (worst frame 
 | collision-20 | Moving platforms: the lift's cars are not obstacles to the camera |
 | esd-7 | The map block's LockCamParam slot (2008[03]); the floor from the feet, not the proxy's contact; objects against the sight ray |
 | esd-17 | The "Auto Lock-On" option: DSR defaults it ON, the port runs it OFF (the reference save's) |
+| hud-3 | The lock marker: its keys are taken as linear (their INTP curves read as straight lines); it is drawn round on the 4:3 screen, where the rest of the HUD is 16:9 squeezed; no enemy HP bar over the target (DSR shows one with the lock) |
