@@ -323,6 +323,148 @@ float player_draw_fade(float (*from)[12], float (*target)[12])
     return draw_w;
 }
 
+/* The controls fading out under the action drawn: DSR's anim pool (ChrCtrl+0x18) keeps every control with its own fade.
+ * A new action fades in by smoothstep over its blend, from the next 60 Hz frame; each control playing at the time
+ * fades out from the weight it has over that same blend (the previous action, a loop), while a control already
+ * fading out goes on with its own fade. The locomotion's loops play on as they fade; the rest hold their time (live
+ * pool: the run a00 500 / a03 500 and the dash 510 moving on, the idle 0, the stop 804, a roll 700 under its rolling
+ * attack and the bow's 5500 / 5510 held). The pose is the weight-normalised mix (Havok's), so a
+ * control on a longer fade holds a share past the action's own blend. Live (the anim pool and the drawn skeleton,
+ * halberd roll out of a run, skel/out/m38_roll): the run's controls fade over the stop's 0.3 s and the roll's 700
+ * over 0.067 s, the roll's share 0.14 / 0.35 / 0.49 / 0.55 / 0.57 ... 0.99 in 0.27 s. UNDER_MAX: the oldest one
+ * left goes when full */
+#define UNDER_MAX 4
+static struct Under {
+    int anim;                        /* model anim index, -1: pose (a frozen pose) */
+    float t, w0, w, e, blend;        /* clip time, weight at the fade's start, weight now, fade time (from -1/60: a
+                                      * fade begun this frame counts from DSR's next frame), fade length */
+    unsigned char loop, held;        /* looping; its time stays (all but the locomotion's loops) */
+    BoneLocal pose[MAX_BONES];
+} under[UNDER_MAX];
+static int nunder;
+
+static struct Under *under_push(float w0, float e, float blend)
+{
+    if (blend <= 0 || w0 <= 1e-4f)
+        return 0;
+    if (nunder == UNDER_MAX)
+        memmove(&under[0], &under[1], (UNDER_MAX - 1) * sizeof under[0]), nunder--;
+    struct Under *u = &under[nunder++];
+    u->anim = -1, u->t = 0, u->w0 = w0, u->e = e, u->blend = blend, u->loop = u->held = 0;
+    u->w = w0 * (1 - smooth01(e / blend));
+    return u;
+}
+
+/* A control's weight fading in (fade: its fade time over its length len, from -1/60 s): smoothstep. DSR counts the
+ * fade's remaining time down by 1/60 s (float32): where the steps leave it a hair above 0, the control is still fading
+ * in on the next step and weighs the smoothstep's own value past 1 for that frame before settling at 1 (live pool: a00
+ * 700 over 0.0667 s 1.000 then 0.781 = s(1.25); 680 over 0.1333 s 0.949 = s(1.125); a38 3502 over 0.1667 s 0.968 =
+ * s(1.1); 36 of 36 fades of 4 to 14 frames). Two frames (the bow's shot a44 4000) end at 0 and 18 (0.3 s) below it:
+ * no dip, 0 of 26. It shows only beside a control still fading out (the mix is weight-normalised): a roll out of a
+ * run's stop, one frame. fade_dips: the frame counts whose float32(n / 60) - n x float32(1 / 60) > 0 (IEEE, as DSR on
+ * x86; a table, not the EE's own rounding) */
+static int fade_dips(float len)
+{
+    const int frames = (int)(len * 60 + 0.5f);
+    if (fabsf(len - frames / 60.0f) > 1e-3f)  /* (not whole frames: ASSUMED no dip) */
+        return 0;
+    return (frames >= 4 && frames <= 16) || (frames >= 44 && frames <= 256);
+}
+
+static float fade_w(float fade, float len, int dips)
+{
+    if (fade < 1)
+        return smooth01(fade);
+    if (dips && fade > 1 + 1e-6f && (fade - 1) * len <= DSR_FRAME + 1e-4f)
+        return fade * fade * (3 - 2 * fade);
+    return 1;
+}
+
+/* one frame of the controls fading out: their fades, their times; the faded ones leave */
+static void under_step(float dt)
+{
+    int n = 0;
+    for (int i = 0; i < nunder; i++) {
+        struct Under *u = &under[i];
+        u->e += dt;
+        if (u->anim >= 0 && !u->held)
+            u->t += dt;
+        u->w = u->w0 * (1 - smooth01(u->e / u->blend));
+        if (u->anim >= 0 && model_anim_length(u->anim) <= 0)  /* (its set was unloaded: what it last drew stays) */
+            u->anim = -1;
+        if (u->e < u->blend)
+            under[n++] = *u;
+    }
+    nunder = n;
+}
+
+/* the controls' mix, weight-normalised (*out), and their total weight */
+static float under_pose(BoneLocal *out)
+{
+    float wsum = 0;
+    for (int i = 0; i < nunder; i++) {
+        struct Under *u = &under[i];
+        if (u->anim >= 0)
+            model_sample(u->anim, u->t, u->loop, u->pose);
+        wsum += u->w;
+        model_blend(out, u->pose, wsum > 0 ? u->w / wsum : 1, out);  /* (the first one: k = 1, a copy) */
+    }
+    return wsum;
+}
+
+/* an action starts (drawn from the next frame): what was drawn goes on fading under it. last_key: what was drawn
+ * (-3 the clips, -1 standing, else an action: last_anim at last_t, its weight last_w); cur: the pose drawn last */
+static void under_start(const Player *p, long last_key, int last_anim, float last_t, int last_loop, float last_w,
+                        float blend, const BoneLocal *cur)
+{
+    const float dt = p->frame_dt;
+    if (last_key == -3 && p->lb_left.serial == p->anim_serial) {
+        /* the clips the action replaced, as this frame left them (a stop pushed on its frame among them): each one a
+         * control, a fade in progress going on, the others fading out over the action's blend, a loop from full weight
+         * as lb_push has it (live pool, a light roll with the stick held: the run's two controls 0.981 / 0.019 of it
+         * at 0.896 went out as 0.981 / 0.019 x (1 - smoothstep)). Times and fades one frame back: under_step moves
+         * them on this frame */
+        nunder = 0;
+        for (int i = 0; i < p->lb_left.n; i++) {
+            const struct LocoClip *c = &p->lb_left.lb[i];
+            if (c->w <= 1e-4f || c->kind == 3 || (c->kind != 0 && anims[c->anim].id < 0))
+                continue;
+            struct Under *u = c->out ? under_push(c->w0, c->e - dt, c->blend)
+                                     : under_push(c->kind == 1 ? 1 : c->w, -DSR_FRAME, blend);
+            if (!u)
+                continue;
+            if (c->kind != 0) {
+                u->anim = model_anim(anims[c->anim].id), u->t = c->t - (c->held ? 0 : dt),
+                u->loop = (unsigned char)(c->kind == 1 || anims[c->anim].loop), u->held = (unsigned char)c->held;
+                continue;
+            }
+            /* the standing clip (stand_pose's choice): a stop clip or the idle, its time held (live pool: a00 0 and
+             * 804 fading out under a roll kept their times) */
+            const int sa = !p->lb_left.stand_stop || p->lb_left.stop_anim == STOP_IDLE ? -1
+                           : p->lb_left.stop_anim >= 0 ? model_anim(anims[p->lb_left.stop_anim].id)
+                                                       : STOP_STAND(p);
+            if (sa < 0)
+                u->anim = IDLE_ANIM(p), u->t = p->lb_left.idle_t, u->loop = 1, u->held = 1;
+            else {
+                const float len = model_anim_length(sa);
+                u->anim = sa, u->t = p->lb_left.stand_t < len ? p->lb_left.stand_t : len, u->loop = 0, u->held = 1;
+            }
+        }
+        return;
+    }
+    if (last_key >= 0 && last_anim >= 0) {  /* the action before, its time held; the controls under it go on */
+        struct Under *u = under_push(last_w, -DSR_FRAME, blend);
+        if (u)
+            /* (it moves on one DSR frame on the start's frame, then holds: live pool, 700 at 0.783 / 0.800 / 0.800) */
+            u->anim = last_anim, u->t = last_t + DSR_FRAME, u->loop = (unsigned char)last_loop, u->held = 1;
+        return;
+    }
+    nunder = 0;  /* standing (or an action whose set is gone): the pose drawn */
+    struct Under *u = under_push(1, -DSR_FRAME, blend);
+    if (u)
+        memcpy(u->pose, cur, sizeof u->pose);
+}
+
 /* the drawn pose's feet on the ground under them: adjusts pose, returns the body's drop (added to pos.y to draw) */
 static float foot_ik(const Player *p, BoneLocal *pose, float yaw)
 {
@@ -474,7 +616,8 @@ void player_draw(const Player *p)
     static float fade = 1, fade_len = 1;
     /* the action drawn last frame; the one fading out */
     static int last_anim = -1, last_loop, from_anim = -1, from_loop;
-    static float last_t, from_t;
+    static float last_t, from_t, last_w = 1;
+    static int fade_dip;
     int anim, loop;
     float t;
     long key;  /* what the pose shows: -3 the locomotion's clips, -1 standing, else the playing anim's start */
@@ -524,8 +667,13 @@ void player_draw(const Player *p)
              * 0.980; skel/blendfit.py) */
             if (key >= 0 && fade_len > 0)
                 fade = -(1.0f / 60) / fade_len;
+            if (key >= 0)  /* (what was drawn goes on under it, each control on its own fade) */
+                under_start(p, last_key, last_anim, last_t, last_loop, last_w, fade_len, cur),
+                fade_dip = fade_dips(fade_len);
+            else
+                nunder = 0;
         } else if (last_key == -2)
-            fade = 1;
+            fade = 1, nunder = 0;
         last_key = key;
     }
     if (clips)
@@ -543,16 +691,28 @@ void player_draw(const Player *p)
     }
     last_anim = key >= 0 ? anim : -1, last_t = t, last_loop = loop;
     fade += fade_len > 0 ? p->frame_dt / fade_len : 1;
-    if (fade < 1 && from_anim >= 0 && model_anim_length(from_anim) <= 0)
-        from_anim = -1;  /* (its set was unloaded: the last pose sampled stays) */
-    if (fade < 1 && from_anim >= 0)
-        from_t += p->frame_dt, model_sample(from_anim, from_t, from_loop, from);
-    if (fade < 1)
-        model_blend(from, target, smooth01(fade), cur);
-    else
-        memcpy(cur, target, sizeof cur);
-    memcpy(draw_from, fade < 1 ? from : target, sizeof draw_from), memcpy(draw_target, target, sizeof draw_target);
-    draw_w = fade < 1 ? smooth01(fade) : 1;
+    if (key >= 0) {  /* an action: over the controls fading out under it, weight-normalised */
+        under_step(p->frame_dt);
+        const float wt = fade_w(fade, fade_len, fade_dip), wu = nunder ? under_pose(from) : 0,
+                    k = wu > 0 ? wt / (wt + wu) : 1;
+        if (k < 1)
+            model_blend(from, target, k, cur);
+        else
+            memcpy(cur, target, sizeof cur);
+        memcpy(draw_from, k < 1 ? from : target, sizeof draw_from), memcpy(draw_target, target, sizeof draw_target);
+        draw_w = k, last_w = wt;
+    } else {  /* standing or the clips: a crossfade from the pose drawn (an action fading out goes on playing) */
+        if (fade < 1 && from_anim >= 0 && model_anim_length(from_anim) <= 0)
+            from_anim = -1;  /* (its set was unloaded: the last pose sampled stays) */
+        if (fade < 1 && from_anim >= 0)
+            from_t += p->frame_dt, model_sample(from_anim, from_t, from_loop, from);
+        if (fade < 1)
+            model_blend(from, target, smooth01(fade), cur);
+        else
+            memcpy(cur, target, sizeof cur);
+        memcpy(draw_from, fade < 1 ? from : target, sizeof draw_from), memcpy(draw_target, target, sizeof draw_target);
+        draw_w = fade < 1 ? smooth01(fade) : 1;
+    }
     /* upper-body layer (guard poses, ESD layer 4): its pose replaces the Spine bone and every bone below it,
      * faded in / out over the c1_4 blend time of the guard states (0.1 s) */
     static BoneLocal ovl[MAX_BONES], mixed[MAX_BONES];

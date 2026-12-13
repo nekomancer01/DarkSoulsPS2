@@ -32,7 +32,8 @@ def _loco(base):
 
 # (name, weaponSel, id or f(context) -> ids, loop, layout). Layout: model.bin's (export_model.py), two letters: the
 # anim's own set (a00 or the weapon's) and a locomotion set's version; F full 30 fps, C compact (15 fps, moving bones
-# only). Comments: where DSR plays it (ESD group / state, c0000.esd calls) and what the port's code does with it.
+# only), V the sets' VR encoding (tools/anim_vr.py: every track within its budget at the frames and half frames).
+# Comments: where DSR plays it (ESD group / state, c0000.esd calls) and what the port's code does with it.
 MOVES = [
     ("IDLE", 2, 0, True, "FF"),  # WalkAnim's standing loop; two-handed the locomotion set's own (a10 0)
     ("WALK", 2, 200, True, "FF"),
@@ -152,12 +153,12 @@ MOVES = [
     ("R2_2H_3", -1, 4310, False, "CC"), ("JUMP_ATK_2H", -1, 4600, False, "CC"),
     # Lock-on: rolls back / left / right (group 1 states 33 / 35 / 34 via f110(1 / 2 / 3)) of every movement set, the
     # other sets' forward rolls and steps, and the strafe loops (MoveParam row 0 walkB/L/R, dashB/L/R)
-    ("ROLL_B", 2, 701, False, "CC"), ("ROLL_L", 2, 702, False, "CC"), ("ROLL_R", 2, 703, False, "CC"),
-    ("ROLL_M_F", 2, 710, False, "CC"), ("ROLL_M_B", 2, 711, False, "CC"), ("ROLL_M_L", 2, 712, False, "CC"),
-    ("ROLL_M_R", 2, 713, False, "CC"), ("ROLL_H_F", 2, 720, False, "CC"), ("ROLL_H_B", 2, 721, False, "CC"),
-    ("ROLL_H_L", 2, 722, False, "CC"), ("ROLL_H_R", 2, 723, False, "CC"), ("ROLL_O_F", 2, 730, False, "CC"),
-    ("ROLL_O_B", 2, 731, False, "CC"), ("ROLL_O_L", 2, 732, False, "CC"), ("ROLL_O_R", 2, 733, False, "CC"),
-    ("STEP_M", 2, 690, False, "CC"), ("STEP_H", 2, 695, False, "CC"), ("STEP_O", 2, 696, False, "CC"),
+    ("ROLL_B", 2, 701, False, "VC"), ("ROLL_L", 2, 702, False, "VC"), ("ROLL_R", 2, 703, False, "VC"),
+    ("ROLL_M_F", 2, 710, False, "VC"), ("ROLL_M_B", 2, 711, False, "VC"), ("ROLL_M_L", 2, 712, False, "VC"),
+    ("ROLL_M_R", 2, 713, False, "VC"), ("ROLL_H_F", 2, 720, False, "VC"), ("ROLL_H_B", 2, 721, False, "VC"),
+    ("ROLL_H_L", 2, 722, False, "VC"), ("ROLL_H_R", 2, 723, False, "VC"), ("ROLL_O_F", 2, 730, False, "VC"),
+    ("ROLL_O_B", 2, 731, False, "VC"), ("ROLL_O_L", 2, 732, False, "VC"), ("ROLL_O_R", 2, 733, False, "VC"),
+    ("STEP_M", 2, 690, False, "VC"), ("STEP_H", 2, 695, False, "VC"), ("STEP_O", 2, 696, False, "VC"),
     ("WALK_B", 2, 201, True, "CC"), ("WALK_L", 2, 202, True, "CC"), ("WALK_R", 2, 203, True, "CC"),
     ("RUN_B", 2, 501, True, "CC"), ("RUN_L", 2, 502, True, "CC"), ("RUN_R", 2, 503, True, "CC"),
     ("RIPOSTE", 1, 3201, False, "CC"),
@@ -419,7 +420,8 @@ def ids(m, ctx):
 def _entry(inv, mi, s, x, enum):
     name, _, _, loop, layout = MOVES[mi]
     return {"name": name, "move": mi, "enum": enum, "key": key(s, x),  # (the key tells the versions apart)
-            "set": s, "aid": x, "clip": inv.clip(s, x), "loop": loop, "full": layout[0] == "F"}
+            "set": s, "aid": x, "clip": inv.clip(s, x), "loop": loop, "full": layout[0] == "F",
+            "vr": layout[0] == "V"}
 
 
 def exports(inv, P, hands=None, parts=None):
@@ -444,7 +446,7 @@ def exports(inv, P, hands=None, parts=None):
             seen.add(key(0, x))
         else:
             base.append({"name": name, "move": mi, "enum": True, "key": -1, "set": -1, "aid": -1, "clip": None,
-                         "loop": loop, "full": False})
+                         "loop": loop, "full": False, "vr": False})
     sets, needs, extra = {}, {}, []
     for wid, w in all_weapons(P):
         got, by_hand = set(), {"R": set(), "L": set()}
@@ -474,10 +476,12 @@ def exports(inv, P, hands=None, parts=None):
         if hands is not None:
             hands[wid] = (sorted(by_hand["R"]), sorted(by_hand["L"]))
     base += sorted(extra, key=lambda e: e["key"])
-    # (a clip stored for several entries is stored full when any of them wants it full)
+    # (a clip stored for several entries is stored full when any of them wants it full, else VR when any wants that)
     full = {e["clip"] for e in base if e["full"]}
+    vr = {e["clip"] for e in base if e["vr"]} - full
     for e in base:
         e["full"] = e["clip"] is not None and e["clip"] in full
+        e["vr"] = e["clip"] is not None and e["clip"] in vr
     return base, {s: [lst[k] for k in sorted(lst)] for s, lst in sorted(sets.items())}, needs
 
 
