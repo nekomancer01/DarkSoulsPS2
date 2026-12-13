@@ -25,11 +25,17 @@ FLAGS = {4: "RH_ATTACK_CANCEL", 7: "DISABLE_TURNING", 8: "INVINCIBLE", 11: "MOVE
 # Value ramps over an event window (Grad): TAE 300 ChrActionGradient with output 27 = gravity multiplier
 # (FUN_1403410f0 -> ctx+0x448 -> proxy+0x1E4), TAE 236 RootMotionReduction (FUN_140343660 -> ctx+0x198)
 GRAD_GRAVITY, GRAD_ROOT_REDUCTION = 27, 236
+# TAE 300 with an Anim Cancel flag as its output (FUN_1403410f0): the flag is set early while an input of the character
+# is below the ramp's value (input 1: vt+0x580, the position inside the equip load class; 2: vt+0x588, the attacking
+# weapon's EquipParamWeapon.weaponWeightRate). Every such ramp in c0000 runs 0 -> 1 (asserted), so one Window per
+# (input, start, end) carries them: type CANCEL_RAMP | input << 8 | the flags as bits of RAMP_FLAGS (12 B against 20 B
+# a Grad per flag: an attack set's weapons.pak entry must fit one run of the weapon region). Inputs 3 / 4 / 5
+# (vt+0x570, chr+0x404, vt+0x198) are not modelled and not exported
+CANCEL_RAMP, RAMP_INPUTS, RAMP_FLAGS = 0x4000, (1, 2), (4, 11, 16, 22, 26, 29, 31, 32)
+# (the "Anim Cancel" ChrActionFlags, DSAnimStudio TAE.Template.DS1: 4 RH Attack, 11 By Movement Key Input,
+# 16 LH Attack, 22 LH Guard, 26 Step Movement, 29 Magic, 31 Item, 32 Generic)
 ITEM_USE = -600  # Window type of TAE 65 (ConsumeCurrentGoods): the moment the quick item takes effect
 EZ_MESSAGE = -300  # Window type of a TAE 231 EzState message n: EZ_MESSAGE - n (SP regen windows use -2 .. -257)
-# "Anim Cancel" ChrActionFlags (DSAnimStudio TAE.Template.DS1): 4 RH Attack, 11 By Movement Key Input, 16 LH Attack,
-# 22 LH Guard, 26 Step Movement, 29 Magic, 31 Item, 32 Generic, 36 First Step RH Attack
-ANIM_CANCEL = {4, 11, 16, 22, 26, 29, 31, 32, 36}
 # Window type at the anim's first AttackBehavior (1) / PCBehavior (307) event: DSR takes the attack's stamina there,
 # not at the anim's start (TECH_DEBT esd-3; live trace: a23 3000's 20 leave at 0.534 s, its event starts at 0.533 s)
 STAMINA_AT = -700
@@ -133,7 +139,10 @@ def HEADER():
                "dummy poly (c0000's), the same time */",
                f"#define BULLET_D ({BULLET_D})",
                f"#define SWITCH_WEAPON ({SWITCH_WEAPON})  /* TAE 33 SwitchWeapon slot 2 / 3 (the ammo swap): "
-               "SWITCH_WEAPON - slot */"] +
+               "SWITCH_WEAPON - slot */",
+               f"#define CANCEL_RAMP {CANCEL_RAMP:#x}  /* Window type CANCEL_RAMP | input << 8 | flag bits: TAE 300 ramps "
+               "(0 -> 1) setting Anim Cancel flags early (input 1 the load class position, 2 the weapon's weight rate) */",
+               "#define RAMP_FLAGS {" + ", ".join(map(str, RAMP_FLAGS)) + "}  /* the flags of a CANCEL_RAMP's bits */"] +
               ["", "/* the moves (tools/weapon_moves.py MOVES): anims[ANIM_<move>] is the move's first version */",
                "enum { " + ", ".join(f"ANIM_{c}" for c, *_ in weapon_moves.MOVES) + ", ANIM_MOVES };"])
     names = [("START_END", "start_end", "Warrior END"),
@@ -184,16 +193,12 @@ def anim_record(inv, ent):
             # hit / stamina / item / EzState / regen event after its clip end. The root samples are no measure of it:
             # many anims carry 0 or 2 (damage, guard, items, bonfire).
             length = clip_length(hkx)
-        wins, grads, torso = [], [], 0
-        # ChrActionFlag 72 "Knockback Take-Over Time" (DSAnimStudio TAE.Template.DS1), ArgA (f32) 0.09 in c0000's
-        # attacks: DSR applies the anim's Anim Cancel flags that much before their TAE start (live trace, TAE time
-        # anchored on the stamina drop: a23 3000 flag 4 0.767 -> 0.683, a23 3300 1.300 -> 1.217 = the first 60 Hz
-        # frame after start - 0.09; flags 5 / 7 / 56 / 63 / 72 on time; a00 700 / 680, which lack flag 72, open
-        # theirs on time). The code doing it was not found: EMPIRICAL (TECH_DEBT esd-14).
-        lead = max([f32(p[1]) for et, s, e, p in events if et == 0 and p[0] == 72] + [0.0])
+        wins, grads, torso, ramps = [], [], 0, {}
+        # (An attack's Anim Cancel flags open before their TAE start through the TAE 300 ramps that end there, below;
+        # live a23 3000 flag 4 0.767 -> 0.683: its ramp 0.667 - 0.767 against the Longsword's weaponWeightRate 0)
         for etype, s, e, p in sorted(events, key=lambda e: e[1]):
             if etype == 0 and 0 < p[0] < 128:  # every ChrActionFlag window (the ESD request model reads ~40 ids)
-                wins.append((p[0], max(0.0, s - lead) if p[0] in ANIM_CANCEL else s, e))
+                wins.append((p[0], s, e))
             elif etype == 1:  # AttackBehavior: AttackType, AttackIndex, BehaviorJudgeID
                 # its stamina is the BehaviorParam_PC row of the judge and the variation of the weapon the anim plays
                 # for (run time: src/player_weapon.c anim_stamina; Longsword R1 102300000 = 20)
@@ -251,8 +256,13 @@ def anim_record(inv, ent):
                 wins.append((ITEM_USE, s, e))
             elif etype == 300 and p[0] & 0xFFFF == GRAD_GRAVITY:  # s16 output, s16 input (0), f32 from, f32 to
                 grads.append((GRAD_GRAVITY, s, e, f32(p[1]), f32(p[2])))
+            elif etype == 300 and p[0] & 0xFFFF in RAMP_FLAGS and p[0] >> 16 in RAMP_INPUTS:
+                assert (f32(p[1]), f32(p[2])) == (0.0, 1.0), (aid, p)
+                k = (p[0] >> 16, s, e)
+                ramps[k] = ramps.get(k, 0) | 1 << RAMP_FLAGS.index(p[0] & 0xFFFF)
             elif etype == 236 and p[2] & 0xFF == 0:  # f32 at start, f32 at end, u8 type 0 (scaled by mobility)
                 grads.append((GRAD_ROOT_REDUCTION, s, e, f32(p[0]), f32(p[1])))
+        wins += [(CANCEL_RAMP | inp << 8 | mask, s, e) for (inp, s, e), mask in sorted(ramps.items())]
         # (the run time keeps an anim's paid / done windows in 64-bit masks by window index: player.h stamina_paid)
         assert len(wins) <= 64, (cname, ent["set"], aid, len(wins))
         x0, _, z0, w0 = root[0] if root else (0, 0, 0, 0)
