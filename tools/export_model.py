@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import souls
 import weapon_moves
 import havok_anim as ha
+import anim_vr
 import resample  # Image.resize with a fixed pass order (TECH_DEBT build-7)
 
 PARTS = ["HD_M_9360", "BD_M_9360", "AM_M_9360", "LG_M_9360"]
@@ -72,16 +73,20 @@ def spec_terms(sp, uv):
     g = [px[4 * (((y + dy) % h) * w + (x + dx) % w) + 1] for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
     return round(sum(g) / 9), 255
 TEX_MAX = 256
+VR_MM = 2.5  # a VR clip's error budget (export_weapons.VR_MM, the weapon sets')
 # The player's anims: tools/weapon_moves.py (every move resolved for the carried weapons; export_player.py has the same
 # list), each clip once under its key (a00 ids bare, any other set set * 10000 + id). Clips stored in the compact layout
 # (export_chr.append_compact_anims: 15 fps, only the bones that move; model.c reads both kinds) unless the move's layout
 # is F (weapon_moves.MOVES): long, slow anims interpolate well at 15 fps; the guard set, R2, kick, jumping attack,
 # plunge landing and parry (PRs #216 / #218) at full 30 fps made model.bin 0.97 MB bigger and boot RAM free 1 MB
-# smaller (22.95 -> 21.94 MB); the medium / heavy loops and the turns: TECH_DEBT char-22
+# smaller (22.95 -> 21.94 MB); the medium / heavy loops and the turns: TECH_DEBT char-22. Layout V: the weapon sets'
+# VR encoding (tools/anim_vr.py), every track within VR_MM at the frames and the half frames DSR's 60 Hz samples:
+# the rolls and steps of the other movement sets, whose feet move faster than 15 fps follows (a00 690's right foot
+# 0.24 m off the spline between keys, live DSR's drawn skeleton: skel/load)
 
 
-def bake(files, prefix, aid, ref):
-    nf, fps, t2b, frames = ha.animation(files[f"{prefix}_{aid:04d}.hkx"])
+def bake(files, prefix, aid, ref, at=None):
+    nf, fps, t2b, frames = ha.animation(files[f"{prefix}_{aid:04d}.hkx"], at)
     baked = []
     for row in frames:
         pose = [(r[1], r[0]) for r in ref]  # (q, t) reference pose for bones without a track
@@ -248,9 +253,12 @@ def compact_anim(aid, baked, nbones, fps=15):
     return head + base + bytes(body)
 
 
-def write_model(out, names, parents, ref, mb, anims, compact=frozenset()):
+def write_model(out, names, parents, ref, mb, anims, compact=frozenset(), vr=None):
     """model.bin (layout in the module docstring); anims = [(id, [pose per frame: [(q, t) per bone]])], the ids in
-    `compact` in the compact layout"""
+    `compact` in the compact layout, those in `vr` ({id: the poses at the half frames}) VR-encoded (tools/anim_vr.py,
+    VR_MM: the weapon sets' encoding, src/model.c reads it in model.bin too)"""
+    vr = vr or {}
+    sk = anim_vr.Skeleton(names, parents, ref) if vr else None
     verts, tris, tri_tex, tri_uv, textures = mb.verts, mb.tris, mb.tri_tex, mb.tri_uv, mb.textures
 
     def qt(q, t):
@@ -276,6 +284,9 @@ def write_model(out, names, parents, ref, mb, anims, compact=frozenset()):
     blob += b"".join(struct.pack("<3H", *tris[i]) for i in order) + b"\0" * (2 * (len(tris) * 3 % 2))
     sec["anims"] = len(blob) + HDR
     for aid, baked in anims:
+        if aid in vr:
+            blob += anim_vr.encode(aid, baked, sk, VR_MM, vr[aid])
+            continue
         if aid in compact:
             blob += compact_anim(aid, baked, len(parents))
             continue
@@ -355,16 +366,22 @@ def main():
             mb.add(F, bw, m, fs[0], ti, col, None, bits=bits, spec=spec)
     add_head(game, parts_dir, params, mb, common, hide_bits)
 
-    anims, compact = [], set()
+    anims, compact, vr = [], set(), {}
     inv = weapon_moves.Inventory(game)
-    for (s, aid), full in weapon_moves.clips(weapon_moves.exports(inv, params)[0]):  # (a00; the rest: weapons.pak)
+    entries = weapon_moves.exports(inv, params)[0]
+    vr_clips = {e["clip"] for e in entries if e["vr"]}
+    for (s, aid), full in weapon_moves.clips(entries):  # (a00; the rest: weapons.pak)
         prefix = f"a{s:02d}"
-        nf, fps, baked = bake({f"{prefix}_{aid:04d}.hkx": inv.hkx(s, aid)}, prefix, aid, ref)
-        anims.append((weapon_moves.key(s, aid), baked))
-        if not full:
-            compact.add(weapon_moves.key(s, aid))
-        print(f"{prefix}_{aid:04d}: {nf} frames @ {fps:.0f} fps{'' if full else ', compact'}")
-    write_model(out, names, parents, ref, mb, anims, compact)
+        files = {f"{prefix}_{aid:04d}.hkx": inv.hkx(s, aid)}
+        nf, fps, baked = bake(files, prefix, aid, ref)
+        k = weapon_moves.key(s, aid)
+        anims.append((k, baked))
+        if (s, aid) in vr_clips:  # (its half frames: the spline between frames, checked by the encoder)
+            vr[k] = bake(files, prefix, aid, ref, [f + 0.5 for f in range(nf - 1)])[2] if nf > 1 else None
+        elif not full:
+            compact.add(k)
+        print(f"{prefix}_{aid:04d}: {nf} frames @ {fps:.0f} fps{'' if full else ', VR' if k in vr else ', compact'}")
+    write_model(out, names, parents, ref, mb, anims, compact, vr)
     if preview:
         render_preview(preview, parents, mb.verts, mb.tris, anims)
 

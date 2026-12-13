@@ -278,6 +278,13 @@ void start_anim(Player *p, PlayerState st, int anim, int stamina_cost)
     else if (!p->fade_stop)
         p->fade_anim = -1;
     p->fade_stop = 0;
+    if (!IS_QTURN(anim) && p->nlb) {  /* the action replaces the locomotion's clips (drawn fading out under it) */
+        memcpy(p->lb_left.lb, p->lb, sizeof p->lb_left.lb);
+        p->lb_left.n = p->nlb, p->lb_left.serial = p->anim_serial + 1;
+        p->lb_left.stand_stop = p->stand_stop, p->lb_left.stop_anim = p->stop_anim;
+        p->lb_left.stand_t = p->stand_t, p->lb_left.idle_t = p->idle_t;
+        p->nlb = 0;
+    }
     p->state = st;
     p->anim = anim;
     p->t = 0;
@@ -289,8 +296,6 @@ void start_anim(Player *p, PlayerState st, int anim, int stamina_cost)
     p->pose_blend = anims[anim].blend >= 0 ? anims[anim].blend : POSE_BLEND_NONE;
     p->sync_b = -1, p->sync_w = 0, p->sync_rate = 1;
     p->chain_next = 0;  /* (a new action ends a run-up's pending attack) */
-    if (!IS_QTURN(anim))  /* the action replaces the locomotion's clips */
-        p->nlb = 0;
     p->loco_pending = 0;
     p->loco_cut = 0;
     p->turning = 0; /* (an action cuts a large turn short; the turn sets it again after starting its anim) */

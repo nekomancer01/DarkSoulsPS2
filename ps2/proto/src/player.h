@@ -167,6 +167,13 @@ typedef struct Player {
         float ya;       /* an action's: the facing its anim began at (its root motion's frame) */
     } lb[8];            /* (LB_MAX, player_i.h) */
     int nlb;
+    struct {            /* the clips an action replaced (player.c start_anim), as they were on its start frame, and
+                         * the standing clip's state: they fade out under it in the drawn pose (player_draw.c) */
+        struct LocoClip lb[8];
+        int n, stand_stop, stop_anim;
+        unsigned serial;  /* the action's anim_serial */
+        float stand_t, idle_t;
+    } lb_left;
     int lb_act;         /* the action anim playing last frame (ANIM_*), -1 none: it fades out under what follows */
     float lb_act_t;
     int loco_cut;       /* the run came out of a large turn: no blend-out, a dead stop (player.c) */

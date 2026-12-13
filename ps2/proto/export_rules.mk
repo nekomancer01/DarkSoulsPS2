@@ -6,7 +6,7 @@ $(PVS_BAKE): ../../tools/pvs_bake.c ../../tools/pvs_gpu.c ../../tools/pvs_gpu.h 
 	gcc $(PVS_CFLAGS) -fopenmp -o $@ ../../tools/pvs_bake.c src/chunk.c $(if $(PVS_BAKE_GPU_OK),-DPVS_GPU ../../tools/pvs_gpu.c -lEGL -lOpenGL) -lm
 
 # player model (shared): tools/export_model.py
-$(G)/model.bin: $(TS)/export_model.py.sum $(TS)/weapon_moves.py.sum $(TS)/resample.py.sum $(TS)/havok_anim.py.sum $(TS)/souls.py.sum
+$(G)/model.bin: $(TS)/export_model.py.sum $(TS)/weapon_moves.py.sum $(TS)/resample.py.sum $(TS)/havok_anim.py.sum $(TS)/souls.py.sum $(TS)/anim_vr.py.sum
 	@mkdir -p $(@D)
 	$(PY) -I ../../tools/stepcache.py $(BUILD) 'player model' $(G)/model.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_model.py "$(GAME)" $(G)/model.bin
 
