@@ -843,8 +843,9 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         /* one id per window of this play (enemy windows: enemy.c, under 0x4000000; throws 0x7E000000 up) */
         const int window = 0x40000000 | (play & 0x3FFF) << 10 | (w & 0x3FF);
         bones_world(p, clip, t, ar->src == 1 ? SK_BONES - 1 : bone);
+        const float dur = weapon_dur_factor(p, hand);  /* worn (<= 30 %) x0.7, broken x0.5 */
         CombatAttack atk = {TEAM_PLAYER, ar->id, (chr_stats.valid ? chr_stats.ar[hand][EL_PHYS] : combat_player_ar()) *
-                                                     sp_atk_rate(&player_chr, 0),
+                                                     sp_atk_rate(&player_chr, 0) * dur,
                             ar->phys_corr / 100.0f,
                             (chr_stats.valid ? chr_stats.poise_dmg[hand] : WEP_POISE_DMG) * ar->sa_corr / 100.0f,
                             ar->dmg_level, {p->pos.x, p->pos.y, p->pos.z}, window};
@@ -852,7 +853,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         atk.knock = ar->knock;
         if (chr_stats.valid)
             for (int e = 0; e < 3; e++)
-                atk.el[e] = chr_stats.ar[hand][1 + e] * sp_atk_rate(&player_chr, 1 + e);
+                atk.el[e] = chr_stats.ar[hand][1 + e] * sp_atk_rate(&player_chr, 1 + e) * dur;
         atk.el_rate[0] = ar->mag_corr / 100.0f, atk.el_rate[1] = ar->fire_corr / 100.0f;
         atk.el_rate[2] = ar->thun_corr / 100.0f;
         for (int h = 0; h < ar->nhit; h++) {
@@ -949,6 +950,8 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         }
         if (as >= 0 && as < 4 && chr_stats.valid)
             o.poise_dmg = chr_stats.ammo_poise[as];
+        for (int e = 0; e < 4; e++)  /* the launching weapon's durability factor (ASSUMED: on the whole shot) */
+            o.ar[e] *= weapon_dur_factor(p, hand);
         if (bow) {
             const ItemWeapon *bw_ = hand_weapon(hand);
             o.dist_rate = bw_ && bw_->bow_dist > -100 ? bw_->bow_dist : 0;

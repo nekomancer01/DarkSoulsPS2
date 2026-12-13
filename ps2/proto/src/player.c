@@ -798,7 +798,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             continue;
         static int win = 0x7E000000;
         const ItemWeapon *tw_w = hand_weapon(HAND_R);
-        CombatAttack atk = {.team = TEAM_PLAYER, .phys = combat_player_ar() * (100 + (tw_w ? tw_w->throw_rate : 0)) / 100,
+        CombatAttack atk = {.team = TEAM_PLAYER, .phys = combat_player_ar() * (100 + (tw_w ? tw_w->throw_rate : 0)) / 100 *
+                                                         weapon_dur_factor(p, HAND_R),
                             .atk_phys_rate = corr / 100.0f, .window = win++, .is_throw = 1};
         atk.src_pos[0] = p->pos.x, atk.src_pos[1] = p->pos.y, atk.src_pos[2] = p->pos.z;
         combat_apply((CombatChr *)p->throw_cc, &atk);
