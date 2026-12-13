@@ -182,6 +182,9 @@ typedef struct Player {
     float fade_t;          /* that anim's time when it was replaced */
     int fade_stop;         /* an ESD stop (c1_3 -1) ended the action this frame: fade_anim holds it for a start now */
     int sync_b;            /* c1_12's second clip (an anims index) played with the action, synced to it; -1 none */
+    int chain_next;        /* the attack its run-up leads into (anims index + 1; 0 none) and its hand: the halberds'
+                            * running attack (player_esd.c run_up_for) */
+    int chain_hand;
     float sync_w, sync_rate; /* its weight (f272), and the action's time rate that ends both at their blended length */
     int stand_stop;        /* the standing clip came from a stop: drawn as a00 804, then the idle (player_draw.c
                             * STOP_STAND) */

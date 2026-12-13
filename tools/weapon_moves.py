@@ -70,6 +70,15 @@ MOVES = [
     # Running (dash) attack, ESD group 1 state 59: c1_3(1, 3500); rolling attack, state 41: c1_3(1, 3900)
     ("R1_DASH", 1, 3500, False, "FC"),
     ("R1_ROLL", 1, 3900, False, "FC"),
+    # ... two-handed: their own states, group 1 state 60 c1_3(1, 4500) and state 103 c1_3(1, 4900) (weaponSel 1 as the
+    # one-handed ones; live DSR, the Longsword two-handed: a23 4500 out of a dash); R1 out of a backstep is state 59's
+    # running attack (live: 680 -> a23 3500). The roll's 3910 / backstep's 3920 / 3930 states 42-44 are not entered
+    ("R1_DASH_2H", 1, 4500, False, "FC"),
+    ("R1_ROLL_2H", 1, 4900, False, "FC"),
+    # ... the halberds' (a38 / a67) run-ups before their running attack (engine-played, src/player_esd.c run_up_for):
+    # x + 2 out of a dash, x + 1 out of a backstep (live DSR's anim pool)
+    ("RUN_UP", 1, 3502, False, "FC"), ("RUN_UP_B", 1, 3501, False, "FC"),
+    ("RUN_UP_2H", 1, 4502, False, "FC"), ("RUN_UP_2H_B", 1, 4501, False, "FC"),
     # Plunging attack: ESD group 0 state 15 (fall loop) + R1 -> state 19 / 20 (c1_3(1, 3800) fall, 3801 impact)
     ("PLUNGE", 1, 3800, False, "FC"),
     ("PLUNGE_LAND", 1, 3801, False, "FC"),
@@ -264,6 +273,14 @@ MOVES = [
     ("AMMO_SWAP_R", 2, 95, False, "CC"),
     ("AMMO_SWAP_L", 2, 96, False, "CC"),
 ]
+# The whiffs: an attack whose TAE ChrActionFlag 42 window closes with nothing hit goes on as its entry + 40 from the
+# same time (src/combat.c whiff; live DSR: the Club's R1 a33 3000 -> 3040 at 0.80 s on every swing that met nothing,
+# 3000 kept on every hit of a hollow; the axe's R2, the halberd's R1 / R2 the same). The ESD never names them: they
+# exist in the sets that have the flag (163 of the 168 entries carrying it), resolved like their attacks
+WHIFF = 40
+WHIFF_OF = ("R1_1", "R1_2", "R1_3", "R1_DASH", "R1_ROLL", "R1_DASH_2H", "R1_ROLL_2H", "R2_1", "R2_2", "R2_3", "JUMP_ATK", "R1_2H_1", "R1_2H_2",
+            "R1_2H_3", "R2_2H_1", "R2_2H_2", "R2_2H_3", "JUMP_ATK_2H")
+MOVES += [(n + "_W", sel, v + WHIFF, loop, layout) for n, sel, v, loop, layout in list(MOVES) if n in WHIFF_OF]
 
 
 class Inventory:
@@ -314,16 +331,21 @@ class Inventory:
         e = self.tae.get(s, {}).get(x)
         if e is None or depth > 8:
             return None
-        if self.hkx(s, x) is not None:
-            return (s, x)
         kind, off = struct.unpack_from("<2I", self.raw[s], e["file"])
         if kind == 1:  # a reference: the entry is another set's (its events too)
             ref = struct.unpack_from("<i", self.raw[s], off + 4)[0]
         else:  # its own events and, with the ImportsHKX flag (0x100), another entry's clip (a56 3000 plays a28_3000)
             _, flag, ref = struct.unpack_from("<iIi", self.raw[s], off)
             if not flag & 0x100 or ref < 0:
-                return None
-        return self._clip(ref // 10000, ref % 10000, depth + 1)
+                ref = None
+        # The import wins over a clip of the entry's own name (8 entries have both, all a102's, the axe's R2s and their
+        # whiffs: live DSR's a102 3340 is a30_3040's clip to 0.0 cm where a102_3340 is 14-60 cm off; the R2s' two
+        # clips give the same pose). A plain reference with a clip of its own name plays its own (as before)
+        if kind != 1 and ref is not None:
+            return self._clip(ref // 10000, ref % 10000, depth + 1)
+        if self.hkx(s, x) is not None:
+            return (s, x)
+        return None if ref is None else self._clip(ref // 10000, ref % 10000, depth + 1)
 
     def has(self, s, x):
         return self.clip(s, x) is not None

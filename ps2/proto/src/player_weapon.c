@@ -149,6 +149,7 @@ int player_anim_used(const Player *p, int first, int n)
     const int in[] = {p->state != ST_IDLE && p->state != ST_MOVE ? p->anim : -1, p->state == ST_MOVE ? p->loco : -1,
                       p->ovl_anim,
                       p->stand_stop ? p->stop_anim : -1, p->lb_act, p->sync_b, p->throw_cc ? p->throw_anim : -1,
+                      p->chain_next - 1,
                       event_anim};
     for (unsigned i = 0; i < sizeof in / sizeof *in; i++)
         if (in[i] >= first && in[i] < first + n)

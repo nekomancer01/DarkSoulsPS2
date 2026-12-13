@@ -30,6 +30,7 @@
 #include "lab.h"
 #include "pack.h"
 #include "player.h"
+#include "player_i.h"  /* player_draw_bones */
 #include "player_data.h"  /* the row's anim key and length */
 #include "gamedata.h"
 #include "items.h"
@@ -306,6 +307,46 @@ static void state_line(void)
     printf(" a0:%x a4:%x 1dc:%x\n", pl.ctx_a0, pl.ctx_a4, pl.ctx_1dc);
 }
 
+/* LAB_POSEDUMP=1: the drawn pose every frame (player_draw run in the Lab: the blend, the guard layer, the twist, the
+ * torso aim, the foot placement), for a bone-by-bone diff against the original game's drawn skeleton:
+ * "skel FRAME KEY T X Y Z YAW DROP N" (the playing action's anim key and time, -1 / 0 none; the placement with the drop,
+ * the drawn yaw, the drop; N bones) then each bone's model-space matrix, 12 floats (player_draw_bones: the position
+ * last) */
+static void skel_line(void)
+{
+    static int on = -1;
+    if (on < 0)
+        on = getenv("LAB_POSEDUMP") && *getenv("LAB_POSEDUMP") == '1';
+    if (!on)
+        return;
+    player_draw(&pl);
+    static float w[MAX_BONES][12];
+    float at[4];
+    const int n = player_draw_bones(w, at);
+    const int action = !(pl.state == ST_IDLE || pl.state == ST_MOVE) && pl.anim >= 0;
+    printf("skel %u %d %.4f %.4f %.4f %.4f %.4f %.4f %d", frame, action ? anim_tab[pl.anim].key : -1,
+           action ? pl.t : 0.0f, at[0], at[1], at[2], at[3], at[1] - pl.pos.y, n);
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < 12; j++)
+            printf(" %.4f", w[i][j]);
+    printf("\n");
+    /* what it blended: the state, the stand / stop clips, the upper-body layer, the locomotion clips (kind:key:t:w) */
+    printf("skelx %u state %d idle_t %.3f stand_stop %d stop_anim %d stand_t %.3f ovl %d %.3f blend %.3f nlb %d", frame,
+           (int)pl.state, pl.idle_t, pl.stand_stop, pl.stop_anim, pl.stand_t,
+           pl.ovl_anim >= 0 ? anim_tab[pl.ovl_anim].key : -1, pl.ovl_t, pl.pose_blend, pl.nlb);
+    for (int i = 0; i < pl.nlb; i++)
+        printf(" %d:%d:%.3f:%.3f", pl.lb[i].kind, pl.lb[i].kind ? anim_tab[pl.lb[i].anim].key : 0, pl.lb[i].t, pl.lb[i].w);
+    printf("\n");
+    /* the fade: "skelf FRAME W" then the from pose's and the target's bone positions (model space, 3 floats each) */
+    static float fr[MAX_BONES][12], tg[MAX_BONES][12];
+    printf("skelf %u %.4f", frame, player_draw_fade(fr, tg));
+    for (int i = 0; i < n; i++)
+        printf(" %.4f %.4f %.4f", fr[i][9], fr[i][10], fr[i][11]);
+    for (int i = 0; i < n; i++)
+        printf(" %.4f %.4f %.4f", tg[i][9], tg[i][10], tg[i][11]);
+    printf("\n");
+}
+
 static void stubs(void)
 {
     for (int i = 0; i < NSTUB && stub[i].name; i++)
@@ -356,6 +397,7 @@ static void run_script(unsigned max_frames, int states)
         }
         test_frame_end(&pl, dt, dt, 0, 0, 0, 0, 0);
         save_tick(&pl, dt);
+        skel_line();
         if (states) {  /* the frame's state line, as option record's .state log (lab.py run --state), and enemy rows */
             static char eb[1 << 16];
             state_line();
