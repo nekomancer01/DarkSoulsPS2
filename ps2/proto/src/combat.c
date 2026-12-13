@@ -15,6 +15,8 @@
 #include "testscript.h"
 #include "chrstat.h"
 #include "collision.h"
+#include "weapres.h"
+#include "player_anims.h"
 
 CombatChr combat_dummy;
 CombatLast combat_last;
@@ -44,6 +46,45 @@ float combat_graph(const float *g, float x)
     f = E[i] >= 0 ? powf(t, E[i]) : 1 - powf(1 - t, -E[i]);
     float y = Y[i] + (Y[i + 1] - Y[i]) * f, lo = Y[i] < Y[i + 1] ? Y[i] : Y[i + 1], hi = Y[i] < Y[i + 1] ? Y[i + 1] : Y[i];
     return y < lo ? lo : y > hi ? hi : y;
+}
+
+static const BehaviorRow *find_behavior(const BehaviorRow *rows, int n, int id)
+{
+    int lo = 0, hi = n - 1;
+    while (lo <= hi) {
+        const int m = (lo + hi) / 2;
+        if (rows[m].id == id)
+            return &rows[m];
+        if (rows[m].id < id)
+            lo = m + 1;
+        else
+            hi = m - 1;
+    }
+    return 0;
+}
+
+/* A BehaviorParam_PC row: a variation's (its weapons.pak entry, resident while a slot holds such a weapon, weapres.c)
+ * or, for variation < 0, the common row of the judge (combat.gd) */
+static const BehaviorRow *behavior(int variation, int judge)
+{
+    if (variation < 0)
+        return find_behavior(behaviors, NBEHAVIORS, judge);
+    const VariationRows *vr = weapres_variation(variation);
+    return vr ? find_behavior(vr->rows, vr->nrows, 100000000 + variation * 1000 + judge) : 0;
+}
+
+int combat_behavior_stamina(int variation, int judge)
+{
+    const BehaviorRow *b = behavior(variation, judge);
+    return b ? b->stamina : 0;
+}
+
+int combat_behavior_ref(int variation, int judge, int *ref_type)
+{
+    const BehaviorRow *b = behavior(variation, judge);
+    if (ref_type)
+        *ref_type = b ? b->ref_type : -1;
+    return b ? b->ref_id : -1;
 }
 
 /* From the saved stats and equipment (chrstat.c) once known; the class start values before that */
@@ -508,28 +549,73 @@ void combat_update(float dt)
     }
 }
 
-/* ---- the player: hurtbox + Longsword hit capsules from the current pose ---- */
+/* ---- the player: hurtbox + the hand weapon's hit capsules from the current pose ---- */
 
-static const float *dummy_pos(int id)
+/* a weapon model's dummy poly: the resident entry of weapons.pak (weapres.c; none while it loads: no capsule) */
+static const float *dummy_pos(int model, int id) { return weapres_dummy(model, id); }
+
+/* an AtkParam_Pc row of a variation's entry (the rows its BehaviorParam_PC rows name) */
+static const AtkRow *atk_row(int variation, int id)
 {
-    for (int i = 0; i < WEP_DUMMIES; i++)
-        if (wep_dummy[i].id == id)
-            return wep_dummy[i].p;
+    const VariationRows *vr = weapres_variation(variation);
+    int lo = 0, hi = vr ? vr->natk - 1 : -1;
+    while (lo <= hi) {
+        const int m = (lo + hi) / 2;
+        if (vr->atk[m].id == id)
+            return &vr->atk[m];
+        if (vr->atk[m].id < id)
+            lo = m + 1;
+        else
+            hi = m - 1;
+    }
     return 0;
 }
 
+/* The AtkParam_Pc row a judge names for a variation (its BehaviorParam_PC row, refType 0) */
+static const AtkRow *variation_atk(int v, int judge)
+{
+    int type, ref = combat_behavior_ref(v, judge, &type);
+    return type == 0 ? atk_row(v, ref) : 0;
+}
+
+/* ... for the weapon in a hand */
+static const AtkRow *combat_hand_atk(int hand, int judge) { return variation_atk(player_weapon_variation(hand), judge); }
+
+/* A dummy poly of the player's body (combat.gd, sorted by id) */
+static const BodyDummy *body_dummy(int id)
+{
+    int lo = 0, hi = NBODY_DUMMIES - 1;
+    while (lo <= hi) {
+        const int m = (lo + hi) / 2;
+        if (body_dummies[m].id == id)
+            return &body_dummies[m];
+        if (body_dummies[m].id < id)
+            lo = m + 1;
+        else
+            hi = m - 1;
+    }
+    return 0;
+}
+
+int combat_hand_phys_corr(int hand, int judge)
+{
+    const AtkRow *ar = combat_hand_atk(hand, judge);
+    return ar ? ar->phys_corr : -1;
+}
+
 /* the action's clip at t, not the drawn pose (no pose blend: attack windows start after the action's fade-in; no foot
- * placement offset: TECH_DEBT combat-15), R_Weapon to world as model_draw places the model: rotate by yaw + pi (model
- * faces -Z), translate to the feet; world[SK_R_WEAPON] after the call */
+ * placement offset: TECH_DEBT combat-15), the bones up to `last` to world as model_draw places the model: rotate by
+ * yaw + pi (model faces -Z), translate to the feet; world[last] after the call */
 static M34 world[SK_BONES_MAX];  /* gamedata_init refuses more bones */
-static void weapon_world(const Player *p, int anim_id, float t)
+static M34 place;  /* the model's placement (bones_world): the body dummies that follow no bone */
+static void bones_world(const Player *p, int anim_id, float t, int last)
 {
     static BoneLocal pose[MAX_BONES];
     model_sample(model_anim(anim_id), t, 0, pose);
     const float by = player_body_yaw(p);  /* the drawn body's yaw: the weapon hangs on its bones */
     float c = cosf(by + 3.14159265f), s = sinf(by + 3.14159265f);
-    M34 place = {{c, 0, s, 0, 1, 0, -s, 0, c, p->pos.x, p->pos.y, p->pos.z}};
-    for (int i = 0; i <= SK_R_WEAPON; i++) {
+    place = (M34){{c, 0, s, 0, 1, 0, -s, 0, c, p->pos.x, p->pos.y, p->pos.z}};
+    for (int i = 0; i <= last; i++) {
         M34 local = m34_from_qt(pose[i].q, pose[i].t);
         world[i] = sk_parent[i] < 0 ? m34_mul(&place, &local) : m34_mul(&world[(int)sk_parent[i]], &local);
     }
@@ -539,7 +625,7 @@ static CombatChr player_chr;
 float combat_hit_a[3], combat_hit_b[3];  /* last blade capsule (debug drawing) */
 int combat_hit_active;
 
-int combat_player_frame(Player *p, int anim_id, float t, float dt)
+int combat_player_frame(Player *p, int anim, float t, float dt)
 {
     static int window = 0, cur_win = -1, last_anim = -1;
     static float last_t;
@@ -586,51 +672,80 @@ int combat_player_frame(Player *p, int anim_id, float t, float dt)
 
     int hits = 0;
     combat_hit_active = 0;
-    if (anim_id != last_anim || t < last_t)
+    if (anim != last_anim || t < last_t)
         cur_win = -1;
-    last_anim = anim_id, last_t = t;
-    for (int w = 0; w < ATK_WINDOWS; w++) {
-        const AtkWindow *aw = &atk_windows[w];
-        if (aw->anim != anim_id || t < aw->start || t >= aw->end)
+    last_anim = anim, last_t = t;
+    /* the weapon the attack is made with: the playing anim's hand (its weaponSel) and the weapon it held as the anim
+     * started (anim_set_hand), its model's dummies on that hand's weapon bone, the hand's attack rating and poise
+     * damage */
+    const int hand = p->anim_hand, bone = hand == HAND_L ? SK_L_WEAPON : SK_R_WEAPON;
+    const int model = p->anim_model;
+    /* the playing attack's AttackBehavior / weapon PCBehavior windows (its TAE: export_player.py ATK_J - judge), each
+     * the judge's AtkParam_Pc row for that weapon's variation */
+    const AnimData *an = anim >= 0 && anim < anim_count ? &anim_tab[anim] : 0;
+    const int clip = an ? an->id : -1;
+    for (int w = 0; an && w < an->nwin; w++) {
+        const Window *aw = &an->win[w];
+        if (aw->type > ATK_J || aw->type <= ATK_J - JUDGE_MAX || t < aw->start || t >= aw->end)
+            continue;
+        const AtkRow *ar = variation_atk(p->anim_var, ATK_J - aw->type);
+        if (!ar)
             continue;
         if (cur_win != w)
             cur_win = w, window++;
-        weapon_world(p, anim_id, t);
-        CombatAttack atk = {TEAM_PLAYER, aw->atk_param, combat_player_ar(), aw->phys_corr / 100.0f,
-                            (chr_stats.valid ? chr_stats.poise_dmg[HAND_R] : WEP_POISE_DMG) * aw->sa_corr / 100.0f,
-                            aw->dmg_level, {p->pos.x, p->pos.y, p->pos.z}, window};
-        atk.attr = aw->attr;
-        atk.knock = aw->knock;
+        bones_world(p, clip, t, ar->src == 1 ? SK_BONES - 1 : bone);
+        CombatAttack atk = {TEAM_PLAYER, ar->id, chr_stats.valid ? chr_stats.ar[hand][EL_PHYS] : combat_player_ar(),
+                            ar->phys_corr / 100.0f,
+                            (chr_stats.valid ? chr_stats.poise_dmg[hand] : WEP_POISE_DMG) * ar->sa_corr / 100.0f,
+                            ar->dmg_level, {p->pos.x, p->pos.y, p->pos.z}, window};
+        atk.attr = ar->attr;
+        atk.knock = ar->knock;
         if (chr_stats.valid)
             for (int e = 0; e < 3; e++)
-                atk.el[e] = chr_stats.ar[HAND_R][1 + e];
-        atk.el_rate[0] = aw->mag_corr / 100.0f, atk.el_rate[1] = aw->fire_corr / 100.0f;
-        atk.el_rate[2] = aw->thun_corr / 100.0f;
-        for (int h = 0; h < aw->nhit; h++) {
-            const float *d1 = dummy_pos(aw->hit[h].dp1), *d2 = dummy_pos(aw->hit[h].dp2);
-            if (!d1 || !d2)
-                continue;
+                atk.el[e] = chr_stats.ar[hand][1 + e];
+        atk.el_rate[0] = ar->mag_corr / 100.0f, atk.el_rate[1] = ar->fire_corr / 100.0f;
+        atk.el_rate[2] = ar->thun_corr / 100.0f;
+        for (int h = 0; h < ar->nhit; h++) {
+            /* AtkParam hitSourceType: 0 the weapon model's dummy polys on its hand's bone, 1 the body's (the kick's
+             * foot, the fists' parry dummy 131) on the bones they follow */
             float a[3], b[3];
-            m34_apply(&world[SK_R_WEAPON], d1, a);
-            m34_apply(&world[SK_R_WEAPON], d2, b);
+            if (ar->src == 1) {
+                const BodyDummy *b1 = body_dummy(ar->hit[h].dp1), *b2 = body_dummy(ar->hit[h].dp2);
+                if (!b1 || !b2)
+                    continue;
+                m34_apply(b1->bone < 0 ? &place : &world[b1->bone], b1->p, a);
+                m34_apply(b2->bone < 0 ? &place : &world[b2->bone], b2->p, b);
+            } else {
+                const float *d1 = dummy_pos(model, ar->hit[h].dp1), *d2 = dummy_pos(model, ar->hit[h].dp2);
+                if (!d1 || !d2)
+                    continue;
+                m34_apply(&world[bone], d1, a);
+                m34_apply(&world[bone], d2, b);
+            }
             if (h == 0)
                 memcpy(combat_hit_a, a, 12), memcpy(combat_hit_b, b, 12), combat_hit_active = 1;
-            int n = combat_sweep(a, b, aw->hit[h].r, &atk);
+            int n = combat_sweep(a, b, ar->hit[h].r, &atk);
             hits += n;
-            if (n && aw->hit_stop > p->hitstop)  /* AtkParam hitStopTime: the swing stops for a moment on contact */
-                p->hitstop = aw->hit_stop;
+            if (n && ar->hit_stop > p->hitstop)  /* AtkParam hitStopTime: the swing stops for a moment on contact */
+                p->hitstop = ar->hit_stop;
         }
     }
     trail_tick(dt);  /* the weapon trail (trail.c): base and tip each frame of a SpawnFFX_Blade window */
-    for (int w = 0; w < NTRAILS; w++) {
-        const TrailWindow *tw = &trails[w];
-        const float *b = dummy_pos(tw->base), *e = dummy_pos(tw->tip);
-        if (tw->anim != anim_id || t < tw->start || t >= tw->end || !b || !e)
+    for (int w = 0; an && w < an->nwin; w++) {  /* (TRAIL_B - base and TRAIL_T - tip: two windows, the same time) */
+        const Window *tb = &an->win[w];
+        if (tb->type > TRAIL_B || tb->type <= TRAIL_B - DUMMY_MAX || t < tb->start || t >= tb->end)
+            continue;
+        const Window *tt = 0;
+        for (int k = 0; k < an->nwin && !tt; k++)
+            if (an->win[k].type <= TRAIL_T && an->win[k].type > TRAIL_T - DUMMY_MAX && an->win[k].start == tb->start)
+                tt = &an->win[k];
+        const float *b = dummy_pos(model, TRAIL_B - tb->type), *e = tt ? dummy_pos(model, TRAIL_T - tt->type) : 0;
+        if (!b || !e)
             continue;
         float a[3], c[3];
-        weapon_world(p, anim_id, t);
-        m34_apply(&world[SK_R_WEAPON], b, a);
-        m34_apply(&world[SK_R_WEAPON], e, c);
+        bones_world(p, clip, t, bone);
+        m34_apply(&world[bone], b, a);
+        m34_apply(&world[bone], e, c);
         trail_sample(a, c);
         break;
     }

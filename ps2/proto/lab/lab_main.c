@@ -35,6 +35,8 @@
 #include "items.h"
 #include "chrstat.h"
 #include "model.h"
+#include "weapres.h"
+#include "player_anims.h"
 #include "collision.h"
 #include "status.h"
 #include "combat.h"
@@ -151,6 +153,7 @@ static int boot(const char *root, const char *area, const char *script)
     pack_close(&pk);
     if (!model_init(model_blob))
         return printf("error model\n"), 0;
+    weapres_init(NULL);  /* the equipped weapons: their hit dummies (src/weapres.c) */
     /* main.c's boot of the area: the world table, the boot block's collision, breakables, events, world items, the
      * other blocks' types */
     int world = world_init(area);
@@ -277,14 +280,14 @@ static void state_line(void)
         printf("rowcols frame x y z yaw esd0 esd1 anim src anim_t anim_len loco st st_max hp hp_max regen moveset load "
                "hold lock turning cond\n");
     int action = !(pl.state == ST_IDLE || pl.state == ST_MOVE) && pl.anim >= 0;
-    const AnimData *an = action ? &player_data->anims[pl.anim] : 0;
+    const AnimData *an = action ? &anim_tab[pl.anim] : 0;
     int load = chr_stats.valid && chr_stats.equip_max > 0
                    ? (int)(100 * chr_stats.equip_weight / chr_stats.equip_max + 0.5f)
                    : -1;
     printf("row %u %.4f %.4f %.4f %.4f %d %d %d %d %.4f %.4f %d %d %d %d %d %d %d %d %d %d %d", frame, pl.pos.x,
            pl.pos.y, pl.pos.z, pl.yaw, player_esd_state(0), player_esd_state(1), an ? an->key : -1,
            action ? pl.anim_src : 0, an ? pl.t : 0.0f, an ? an->length : 0.0f,
-           pl.state == ST_MOVE ? player_data->anims[pl.loco].key : -1, pl.stamina, pl.stamina_max, pl.hp, pl.hp_max,
+           pl.state == ST_MOVE ? anim_tab[pl.loco].key : -1, pl.stamina, pl.stamina_max, pl.hp, pl.hp_max,
            player_regen_pct(&pl), player_move_set(), load, pl.hold_style, pl.lock != 0, pl.turning);
     static const char tag[4] = {'T', 'L', 'E', 'B'};
     unsigned char t[REQ_SLOTS];
@@ -363,6 +366,7 @@ static void run_script(unsigned max_frames, int states)
     }
     if (test_active())
         printf("TEST error lab: still running after %u frames\n", max_frames);
+    weapres_report();
     printf("lab frames %u pos %.4f %.4f %.4f yaw %.4f state %s\n", frame, pl.pos.x, pl.pos.y, pl.pos.z, pl.yaw,
            player_state_name(&pl));
     stubs();
