@@ -35,6 +35,8 @@ typedef struct {
     int item_anim, item_heal, item_hum, item_souls, item_consume;
     /* both slots of each hand and all five quick slots, so the d-pad can switch without itemx.bin (recalc) */
     ChrWep wep[2][2];
+    float ammo_ar[4][EL_COUNT];   /* the ammo slots' (EQ_ARROW, EQ_BOLT, EQ_ARROW2, EQ_BOLT2) attack base, for the shot */
+    float ammo_poise[4];          /* their saWeaponDamage */
     ChrQuick quick[5];            /* poison, toxic, bleed, curse: stat graph (FUN_1402dddd0) + armour */         /* guardLevel (0-4): the guard row of the reaction table (ESD f237) */
 } ChrStats;
 

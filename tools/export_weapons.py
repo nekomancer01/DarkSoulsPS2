@@ -81,9 +81,62 @@ def weapon_entry(game, model, common):
     part = f"WP_A_{model:04d}"
     if f"{part}.flver" not in files:
         return None
-    fb = files[f"{part}.flver"]
-    F = souls.flver(fb)
     tex = souls.tpf(files[f"{part}.tpf"]) if f"{part}.tpf" in files else {}
+    return mesh_entry(files[f"{part}.flver"], tex, common)
+
+
+SFX_MODEL = 10000  # the m<key> entry of an effect model sNNNNN (an arrow / bolt in flight): key = SFX_MODEL + NNNNN
+
+
+def sfx_model_entry(lib, mid, common):
+    """the m<SFX_MODEL + mid> chunk file of effect model s<mid> (the CommonEffects bundle's flver and its tpf), None
+    when there is none"""
+    fb = lib._flver.get(f"s{mid:05d}")
+    if fb is None:
+        return None
+    tex = {}
+    for m in souls.flver(fb)["meshes"]:
+        d = lib._tpf.get(m["diffuse"])
+        if d is not None:
+            tex.update(souls.tpf(d))
+    return mesh_entry(fb, tex, common)
+
+
+def bullet_models(lib, P, bullets):
+    """{Bullet row id: (model key, (sx, sy, sz), tracer)} for the rows whose sfxId_Bullet effect draws a model (FFX
+    action 61 ModelID: the arrow s01600, the bolt s01700) at its constant scale; tracer: its action 40 as (TrailMaxTime,
+    (Scale1Y, Scale2Y), [r, g, b, a] 0..0x80), or None. Alpha: ColorA x ColorModA x ColorModMult as it is (the arrow's
+    0.1: live DSR's streak is that faint; the weapon trail's TRAIL_GAIN is for its own tracer)"""
+    import ffx
+    def val(d, k, dflt=1.0):
+        import export_effects
+        f = export_effects._f(d, k)
+        if f is not None:
+            v = ffx.field_eval(f, 0.0)
+            return v[0] if isinstance(v, list) else v
+        v = d.get(k)
+        return v if isinstance(v, (int, float)) else dflt
+    out = {}
+    for b in bullets:
+        e = lib.effect(P["Bullet"][b][1]["sfxId_Bullet"])
+        model, tracer = None, None
+        for d in (e.datas.values() if e else ()):
+            if d.get("sub") == 61 and d.get("ModelID", -1) > 0 and not model:
+                model = (SFX_MODEL + d["ModelID"], tuple(round(val(d, k), 3) for k in ("ScaleX", "ScaleY", "ScaleZ")))
+            elif d.get("sub") == 40 and not tracer:
+                a = val(d, "ColorA") * val(d, "ColorModA") * val(d, "ColorModMult")
+                rgb = [min(0x80, round(0x80 * val(d, f"Color{c}") * val(d, f"ColorMod{c}"))) for c in "RGB"]
+                tracer = (round(float(val(d, "TrailMaxTime", 0.3)), 3),
+                          (round(val(d, "Scale1Y"), 3), round(val(d, "Scale2Y"), 3)), rgb + [min(0x80, round(0x80 * a))])
+        if model:
+            out[b] = model + (tracer,)
+    return out
+
+
+def mesh_entry(fb, tex, common):
+    """a WPNM chunk file from a flver and its textures: MODL its mesh (one bone, flipped as DS1 holds weapons), DUMY
+    its dummy polys"""
+    F = souls.flver(fb)
     mb = WeaponMesh({})
     bw = export_model.bind_world(F["bones"])
     for m in F["meshes"]:
@@ -151,7 +204,7 @@ def set_entry(inv, s, entries, sk, ref):
     return chunkfile.pack("WSET", [("ANIM", 1, anim), ("CLIP", 1, bytes(clips))]), len(weapon_moves.clips(entries)), unmet
 
 
-def variation_entry(P, v):
+def variation_entry(P, v, models=None):
     """the v<variation> chunk file: VROW v1 an VariationRows gamedata blob of combat.gd's layout (export_combat.py):
     the variation's BehaviorParam_PC rows and the AtkParam_Pc rows they name"""
     beh, atk = P["BehaviorParam_PC"], P["AtkParam_Pc"]
@@ -166,7 +219,8 @@ def variation_entry(P, v):
     value = {"rows": [export_combat.behavior_value(beh, k) for k in rows], "nrows": len(rows),
              "atk": [export_combat.atk_value(atk, r) for r in refs] or [export_combat.atk_value(atk, None)],
              "natk": len(refs),
-             "bullets": [export_combat.bullet_value(bl, b) for b in bullets] or [export_combat.bullet_empty()],
+             "bullets": [export_combat.bullet_value(bl, b, (models or {}).get(b)) for b in bullets] or
+                        [export_combat.bullet_empty()],
              "nbullets": len(bullets)}
     sp = P["SpEffectParam"]
     sps = sorted({bl[b][1][f] for b in bullets for f in ("spEffectId0", "spEffectIDForShooter")} & set(sp))
@@ -217,9 +271,24 @@ def main():
         sizes[name] = len(blob)
         print(f"{name}: {len(entries)} anims, {nclips} clips, {len(blob)} B" +
               (f" ({len(unmet)} tracks over budget: {unmet[:4]})" if unmet else ""))
-    variations = sorted({f["behaviorVariationId"] for _, f in weapon_moves.all_weapons(P)})
+    # (the ammo's too: a bow / crossbow shoots by its ammo's rows, FUN_140341670; weapres loads them with the bow)
+    variations = sorted({f["behaviorVariationId"] for _, f in weapon_moves.all_weapons(P)} |
+                        {f["behaviorVariationId"] for i, (_, f) in P["EquipParamWeapon"].items()
+                         if i % 1000 == 0 and f["weaponCategory"] in (13, 14)})
+    # the bullets' models (an arrow / bolt in flight: its sfxId_Bullet effect's model, src/bullet.c draws it)
+    import export_effects
+    lib = export_effects.Library(game, "m10_02_00_00")
+    beh, bl = P["BehaviorParam_PC"], P["Bullet"]
+    all_bullets = sorted({b for v in variations for k in beh if 100000000 + v * 1000 <= k < 100000000 + v * 1000 + 1000
+                          and beh[k][1]["refType"] == 1 for b in export_combat.bullet_chain(bl, beh[k][1]["refId"])})
+    bmodels = bullet_models(lib, P, all_bullets)
+    for key in sorted({m[0] for m in bmodels.values()}):
+        got = sfx_model_entry(lib, key - SFX_MODEL, common)
+        if got:
+            add(f"m{key:04d}", got[0])
+            print(f"s{key - SFX_MODEL:05d} (bullet model): {got[1]} tris, {len(got[0])} B")
     for v in variations:
-        blob = variation_entry(P, v)
+        blob = variation_entry(P, v, bmodels)
         if blob:
             add(f"v{v:05d}", blob)
     hand = b""

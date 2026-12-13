@@ -34,6 +34,8 @@ void r_camera_basis(V3 *eye, V3 *right, V3 *up, V3 *fwd, float *focal, float *fo
 void r_camera_override(const V3 *basis, float focal, float focal_y);
 /* 0 = outside the frustum, 1 = entirely inside the near plane and guard band (VU1-safe), 2 = needs clipping */
 int r_box_classify(const float *mn, const float *mx);
+/* The view's vertical field of view (rad; 0: the follow camera's 43 deg, the default): the bow's aim camera narrows it */
+void r_camera_fov(float fov_y);
 /* Camera at eye looking at target (y up) */
 void r_camera(V3 eye, V3 target);
 /* Box of half-extents h, centred at local offset c inside the frame (pos, rot); colour rgb 0-255 */

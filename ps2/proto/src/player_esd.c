@@ -376,6 +376,8 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
                   hand_guard_motion(HAND_R) : 0;
         break;  /* guardmotionCategory (-1: the two-handed weapon's) */
     case 287: v = (p->ctx_1dc >> 15) & 1; break;
+    case 245: v = bow_no_ammo(p, s); break;  /* !FUN_14035B260: the hand's bow / crossbow has no usable ammo */
+    case 259: case 260: v = bow_turning(p); break;  /* a turn in place (ctx+0x1D8 bit 1 / PlayerCtrl vt+0xA8) */
     case 311: v = weapon_f311(p, s); break;  /* durability (-1 broken): the special's plain twin, states 91-93 / 118 / 57 */
     case 312: v = weapon_f312(p, s); break;  /* isDurabilityDivergence allows the hand */
     case 293: v = p->ctx_454; break;
@@ -488,7 +490,7 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
             return 1;
         if (anim < 0) {  /* -1 stops the action (or an anim this build does not carry: TECH_DEBT esd-2) */
             if (esd_action(p))
-                p->state = ST_IDLE;
+                p->state = ST_IDLE, p->fade_anim = p->anim, p->fade_t = p->t, p->fade_stop = 1;
             return 1;
         }
         p->esd_layer = layer, p->esd_group = c->group;

@@ -36,6 +36,9 @@ STAMINA_AT = -700
 # Window type of an AttackBehavior of AttackType 64 "Parry" (DSAnimStudio TAE.Template.DS1): the parry window (the
 # shields' a48 5100: 0-0.23 s); the same event is also a -1 window
 PARRY_AT = -800
+# Window type of TAE 232 AllowVerticalTorsoAim (u8 x 4, AnimData.torso): the anim's torso tilts toward the aim's pitch
+# over the window (src/player_draw.c torso_aim; DSR's ArrowTurnAnim, PlayerCtrl+0x310: FUN_14039BD40)
+TORSO_AIM = -900
 PARRY_TYPE = 64
 # Window types naming a BehaviorParam_PC row by its BehaviorJudgeID j, which the weapon's behaviorVariationId completes
 # at run time (row 100000000 + variation x 1000 + j; combat_data's behaviour rows, src/player_weapon.c anim_stamina):
@@ -53,23 +56,31 @@ TRAIL_B, TRAIL_T, DUMMY_MAX = -20000, -21000, 1000
 # arrow) and BULLET_D - the dummy poly it leaves from (c0000's body dummies: 1 the right hand, 3 the left, 9 the
 # pelvis, 100 / 101 / 111 along the right weapon), two windows over the same time
 BULLET_J, BULLET_D = -22000, -24000
+# Window type of TAE 33 SwitchWeapon slot 2 / 3 (a00 96 / 95): the left / right hand's ammo swap (FUN_140341980):
+# SWITCH_WEAPON - slot (src/player_bow.c). Slots 0 / 1, the weapon switch, the port makes at the d-pad press
+SWITCH_WEAPON = -11000
 TAE_BLADE = 118  # SpawnFFX_Blade (DSAnimStudio TAE.Template.DS1.xml): FFXID s32, DummyPolySource s16, BladeBase s16, ..
 WARRIOR = 3000
 
 
 WINDOW = Struct("Window", [("type", S16), ("start", FLOAT), ("end", FLOAT)],
-                "type: ChrActionFlag id, or -1 hit, -2 - sp regen %, ITEM_USE, STAMINA_AT, PARRY_AT, EZ_MESSAGE - n, "
-                "BEH_J / BEH_C / THROW_J / ATK_J / BULLET_J - judge, TRAIL_B / TRAIL_T / BULLET_D - dummy")
+                "type: ChrActionFlag id, or -1 hit, -2 - sp regen %, ITEM_USE, STAMINA_AT, PARRY_AT, TORSO_AIM, "
+                "EZ_MESSAGE - n, "
+                "BEH_J / BEH_C / THROW_J / ATK_J / BULLET_J - judge, TRAIL_B / TRAIL_T / BULLET_D - dummy, "
+                "SWITCH_WEAPON - slot")
 ROOT = Struct("RootSample", [("x", FLOAT), ("z", FLOAT), ("yaw", FLOAT)], "30 fps; forward is -z")
 GRAD = Struct("Grad", [("type", S16), ("start", FLOAT), ("end", FLOAT), ("v0", FLOAT), ("v1", FLOAT)],
               "value ramp from v0 at start to v1 at end: type 27 gravity multiplier, 236 root-motion reduction")
 ANIM = Struct("AnimData", [("name", Ptr(CHAR)), ("id", INT), ("key", INT), ("length", FLOAT), ("loop", INT),
                            ("speed", FLOAT), ("win", Ptr(WINDOW)), ("nwin", INT), ("root", Ptr(ROOT)),
-                           ("nroot", INT), ("grad", Ptr(GRAD)), ("ngrad", INT), ("blend", FLOAT), ("move", INT)],
+                           ("nroot", INT), ("grad", Ptr(GRAD)), ("ngrad", INT), ("blend", FLOAT), ("move", INT),
+                           ("torso", INT)],
               "id: model.bin's anim id (the clip it plays; -1 none); key: ESD anim id as resolved by c1_3: a00 ids as "
               "they are, every other set (aNN) NN * 10000 + id; blend: the default blend time (s) a new play of the anim "
               "fades in over, -1 none (tae_blend); move: the ANIM_<move> this anim is a version of (the move's "
-              "first entry; another weapon's or the locomotion set's version of a move is a later entry)")
+              "first entry; another weapon's or the locomotion set's version of a move is a later entry); torso: "
+              "its TAE 232 AllowVerticalTorsoAim bytes (byte 0 the up limit, 1 the down limit, 2 / 3 the dead zone "
+              "above / below, degrees, < 0 none), 0 none")
 ANIMSET = Struct("AnimSet", [("anims", Ptr(ANIM)), ("nanims", INT)],
                  "a weapon set's anims (weapons.pak s<set> chunk ANIM, tools/export_weapons.py: a gamedata blob of this "
                  "header's layout; their clips in chunk CLIP, model.c mdl_clips_add)")
@@ -105,6 +116,8 @@ def HEADER():
                f"#define ITEM_USE ({ITEM_USE})  /* Window type of TAE 65: the quick item takes effect */",
                f"#define STAMINA_AT ({STAMINA_AT})  /* Window type: the attack's stamina, at its first "
                "AttackBehavior / PCBehavior */",
+               f"#define TORSO_AIM ({TORSO_AIM})  /* Window type: TAE 232 AllowVerticalTorsoAim (its bytes: "
+               "AnimData.torso) */",
                f"#define PARRY_AT ({PARRY_AT})  /* Window type: an AttackBehavior of AttackType {PARRY_TYPE} (Parry) */",
                f"#define BEH_J ({BEH_J})  /* Window type BEH_J - judge: an AttackBehavior / PCBehavior's "
                "BehaviorJudgeID (the weapon's variation row) */",
@@ -118,7 +131,9 @@ def HEADER():
                f"#define DUMMY_MAX {DUMMY_MAX}",
                f"#define BULLET_J ({BULLET_J})  /* BULLET_J - judge: a BulletBehavior (TAE 2); BULLET_D - dummy its "
                "dummy poly (c0000's), the same time */",
-               f"#define BULLET_D ({BULLET_D})"] +
+               f"#define BULLET_D ({BULLET_D})",
+               f"#define SWITCH_WEAPON ({SWITCH_WEAPON})  /* TAE 33 SwitchWeapon slot 2 / 3 (the ammo swap): "
+               "SWITCH_WEAPON - slot */"] +
               ["", "/* the moves (tools/weapon_moves.py MOVES): anims[ANIM_<move>] is the move's first version */",
                "enum { " + ", ".join(f"ANIM_{c}" for c, *_ in weapon_moves.MOVES) + ", ANIM_MOVES };"])
     names = [("START_END", "start_end", "Warrior END"),
@@ -156,7 +171,7 @@ def anim_record(inv, ent):
         return {"name": cname, "id": -1, "key": -1, "length": 0, "loop": int(loop), "speed": 0,
                 "win": [{"type": 0, "start": 0, "end": 0}], "nwin": 0, "root": [{"x": 0, "z": 0, "yaw": 0}],
                 "nroot": 1, "grad": [{"type": 0, "start": 0, "end": 0, "v0": 0, "v1": 0}], "ngrad": 0,
-                "blend": -1.0, "move": ent["move"]}
+                "blend": -1.0, "move": ent["move"], "torso": 0}
     if True:
         events = inv.events(ent["set"], aid)
         hkx = inv.hkx(*ent["clip"])
@@ -169,7 +184,7 @@ def anim_record(inv, ent):
             # hit / stamina / item / EzState / regen event after its clip end. The root samples are no measure of it:
             # many anims carry 0 or 2 (damage, guard, items, bonfire).
             length = clip_length(hkx)
-        wins, grads = [], []
+        wins, grads, torso = [], [], 0
         # ChrActionFlag 72 "Knockback Take-Over Time" (DSAnimStudio TAE.Template.DS1), ArgA (f32) 0.09 in c0000's
         # attacks: DSR applies the anim's Anim Cancel flags that much before their TAE start (live trace, TAE time
         # anchored on the stamina drop: a23 3000 flag 4 0.767 -> 0.683, a23 3300 1.300 -> 1.217 = the first 60 Hz
@@ -195,6 +210,8 @@ def anim_record(inv, ent):
                 # the Drake Sword's durability drops at a58 4300's 1.233 s event); src/bullet.c spawns it
                 wins.append((BULLET_J - p[2], s, e))
                 wins.append((BULLET_D - p[0], s, e))
+            elif etype == 33 and p and p[0] in (2, 3):  # SwitchWeapon slot 2 / 3: the ammo swap (a00 95 / 96)
+                wins.append((SWITCH_WEAPON - p[0], s, e))
             elif etype == TAE_BLADE and len(p) >= 3:  # SpawnFFX_Blade: the weapon trail (DummyPolySource 2: the
                 # right weapon; src/trail.c draws it from the anim's weapon)
                 src, base = struct.unpack("<hh", struct.pack("<I", p[1]))
@@ -227,6 +244,9 @@ def anim_record(inv, ent):
                 wins.append((-2 - (p[0] & 0xFF), s, e))
             elif etype == 231:  # EzState message to the event Lua (OnCheckEzStateMessage: bonfire 10 / 20 / 30)
                 wins.append((EZ_MESSAGE - (p[0] & 0xFF), s, e))
+            elif etype == 232 and p:  # AllowVerticalTorsoAim: u8 x 4 (src/player_draw.c torso_aim)
+                wins.append((TORSO_AIM, s, e))
+                torso = p[0] & 0xFFFFFFFF
             elif etype == 65:  # ConsumeCurrentGoods: the quick item takes effect (64 CastHighlightedMagic = spells)
                 wins.append((ITEM_USE, s, e))
             elif etype == 300 and p[0] & 0xFFFF == GRAD_GRAVITY:  # s16 output, s16 input (0), f32 from, f32 to
@@ -248,7 +268,8 @@ def anim_record(inv, ent):
             "nroot": max(1, len(root)),
             "grad": [{"type": t, "start": r3(s), "end": r3(e), "v0": r3(a), "v1": r3(b)} for t, s, e, a, b in grads]
                     or [{"type": 0, "start": 0, "end": 0, "v0": 0, "v1": 0}],
-            "ngrad": len(grads), "blend": r4(tae_blend(events)), "move": ent["move"]}
+            "ngrad": len(grads), "blend": r4(tae_blend(events)), "move": ent["move"],
+            "torso": struct.unpack("<i", struct.pack("<I", torso))[0]}
 
 
 def main():

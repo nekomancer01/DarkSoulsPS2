@@ -5,6 +5,12 @@
 #include "camera_i.h"
 
 static V3 cam_eye, cam_right, cam_up, cam_fwd;
+float r_zoom = 1;
+
+void r_camera_fov(float fov_y)
+{
+    r_zoom = fov_y > 0 ? tanf(0.37524579f) / tanf(fov_y * 0.5f) : 1;  /* (21.5 deg: FOCAL_Y's own 43) */
+}
 
 void r_camera(V3 eye, V3 target)
 {
