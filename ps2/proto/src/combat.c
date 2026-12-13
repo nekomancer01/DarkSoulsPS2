@@ -792,6 +792,27 @@ int combat_hand_phys_corr(int hand, int judge)
     return ar ? ar->phys_corr : -1;
 }
 
+static CombatChr player_chr;
+
+int combat_throw_attack(int hand, int judge, float rate, CombatAttack *atk)
+{
+    const AtkRow *ar = combat_hand_atk(hand, judge);
+    if (!ar)
+        return 0;
+    for (int e = 0; e < 4; e++) {
+        const float v = (chr_stats.valid ? chr_stats.ar[hand][e] : e ? 0 : combat_player_ar()) *
+                        sp_atk_rate(&player_chr, e) * rate;
+        if (e)
+            atk->el[e - 1] = v;
+        else
+            atk->phys = v;
+    }
+    atk->atk_phys_rate = ar->phys_corr / 100.0f;
+    atk->el_rate[0] = ar->mag_corr / 100.0f, atk->el_rate[1] = ar->fire_corr / 100.0f;
+    atk->el_rate[2] = ar->thun_corr / 100.0f;
+    return 1;
+}
+
 /* the action's clip at t with the torso aim (TAE 232, player_torso_pose), not the whole drawn pose (no pose blend:
  * attack windows start after the action's fade-in; no foot placement offset for the hits: TECH_DEBT combat-15), the
  * bones up to `last` to world as model_draw places the model: rotate by yaw + pi (model faces -Z), translate to the
@@ -847,7 +868,6 @@ static void bones_world(const Player *p, int anim_id, float t, int last)
     }
 }
 
-static CombatChr player_chr;
 float combat_hit_a[3], combat_hit_b[3];  /* last blade capsule (debug drawing) */
 /* The attack's core: its ChrActionFlag 42 window (the whiff window, WHIFF_FLAG) open at the 60 Hz hit test at anim time
  * ts, by DSR's TAE event rule (player_esd.c flag_on: start <= t and t_prev < end, t_prev a 60 Hz frame back). DSR sets
