@@ -131,6 +131,9 @@ static const Goods *find_goods(u32 row)
     return 0;
 }
 
+int item_weapon_count(void) { return nwepn; }
+const ItemWeapon *item_weapon_at(int i) { return i >= 0 && i < nwepn ? &wepn[i] : 0; }
+
 const ItemWeapon *item_weapon(u32 id)
 {
     if (ITEM_CAT(id) != ITEM_WEAPON || !nwepn)
