@@ -19,6 +19,7 @@
 #include "player_anims.h"
 #include "player_i.h"
 #include "bullet.h"
+#include "progress.h"
 #include "speffect.h"
 
 CombatChr combat_dummy;
@@ -712,18 +713,33 @@ int combat_hand_phys_corr(int hand, int judge)
     return ar ? ar->phys_corr : -1;
 }
 
-/* the action's clip at t, not the drawn pose (no pose blend: attack windows start after the action's fade-in; no foot
- * placement offset: TECH_DEBT combat-15), the bones up to `last` to world as model_draw places the model: rotate by
- * yaw + pi (model faces -Z), translate to the feet; world[last] after the call */
+/* the action's clip at t with the torso aim (TAE 232, player_torso_pose), not the whole drawn pose (no pose blend:
+ * attack windows start after the action's fade-in; no foot placement offset for the hits: TECH_DEBT combat-15), the
+ * bones up to `last` to world as model_draw places the model: rotate by yaw + pi (model faces -Z), translate to the
+ * feet; world[last] after the call */
 static M34 world[SK_BONES_MAX];  /* gamedata_init refuses more bones */
+static int fade_in;  /* bones_world blends the player's fading-out action anim in (set by the bullet launch) */
+static int drawn_drop;  /* ... and sits the body at the drawn one's foot placement offset (the bullet launch) */
 static M34 place;  /* the model's placement (bones_world): the body dummies that follow no bone */
 static void bones_world(const Player *p, int anim_id, float t, int last)
 {
     static BoneLocal pose[MAX_BONES];
     model_sample(model_anim(anim_id), t, 0, pose);
+    if (fade_in) {
+        /* the drawn pose's fade-in (player_draw.c): the replaced action anim, running on, under the new one by
+         * smooth01(t / pose_blend) - a bullet at the anim's first frame leaves from mostly the old pose (live DSR: the
+         * Longbow's arrow at 4000's t 0 leaves 1.15 m above the feet, the hold 5510's dummy 2) */
+        static BoneLocal from[MAX_BONES];
+        model_sample(model_anim(anim_tab[p->fade_anim].id), p->fade_t + t, anim_tab[p->fade_anim].loop, from);
+        model_blend(from, pose, smooth01(t / p->pose_blend), pose);
+    }
+    player_torso_pose(p, pose);
     const float by = player_body_yaw(p);  /* the drawn body's yaw: the weapon hangs on its bones */
     float c = cosf(by + 3.14159265f), s = sinf(by + 3.14159265f);
-    place = (M34){{c, 0, s, 0, 1, 0, -s, 0, c, p->pos.x, p->pos.y, p->pos.z}};
+    /* (live DSR: the Longbow's level shot leaves 1.326 m above the feet on flat floor, 1.136 by Firelink's bonfire,
+     * where the floor under the feet spans 0.21 m: the arrow leaves the drawn body, sunk by its foot placement) */
+    const float y = p->pos.y + (drawn_drop ? player_draw_drop() : 0);
+    place = (M34){{c, 0, s, 0, 1, 0, -s, 0, c, p->pos.x, y, p->pos.z}};
     for (int i = 0; i <= last; i++) {
         M34 local = m34_from_qt(pose[i].q, pose[i].t);
         world[i] = sk_parent[i] < 0 ? m34_mul(&place, &local) : m34_mul(&world[(int)sk_parent[i]], &local);
@@ -794,6 +810,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
      * the judge's AtkParam_Pc row for that weapon's variation */
     const AnimData *an = anim >= 0 && anim < anim_count ? &anim_tab[anim] : 0;
     const int clip = an ? an->id : -1;
+    player_torso_frame(p, an, t, dt);
     for (int w = 0; an && w < an->nwin; w++) {
         const Window *aw = &an->win[w];
         if (aw->type > ATK_J || aw->type <= ATK_J - JUDGE_MAX || t < aw->start || t >= aw->end)
@@ -852,28 +869,59 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
             continue;
         fired |= 1ull << w;
         const int judge = BULLET_J - bw->type;
-        int type, id = combat_behavior_ref(p->anim_var, judge, &type), dummy = -1;
+        /* a bow / crossbow shoots by its usable ammo's variation (FUN_140341670 / FUN_1403597C0: the ammo's
+         * behaviorVariationId + the judge, 300 right / two-handed, 400 left), none without (f245 keeps the shot from
+         * starting) */
+        const int bow = bow_hand(hand), var = bow ? bow_shot_variation(p, hand) : p->anim_var;
+        if (var < 0)
+            continue;
+        int type, id = combat_behavior_ref(var, judge, &type), dummy = -1;
         for (int k = 0; k < an->nwin; k++)
             if (an->win[k].type <= BULLET_D && an->win[k].type > BULLET_D - DUMMY_MAX && an->win[k].start == bw->start)
                 dummy = BULLET_D - an->win[k].type;
         const BodyDummy *bd = dummy >= 0 ? body_dummy(dummy) : 0;
         if (type != 1 || !bd)
             continue;
-        const int mp = combat_behavior_mp(p->anim_var, judge);
+        const int mp = combat_behavior_mp(var, judge);
         if (mp > 0) {
             if (weapon_durability(p, hand) < 1)
                 continue;
             weapon_wear(p, hand, mp);
         }
         float pos[3], aim[3];
+        fade_in = p->fade_anim >= 0 && p->fade_anim < anim_count && anim_tab[p->fade_anim].id >= 0 && p->pose_blend > 0 &&
+                  t < p->pose_blend;
+        drawn_drop = 1;
         bones_world(p, clip, t, SK_BONES - 1);
+        fade_in = drawn_drop = 0;
         m34_apply(bd->bone < 0 ? &place : &world[bd->bone], bd->p, pos);
-        BulletOwner o = {TEAM_PLAYER, {0}, chr_stats.valid ? chr_stats.poise_dmg[hand] : WEP_POISE_DMG, p->anim_var,
-                         &player_chr, player_chr.pos};
-        for (int e = 0; e < 4; e++)
+        BulletOwner o = {TEAM_PLAYER, {0}, chr_stats.valid ? chr_stats.poise_dmg[hand] : WEP_POISE_DMG, var,
+                         &player_chr, player_chr.pos, 0, bow};
+        const int as = bow ? bow_ammo_slot(p, hand) - EQ_ARROW : -1;
+        for (int e = 0; e < 4; e++) {
             o.ar[e] = (chr_stats.valid ? chr_stats.ar[hand][e] : e ? 0 : combat_player_ar()) * sp_atk_rate(&player_chr, e);
-        const int locked = p->lock && combat_lock_point((const CombatChr *)p->lock, p->lock_pt, aim);
-        bullet_launch(&o, id, pos, p->yaw, locked ? aim : 0);
+            /* the shot: the bow's attack rating plus the ammo's attack base (ASSUMED: the status screen's AR passes
+             * both to FUN_1402D9CB0; the per-hit formula was not read), the ammo's saWeaponDamage as poise damage */
+            if (as >= 0 && as < 4 && chr_stats.valid)
+                o.ar[e] += chr_stats.ammo_ar[as][e];
+        }
+        if (as >= 0 && as < 4 && chr_stats.valid)
+            o.poise_dmg = chr_stats.ammo_poise[as];
+        if (bow) {
+            const ItemWeapon *bw_ = hand_weapon(hand);
+            o.dist_rate = bw_ && bw_->bow_dist > -100 ? bw_->bow_dist : 0;
+        }
+        /* the direction: along the facing, pitched by the torso aim (live DSR, free shots: the arrow's pitch is the
+         * camera's, -0.4 / +33.6 / -34.7 deg for 0 / +34.1 / -34.1, the bolts' too; DSR flies the dummy poly's matrix,
+         * FUN_140324860, which the torso turns); locked on, toward the target within the row's lockShootLimitAng; in
+         * the bow's aim mode with its camera fully in, along the view's centre (FUN_140324860's camera branch) */
+        float yaw = p->yaw, pitch = p->torso[0] + p->torso[1], view[3];
+        const int aiming = bow && p->aim && cam_aim_view(view);
+        if (aiming)
+            yaw = atan2f(view[0], view[2]), pitch = asinf(view[1] > 1 ? 1 : view[1] < -1 ? -1 : view[1]);
+        const int locked = !aiming && p->lock && combat_lock_point((const CombatChr *)p->lock, p->lock_pt, aim);
+        if (bullet_launch(&o, id, pos, yaw, pitch, locked ? aim : 0) && bow)
+            bow_shot_taken(p, hand);
     }
     bullet_update(dt);
     sp_update(dt);

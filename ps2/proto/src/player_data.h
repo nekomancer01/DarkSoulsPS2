@@ -2,7 +2,7 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef PLAYER_DATA_H
 #define PLAYER_DATA_H
-#define PLAYER_LAYOUT 0x845905d5u
+#define PLAYER_LAYOUT 0x3e242226u
 
 #include <stddef.h>
 
@@ -18,6 +18,7 @@
 #define EZ_MESSAGE (-300)  /* Window type of TAE 231 EzState message n: EZ_MESSAGE - n */
 #define ITEM_USE (-600)  /* Window type of TAE 65: the quick item takes effect */
 #define STAMINA_AT (-700)  /* Window type: the attack's stamina, at its first AttackBehavior / PCBehavior */
+#define TORSO_AIM (-900)  /* Window type: TAE 232 AllowVerticalTorsoAim (its bytes: AnimData.torso) */
 #define PARRY_AT (-800)  /* Window type: an AttackBehavior of AttackType 64 (Parry) */
 #define BEH_J (-12000)  /* Window type BEH_J - judge: an AttackBehavior / PCBehavior's BehaviorJudgeID (the weapon's variation row) */
 #define BEH_C (-14000)  /* BEH_C - judge: a PCBehavior's common row (judge, no variation) */
@@ -29,11 +30,12 @@
 #define DUMMY_MAX 1000
 #define BULLET_J (-22000)  /* BULLET_J - judge: a BulletBehavior (TAE 2); BULLET_D - dummy its dummy poly (c0000's), the same time */
 #define BULLET_D (-24000)
+#define SWITCH_WEAPON (-11000)  /* TAE 33 SwitchWeapon slot 2 / 3 (the ammo swap): SWITCH_WEAPON - slot */
 
 /* the moves (tools/weapon_moves.py MOVES): anims[ANIM_<move>] is the move's first version */
-enum { ANIM_IDLE, ANIM_WALK, ANIM_RUN, ANIM_DASH, ANIM_ROLL, ANIM_R1_1, ANIM_R1_2, ANIM_R1_3, ANIM_BACKSTEP, ANIM_JUMP, ANIM_FALL_DEATH, ANIM_FALL_DEATH_LOOP, ANIM_FALL_DEATH_LAND, ANIM_ESD_FALL_START, ANIM_ESD_FALL_LOOP, ANIM_ESD_LAND_1750, ANIM_ESD_LAND_1755, ANIM_ESD_LAND_1760, ANIM_ESD_JUMP_FALL, ANIM_ESD_LAND_1790, ANIM_ESD_FALL_IMPACT, ANIM_ESD_FALL_IMPACT_END, ANIM_ESD_LAND_DEATH, ANIM_ESD_LAND_DEATH_END, ANIM_R1_DASH, ANIM_R1_ROLL, ANIM_PLUNGE, ANIM_PLUNGE_LAND, ANIM_DAMAGE_2000, ANIM_DAMAGE_2001, ANIM_DAMAGE_2002, ANIM_DAMAGE_2003, ANIM_DAMAGE_2004, ANIM_DAMAGE_2005, ANIM_DAMAGE_2006, ANIM_DAMAGE_2007, ANIM_GUARD, ANIM_GUARD_END, ANIM_GUARD_MOVE, ANIM_GUARD_MOVE_END, ANIM_GUARD_HOLD, ANIM_GUARD_WALK, ANIM_GUARD_RUN, ANIM_GUARD_DASH, ANIM_GUARD_HIT_S, ANIM_GUARD_HIT_L, ANIM_GUARD_BREAK, ANIM_R2_1, ANIM_R2_2, ANIM_R2_3, ANIM_KICK, ANIM_JUMP_ATK, ANIM_PLUNGE_LAND_ATK, ANIM_PARRY, ANIM_BACKSTAB, ANIM_ESTUS_RAISE, ANIM_ESTUS_DRINK, ANIM_ESTUS_LOWER, ANIM_ESTUS_EMPTY, ANIM_ITEM_NONE, ANIM_ITEM_7500, ANIM_ITEM_7501, ANIM_ITEM_7502, ANIM_ITEM_7530, ANIM_ITEM_7540, ANIM_ITEM_7550, ANIM_ITEM_7560, ANIM_ITEM_7561, ANIM_ITEM_7562, ANIM_ITEM_7570, ANIM_ITEM_7571, ANIM_ITEM_7580, ANIM_ITEM_6212, ANIM_ITEM_6412, ANIM_SWITCH_L, ANIM_SWITCH_R, ANIM_SWITCH_END, ANIM_HOLD_1H_END, ANIM_R1_2H_1, ANIM_R1_2H_2, ANIM_R1_2H_3, ANIM_KICK_2H, ANIM_R2_2H_1, ANIM_R2_2H_2, ANIM_R2_2H_3, ANIM_JUMP_ATK_2H, ANIM_ROLL_B, ANIM_ROLL_L, ANIM_ROLL_R, ANIM_ROLL_M_F, ANIM_ROLL_M_B, ANIM_ROLL_M_L, ANIM_ROLL_M_R, ANIM_ROLL_H_F, ANIM_ROLL_H_B, ANIM_ROLL_H_L, ANIM_ROLL_H_R, ANIM_ROLL_O_F, ANIM_ROLL_O_B, ANIM_ROLL_O_L, ANIM_ROLL_O_R, ANIM_STEP_M, ANIM_STEP_H, ANIM_STEP_O, ANIM_WALK_B, ANIM_WALK_L, ANIM_WALK_R, ANIM_RUN_B, ANIM_RUN_L, ANIM_RUN_R, ANIM_RIPOSTE, ANIM_EVENT_FOG_WALK, ANIM_BONFIRE_LIGHT, ANIM_BONFIRE_KINDLE, ANIM_BONFIRE_SIT_0, ANIM_BONFIRE_LOOP_0, ANIM_BONFIRE_STAND_0, ANIM_BONFIRE_SIT_1, ANIM_BONFIRE_LOOP_1, ANIM_BONFIRE_STAND_1, ANIM_BONFIRE_SIT_2, ANIM_BONFIRE_LOOP_2, ANIM_BONFIRE_STAND_2, ANIM_PICKUP, ANIM_DASH_STOP, ANIM_WALK_M, ANIM_RUN_M, ANIM_DASH_M, ANIM_WALK_H, ANIM_RUN_H, ANIM_DASH_H, ANIM_TURN, ANIM_QUICK_TURN, ANIM_DASH_TURN, ANIM_DASH_STOP_M, ANIM_LOCK_TURN_L, ANIM_LOCK_TURN_R, ANIM_LOCK_TURN_LL, ANIM_LOCK_TURN_LR, ANIM_STOP_B, ANIM_STOP_L, ANIM_STOP_R, ANIM_WALK_M_B, ANIM_WALK_M_L, ANIM_WALK_M_R, ANIM_RUN_M_B, ANIM_RUN_M_L, ANIM_RUN_M_R, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R, ANIM_RUN_H_B, ANIM_RUN_H_L, ANIM_RUN_H_R, ANIM_STOP_STAND, ANIM_L_ATK_1, ANIM_L_ATK_2, ANIM_CAST_FAIL, ANIM_CAST_FAIL_R, ANIM_HEAVY, ANIM_HEAVY_2H, ANIM_HEAVY_L, ANIM_HEAVY_PARRY, ANIM_GUARD_HEAVY, ANIM_GUARD_MOVE_HEAVY, ANIM_R2_PLAIN_1, ANIM_R2_PLAIN_2, ANIM_R2_PLAIN_3, ANIM_R2_2H_PLAIN, ANIM_MOVES };
+enum { ANIM_IDLE, ANIM_WALK, ANIM_RUN, ANIM_DASH, ANIM_ROLL, ANIM_R1_1, ANIM_R1_2, ANIM_R1_3, ANIM_BACKSTEP, ANIM_JUMP, ANIM_FALL_DEATH, ANIM_FALL_DEATH_LOOP, ANIM_FALL_DEATH_LAND, ANIM_ESD_FALL_START, ANIM_ESD_FALL_LOOP, ANIM_ESD_LAND_1750, ANIM_ESD_LAND_1755, ANIM_ESD_LAND_1760, ANIM_ESD_JUMP_FALL, ANIM_ESD_LAND_1790, ANIM_ESD_FALL_IMPACT, ANIM_ESD_FALL_IMPACT_END, ANIM_ESD_LAND_DEATH, ANIM_ESD_LAND_DEATH_END, ANIM_R1_DASH, ANIM_R1_ROLL, ANIM_PLUNGE, ANIM_PLUNGE_LAND, ANIM_DAMAGE_2000, ANIM_DAMAGE_2001, ANIM_DAMAGE_2002, ANIM_DAMAGE_2003, ANIM_DAMAGE_2004, ANIM_DAMAGE_2005, ANIM_DAMAGE_2006, ANIM_DAMAGE_2007, ANIM_GUARD, ANIM_GUARD_END, ANIM_GUARD_MOVE, ANIM_GUARD_MOVE_END, ANIM_GUARD_HOLD, ANIM_GUARD_WALK, ANIM_GUARD_RUN, ANIM_GUARD_DASH, ANIM_GUARD_HIT_S, ANIM_GUARD_HIT_L, ANIM_GUARD_BREAK, ANIM_R2_1, ANIM_R2_2, ANIM_R2_3, ANIM_KICK, ANIM_JUMP_ATK, ANIM_PLUNGE_LAND_ATK, ANIM_PARRY, ANIM_BACKSTAB, ANIM_ESTUS_RAISE, ANIM_ESTUS_DRINK, ANIM_ESTUS_LOWER, ANIM_ESTUS_EMPTY, ANIM_ITEM_NONE, ANIM_ITEM_7500, ANIM_ITEM_7501, ANIM_ITEM_7502, ANIM_ITEM_7530, ANIM_ITEM_7540, ANIM_ITEM_7550, ANIM_ITEM_7560, ANIM_ITEM_7561, ANIM_ITEM_7562, ANIM_ITEM_7570, ANIM_ITEM_7571, ANIM_ITEM_7580, ANIM_ITEM_6212, ANIM_ITEM_6412, ANIM_SWITCH_L, ANIM_SWITCH_R, ANIM_SWITCH_END, ANIM_HOLD_1H_END, ANIM_R1_2H_1, ANIM_R1_2H_2, ANIM_R1_2H_3, ANIM_KICK_2H, ANIM_R2_2H_1, ANIM_R2_2H_2, ANIM_R2_2H_3, ANIM_JUMP_ATK_2H, ANIM_ROLL_B, ANIM_ROLL_L, ANIM_ROLL_R, ANIM_ROLL_M_F, ANIM_ROLL_M_B, ANIM_ROLL_M_L, ANIM_ROLL_M_R, ANIM_ROLL_H_F, ANIM_ROLL_H_B, ANIM_ROLL_H_L, ANIM_ROLL_H_R, ANIM_ROLL_O_F, ANIM_ROLL_O_B, ANIM_ROLL_O_L, ANIM_ROLL_O_R, ANIM_STEP_M, ANIM_STEP_H, ANIM_STEP_O, ANIM_WALK_B, ANIM_WALK_L, ANIM_WALK_R, ANIM_RUN_B, ANIM_RUN_L, ANIM_RUN_R, ANIM_RIPOSTE, ANIM_EVENT_FOG_WALK, ANIM_BONFIRE_LIGHT, ANIM_BONFIRE_KINDLE, ANIM_BONFIRE_SIT_0, ANIM_BONFIRE_LOOP_0, ANIM_BONFIRE_STAND_0, ANIM_BONFIRE_SIT_1, ANIM_BONFIRE_LOOP_1, ANIM_BONFIRE_STAND_1, ANIM_BONFIRE_SIT_2, ANIM_BONFIRE_LOOP_2, ANIM_BONFIRE_STAND_2, ANIM_PICKUP, ANIM_DASH_STOP, ANIM_WALK_M, ANIM_RUN_M, ANIM_DASH_M, ANIM_WALK_H, ANIM_RUN_H, ANIM_DASH_H, ANIM_TURN, ANIM_QUICK_TURN, ANIM_DASH_TURN, ANIM_DASH_STOP_M, ANIM_LOCK_TURN_L, ANIM_LOCK_TURN_R, ANIM_LOCK_TURN_LL, ANIM_LOCK_TURN_LR, ANIM_STOP_B, ANIM_STOP_L, ANIM_STOP_R, ANIM_WALK_M_B, ANIM_WALK_M_L, ANIM_WALK_M_R, ANIM_RUN_M_B, ANIM_RUN_M_L, ANIM_RUN_M_R, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R, ANIM_RUN_H_B, ANIM_RUN_H_L, ANIM_RUN_H_R, ANIM_STOP_STAND, ANIM_L_ATK_1, ANIM_L_ATK_2, ANIM_CAST_FAIL, ANIM_CAST_FAIL_R, ANIM_HEAVY, ANIM_HEAVY_2H, ANIM_HEAVY_L, ANIM_HEAVY_PARRY, ANIM_GUARD_HEAVY, ANIM_GUARD_MOVE_HEAVY, ANIM_R2_PLAIN_1, ANIM_R2_PLAIN_2, ANIM_R2_PLAIN_3, ANIM_R2_2H_PLAIN, ANIM_BOW_DRAW, ANIM_BOW_HOLD, ANIM_BOW_RELOAD, ANIM_XBOW_RAISE_L, ANIM_XBOW_HOLD_L, ANIM_XBOW_RELOAD_L, ANIM_XBOW_RAISE_R, ANIM_XBOW_HOLD_R, ANIM_XBOW_RELOAD_R, ANIM_AMMO_SWAP_R, ANIM_AMMO_SWAP_L, ANIM_MOVES };
 
-/* type: ChrActionFlag id, or -1 hit, -2 - sp regen %, ITEM_USE, STAMINA_AT, PARRY_AT, EZ_MESSAGE - n, BEH_J / BEH_C / THROW_J / ATK_J / BULLET_J - judge, TRAIL_B / TRAIL_T / BULLET_D - dummy */
+/* type: ChrActionFlag id, or -1 hit, -2 - sp regen %, ITEM_USE, STAMINA_AT, PARRY_AT, TORSO_AIM, EZ_MESSAGE - n, BEH_J / BEH_C / THROW_J / ATK_J / BULLET_J - judge, TRAIL_B / TRAIL_T / BULLET_D - dummy, SWITCH_WEAPON - slot */
 typedef struct {
     short type;
     float start;
@@ -59,7 +61,7 @@ typedef struct {
 } Grad;
 _Static_assert(sizeof(Grad) == 20 && offsetof(Grad, type) == 0 && offsetof(Grad, start) == 4 && offsetof(Grad, end) == 8 && offsetof(Grad, v0) == 12 && offsetof(Grad, v1) == 16, "Grad layout differs from tools/gamedata.py");
 
-/* id: model.bin's anim id (the clip it plays; -1 none); key: ESD anim id as resolved by c1_3: a00 ids as they are, every other set (aNN) NN * 10000 + id; blend: the default blend time (s) a new play of the anim fades in over, -1 none (tae_blend); move: the ANIM_<move> this anim is a version of (the move's first entry; another weapon's or the locomotion set's version of a move is a later entry) */
+/* id: model.bin's anim id (the clip it plays; -1 none); key: ESD anim id as resolved by c1_3: a00 ids as they are, every other set (aNN) NN * 10000 + id; blend: the default blend time (s) a new play of the anim fades in over, -1 none (tae_blend); move: the ANIM_<move> this anim is a version of (the move's first entry; another weapon's or the locomotion set's version of a move is a later entry); torso: its TAE 232 AllowVerticalTorsoAim bytes (byte 0 the up limit, 1 the down limit, 2 / 3 the dead zone above / below, degrees, < 0 none), 0 none */
 typedef struct {
     const char *name;
     int id;
@@ -75,8 +77,9 @@ typedef struct {
     int ngrad;
     float blend;
     int move;
+    int torso;
 } AnimData;
-_Static_assert(sizeof(AnimData) == 56 && offsetof(AnimData, name) == 0 && offsetof(AnimData, id) == 4 && offsetof(AnimData, key) == 8 && offsetof(AnimData, length) == 12 && offsetof(AnimData, loop) == 16 && offsetof(AnimData, speed) == 20 && offsetof(AnimData, win) == 24 && offsetof(AnimData, nwin) == 28 && offsetof(AnimData, root) == 32 && offsetof(AnimData, nroot) == 36 && offsetof(AnimData, grad) == 40 && offsetof(AnimData, ngrad) == 44 && offsetof(AnimData, blend) == 48 && offsetof(AnimData, move) == 52, "AnimData layout differs from tools/gamedata.py");
+_Static_assert(sizeof(AnimData) == 60 && offsetof(AnimData, name) == 0 && offsetof(AnimData, id) == 4 && offsetof(AnimData, key) == 8 && offsetof(AnimData, length) == 12 && offsetof(AnimData, loop) == 16 && offsetof(AnimData, speed) == 20 && offsetof(AnimData, win) == 24 && offsetof(AnimData, nwin) == 28 && offsetof(AnimData, root) == 32 && offsetof(AnimData, nroot) == 36 && offsetof(AnimData, grad) == 40 && offsetof(AnimData, ngrad) == 44 && offsetof(AnimData, blend) == 48 && offsetof(AnimData, move) == 52 && offsetof(AnimData, torso) == 56, "AnimData layout differs from tools/gamedata.py");
 
 /* a weapon set's anims (weapons.pak s<set> chunk ANIM, tools/export_weapons.py: a gamedata blob of this header's layout; their clips in chunk CLIP, model.c mdl_clips_add) */
 typedef struct {

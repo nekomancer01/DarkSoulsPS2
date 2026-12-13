@@ -40,6 +40,7 @@ void vu1_hash_frame(int on);  /* vu1.c: the map chain content hash of this frame
 #include "governor.h"  /* sheds optional work before a missed vsync (src/governor.c) */
 #include "testscript.h"
 #include "trail.h"
+#include "bullet.h"
 #include "pickup.h"
 #include "debug_hud.h"
 #include "world.h"
@@ -515,6 +516,7 @@ static void phase_emit(Frame *f)
         ot_flush();
     }
     trail_draw();    /* the player's weapon trail (trail.c, EE path) */
+    bullet_draw();   /* arrows and bolts (bullet.c, EE path) */
     bonfire_draw();  /* the bloodstain marker */
     debug_draw_world();  /* COMBAT_DUMMY hurtbox, blade capsule */
     f->t_char += ((ticks() - f->t1) / 294912.0f - f->t_char) * 0.1f;

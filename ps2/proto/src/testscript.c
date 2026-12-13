@@ -534,7 +534,7 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_LOCK: in->r3 = 1; break;
         case C_SQUARE: in->square = 1; break;
         case C_TRIANGLE: in->triangle = 1; break;
-        case C_DPAD: in->dpad = (int)c->a[0]; break;
+        case C_DPAD: in->dpad = in->dpad_held = (int)c->a[0]; break;
         case C_STATUS: status_test_add((int)c->a[0], (int)c->a[1], c->a[2], 1.0f, 10.0f, c->a[3]); break;                  /* one frame press */
         case C_L2: in->l2_held = 1; break;
         case C_BEHIND:
@@ -731,6 +731,7 @@ int test_input(Input *in, Player *pl, float *cam_yaw, float *cam_pitch, float dt
     *in = p->held;
     in->r1 = mv.r1, in->r1_held = mv.r1_held;
     in->r2_held |= mv.r2_held, in->l2_held |= mv.l2_held, in->r3 |= mv.r3, in->square |= mv.square, in->dpad |= mv.dpad, in->triangle |= mv.triangle;  /* one-frame presses (r2 / l2 commands) */
+    in->dpad_held |= mv.dpad_held;
     if (mv.my)  /* approach drives the stick itself */
         in->mx = mv.mx, in->my = mv.my, in->raw_x = mv.raw_x, in->raw_y = mv.raw_y;
     if (p->cam_on)

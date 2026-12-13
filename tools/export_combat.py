@@ -59,13 +59,17 @@ BULLET = Struct("BulletRow", [
     ("acc_time", FLOAT), ("r0", FLOAT), ("r1", FLOAT), ("spread", FLOAT), ("rehit", FLOAT), ("sp_shooter", INT),
     ("child", INT), ("sp", INT), ("num", S16), ("ang", S16), ("ang_iv", S16), ("pitch", S16), ("lock_ang", S16),
     ("launch", S16), ("follow", S8), ("emit", S8), ("pen", S8), ("pen_map", S8), ("both", S8), ("shared", S8),
-    ("attach", S8), ("pad", S8)],
+    ("attach", S8), ("pad", S8), ("model", INT), ("model_scale", FLOAT, 3), ("tr_time", FLOAT), ("tr_w", FLOAT, 2),
+    ("tr_rgba", INT, 4)],
     "Bullet row, sorted by id: atkId_Bullet (AtkParam_Pc), sfxId_Bullet / Hit, life (s, -1 endless), dist (m: past it "
     "the out-of-range gravity / accel), gravityIn / OutRange, initVellocity, accelIn / OutRange, max / minVellocity, "
     "accelTime, hitRadius, hitRadiusMax (-1 = hitRadius), spreadTime, dmgHitRecordLifeTime (s a target stays hit, <= 0 "
     "for good), spEffectIDForShooter, HitBulletID (the bullet it spawns, -1 none), spEffectId0, numShoot, shootAngle, "
     "shootAngleInterval, shootAngleXZ (deg above the horizontal), lockShootLimitAng, launchConditionType, FollowType, "
-    "EmittePosType, isPenetrate, isPenetrateMap, isHitBothTeam, isUseSharedHitList, attachEffectType")
+    "EmittePosType, isPenetrate, isPenetrateMap, isHitBothTeam, isUseSharedHitList, attachEffectType; model: the "
+    "weapons.pak model its sfxId_Bullet effect draws (10000 + the effect model's id: the arrow, the bolt; 0 none) and "
+    "its scale; its tracer (FFX action 40): TrailMaxTime (s, 0 none), Scale1Y / Scale2Y (the width at the head / the "
+    "tail, x BULLET_TRAIL_W in src/bullet.c), colour 0..0x80")
 SPROW = Struct("SpRow", [("id", INT), ("time", FLOAT), ("atk_rate", FLOAT, 4), ("flick", INT), ("state", INT),
                          ("targets", INT), ("dmg_lv", S8, 12)],
                "SpEffectParam row a weapon special's bullet puts on (spEffectIDForShooter / spEffectId0), sorted by id: "
@@ -110,8 +114,8 @@ def bullet_chain(bl, root):
     return out
 
 
-def bullet_value(bl, k):
-    """a Bullet row's BulletRow value"""
+def bullet_value(bl, k, model=None):
+    """a Bullet row's BulletRow value (model: (key, scale, tracer) of its effect, export_weapons.bullet_models)"""
     r3 = lambda v: round(v, 4)  # noqa: E731
     b = bl[k][1]
     return {"id": k, "atk": b["atkId_Bullet"], "sfx": b["sfxId_Bullet"], "sfx_hit": b["sfxId_Hit"], "life": r3(b["life"]),
@@ -124,7 +128,10 @@ def bullet_value(bl, k):
             "pitch": b["shootAngleXZ"], "lock_ang": b["lockShootLimitAng"], "launch": b["launchConditionType"],
             "follow": b["FollowType"], "emit": b["EmittePosType"], "pen": min(127, b["isPenetrate"]),
             "pen_map": b["isPenetrateMap"], "both": b["isHitBothTeam"], "shared": b["isUseSharedHitList"],
-            "attach": b["attachEffectType"], "pad": 0}
+            "attach": b["attachEffectType"], "pad": 0, "model": model[0] if model else 0,
+            "model_scale": list(model[1]) if model else [1, 1, 1],
+            "tr_time": model[2][0] if model and model[2] else 0, "tr_w": list(model[2][1]) if model and model[2]
+            else [0, 0], "tr_rgba": list(model[2][2]) if model and model[2] else [0, 0, 0, 0]}
 
 
 DMG_LV = ("S", "M", "L", "BlowM", "Push", "Strike", "BlowS", "Min", "Uppercut", "BlowLL", "Breath")  # dmgLv_* 1..11
@@ -144,7 +151,8 @@ def sp_value(sp, k):
 
 
 def bullet_empty():
-    return {k: 0 for k, *_ in BULLET.fields} | {"id": -1}
+    return {k: 0 for k, *_ in BULLET.fields} | {"id": -1, "model_scale": [1, 1, 1], "tr_w": [0, 0],
+                                                "tr_rgba": [0, 0, 0, 0]}
 
 
 def atk_value(atk, rid):

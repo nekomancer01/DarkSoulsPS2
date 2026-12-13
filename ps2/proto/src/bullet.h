@@ -20,12 +20,15 @@ typedef struct BulletOwner {
     int variation;
     CombatChr *src;
     const float *pos;  /* the shooter's feet (followed while the bullet follows) */
+    int dist_rate;     /* a bow's bowDistRate: the range (dist) + that percent (ASSUMED a percentage) */
+    int ammo;          /* an arrow / bolt: drawn as a shaft, stays stuck where it meets the map until its life ends */
 } BulletOwner;
 
-/* Launch Bullet row `id` of the owner's variation at pos, along yaw (radians, forward = (sin, 0, cos)), its row's
- * numShoot / shootAngle / shootAngleXZ applied; aim (optional): the lock target's point, turned toward within the
- * row's lockShootLimitAng. Returns how many bullets left (0: no row, pool full) */
-int bullet_launch(const BulletOwner *o, int id, const float pos[3], float yaw, const float *aim);
+/* Launch Bullet row `id` of the owner's variation at pos, along yaw (radians, forward = (sin, 0, cos)) and pitch
+ * (radians up), its row's numShoot / shootAngle / shootAngleXZ applied; aim (optional): the lock target's point, turned
+ * toward within the row's lockShootLimitAng. Returns how many bullets left (0: no row, pool full) */
+int bullet_launch(const BulletOwner *o, int id, const float pos[3], float yaw, float pitch, const float *aim);
+void bullet_draw(void);        /* the arrows and bolts as shafts (EE path) */
 void bullet_update(float dt);  /* flight, hits, ends and the bullets they launch; once a frame */
 int bullet_live(void);         /* bullets in flight (tests) */
 int bullet_uses_variation(int variation);  /* a live bullet flies by this variation's rows (weapres keeps it) */

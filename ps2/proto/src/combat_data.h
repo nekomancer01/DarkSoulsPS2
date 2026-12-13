@@ -2,7 +2,7 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef COMBAT_DATA_H
 #define COMBAT_DATA_H
-#define COMBAT_LAYOUT 0x7e451bc9u
+#define COMBAT_LAYOUT 0xc583f6bdu
 
 #include <stddef.h>
 
@@ -81,7 +81,7 @@ typedef struct {
 } BehaviorRow;
 _Static_assert(sizeof(BehaviorRow) == 16 && offsetof(BehaviorRow, id) == 0 && offsetof(BehaviorRow, ref_id) == 4 && offsetof(BehaviorRow, stamina) == 8 && offsetof(BehaviorRow, ref_type) == 10 && offsetof(BehaviorRow, mp) == 12 && offsetof(BehaviorRow, pad) == 14, "BehaviorRow layout differs from tools/gamedata.py");
 
-/* Bullet row, sorted by id: atkId_Bullet (AtkParam_Pc), sfxId_Bullet / Hit, life (s, -1 endless), dist (m: past it the out-of-range gravity / accel), gravityIn / OutRange, initVellocity, accelIn / OutRange, max / minVellocity, accelTime, hitRadius, hitRadiusMax (-1 = hitRadius), spreadTime, dmgHitRecordLifeTime (s a target stays hit, <= 0 for good), spEffectIDForShooter, HitBulletID (the bullet it spawns, -1 none), spEffectId0, numShoot, shootAngle, shootAngleInterval, shootAngleXZ (deg above the horizontal), lockShootLimitAng, launchConditionType, FollowType, EmittePosType, isPenetrate, isPenetrateMap, isHitBothTeam, isUseSharedHitList, attachEffectType */
+/* Bullet row, sorted by id: atkId_Bullet (AtkParam_Pc), sfxId_Bullet / Hit, life (s, -1 endless), dist (m: past it the out-of-range gravity / accel), gravityIn / OutRange, initVellocity, accelIn / OutRange, max / minVellocity, accelTime, hitRadius, hitRadiusMax (-1 = hitRadius), spreadTime, dmgHitRecordLifeTime (s a target stays hit, <= 0 for good), spEffectIDForShooter, HitBulletID (the bullet it spawns, -1 none), spEffectId0, numShoot, shootAngle, shootAngleInterval, shootAngleXZ (deg above the horizontal), lockShootLimitAng, launchConditionType, FollowType, EmittePosType, isPenetrate, isPenetrateMap, isHitBothTeam, isUseSharedHitList, attachEffectType; model: the weapons.pak model its sfxId_Bullet effect draws (10000 + the effect model's id: the arrow, the bolt; 0 none) and its scale; its tracer (FFX action 40): TrailMaxTime (s, 0 none), Scale1Y / Scale2Y (the width at the head / the tail, x BULLET_TRAIL_W in src/bullet.c), colour 0..0x80 */
 typedef struct {
     int id;
     int atk;
@@ -118,8 +118,13 @@ typedef struct {
     signed char shared;
     signed char attach;
     signed char pad;
+    int model;
+    float model_scale[3];
+    float tr_time;
+    float tr_w[2];
+    int tr_rgba[4];
 } BulletRow;
-_Static_assert(sizeof(BulletRow) == 104 && offsetof(BulletRow, id) == 0 && offsetof(BulletRow, atk) == 4 && offsetof(BulletRow, sfx) == 8 && offsetof(BulletRow, sfx_hit) == 12 && offsetof(BulletRow, life) == 16 && offsetof(BulletRow, dist) == 20 && offsetof(BulletRow, grav_in) == 24 && offsetof(BulletRow, grav_out) == 28 && offsetof(BulletRow, v0) == 32 && offsetof(BulletRow, acc_in) == 36 && offsetof(BulletRow, acc_out) == 40 && offsetof(BulletRow, vmax) == 44 && offsetof(BulletRow, vmin) == 48 && offsetof(BulletRow, acc_time) == 52 && offsetof(BulletRow, r0) == 56 && offsetof(BulletRow, r1) == 60 && offsetof(BulletRow, spread) == 64 && offsetof(BulletRow, rehit) == 68 && offsetof(BulletRow, sp_shooter) == 72 && offsetof(BulletRow, child) == 76 && offsetof(BulletRow, sp) == 80 && offsetof(BulletRow, num) == 84 && offsetof(BulletRow, ang) == 86 && offsetof(BulletRow, ang_iv) == 88 && offsetof(BulletRow, pitch) == 90 && offsetof(BulletRow, lock_ang) == 92 && offsetof(BulletRow, launch) == 94 && offsetof(BulletRow, follow) == 96 && offsetof(BulletRow, emit) == 97 && offsetof(BulletRow, pen) == 98 && offsetof(BulletRow, pen_map) == 99 && offsetof(BulletRow, both) == 100 && offsetof(BulletRow, shared) == 101 && offsetof(BulletRow, attach) == 102 && offsetof(BulletRow, pad) == 103, "BulletRow layout differs from tools/gamedata.py");
+_Static_assert(sizeof(BulletRow) == 148 && offsetof(BulletRow, id) == 0 && offsetof(BulletRow, atk) == 4 && offsetof(BulletRow, sfx) == 8 && offsetof(BulletRow, sfx_hit) == 12 && offsetof(BulletRow, life) == 16 && offsetof(BulletRow, dist) == 20 && offsetof(BulletRow, grav_in) == 24 && offsetof(BulletRow, grav_out) == 28 && offsetof(BulletRow, v0) == 32 && offsetof(BulletRow, acc_in) == 36 && offsetof(BulletRow, acc_out) == 40 && offsetof(BulletRow, vmax) == 44 && offsetof(BulletRow, vmin) == 48 && offsetof(BulletRow, acc_time) == 52 && offsetof(BulletRow, r0) == 56 && offsetof(BulletRow, r1) == 60 && offsetof(BulletRow, spread) == 64 && offsetof(BulletRow, rehit) == 68 && offsetof(BulletRow, sp_shooter) == 72 && offsetof(BulletRow, child) == 76 && offsetof(BulletRow, sp) == 80 && offsetof(BulletRow, num) == 84 && offsetof(BulletRow, ang) == 86 && offsetof(BulletRow, ang_iv) == 88 && offsetof(BulletRow, pitch) == 90 && offsetof(BulletRow, lock_ang) == 92 && offsetof(BulletRow, launch) == 94 && offsetof(BulletRow, follow) == 96 && offsetof(BulletRow, emit) == 97 && offsetof(BulletRow, pen) == 98 && offsetof(BulletRow, pen_map) == 99 && offsetof(BulletRow, both) == 100 && offsetof(BulletRow, shared) == 101 && offsetof(BulletRow, attach) == 102 && offsetof(BulletRow, pad) == 103 && offsetof(BulletRow, model) == 104 && offsetof(BulletRow, model_scale) == 108 && offsetof(BulletRow, tr_time) == 120 && offsetof(BulletRow, tr_w) == 124 && offsetof(BulletRow, tr_rgba) == 132, "BulletRow layout differs from tools/gamedata.py");
 
 /* SpEffectParam row a weapon special's bullet puts on (spEffectIDForShooter / spEffectId0), sorted by id: effectEndurance (s, -1 for good), physics / magic / fire / thunderAttackPowerRate, defFlickPower, stateInfo, effectTarget flags (1 self, 2 friend, 4 enemy), dmgLv_S .. dmgLv_Breath at [1..11] (the damage level that level n is replaced by, 0 kept) */
 typedef struct {

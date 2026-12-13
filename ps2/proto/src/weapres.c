@@ -155,6 +155,14 @@ static const HandRow *hand_of(unsigned row)
  * the region's free or unwanted room only. A weapon's sets are those of the hand it is in, and of a set only that
  * hand's part (WIDX HAND: a shield held left loads neither the a23 fallbacks it would play held right nor the right-hand
  * moves of a48; a dagger held left the 8 anims of a20 its parry and left attacks play, 40 of a20's 388 KB) */
+static int has_key(const int kind[], const int key[], int n, int k, int v)
+{
+    for (int i = 0; i < n; i++)
+        if (kind[i] == k && key[i] == v)
+            return 1;
+    return 0;
+}
+
 static int wanted(int kind[], int key[], int req[], int max)
 {
     const ItemWeapon *w[6] = {hand_held(HAND_R), hand_held(HAND_L), slot_weapon(EQ_WEP_R1), slot_weapon(EQ_WEP_R2),
@@ -167,6 +175,20 @@ static int wanted(int kind[], int key[], int req[], int max)
         const int k[2] = {K_MESH, K_VAR}, v[2] = {w[i]->model, w[i]->variation};
         for (int j = 0; j < 2 && n < max; j++)
             kind[n] = k[j], key[n] = v[j], req[n++] = i < 2;
+        /* a held bow / crossbow shoots by its ammo's rows (FUN_140341670: the ammo's behaviorVariationId): every ammo
+         * slot's variation (arrows for a bow, bolts for a crossbow) with it */
+        for (int a = 0; i < 2 && (w[i]->category == 10 || w[i]->category == 11) && a < 2 && n < max; a++) {
+            const u32 aid = equip_item((w[i]->category == 10 ? EQ_ARROW : EQ_BOLT) + a * 2);
+            const ItemWeapon *am = aid ? item_weapon(aid) : 0;
+            if (!am)
+                continue;
+            kind[n] = K_VAR, key[n] = am->variation, req[n++] = 1;
+            /* and the models its bullets draw (the arrow / bolt in flight), once its rows are in */
+            const VariationRows *vr = weapres_variation(am->variation);
+            for (int b = 0; vr && b < vr->nbullets && n < max; b++)
+                if (vr->bullets[b].model > 0 && !has_key(kind, key, n, K_MESH, vr->bullets[b].model))
+                    kind[n] = K_MESH, key[n] = vr->bullets[b].model, req[n++] = 1;
+        }
         const HandRow *hr = hand_of(w[i]->row);
         const int ns = hr ? (right[i] ? hr->nr : hr->nl) : 0;
         const unsigned char *ss = hr ? (right[i] ? hr->right : hr->left) : 0;
