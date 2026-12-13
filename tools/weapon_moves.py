@@ -239,6 +239,14 @@ MOVES = [
     ("HEAVY_PARRY", 0, 5130, False, "FC"),
     ("GUARD_HEAVY", 2, G1(130), False, "CC"),
     ("GUARD_MOVE_HEAVY", 2, G1(136), False, "CC"),
+    # A weapon special's plain twin: a weapon whose isDurabilityDivergence allows the hand (ESD f312) swings it, the
+    # same clip without the BulletBehavior, while its durability is 0 (f311 < 0; live DSR: the Drake Sword at
+    # durability 0 plays a58 4305, at 1 its 4300 with the shockwave): group 1 states 92 / 91 / 93 (3305 / 3306 /
+    # 3315, the R2 chain), 118 (4305 two-handed; the left hand's state 57 plays L_ATK_2)
+    ("R2_PLAIN_1", 1, 3305, False, "CC"),
+    ("R2_PLAIN_2", 1, 3306, False, "CC"),
+    ("R2_PLAIN_3", 1, 3315, False, "CC"),
+    ("R2_2H_PLAIN", -1, 4305, False, "CC"),
 ]
 
 

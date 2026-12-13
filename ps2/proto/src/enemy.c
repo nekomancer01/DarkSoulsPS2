@@ -44,6 +44,7 @@
 #include "ev_chr.h"
 #include "npc.h"
 #include "sound.h"
+#include "speffect.h"
 #include "ragdoll.h"
 #include "nav.h"
 #include "pickup.h"
@@ -2291,8 +2292,11 @@ static void update_one(Enemy *e, Player *pl, float dt)
     int moving = !e->cc.dead && !e->air && (e->act < 0 || act_ended(e)) && e->loco_enabled && o->move;
     int loco = 0;
     if (moving) {
-        float rel = wrap(o->move_yaw - e->yaw), speed = o->run ? t->run_speed : t->walk_speed;
-        loco = o->run ? 500 : fabsf(rel) < PI / 4 ? 200 : fabsf(rel) > 3 * PI / 4 ? 201 : rel > 0 ? 202 : 203;
+        /* SpEffect stateInfo 102 (the Stone Greatsword's aura, SpEffect 500): the AI's run becomes a walk (READ:
+         * EnemyCtrl's move request FUN_14037fb90 passes HasState(102) to WalkAnim, which turns gait 1 into 0) */
+        const int run = o->run && !sp_state(&e->cc, 102);
+        float rel = wrap(o->move_yaw - e->yaw), speed = run ? t->run_speed : t->walk_speed;
+        loco = run ? 500 : fabsf(rel) < PI / 4 ? 200 : fabsf(rel) > 3 * PI / 4 ? 201 : rel > 0 ? 202 : 203;
         LG_BEGIN(walk);
         mv_tag = MV_WALK;
         V3 p0 = e->pos;

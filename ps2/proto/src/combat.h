@@ -157,6 +157,12 @@ float combat_player_ar(void);
  * (combat.gd); 0 / -1 when there is none (not loaded yet) */
 int combat_behavior_stamina(int variation, int judge);
 int combat_behavior_ref(int variation, int judge, int *ref_type);
+int combat_behavior_mp(int variation, int judge);  /* the row's mp: a weapon special's durability cost */
+/* combat_sweep against a hit list of the caller's (bit i: combat slot i, skipped once hit; set by its hits); *slots
+ * gets this sweep's hits (may be NULL) */
+int combat_sweep_list(const float a[3], const float b[3], float r, const CombatAttack *atk, unsigned *list,
+                      unsigned *slots);
+CombatChr *combat_chr(int slot);  /* the character registered in a slot (NULL none) */
 /* atkPhysCorrection of the AtkParam_Pc row a judge names for the weapon in a hand, -1 none (the throws) */
 int combat_hand_phys_corr(int hand, int judge);
 float combat_damage_f(float atk, float def);

@@ -48,13 +48,18 @@ JUDGE_MAX = 2000
 # Window types of a weapon trail (TAE 118 SpawnFFX_Blade of the right weapon, src/trail.c): TRAIL_B - base dummy poly,
 # TRAIL_T - tip, two windows over the same time
 TRAIL_B, TRAIL_T, DUMMY_MAX = -20000, -21000, 1000
+# Window types of a BulletBehavior (TAE 2: DummyPolyID, unk, BehaviorJudgeID): BULLET_J - judge (the weapon variation's
+# BehaviorParam_PC row, refType 1: its Bullet row, src/bullet.c; a weapon special's shockwave / wave / burst, a bow's
+# arrow) and BULLET_D - the dummy poly it leaves from (c0000's body dummies: 1 the right hand, 3 the left, 9 the
+# pelvis, 100 / 101 / 111 along the right weapon), two windows over the same time
+BULLET_J, BULLET_D = -22000, -24000
 TAE_BLADE = 118  # SpawnFFX_Blade (DSAnimStudio TAE.Template.DS1.xml): FFXID s32, DummyPolySource s16, BladeBase s16, ..
 WARRIOR = 3000
 
 
 WINDOW = Struct("Window", [("type", S16), ("start", FLOAT), ("end", FLOAT)],
                 "type: ChrActionFlag id, or -1 hit, -2 - sp regen %, ITEM_USE, STAMINA_AT, PARRY_AT, EZ_MESSAGE - n, "
-                "BEH_J / BEH_C / THROW_J / ATK_J - judge, TRAIL_B / TRAIL_T - dummy")
+                "BEH_J / BEH_C / THROW_J / ATK_J / BULLET_J - judge, TRAIL_B / TRAIL_T / BULLET_D - dummy")
 ROOT = Struct("RootSample", [("x", FLOAT), ("z", FLOAT), ("yaw", FLOAT)], "30 fps; forward is -z")
 GRAD = Struct("Grad", [("type", S16), ("start", FLOAT), ("end", FLOAT), ("v0", FLOAT), ("v1", FLOAT)],
               "value ramp from v0 at start to v1 at end: type 27 gravity multiplier, 236 root-motion reduction")
@@ -110,7 +115,10 @@ def HEADER():
                "BEH_J) */",
                f"#define TRAIL_B ({TRAIL_B})  /* TRAIL_B / TRAIL_T - dummy: a weapon trail's base / tip */",
                f"#define TRAIL_T ({TRAIL_T})",
-               f"#define DUMMY_MAX {DUMMY_MAX}"] +
+               f"#define DUMMY_MAX {DUMMY_MAX}",
+               f"#define BULLET_J ({BULLET_J})  /* BULLET_J - judge: a BulletBehavior (TAE 2); BULLET_D - dummy its "
+               "dummy poly (c0000's), the same time */",
+               f"#define BULLET_D ({BULLET_D})"] +
               ["", "/* the moves (tools/weapon_moves.py MOVES): anims[ANIM_<move>] is the move's first version */",
                "enum { " + ", ".join(f"ANIM_{c}" for c, *_ in weapon_moves.MOVES) + ", ANIM_MOVES };"])
     names = [("START_END", "start_end", "Warrior END"),
@@ -182,6 +190,11 @@ def anim_record(inv, ent):
                 wins.append((ATK_J - p[2], s, e))
                 if not any(w[0] == STAMINA_AT for w in wins):
                     wins.append((STAMINA_AT, s, e))
+            elif etype == 2 and len(p) >= 3 and 0 <= p[2] < JUDGE_MAX and 0 <= p[0] < DUMMY_MAX:
+                # BulletBehavior (DummyPolyID, unk, BehaviorJudgeID): the bullet leaves at the event's start (live DSR:
+                # the Drake Sword's durability drops at a58 4300's 1.233 s event); src/bullet.c spawns it
+                wins.append((BULLET_J - p[2], s, e))
+                wins.append((BULLET_D - p[0], s, e))
             elif etype == TAE_BLADE and len(p) >= 3:  # SpawnFFX_Blade: the weapon trail (DummyPolySource 2: the
                 # right weapon; src/trail.c draws it from the anim's weapon)
                 src, base = struct.unpack("<hh", struct.pack("<I", p[1]))

@@ -14,7 +14,9 @@ Entries (each a chunk file, tools/chunkfile.py):
   l<set>    'WSET' the same for the moves of a weapon held in the left hand (the parry, the left attacks, the guards:
             a few anims of sets whose right-hand parts are whole movesets)
   v<var>    'WVAR' per behaviorVariationId: VROW v1 a VariationRows gamedata blob of combat.gd's layout, the
-            variation's BehaviorParam_PC rows and the AtkParam_Pc rows they name (stamina, hits: src/combat.c)
+            variation's BehaviorParam_PC rows and the AtkParam_Pc rows they name (stamina, hits: src/combat.c), the
+            Bullet rows its refType-1 rows name (a weapon special's shockwave / wave / burst and the bullets each
+            spawns: src/bullet.c) with their AtkParam_Pc rows
   index     'WIDX': HAND v1 {u32 weapon base row; u8 nr, nl; u8 right[11], left[11]} per weapon: the sets its moves
             land in held right (s<set>) and held left (l<set>); src/weapres.c loads a weapon's own hand's
 Textures: the largest mip with sides <= 256, widened to 128 for PSMT8 and squashed to at most 16 KB of pixels (a
@@ -156,10 +158,20 @@ def variation_entry(P, v):
     rows = sorted(k for k in beh if 100000000 + v * 1000 <= k < 100000000 + v * 1000 + 1000)
     if not rows:
         return None
-    refs = sorted({beh[k][1]["refId"] for k in rows if beh[k][1]["refType"] == 0} & set(atk))
+    bl = P["Bullet"]
+    bullets = sorted({b for k in rows if beh[k][1]["refType"] == 1
+                      for b in export_combat.bullet_chain(bl, beh[k][1]["refId"])})
+    refs = sorted(({beh[k][1]["refId"] for k in rows if beh[k][1]["refType"] == 0} |
+                   {bl[b][1]["atkId_Bullet"] for b in bullets}) & set(atk))
     value = {"rows": [export_combat.behavior_value(beh, k) for k in rows], "nrows": len(rows),
              "atk": [export_combat.atk_value(atk, r) for r in refs] or [export_combat.atk_value(atk, None)],
-             "natk": len(refs)}
+             "natk": len(refs),
+             "bullets": [export_combat.bullet_value(bl, b) for b in bullets] or [export_combat.bullet_empty()],
+             "nbullets": len(bullets)}
+    sp = P["SpEffectParam"]
+    sps = sorted({bl[b][1][f] for b in bullets for f in ("spEffectId0", "spEffectIDForShooter")} & set(sp))
+    value["sp"] = [export_combat.sp_value(sp, k) for k in sps] or [export_combat.sp_value(sp, None)]
+    value["nsp"] = len(sps)
     return chunkfile.pack("WVAR", [("VROW", 1, gamedata.blob("combat", export_combat.VARROWS, value))])
 
 
