@@ -118,6 +118,18 @@ int move_set(void)
     return r <= 0.25f ? 0 : r <= 0.5f ? 1 : r <= 1.0f ? 2 : 3;
 }
 
+/* The position inside the load class (PlayerIns vt+0x580 FUN_1403608a0 -> FUN_1402e1a70(equip weight, max load)):
+ * r = weight / max; r / 0.25 light, (r - 0.25) / 0.25 medium, (r - 0.5) / 0.5 heavy, 0 overloaded (constants read
+ * from the exe: 0x141A2B580 0.25, 0x141A2B444 0.5). The input of the rolls' and steps' TAE 300 cancel ramps: the
+ * lighter inside its class, the earlier the roll can be left */
+float load_class_pos(void)
+{
+    float r = !chr_stats.valid || chr_stats.equip_max <= 0 ? PL_EQUIP_WEIGHT / (40.0f + PL_END)
+                                                             : chr_stats.equip_weight / chr_stats.equip_max;
+    float v = r > 1 ? 0 : r > 0.5f ? (r - 0.5f) / 0.5f : r > 0.25f ? (r - 0.25f) / 0.25f : r / 0.25f;
+    return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
 /* The locomotion loops of each movement set (MoveParam walkF / dashF / superDash of rows 0 / 5 / 10; row 15 has no
  * run or dash: it walks the heavy walk) and the gait of a loop (ESD f219: 1 walk, 2 run, 3 dash). As a00's anims:
  * DSR plays the ids from the weapon's locomotion set (FUN_140325f70 weaponSel 2: two-handing the Longsword, a10; live

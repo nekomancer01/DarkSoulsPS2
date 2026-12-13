@@ -343,7 +343,8 @@ void lock_turn(Player *p, float want)
 
 /* Root-motion reduction (TAE 236, FUN_140343660 / FUN_14037c250): delta *= 1 - clamp(v * (1 - mobility), 0, 1);
  * mobility = PlayerIns vtable+0x5A0 FUN_140360bf0 = FUN_1402e1c20(equip weight / max load): < 0.5 -> 0.9,
- * 0.5 -> 0.75, <= 1 -> 0.85, > 1 -> 0.6. Warrior: 21.4 / 52 (max load 40 + END: FUN_140362340 not decoded) */
+ * 0.5 -> 0.75, <= 1 -> 0.85, > 1 -> 0.6. Warrior: 21.4 / 52 (max load FUN_140362340 = FUN_1402e19b0, 1.0 x END + 40
+ * (0x141A2B354 / 0x141A2B264, read live), x the rings' factor FUN_140403d80, not modelled) */
 #define MOBILITY 0.9f
 
 /* Value of a TAE ramp (Grad) of this type at t, or `none` outside every window */
@@ -936,7 +937,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
          * moved by its clip: the locomotion takes it over next frame (lb_act, fading out), as after an action the ESD
          * ends, not on this frame as well (two moves in one frame) */
         if (p->state == ST_LAND && !p->turning &&
-            (p->t >= anims[p->anim].length || (moving && in_window(p->anim, FLAG_MOVE_CANCEL, p->t))))
+            (p->t >= anims[p->anim].length || (moving && (p->ctx_a0 & CTX_A0_MOVE_CANCEL))))
             p->state = ST_IDLE, land_ended = 1;
     }
 

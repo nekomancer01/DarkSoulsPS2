@@ -45,6 +45,8 @@ void turn_toward(Player *p, float target, float dt);
 void face_snap(Player *p, float yaw);  /* the facing snaps to yaw; the drawn body follows (body_turn) */
 void body_turn(Player *p, float dt);
 int move_set(void);
+float load_class_pos(void);
+#define CTX_A0_MOVE_CANCEL 0x20  /* ctx+0xA0 bit 5: ChrActionFlag 11 / 78 or flag 11's TAE 300 ramp (FUN_14037b3e0) */  /* the position inside the equip load class, 0..1 (TAE 300 cancel ramps' input 1) */
 /* the locomotion loops (walk / run / dash) per movement set as a00's anims, which loco_clip plays from the weapon's
  * locomotion set (two-handing the Longsword: a10's), and a loop's gait (ESD f219: 1 walk, 2 run, 3 dash) */
 extern const int loco_anim[4][3];

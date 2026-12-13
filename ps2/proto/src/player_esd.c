@@ -133,13 +133,49 @@ static void apply_flag(Player *p, int f)
             p->ctx_a4 |= a4[i].bit;
 }
 
-/* A ChrActionFlag window active at anim time t. TAE times sit on the 30 fps grid and t sums 1/30 steps in float, so
- * the start compares with 1/60 s of slack, half a 30 Hz frame (a window must not start a frame late by rounding; in
- * the Lab at 60 Hz the slack is a whole DSR frame, and the 60 Hz results were measured with it). (The Anim Cancel
- * windows of anims with flag 72 arrive already advanced by its ArgA: tools/export_player.py, TECH_DEBT esd-14.) */
-static int flag_on(const Window *w, float t)
+/* A ChrActionFlag window active over the frame's anim time range (t0, t1], as DSR's TAE event query has it
+ * (FUN_140444780(tae, t_prev, t_now): an event is reported when start <= t_now and t_prev < end): a window opens on
+ * the frame whose time reaches its start and holds through the frame its end falls in. Live DSR: a00 700's R1 Anim
+ * Cancel (flag 4) from 0.800 and 680's from 0.600, the rolling / backstep attacks start on the frames the roll and the
+ * backstep reach those times (48 and 36 DSR frames in); a 1/60 s slack on the start here began them a frame early at
+ * 60 Hz, every bone a frame ahead through the attack (the hands 25-48 cm at the swing). FLAG_EPS: TAE times on the
+ * 30 fps grid against float sums of the frame steps. (Anim Cancel flags also open early through TAE 300 ramps:
+ * cancel_ramps.) */
+#define FLAG_EPS 1e-4f
+static int flag_on(const Window *w, float t0, float t1)
 {
-    return t >= w->start - 1 / 60.0f && t < w->end;
+    if (t1 < t0)  /* (a loop wrapped this frame: (t0, length] and [0, t1]) */
+        return t0 < w->end || w->start <= t1 + FLAG_EPS;
+    return w->start <= t1 + FLAG_EPS && t0 < w->end;
+}
+
+/* TAE 300 ChrActionGradient on an Anim Cancel flag (FUN_1403410f0): over its window (flag_on's rule) the ramp's value
+ * at the frame's time is from + (to - from) x (t - start) / (end - start), not clamped; while the input is below it
+ * the flag is set. Every such ramp in c0000 runs 0 -> 1 and ends where its flag's TAE window starts, so it opens the
+ * cancel early: input 1 (the load class position, load_class_pos) on the rolls and steps (live DSR: a00 710 at 38 %
+ * load, position 0.52, left for the rolling attack at 1.067 s against its flag 4 at 1.100; 720 at 76 % at 1.567
+ * against 1.600; 700 at 24 %, 0.96, at 0.800), input 2 (the attacking hand's weaponWeightRate: 0 for most weapons,
+ * then the frame after the ramp starts) on the weapons' attacks (live a23 3000 flag 4 at 0.683, its ramp from 0.667) */
+static void cancel_ramps(Player *p, int anim, float t0, float t1)
+{
+    static const unsigned char flags[] = RAMP_FLAGS;
+    const AnimData *a = &anims[anim];
+    for (int i = 0; i < a->nwin; i++) {
+        const Window *w = &a->win[i];
+        if (w->type < CANCEL_RAMP || w->end <= w->start || !flag_on(w, t0, t1))
+            continue;
+        const int input = (w->type >> 8) & 0x3F;
+        const ItemWeapon *wp = input == 2 ? hand_weapon(p->anim_hand) : 0;
+        const float in = input == 1 ? load_class_pos() : wp ? wp->weight_rate / 100.0f : 0,
+                    v = (t1 - w->start) / (w->end - w->start);  /* (the ramp 0 -> 1, export_player.py) */
+        /* (a tie does not set it: live DSR, the medium save at exactly 37.5 %, position 0.500, left its roll as the
+         * ramp passed 0.667, not on the frame it reached 0.500) */
+        if (in >= v - 1e-4f)
+            continue;
+        for (unsigned b = 0; b < sizeof flags; b++)
+            if (w->type & 1 << b)
+                apply_flag(p, flags[b]);
+    }
 }
 
 /* Before the ESD steps: this frame's flags from the playing anim's TAE windows, then the request latches */
@@ -158,11 +194,15 @@ void update_requests(Player *p)
         /* the anim time this frame reaches (the ESD steps after the anim advances): live DSR buffers an R1 pressed on
          * the frame its Key Input window opens (a second R1 0.50 s into the first chains, 0.45 s does not); the time
          * before the advance was a 30 Hz frame stale and missed it */
-        float adv = p->hitstop > 0 ? 0 : p->frame_dt;
-        float t = playing_anim(p) ? p->t + adv : fmodf(p->loco_t + p->frame_dt, loop_len(anim));
+        const float adv = p->hitstop > 0 ? 0 : p->frame_dt;
+        const int act = playing_anim(p);
+        const float t0 = act ? p->t : fmodf(p->loco_t, loop_len(anim)),
+                    t1 = act ? p->t + adv : fmodf(p->loco_t + p->frame_dt, loop_len(anim));
         for (int i = 0; i < a->nwin; i++)
-            if (a->win[i].type > 0 && flag_on(&a->win[i], t))
+            if (a->win[i].type > 0 && a->win[i].type < CANCEL_RAMP && flag_on(&a->win[i], t0, t1))
                 apply_flag(p, a->win[i].type);
+        if (act)
+            cancel_ramps(p, anim, t0, t1);
     }
     /* an upper-body anim the archives lack (the two-hand changes a00 30 / 42 / 90): its state waits for flags that
      * never come, so it gets the idle anim's (a00 0: 4 16 26 29 31 32; ASSUMED) */
@@ -172,11 +212,13 @@ void update_requests(Player *p)
             apply_flag(p, idle_flags[i]);
     }
     /* the upper-body layer's anim carries ChrActionFlags too (the weapon switch end a00 86: flag 32 lets group 1
-     * state 221 take the next switch; guard poses: flags 21 / 22 hold windows) */
+     * state 221 take the next switch; guard poses: flags 21 / 22 hold windows); its clock moves on after this */
     if (p->ovl_anim >= 0) {
         const AnimData *a = &anims[p->ovl_anim];
+        const float len = anims[p->ovl_anim].length,
+                    t1 = p->ovl_loop && len > 0 ? fmodf(p->ovl_t + p->frame_dt, len) : p->ovl_t + p->frame_dt;
         for (int i = 0; i < a->nwin; i++)
-            if (a->win[i].type > 0 && flag_on(&a->win[i], p->ovl_t))
+            if (a->win[i].type > 0 && a->win[i].type < CANCEL_RAMP && flag_on(&a->win[i], p->ovl_t, t1))
                 apply_flag(p, a->win[i].type);
     }
     /* FUN_140388020: no stamina, no buffered requests */
@@ -335,7 +377,10 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
             break;
         }
         v = !(esd_action(p) || p->state == ST_DEAD) || (p->t >= anims[p->anim].length && !p->chain_next) ||
-            (esd_moving && in_window(p->anim, FLAG_MOVE_CANCEL, p->t));
+            (esd_moving && (p->ctx_a0 & CTX_A0_MOVE_CANCEL));
+        /* (the move cancel is ctx+0xA0 bit 5 as this frame's TAE set it, FUN_14037b3e0: flag 11's window or its TAE
+         * 300 ramp, update_requests; reading flag 11's window alone missed the ramps, an R1 left by the stick 83 ms
+         * late) */
         /* (the move cancel at the anim's time, not a frame ahead: live DSR plays a run's quick turn a00 640 for 6
          * frames, its window from 0.1 s; the rolls' and attacks' exits are the same either way in every recording) */
         break;
