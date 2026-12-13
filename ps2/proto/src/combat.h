@@ -185,6 +185,9 @@ int combat_sweep_list(const float a[3], const float b[3], float r, const CombatA
 CombatChr *combat_chr(int slot);  /* the character registered in a slot (NULL none) */
 /* atkPhysCorrection of the AtkParam_Pc row a judge names for the weapon in a hand, -1 none (the throws) */
 int combat_hand_phys_corr(int hand, int judge);
+/* a throw's attack (backstab / riposte, player.c): every element of the hand's AR x its SpEffect rates x rate, with that
+ * judge's AtkParam_Pc corrections; 0 when the judge names no row */
+int combat_throw_attack(int hand, int judge, float rate, CombatAttack *atk);
 float combat_damage_f(float atk, float def);
 float combat_fall_rate(float h);
 
