@@ -34,6 +34,7 @@
  * PROFILE             | off      | make     | -DPROFILE                                     | core   | init  | prof.h        | per-pass EE cycles and cache misses (make PROFILE=1)
  * GPROF               | off      | make     | -DPROFILE -DGPROF                             | core   | init  | prof.c        | gprof sampling build (make GPROF=1, tools/ps2-gprof.sh)
  * HEAPMAP             | off      | make     | -DHEAPMAP                                     | core   | #203  | hitch.c       | heap census per caller in the EE log (make HEAPMAP=1, tools/heapmap.py)
+ * START_ALL_WEAPONS   | 0        | debug    | -DSTART_ALL_WEAPONS=2                         | game   | new   | progress.c save.c | a new game or a loaded save holds every base weapon (+0) and 99 of each ammo; 2: STR / DEX / INT / FTH 99 as well
  * HITCH_MISS          | 1        | debug    | -DHITCH_MISS=0                                | core   | new   | hitch.c       | "hitch: miss" line (section split) for a frame at or over FB_OVER_MS while a test script runs, at most one a second
  * LAB                 | off      | make     | -                                             | tools  | new   | ticks.h       | the Lab's host build (make lab, ps2/proto/lab): ticks() moves 1 ms per read (lab_stubs.c lab_ticks)
  * MEM_STRICT          | off      | debug    | -DMEM_STRICT                                  | core   | new   | mem.c         | TEST error on a heap allocation in play outside a legacy tag (mem.h MEM_TAGS) or off the main thread

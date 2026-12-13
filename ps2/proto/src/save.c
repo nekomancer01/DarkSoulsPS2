@@ -302,6 +302,10 @@ int save_boot(int argc, char **argv, const char *boot_area)
     flags_init();
     progress_new_game();
     loaded = save_load();
+#if START_ALL_WEAPONS
+    if (loaded)  /* (a save from before: its inventory gets the test loadout too) */
+        progress_test_loadout();
+#endif
     if (!loaded)
         seen_flags = flags_changes(), seen_prog = progress_changes();
     printf("save: device %s, %s; resident %d B (flags %d, progress %d, buffer %d)\n",

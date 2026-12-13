@@ -72,6 +72,8 @@ typedef struct {
 #define WF_PARRY 16        /* enableParry: L2 parries with it in the left hand (else L2 attacks with it) */
 #define WF_CAST 32         /* enableMagic / Sorcery / Miracle / VowMagic: a catalyst / talisman / flame */
 const ItemWeapon *item_weapon(u32 id);  /* a weapon id's base row (NULL: not a weapon / no WEPN in items.bin) */
+int item_weapon_count(void);            /* the WEPN rows (every base weapon of the game, ammunition too) */
+const ItemWeapon *item_weapon_at(int i);  /* the i-th of them, by row id (NULL out of range) */
 
 int items_init(void);              /* boot: items.bin from menu.pak; 0 when missing (every item then stacks to 99) */
 int item_max(u32 id);              /* stack size: goods maxNum, ammunition 99, else 1 (each weapon / armour / ring

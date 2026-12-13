@@ -11,6 +11,25 @@
 Progress prog;
 static unsigned changes;
 
+#if START_ALL_WEAPONS
+/* A test build's loadout, on a new game and on every loaded save (save_boot): every base weapon of the game at +0
+ * (weapons, shields, bows, crossbows, catalysts; not Fists, the empty hand's) the inventory lacks, 99 of each arrow
+ * and bolt; 2: STR / DEX / INT / FTH 99 too, so none is too heavy to wield (no level up yet). About 250 of the
+ * INV_MAX 256 entries */
+void progress_test_loadout(void)
+{
+    for (int i = 0; i < item_weapon_count(); i++) {
+        const ItemWeapon *w = item_weapon_at(i);
+        if (w->row != ITEM_FISTS && !inv_count(ITEM_WEAPON | w->row))  /* (what is held already stays as it is) */
+            inv_add(ITEM_WEAPON | w->row, w->category == 13 || w->category == 14 ? 99 : 1);
+    }
+#if START_ALL_WEAPONS >= 2
+    prog.stats[ST_STR] = prog.stats[ST_DEX] = prog.stats[ST_INT] = prog.stats[ST_FAI] = 99;
+#endif
+    changes++;
+}
+#endif
+
 void progress_new_game(void)
 {
     memset(&prog, 0, sizeof prog);
@@ -31,6 +50,9 @@ void progress_new_game(void)
     prog.equip[EQ_QUICK1] = ESTUS_ID;
     for (int i = 0; i < START_ITEMS; i++)
         inv_add(ITEM_GOODS | start_items[i].id, start_items[i].count);
+#if START_ALL_WEAPONS
+    progress_test_loadout();
+#endif
     changes++;
 }
 
