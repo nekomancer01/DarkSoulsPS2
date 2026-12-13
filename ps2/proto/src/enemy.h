@@ -72,7 +72,6 @@ int enemy_view(int index, V3 *pos, float *height, float *yaw);
 unsigned enemy_ram_free(void);
 /* the capsule pushes of the enemies on the player since the player last moved (CHR_PUSH_WEIGHT; player_move.c zeroes
  * it) */
-extern float enemy_player_push[2];
 /* EMEVD (src/event.c), by MSB entity id: placement index (-1 = not in the roster) with position, dead, HP ratio and
  * whether it is updated (enabled and near); enable / disable (not updated, drawn or hit) per cause bit (1 enable
  * state, 2 backread removed: off while either is set), kill (HP 0, death anim) */
@@ -95,6 +94,8 @@ extern int enemy_active, enemy_drawn;
 /* test scripts' "ai 0": every character's logic off, as DSR's debug flag ChrDbg AllNoUpdateAI (they stand where they
  * are, their ESD still runs): a still lock-on target for the comparison takes */
 extern int enemy_ai_all_off;
+extern int enemy_no_move;
+void enemy_block_player(float pos[3], float r, float h);  /* the player's move against the enemies' capsules */
 
 /* combat_throw_hook: start the enemy side of a player backstab / riposte (ThrowParam), see enemy.c */
 #include "combat.h"

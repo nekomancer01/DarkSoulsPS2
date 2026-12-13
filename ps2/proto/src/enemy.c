@@ -91,8 +91,8 @@
 #define CHR_PUSH_WEIGHT 1  /* the player / enemy capsule push shared by NpcParam weight (0 = the enemy takes it all) */
 #endif
 #define PLAYER_WEIGHT 100.0f  /* kg (ASSUMED: the human NpcParam rows) */
-float enemy_player_push[2];  /* this frame's capsule pushes on the player (player_move.c constrain_px walks them) */
 int enemy_ai_all_off;
+int enemy_no_move;  /* test scripts (nomove 1): DSR's ChrDbg AllNoMove - the player's capsule pushes no enemy */
 #ifndef ENEMY_TMP_GENTLE
 #define ENEMY_TMP_GENTLE 1  /* arena_get: never clear drawn cells while the heap has room (0 = the old order) */
 #endif
@@ -2863,15 +2863,9 @@ void enemy_update(Player *pl, float dt)
              * like a hollow, Ame's report 2026-11-17 21:31 t 352.8). PLAYER_WEIGHT ASSUMED: the player's own row is
              * not decoded; most human NpcParam rows say 100 kg */
             float w = act[i]->var->weight > 1 ? act[i]->var->weight : PLAYER_WEIGHT;
-            float share = CHR_PUSH_WEIGHT ? PLAYER_WEIGHT / (PLAYER_WEIGHT + w) : 1.0f;
-            Enemy *e = act[i];
-            float dx = pl->pos.x - e->pos.x, dz = pl->pos.z - e->pos.z, d = sqrtf(dx * dx + dz * dz);
-            float min = e->var->radius + COL_PLAYER_R;
-            if (CHR_PUSH_WEIGHT && !e->cc.dead && fabsf(e->pos.y - pl->pos.y) <= e->var->height && d < min && d > 1e-3f) {
-                float k = (min - d) * (1 - share) / d;
-                enemy_player_push[0] += dx * k, enemy_player_push[1] += dz * k;
-            }
-            separate(e, pl->pos, COL_PLAYER_R, share);
+            float share = enemy_no_move ? 0.0f : CHR_PUSH_WEIGHT ? PLAYER_WEIGHT / (PLAYER_WEIGHT + w) : 1.0f;
+            /* (the player's own share is taken in its move: enemy_block_player) */
+            separate(act[i], pl->pos, COL_PLAYER_R, share);
         }
         for (int j = i + 1; j < na; j++) {
             if (!act[j]->ct->drawable)
@@ -3172,6 +3166,30 @@ int enemy_kill_near(V3 p, float r)
             e->cc.hp = -1, e->cc.dead = 1, e->awarded = 1, n++;
     }
     return n;
+}
+
+/* The player's move against the characters' capsules (player_move.c, each proxy step): a living enemy within reach
+ * height-wise blocks the player at the two radii + keepDistance (0.05, the proxy's PX_KEEP), the player's part of it
+ * (all of it with enemy_no_move; else its weight share, the rest left to the enemy's separate()). Live DSR (the damage
+ * rig, AllNoMove hollow): a Longsword R1 from 1.1 m stopped at 0.85 m = 0.4 + 0.4 + 0.05 from the hollow; the port had
+ * walked to 0.42 m and was pushed out after */
+void enemy_block_player(float pos[3], float r, float h)
+{
+    for (int i = 0; i < nenemies; i++) {
+        Enemy *e = &enemies[i];
+        if (e->cc.dead || !e->registered || !e->ct || !e->ct->drawable || e->var->radius <= 0)
+            continue;
+        if (pos[1] + h < e->pos.y || pos[1] > e->pos.y + e->var->height)
+            continue;
+        const float dx = pos[0] - e->pos.x, dz = pos[2] - e->pos.z, d = sqrtf(dx * dx + dz * dz);
+        const float min = r + e->var->radius + 0.05f;
+        if (d >= min || d < 1e-4f)
+            continue;
+        const float w = e->var->weight > 1 ? e->var->weight : PLAYER_WEIGHT;
+        const float share = enemy_no_move ? 0.0f : CHR_PUSH_WEIGHT ? PLAYER_WEIGHT / (PLAYER_WEIGHT + w) : 1.0f;
+        const float k = (min - d) * (1 - share) / d;
+        pos[0] += dx * k, pos[2] += dz * k;
+    }
 }
 
 int enemy_set_hp_near(V3 p, float r, int hp)
