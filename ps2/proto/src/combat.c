@@ -528,6 +528,8 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
            atk->team == TEAM_PLAYER ? "player" : "enemy", ea[0], ea[1], ea[2], ea[3], ed[0], ed[1], ed[2], ed[3], dmg,
            t->hp, level, a * 57.29578f, atk->atk_param,
            t->guarding && !t->guard_hit ? " guard up" : "", t->guard_hit ? (t->guard_broken ? " guarded BROKEN" : " guarded") : "");
+    if (t->guard_hit)
+        printf("combat: guard stamina %.3f (atkStam x (100 - staminaGuardDef) / 100)\n", t->guard_stamina_dmg);
     combat_last = (CombatLast){dmg, atk->atk_param, atk->phys * atk->atk_phys_rate, t->def_phys, t->hp, level};
     return dmg;
 }
