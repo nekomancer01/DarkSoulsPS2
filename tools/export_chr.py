@@ -20,7 +20,7 @@ Animations: the ESD essentials (ANIMS) + every anim id the variants' battle / lo
 for variants that use them.
 
 chr.bin (little-endian):
-  header  "DSRC", u32 version 15, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
+  header  "DSRC", u32 version 16, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
           u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone: it and its descendants
           are the guard pose layer; -1 none; parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
           the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks
@@ -35,7 +35,9 @@ chr.bin (little-endian):
           (NpcThinkParam nose_dist, ear_angX, ear_angY, skipArrivalVisibleCheck), f32 weight (NpcParam, kg),
           f32 lock_dist (NpcParam lockDist, m: the lock-on's extra radius), u16 atk_rate[4] (x1000: physics,
           magic, fire, thunder AttackPowerRate of the NpcParam spEffectID0..7 rows, multiplied)            (272 B)
-          hp and the four defences are those rows' maxHpRate / <element>DiffenceRate times NpcParam's (npc_scaling)
+          hp and the four defences are those rows' maxHpRate / <element>DiffenceRate times NpcParam's (npc_scaling);
+          f32 part_rate[10] (by damage part id: 0 = 1, 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
+          partsDamageRate7 / 8), i32 parts_type (NpcParam partsDamageType)                                (316 B)
   anim    i32 id, f32 length s, u32 first window, u32 windows, u32 first root sample, u32 root samples,
           i32 first root height (-1 none: only anims with an IGNORE_GRAVITY window that move up or down)    (28 B)
   window  i16 type (ChrActionFlag id, -1 = attack hit, 10000 + id = TAE 231 event message), i16 bone A, i16 bone B, i16 damage level (AtkParam
@@ -186,10 +188,10 @@ def qt_mul(a, b):
     return ha.qmul(qa, qb), (ta[0] + r[0], ta[1] + r[1], ta[2] + r[2])
 
 
-RAG_BODY = 148
+RAG_BODY = 152
 
 
-def ragdoll_blob(rag, names, full_names, full_parents, full_world):
+def ragdoll_blob(rag, names, full_names, full_parents, full_world, parts=None):
     """chr.bin ragdoll section (format above) + (reach, top). Each body follows the exported bone it maps to (or its
     nearest kept ancestor); bind frames from the anibnd skeleton, which the hkx bodies match (checked on c2510)."""
     if not rag:
@@ -211,11 +213,12 @@ def ragdoll_blob(rag, names, full_names, full_parents, full_world):
             top = max(top, p[1] + b["radius"])
         q = ha.qmul(export_model.qconj(bw[1]), bq)
         j = parent_of.get(k)
-        out += struct.pack("<2h6f6f2f4f3f3f3f3f3f3f", bone, j["parent"] if j else -1,
+        out += struct.pack("<2h6f6f2f4f3f3f3f3f3f3f2h", bone, j["parent"] if j else -1,
                            *to_local(bw, wa), *to_local(bw, wb), *b["a"], *b["b"], b["radius"], b["mass"], *q, *to_local(bw, bt),
                            *(j["pivot_child"] if j else (0, 0, 0)), *(j["pivot_parent"] if j else (0, 0, 0)),
                            *(j["axis_child"] if j else (1, 0, 0)), *(j["axis_parent"] if j else (1, 0, 0)),
-                           j["cone"] if j else 0, j["twist_min"] if j else 0, j["twist_max"] if j else 0)
+                           j["cone"] if j else 0, j["twist_min"] if j else 0, j["twist_max"] if j else 0,
+                           parts[k] if parts else 0, 0)
     assert len(out) == RAG_BODY * len(rag["bodies"]), len(out)
     return out, reach, top
 
@@ -575,13 +578,14 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
     append_compact_anims(os.path.join(out_dir, "model.bin"), len(names), anims)
-    HDR, VAR, WIN = 72, 272, 116
+    HDR, VAR, WIN = 72, 316, 116
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
     win_off = anim_off + 28 * len(info)
     root_off = win_off + WIN * len(windows)
     rag_off = root_off + 12 * len(roots)
-    rag_blob, reach, top = ragdoll_blob(rag, names, full_names, full_parents, full_world)
+    rag_blob, reach, top = ragdoll_blob(rag, names, full_names, full_parents, full_world,
+                                        havok_ragdoll.hit_parts(rag, chrbnd.get(f"{cid}.hkxpwv")))
     hide_bits = 0
     var_blob = b""
     for npc_id, tid, npc, t in variants:
@@ -602,6 +606,11 @@ def main():
                          npc["def_thrust"], t["nose_dist"], t["ear_angX"], t["ear_angY"], t["skipArrivalVisibleCheck"])
         # NpcParam weight (kg): the capsule push share (enemy.c); lockDist (m): the lock-on's extra radius (combat.c)
         v += struct.pack("<2f4H", npc["weight"], npc["lockDist"], *(round(r * 1000) for r in atk_rate))
+        # the damage parts' rates by part id 0..9 (FUN_14052e560: 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
+        # partsDamageRate7 / 8) and partsDamageType (0: a hit in an attack's core is x1.125, the rates unused: FUN_14034b250)
+        prates = [1.0] + [npc[f"partsDamageRate{k}"] for k in range(1, 7)] + [npc["weakPartsDamageRate"],
+                                                                            npc["partsDamageRate7"], npc["partsDamageRate8"]]
+        v += struct.pack("<10fi", *prates, npc["partsDamageType"])
         assert len(v) == VAR, len(v)
         var_blob += v
     spine = next((i for i, n in enumerate(names) if "spine" in n.lower()), -1)
@@ -616,7 +625,7 @@ def main():
         print(f"{cid}: {len(locks)} lock points, the first 8 kept (enemy.c COMBAT_LOCK_PTS)")
         locks = locks[:8]
     lock_off = rag_off + len(rag_blob) + 4 * len(roots_y)
-    hdr = struct.pack("<4s9Ii3I2f2I", b"DSRC", 15, len(info), len(windows), len(variants), anim_off, win_off, root_off,
+    hdr = struct.pack("<4s9Ii3I2f2I", b"DSRC", 16, len(info), len(windows), len(variants), anim_off, win_off, root_off,
                       var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top, lock_off,
                       len(locks))
     assert len(hdr) == HDR

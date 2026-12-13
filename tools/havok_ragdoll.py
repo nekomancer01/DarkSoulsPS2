@@ -162,4 +162,21 @@ def ragdoll(hkx):
                            pivot_child=struct.unpack_from("<3f", D, at + tf + ta + 48),
                            pivot_parent=struct.unpack_from("<3f", D, at + tf + tb + 48),
                            cone=cone, twist_min=tw[0], twist_max=tw[1], plane_min=planes[0], plane_max=planes[1]))
-    return dict(bodies=bodies, joints=joints)
+    return dict(bodies=bodies, joints=joints, body_bone=body_bone)
+
+
+def hit_parts(rag, pwv):
+    """Each ragdoll body's damage part from the chrbnd's c####.hkxpwv (u32 version, u16 0, u16 bodies, u16 animation
+    bones, u16 ragdoll bones, header to 0x20; then 4 bytes per body, 8 per animation bone, 8 per ragdoll bone: i32,
+    u32 part). Part 7 is the weak part (NpcParam weakPartsDamageRate: FUN_14052e560 maps parts 1-6 to partsDamageRate1-6,
+    7 to weakPartsDamageRate, 8 / 9 to partsDamageRate7 / 8); 0 none. Live DSR: Firelink's hollow (c2540) has part 7 on
+    its ragdoll bone 12, Ragdoll_Head01 - the contact handler FUN_1403c7520 reports body 12 for its head"""
+    if not rag or not pwv or len(pwv) < 0x20:
+        return [0] * (len(rag["bodies"]) if rag else 0)
+    _, _, na, nb, nc = struct.unpack_from("<IHHHH", pwv, 0)
+    c0 = 0x20 + 4 * na + 8 * nb
+    if c0 + 8 * nc > len(pwv):
+        return [0] * len(rag["bodies"])
+    bone_part = [struct.unpack_from("<I", pwv, c0 + 8 * k + 4)[0] for k in range(nc)]
+    return [bone_part[rag["body_bone"][k]] if rag["body_bone"].get(k, -1) in range(nc) else 0
+            for k in range(len(rag["bodies"]))]
