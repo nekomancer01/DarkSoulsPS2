@@ -20,7 +20,7 @@ Animations: the ESD essentials (ANIMS) + every anim id the variants' battle / lo
 for variants that use them.
 
 chr.bin (little-endian):
-  header  "DSRC", u32 version 14, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
+  header  "DSRC", u32 version 15, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
           u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone: it and its descendants
           are the guard pose layer; -1 none; parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
           the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks
@@ -33,7 +33,9 @@ chr.bin (little-endian):
           f32 def_mag, def_fire, def_thunder (NpcParam), f32 def_slash, def_blow, def_thrust (NpcParam % adjustments of
           def_phys against typed attacks), f32 nose_dist, ear_ang_x, ear_ang_y (deg), i32 skip_arrival_visible_check
           (NpcThinkParam nose_dist, ear_angX, ear_angY, skipArrivalVisibleCheck), f32 weight (NpcParam, kg),
-          f32 lock_dist (NpcParam lockDist, m: the lock-on's extra radius), i32 pad[2]                    (272 B)
+          f32 lock_dist (NpcParam lockDist, m: the lock-on's extra radius), u16 atk_rate[4] (x1000: physics,
+          magic, fire, thunder AttackPowerRate of the NpcParam spEffectID0..7 rows, multiplied)            (272 B)
+          hp and the four defences are those rows' maxHpRate / <element>DiffenceRate times NpcParam's (npc_scaling)
   anim    i32 id, f32 length s, u32 first window, u32 windows, u32 first root sample, u32 root samples,
           i32 first root height (-1 none: only anims with an IGNORE_GRAVITY window that move up or down)    (28 B)
   window  i16 type (ChrActionFlag id, -1 = attack hit, 10000 + id = TAE 231 event message), i16 bone A, i16 bone B, i16 damage level (AtkParam
@@ -333,6 +335,27 @@ def event_anims(game, map_id, entities):
     return out
 
 
+def npc_scaling(P, npc):
+    """The NpcParam's resident SpEffects (spEffectID0..7: the area tiers 7000-7011, the 7100 elite rate ...) multiplied:
+    (hp rate, [def rate phys, mag, fire, thun], [atk rate phys, mag, fire, thun]). DSR applies the attack rates to an
+    NPC's AtkParam_Npc attack (FUN_1402db190: atkPhys x the attack record's rate + its additive; live, a Firelink
+    hollow (NpcParam 254000, SpEffect 7002) hit the player with 110 x 1.125 = 123.75). The HP and defence rates are
+    the same rows' (ASSUMED: unmeasured above x1)"""
+    S = P["SpEffectParam"]
+    hp, dfn, atk = 1.0, [1.0] * 4, [1.0] * 4
+    for k in range(8):
+        sid = npc.get(f"spEffectID{k}", 0)
+        if sid <= 0 or sid not in S:
+            continue
+        r = S[sid][1]
+        for e, el in enumerate(("physics", "magic", "fire", "thunder")):
+            assert not r.get(f"{el}AttackPower") and not r.get(f"{el}Diffence"), f"SpEffect {sid}: additive power"
+            atk[e] *= r[f"{el}AttackPowerRate"]
+            dfn[e] *= r[f"{el}DiffenceRate"]
+        hp *= r["maxHpRate"]
+    return hp, dfn, atk
+
+
 def think_values(think, npc):
     ex = [0.0] * 24
     for i, f in enumerate(EXCEL):
@@ -564,18 +587,21 @@ def main():
     for npc_id, tid, npc, t in variants:
         show = sum(1 << (8 + k) for k in range(16) if npc.get(f"modelDispMask{k}", 0))
         hide_bits |= show
-        v = struct.pack("<6iI5f11f4i2fi", npc_id, tid, npc["hp"], t["logicId"], t["battleGoalID"], npc["animIdOffset"],
-                        show, npc["hitRadius"], npc["hitHeight"], npc["turnVellocity"], npc["def_phys"],
+        hp_rate, def_rate, atk_rate = npc_scaling(P, npc)
+        v = struct.pack("<6iI5f11f4i2fi", npc_id, tid, int(npc["hp"] * hp_rate), t["logicId"], t["battleGoalID"],
+                        npc["animIdOffset"], show, npc["hitRadius"], npc["hitHeight"], npc["turnVellocity"],
+                        npc["def_phys"] * def_rate[0],
                         npc["superArmorDurability"], t["eye_dist"], t["eye_angX"], t["eye_angY"], t["ear_dist"],
                         t["ear_soundcut_dist"], t["nearDist"], t["midDist"], t["farDist"], t["outDist"],
                         t["SightTargetForgetTime"] / FORGET_FPS, t["SoundTargetForgetTime"] / FORGET_FPS,
                         t["goalAction_ToCaution"], t["goalID_ToCaution"], t["goalAction_ToFind"], t["goalID_ToFind"],
                         t["callHelp_CallValidRange"], t["callHelp_CallValidMinDistTarget"], npc["teamType"])
         v += struct.pack("<24f", *think_values(t, npc))
-        v += struct.pack("<9fi", npc["def_mag"], npc["def_fire"], npc["def_thunder"], npc["def_slash"], npc["def_blow"],
+        v += struct.pack("<9fi", npc["def_mag"] * def_rate[1], npc["def_fire"] * def_rate[2],
+                         npc["def_thunder"] * def_rate[3], npc["def_slash"], npc["def_blow"],
                          npc["def_thrust"], t["nose_dist"], t["ear_angX"], t["ear_angY"], t["skipArrivalVisibleCheck"])
         # NpcParam weight (kg): the capsule push share (enemy.c); lockDist (m): the lock-on's extra radius (combat.c)
-        v += struct.pack("<2f2i", npc["weight"], npc["lockDist"], 0, 0)
+        v += struct.pack("<2f4H", npc["weight"], npc["lockDist"], *(round(r * 1000) for r in atk_rate))
         assert len(v) == VAR, len(v)
         var_blob += v
     spine = next((i for i, n in enumerate(names) if "spine" in n.lower()), -1)
@@ -590,7 +616,7 @@ def main():
         print(f"{cid}: {len(locks)} lock points, the first 8 kept (enemy.c COMBAT_LOCK_PTS)")
         locks = locks[:8]
     lock_off = rag_off + len(rag_blob) + 4 * len(roots_y)
-    hdr = struct.pack("<4s9Ii3I2f2I", b"DSRC", 14, len(info), len(windows), len(variants), anim_off, win_off, root_off,
+    hdr = struct.pack("<4s9Ii3I2f2I", b"DSRC", 15, len(info), len(windows), len(variants), anim_off, win_off, root_off,
                       var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top, lock_off,
                       len(locks))
     assert len(hdr) == HDR
