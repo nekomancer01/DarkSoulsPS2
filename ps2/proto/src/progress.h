@@ -60,7 +60,10 @@ typedef struct {
 
 extern Progress prog;
 
-void progress_new_game(void);           /* CharaInitParam start values, empty flags are flags.c's */
+void progress_new_game(void);
+#if START_ALL_WEAPONS
+void progress_test_loadout(void);  /* switches.h START_ALL_WEAPONS: every weapon in the inventory */
+#endif           /* CharaInitParam start values, empty flags are flags.c's */
 void progress_add_souls(int n);         /* clamps at 0 and 999999999 */
 void progress_add_humanity(int n);      /* clamps at 0 and 99 */
 /* An enemy died (enemy.c, FUN_14032f900): its placement's souls (NpcParam getSoul), humanity points and zone
