@@ -17,6 +17,9 @@
 #include "collision.h"
 #include "weapres.h"
 #include "player_anims.h"
+#include "player_i.h"
+#include "bullet.h"
+#include "speffect.h"
 
 CombatChr combat_dummy;
 CombatLast combat_last;
@@ -77,6 +80,13 @@ int combat_behavior_stamina(int variation, int judge)
 {
     const BehaviorRow *b = behavior(variation, judge);
     return b ? b->stamina : 0;
+}
+
+/* A BehaviorParam_PC row's mp: a weapon special's durability cost (its refType-1 row: the Drake Sword's 30) */
+int combat_behavior_mp(int variation, int judge)
+{
+    const BehaviorRow *b = behavior(variation, judge);
+    return b ? b->mp : 0;
 }
 
 int combat_behavior_ref(int variation, int judge, int *ref_type)
@@ -466,7 +476,7 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
     t->last_damage = dmg;
     /* poise: AtkParam damage level unless the hit is absorbed by poise / super armour; a guarded hit reacts through
      * the guard row of the reaction table instead (f237, esd_env_move.c) */
-    int level = atk->damage_level;
+    int level = sp_dmg_level(t, atk->damage_level);  /* a SpEffect's dmgLv_* (Havel's Greatshield: no knock-downs) */
     if (t->guard_hit) {
         /* level kept for the guard reaction class */
     } else if (t->super_armor) {
@@ -485,7 +495,8 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
      * profile and dmgLevel -> size order, TECH_DEBT combat-12); none while guarding, super armour or i-frames */
     if (atk->knock > 0 && !atk->is_throw && !t->super_armor) {
         const KnockRow *kr = &knock_rows[t->knock_row == 1];
-        int k = atk->damage_level >= 0 && atk->damage_level < 8 ? atk->damage_level : 2;
+        const int dl = sp_dmg_level(t, atk->damage_level);
+        int k = dl >= 0 && dl < 8 ? dl : 2;
         float cont = kr->cont[k], dec = kr->dec[k], d = atk->knock * (t->guard_hit ? 0.5f : 1);
         float len = sqrtf(dx * dx + dz * dz);
         if (cont + dec * 0.5f > 0 && len > 1e-3f) {
@@ -538,6 +549,41 @@ int combat_sweep(const float a[3], const float b[3], float r, const CombatAttack
     return hits;
 }
 
+/* combat_sweep with a hit list of its own (a bullet chain's, bullet.c): bit i set = slot i was hit, skipped; the
+ * characters it hits get their bit. *slots (may be NULL) gets the bits of this sweep's hits */
+int combat_sweep_list(const float a[3], const float b[3], float r, const CombatAttack *atk, unsigned *list,
+                      unsigned *slots)
+{
+    int hits = 0;
+    if (slots)
+        *slots = 0;
+    for (int i = 0; i < COMBAT_MAX_CHRS; i++) {
+        CombatChr *c = chrs[i];
+        /* atk->team < 0: no damage, every character but the attacker's src touched (a bullet that only carries an
+         * effect; -2 - team: its own team left out) */
+        if (!c || c == atk->src || c->dead || (*list >> i & 1) || c->team == atk->team ||
+            (atk->team <= -2 && c->team == -2 - atk->team))
+            continue;
+        float rr = c->radius, h = c->height;
+        if (c->hit_test)
+            rr = c->reach > rr ? c->reach : rr, h = c->top > h ? c->top : h;
+        float lo = c->pos[1] + rr, hi = c->pos[1] + h - rr;
+        if (hi < lo)
+            lo = hi = c->pos[1] + h * 0.5f;
+        float p[3] = {c->pos[0], lo, c->pos[2]}, q[3] = {c->pos[0], hi, c->pos[2]};
+        float reach = r + rr;
+        if (seg_seg_d2(a, b, p, q) > reach * reach || (c->hit_test && !c->hit_test(c, a, b, r)))
+            continue;
+        *list |= 1u << i;
+        if (slots)
+            *slots |= 1u << i;
+        if (atk->team >= 0)
+            combat_apply(c, atk);
+        hits++;
+    }
+    return hits;
+}
+
 void combat_update(float dt)
 {
     for (int i = 0; i < COMBAT_MAX_CHRS; i++) {
@@ -570,6 +616,44 @@ static const AtkRow *atk_row(int variation, int id)
     }
     return 0;
 }
+
+const AtkRow *combat_atk_row(int variation, int id) { return atk_row(variation, id); }
+
+/* A Bullet row of a variation's entry (its refType-1 rows' bullets and the ones those launch) */
+const BulletRow *combat_bullet_row(int variation, int id)
+{
+    const VariationRows *vr = weapres_variation(variation);
+    int lo = 0, hi = vr ? vr->nbullets - 1 : -1;
+    while (lo <= hi) {
+        const int m = (lo + hi) / 2;
+        if (vr->bullets[m].id == id)
+            return &vr->bullets[m];
+        if (vr->bullets[m].id < id)
+            lo = m + 1;
+        else
+            hi = m - 1;
+    }
+    return 0;
+}
+
+/* A SpEffectParam row of a variation's entry (the ones its bullets put on) */
+const SpRow *combat_sp_row(int variation, int id)
+{
+    const VariationRows *vr = weapres_variation(variation);
+    int lo = 0, hi = vr ? vr->nsp - 1 : -1;
+    while (lo <= hi) {
+        const int m = (lo + hi) / 2;
+        if (vr->sp[m].id == id)
+            return &vr->sp[m];
+        if (vr->sp[m].id < id)
+            lo = m + 1;
+        else
+            hi = m - 1;
+    }
+    return 0;
+}
+
+CombatChr *combat_chr(int slot) { return slot >= 0 && slot < COMBAT_MAX_CHRS ? chrs[slot] : 0; }
 
 /* The AtkParam_Pc row a judge names for a variation (its BehaviorParam_PC row, refType 0) */
 static const AtkRow *variation_atk(int v, int judge)
@@ -672,8 +756,9 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
 
     int hits = 0;
     combat_hit_active = 0;
+    static unsigned fired;  /* the playing anim's BulletBehavior windows launched (bit = window index) */
     if (anim != last_anim || t < last_t)
-        cur_win = -1;
+        cur_win = -1, fired = 0;
     last_anim = anim, last_t = t;
     /* the weapon the attack is made with: the playing anim's hand (its weaponSel) and the weapon it held as the anim
      * started (anim_set_hand), its model's dummies on that hand's weapon bone, the hand's attack rating and poise
@@ -694,7 +779,8 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         if (cur_win != w)
             cur_win = w, window++;
         bones_world(p, clip, t, ar->src == 1 ? SK_BONES - 1 : bone);
-        CombatAttack atk = {TEAM_PLAYER, ar->id, chr_stats.valid ? chr_stats.ar[hand][EL_PHYS] : combat_player_ar(),
+        CombatAttack atk = {TEAM_PLAYER, ar->id, (chr_stats.valid ? chr_stats.ar[hand][EL_PHYS] : combat_player_ar()) *
+                                                     sp_atk_rate(&player_chr, 0),
                             ar->phys_corr / 100.0f,
                             (chr_stats.valid ? chr_stats.poise_dmg[hand] : WEP_POISE_DMG) * ar->sa_corr / 100.0f,
                             ar->dmg_level, {p->pos.x, p->pos.y, p->pos.z}, window};
@@ -702,7 +788,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         atk.knock = ar->knock;
         if (chr_stats.valid)
             for (int e = 0; e < 3; e++)
-                atk.el[e] = chr_stats.ar[hand][1 + e];
+                atk.el[e] = chr_stats.ar[hand][1 + e] * sp_atk_rate(&player_chr, 1 + e);
         atk.el_rate[0] = ar->mag_corr / 100.0f, atk.el_rate[1] = ar->fire_corr / 100.0f;
         atk.el_rate[2] = ar->thun_corr / 100.0f;
         for (int h = 0; h < ar->nhit; h++) {
@@ -730,6 +816,42 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
                 p->hitstop = ar->hit_stop;
         }
     }
+    /* the BulletBehaviors (export_player.py BULLET_J - judge, BULLET_D - its dummy poly at the same start): once, at the
+     * window's start, the judge's BehaviorParam_PC row (refType 1) names the Bullet row it launches from that dummy
+     * of the body (c0000's), along the facing. A row with mp spends that much of the weapon's durability and launches
+     * nothing at 0 (live DSR, the Drake Sword: 360 -> 330 at a58 4300's 1.233 s event, 31 -> 1, 30 -> 0, 1 -> 0 each
+     * with the shockwave; the event handler FUN_140341670 skips the spawn when vt+0x3D0 < 1) */
+    for (int w = 0; an && w < an->nwin && w < 32; w++) {
+        const Window *bw = &an->win[w];
+        if (bw->type > BULLET_J || bw->type <= BULLET_J - JUDGE_MAX || t < bw->start || (fired >> w & 1))
+            continue;
+        fired |= 1u << w;
+        const int judge = BULLET_J - bw->type;
+        int type, id = combat_behavior_ref(p->anim_var, judge, &type), dummy = -1;
+        for (int k = 0; k < an->nwin; k++)
+            if (an->win[k].type <= BULLET_D && an->win[k].type > BULLET_D - DUMMY_MAX && an->win[k].start == bw->start)
+                dummy = BULLET_D - an->win[k].type;
+        const BodyDummy *bd = dummy >= 0 ? body_dummy(dummy) : 0;
+        if (type != 1 || !bd)
+            continue;
+        const int mp = combat_behavior_mp(p->anim_var, judge);
+        if (mp > 0) {
+            if (weapon_durability(p, hand) < 1)
+                continue;
+            weapon_wear(p, hand, mp);
+        }
+        float pos[3], aim[3];
+        bones_world(p, clip, t, SK_BONES - 1);
+        m34_apply(bd->bone < 0 ? &place : &world[bd->bone], bd->p, pos);
+        BulletOwner o = {TEAM_PLAYER, {0}, chr_stats.valid ? chr_stats.poise_dmg[hand] : WEP_POISE_DMG, p->anim_var,
+                         &player_chr, player_chr.pos};
+        for (int e = 0; e < 4; e++)
+            o.ar[e] = (chr_stats.valid ? chr_stats.ar[hand][e] : e ? 0 : combat_player_ar()) * sp_atk_rate(&player_chr, e);
+        const int locked = p->lock && combat_lock_point((const CombatChr *)p->lock, p->lock_pt, aim);
+        bullet_launch(&o, id, pos, p->yaw, locked ? aim : 0);
+    }
+    bullet_update(dt);
+    sp_update(dt);
     trail_tick(dt);  /* the weapon trail (trail.c): base and tip each frame of a SpawnFFX_Blade window */
     for (int w = 0; an && w < an->nwin; w++) {  /* (TRAIL_B - base and TRAIL_T - tip: two windows, the same time) */
         const Window *tb = &an->win[w];

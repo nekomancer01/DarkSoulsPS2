@@ -8,6 +8,7 @@
 #include <string.h>
 #include <kernel.h>
 #include "weapres.h"
+#include "bullet.h"
 #include "pack.h"
 #include "chunk.h"
 #include "items.h"
@@ -335,6 +336,8 @@ static void region_compact(void)
 static int in_use(const struct Player *p, const WSlot *s)
 {
     int v, m;
+    if (s->kind == K_VAR && bullet_uses_variation(s->key))
+        return 1;  /* a weapon special's bullets still fly by its rows (bullet.c) */
     if (!p)
         return 0;
     if (s->nanim)

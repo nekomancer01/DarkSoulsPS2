@@ -124,7 +124,7 @@ int inv_add(u32 id, int n)
     for (; n > 0; n--) {
         if (prog.inv_count == INV_MAX)
             return -1;
-        prog.inv[prog.inv_count++] = (InvItem){id, 1, 0};  /* dur 0: at its param's durabilityMax */
+        prog.inv[prog.inv_count++] = (InvItem){id, 1, 0};  /* wear 0: at its param's durabilityMax */
     }
     return inv_count(id);
 }

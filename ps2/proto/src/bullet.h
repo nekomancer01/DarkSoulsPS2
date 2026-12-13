@@ -1,0 +1,38 @@
+/* Bullets (DSR's Bullet param): what a TAE BulletBehavior (type 2) launches through its BehaviorParam_PC row (refType
+ * 1): a weapon special's shockwave, wave or burst (the Drake Sword, the Moonlight Greatsword, Grant ...). Each flies
+ * by its row (speed, acceleration and gravity in / past its range, a hit radius that spreads), hits the characters of
+ * the other team it touches (its AtkParam_Pc row on the shooter's attack rating), stops on the map unless it passes
+ * through, and at its end may launch the bullet its row names (HitBulletID: the Drake Sword's shockwave is such a
+ * chain of short hops along the ground). The rows are the shooter's weapon variation's (weapons.pak, combat.gd's
+ * VariationRows): weapres keeps the variation while its bullets fly. */
+#ifndef BULLET_H
+#define BULLET_H
+
+#include "combat.h"
+
+#define BULLET_MAX 48
+
+/* Who shot it: team, attack rating per element (the hand's, chr_stats.ar) and poise damage, the weapon variation whose
+ * rows it flies by, the shooter's hurtbox (parries, hit direction) and position (FollowType: rides along) */
+typedef struct BulletOwner {
+    int team;
+    float ar[4], poise_dmg;
+    int variation;
+    CombatChr *src;
+    const float *pos;  /* the shooter's feet (followed while the bullet follows) */
+} BulletOwner;
+
+/* Launch Bullet row `id` of the owner's variation at pos, along yaw (radians, forward = (sin, 0, cos)), its row's
+ * numShoot / shootAngle / shootAngleXZ applied; aim (optional): the lock target's point, turned toward within the
+ * row's lockShootLimitAng. Returns how many bullets left (0: no row, pool full) */
+int bullet_launch(const BulletOwner *o, int id, const float pos[3], float yaw, const float *aim);
+void bullet_update(float dt);  /* flight, hits, ends and the bullets they launch; once a frame */
+int bullet_live(void);         /* bullets in flight (tests) */
+int bullet_uses_variation(int variation);  /* a live bullet flies by this variation's rows (weapres keeps it) */
+void bullet_clear(void);       /* all gone (area change, respawn) */
+
+/* Tests / HUD: the latest launch and end */
+typedef struct { int launched, ended, hits, last_id; float last_pos[3]; int last_reason; } BulletStats;
+extern BulletStats bullet_stats;
+
+#endif

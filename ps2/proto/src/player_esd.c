@@ -376,6 +376,8 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
                   hand_guard_motion(HAND_R) : 0;
         break;  /* guardmotionCategory (-1: the two-handed weapon's) */
     case 287: v = (p->ctx_1dc >> 15) & 1; break;
+    case 311: v = weapon_f311(p, s); break;  /* durability (-1 broken): the special's plain twin, states 91-93 / 118 / 57 */
+    case 312: v = weapon_f312(p, s); break;  /* isDurabilityDivergence allows the hand */
     case 293: v = p->ctx_454; break;
     case 298: v = (p->ctx_a4 >> 11) & 1; break;    /* flag 84 Special Transition 2 */
     case 299: v = (p->ctx_1dc >> 18) & 1; break;
