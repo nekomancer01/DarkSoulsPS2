@@ -2,19 +2,21 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef COMBAT_DATA_H
 #define COMBAT_DATA_H
-#define COMBAT_LAYOUT 0xc583f6bdu
+#define COMBAT_LAYOUT 0x04f2aeefu
 
 #include <stddef.h>
 
 #define SK_BONES_MAX 256  /* cap for arrays sized by the skeleton */
 
-/* radius, dummy poly 1, dummy poly 2; a sphere when both are the same */
+/* radius, dummy poly 1, dummy poly 2 (a sphere when both are the same), AtkParam hit<n>_hitType (0 the blade, 2 the hilt / handle; the attack's core takes either) */
 typedef struct {
     float r;
     short dp1;
     short dp2;
+    signed char type;
+    signed char pad[3];
 } AtkHit;
-_Static_assert(sizeof(AtkHit) == 8 && offsetof(AtkHit, r) == 0 && offsetof(AtkHit, dp1) == 4 && offsetof(AtkHit, dp2) == 6, "AtkHit layout differs from tools/gamedata.py");
+_Static_assert(sizeof(AtkHit) == 12 && offsetof(AtkHit, r) == 0 && offsetof(AtkHit, dp1) == 4 && offsetof(AtkHit, dp2) == 6 && offsetof(AtkHit, type) == 8 && offsetof(AtkHit, pad) == 9, "AtkHit layout differs from tools/gamedata.py");
 
 /* AtkParam_Pc row, sorted by id: atkPhysCorrection, atkSuperArmorCorrection, dmgLevel, hit shapes, atkAttribute (1 slash, 2 blow, 3 thrust, else untyped), atkMag / Fire / ThunCorrection, hitStopTime, knockbackDist, hitSourceType (0 the weapon's dummy polys, 1 the body's); base: atkPhys / Mag / Fire / Thun (a bullet's own attack: the Dragonslayer Spear's lightning), stam: atkStam */
 typedef struct {
@@ -34,7 +36,7 @@ typedef struct {
     int base[4];
     int stam;
 } AtkRow;
-_Static_assert(sizeof(AtkRow) == 100 && offsetof(AtkRow, id) == 0 && offsetof(AtkRow, phys_corr) == 4 && offsetof(AtkRow, sa_corr) == 8 && offsetof(AtkRow, dmg_level) == 12 && offsetof(AtkRow, nhit) == 16 && offsetof(AtkRow, hit) == 20 && offsetof(AtkRow, attr) == 52 && offsetof(AtkRow, mag_corr) == 56 && offsetof(AtkRow, fire_corr) == 60 && offsetof(AtkRow, thun_corr) == 64 && offsetof(AtkRow, hit_stop) == 68 && offsetof(AtkRow, knock) == 72 && offsetof(AtkRow, src) == 76 && offsetof(AtkRow, base) == 80 && offsetof(AtkRow, stam) == 96, "AtkRow layout differs from tools/gamedata.py");
+_Static_assert(sizeof(AtkRow) == 116 && offsetof(AtkRow, id) == 0 && offsetof(AtkRow, phys_corr) == 4 && offsetof(AtkRow, sa_corr) == 8 && offsetof(AtkRow, dmg_level) == 12 && offsetof(AtkRow, nhit) == 16 && offsetof(AtkRow, hit) == 20 && offsetof(AtkRow, attr) == 68 && offsetof(AtkRow, mag_corr) == 72 && offsetof(AtkRow, fire_corr) == 76 && offsetof(AtkRow, thun_corr) == 80 && offsetof(AtkRow, hit_stop) == 84 && offsetof(AtkRow, knock) == 88 && offsetof(AtkRow, src) == 92 && offsetof(AtkRow, base) == 96 && offsetof(AtkRow, stam) == 112, "AtkRow layout differs from tools/gamedata.py");
 
 /* a dummy poly of the player's body (c0000.flver), sorted by id (the first of an id): the skeleton bone it follows (-1 the character's placement) and its position in that bone's bind space */
 typedef struct {

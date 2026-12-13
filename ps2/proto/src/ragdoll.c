@@ -84,6 +84,42 @@ static void qturn(float *q, const float *w)
 
 /* ---- hit capsules ---- */
 
+/* the body a capsule moving from pa-pb to a-b (radius r) touches first: 16 steps, the nearest body at the first step
+ * that touches any (-1: none) */
+int rag_first_hit(const RagBody *body, int n, const float (*world)[12], const float pa[3], const float pb[3],
+                  const float a[3], const float b[3], float r)
+{
+    /* DSR's cast (FUN_1403c6850): this frame's shape, moved from last frame's centre to this frame's */
+    float sh[3];
+    for (int i = 0; i < 3; i++)
+        sh[i] = (pa[i] + pb[i] - a[i] - b[i]) * 0.5f;
+    for (int k = 0; k <= 16; k++) {
+        const float s = k / 16.0f;
+        float A[3], B[3];
+        for (int i = 0; i < 3; i++)
+            A[i] = a[i] + sh[i] * (1 - s), B[i] = b[i] + sh[i] * (1 - s);
+        const int hit = rag_hit(body, n, world, A, B, r);
+        if (hit >= 0)
+            return hit;
+    }
+    return -1;
+}
+
+/* every body (bit k) the capsule a-b of radius r touches */
+unsigned rag_hit_mask(const RagBody *body, int n, const float (*world)[12], const float a[3], const float b[3], float r)
+{
+    unsigned m = 0;
+    for (int k = 0; k < n && k < 32; k++) {
+        const M34 *w = (const M34 *)world[body[k].bone];
+        float pa[3], pb[3];
+        m34_apply(w, body[k].a, pa), m34_apply(w, body[k].b, pb);
+        float reach = r + body[k].radius;
+        if (seg_seg_d2(a, b, pa, pb) <= reach * reach)
+            m |= 1u << k;
+    }
+    return m;
+}
+
 int rag_hit(const RagBody *body, int n, const float (*world)[12], const float a[3], const float b[3], float r)
 {
     int best = -1;
