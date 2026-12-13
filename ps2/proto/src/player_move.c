@@ -175,11 +175,6 @@ static void constrain_px(Player *p, V3 old)
     }
     const float dt = p->frame_dt;
     float dx = p->pos.x - old.x, dy = p->pos.y - old.y, dz = p->pos.z - old.z;
-    if (!p->airborne && p->state != ST_DEAD) {  /* heavy enemies push back (enemy.c CHR_PUSH_WEIGHT; DSR's character
-                                                 * interaction is not ported: TECH_DEBT) */
-        dx += clampf(enemy_player_push[0], -0.25f, 0.25f), dz += clampf(enemy_player_push[1], -0.25f, 0.25f);
-    }
-    enemy_player_push[0] = enemy_player_push[1] = 0;
     int n = (int)(dt * 60.0f + 0.5f);
     n = n < 1 ? 1 : n > 4 ? 4 : n;
     /* +0x1E4 is the TAE's type-27 ramp alone (FUN_14031FCA0: ctx+0x448). ChrActionFlag 27 (Ignore Gravity) is not a
@@ -198,6 +193,7 @@ static void constrain_px(Player *p, V3 old)
         const unsigned a0 = k == 0 ? a0_last : p->ctx_a0;
         const float gm = k == 0 ? gm_last : gm_now;
         px_update(&pxp, w, 0, dt / n, 0, gm, (a0 & 0x1000u) ? PX_ST_1F2 : 0, COL_SOLID);
+        enemy_block_player(pxp.feet, COL_PLAYER_R, COL_PLAYER_H);  /* the characters' capsules block the move */
     }
     a0_last = p->ctx_a0, gm_last = gm_now;
     if (!pxp.grounded && world_hold(pxp.feet)) {  /* over a world block still loading (src/world.c): wait there */
