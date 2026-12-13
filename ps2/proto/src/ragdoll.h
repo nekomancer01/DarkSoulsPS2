@@ -21,11 +21,15 @@ typedef struct {
     float piv_c[3], piv_p[3];    /* joint pivot in this body's frame / in the parent body's frame */
     float axis_c[3], axis_p[3];  /* joint twist axis in this body's frame / in the parent body's frame */
     float cone, twist_min, twist_max;
+    short part, pad;      /* its damage part (c####.hkxpwv: 7 the weak part, the head of a hollow; 0 none) */
 } RagBody;
-_Static_assert(sizeof(RagBody) == 148, "export_chr.py RAG_BODY");
+_Static_assert(sizeof(RagBody) == 152, "export_chr.py RAG_BODY");
 
 /* Weapon capsule a-b (radius r) against the bodies posed by `world` (mdl_world of the same model): index of the
  * nearest body it touches, -1 none */
+int rag_first_hit(const RagBody *body, int n, const float (*world)[12], const float pa[3], const float pb[3],
+                  const float a[3], const float b[3], float r);
+unsigned rag_hit_mask(const RagBody *body, int n, const float (*world)[12], const float a[3], const float b[3], float r);
 int rag_hit(const RagBody *body, int n, const float (*world)[12], const float a[3], const float b[3], float r);
 
 #define RAG_MAX 24

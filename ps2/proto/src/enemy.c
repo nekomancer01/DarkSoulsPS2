@@ -141,8 +141,11 @@ typedef struct {
     float lock_dist;          /* NpcParam lockDist (m): the lock-on's extra radius (combat.c) */
     unsigned short atk_rate[4];  /* x1000: its resident SpEffects' attack power rates (physics, magic, fire, thunder;
                                   * the area tier 7002: 1125). hp / def_* have those rows' rates in already */
+    float part_rate[10];      /* by damage part id (RagBody.part): 0 = 1, 1-6 partsDamageRate1-6, 7 weakPartsDamageRate,
+                               * 8 / 9 partsDamageRate7 / 8 */
+    int parts_type;           /* NpcParam partsDamageType: 0 = a hit in an attack's core is x1.125, the rates unused */
 } ChrVar;
-_Static_assert(sizeof(ChrVar) == 272, "export_chr.py chr.bin variant record");
+_Static_assert(sizeof(ChrVar) == 316, "export_chr.py chr.bin variant record");
 typedef struct { int id; float length; unsigned first_win, nwin, first_root, nroot; int first_y; } ChrAnim;
 _Static_assert(sizeof(ChrAnim) == 28, "export_chr.py chr.bin anim record");
 typedef struct {
@@ -675,7 +678,7 @@ static int chr_same(const ChrType *t, const void *cb, unsigned size)
 static int type_head(ChrType *t, void *cb, unsigned csize, unsigned hash)
 {
     const ChrHdr *h = cb;
-    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 15 || h->bones > MDL_MAX_BONES ||
+    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 16 || h->bones > MDL_MAX_BONES ||
         !h->variants || h->var_off + h->variants * sizeof(ChrVar) > csize || h->lock_n > COMBAT_LOCK_PTS ||
         h->lock_off + h->lock_n * sizeof(ChrLock) > csize) {
         printf("enemy: %.8s: bad chr.bin\n", t->name);
@@ -975,7 +978,41 @@ static int hit_test(CombatChr *c, const float a[3], const float b[3], float r)
     const ChrType *t = e->ct;
     if (!t->rag || !t->model)
         return 1;
-    return rag_hit(t->rag, t->nrag, enemy_world(e, 1), a, b, r) >= 0;
+    c->hit_parts = rag_hit_mask(t->rag, t->nrag, enemy_world(e, 1), a, b, r);
+    return c->hit_parts != 0;
+}
+
+static int first_part(CombatChr *c, const float pa[3], const float pb[3], const float a[3], const float b[3], float r)
+{
+    Enemy *e = c->owner;
+    const ChrType *t = e->ct;
+#ifdef LAB  /* LAB_BODIES=1: the hit capsules' frames (world) when a cast reaches this character (comparing poses) */
+    if (getenv("LAB_BODIES") && t->rag && t->model) {
+        const float (*w)[12] = enemy_world(e, 1);
+        printf("bodies root %.3f %.3f %.3f yaw %.4f anim %d t %.3f\n", e->pos.x, e->pos.y, e->pos.z, e->yaw, e->act, e->act_t);
+        for (int k = 0; k < t->nrag; k++) {
+            const M34 *bw = (const M34 *)w[t->rag[k].bone];
+            float o[3];
+            m34_apply(bw, t->rag[k].t, o);
+            printf("bodies %d %.3f %.3f %.3f\n", k, o[0], o[1], o[2]);
+        }
+    }
+#endif
+    return t->rag && t->model ? rag_first_hit(t->rag, t->nrag, enemy_world(e, 1), pa, pb, a, b, r) : -1;
+}
+
+/* a hit in the attack's core (combat_cast): FUN_1402d9660 p12 = FUN_14034b250(npc, part) -> FUN_14052e560, the hit
+ * part's NpcParam rate (RagBody.part: c####.hkxpwv; 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
+ * partsDamageRate7 / 8) when partsDamageType is set, else -1 (the sum's x1.125). Live DSR: the call is made only for a
+ * hit on a part (the Club R1's on the hollow's head, part 7; none for the Crescent Axe R1's on its forearm) */
+static float part_rate(CombatChr *c, int body)
+{
+    Enemy *e = c->owner;
+    const ChrType *t = e->ct;
+    if (!e->var->parts_type || body < 0 || !t->rag || body >= t->nrag || t->rag[body].part <= 0 ||
+        t->rag[body].part > 9)
+        return -1;
+    return e->var->part_rate[t->rag[body].part];
 }
 
 static unsigned ent_gen;  /* bumped when a slot's entity can change (enemy_entity's index) */
@@ -1040,7 +1077,7 @@ static void place(ChrType *t, const unsigned char *r, int i, int block, int seed
     cc->poise_max = e->var->poise;
     cc->owner = e, cc->lock_points = lock_points, cc->lock_dist = e->var->lock_dist;
     if (t->h->rag_n) {  /* + margin for poses reaching past the bind pose (ASSUMED 0.5 m / 0.3 m) */
-        cc->hit_test = hit_test, cc->owner = e;
+        cc->hit_test = hit_test, cc->first_part = first_part, cc->part_rate = part_rate, cc->owner = e;
         cc->reach = t->h->rag_reach + 0.5f, cc->top = t->h->rag_top + 0.3f;
     }
     if (esd_ok) {
