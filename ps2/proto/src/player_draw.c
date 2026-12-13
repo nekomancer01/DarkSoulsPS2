@@ -306,6 +306,22 @@ void player_torso_pose(const Player *p, BoneLocal *pose)
 
 static float draw_drop;  /* the drawn body's foot placement offset last frame (player_draw_drop) */
 float player_draw_drop(void) { return draw_drop; }
+static BoneLocal draw_pose[MAX_BONES];  /* the last drawn pose (player_draw_bones) */
+static float draw_at[4];                /* where and at which yaw it was placed (x, y with the drop, z, yaw) */
+int player_draw_bones(float (*ms)[12], float at[4])
+{
+    model_world(draw_pose, v3(0, 0, 0), 0, ms);
+    memcpy(at, draw_at, sizeof draw_at);
+    return SK_BONES < MAX_BONES ? SK_BONES : MAX_BONES;
+}
+static BoneLocal draw_from[MAX_BONES], draw_target[MAX_BONES];  /* the last frame's fade: its two poses */
+static float draw_w = 1;                                            /* and the target's weight */
+float player_draw_fade(float (*from)[12], float (*target)[12])
+{
+    model_world(draw_from, v3(0, 0, 0), 0, from);
+    model_world(draw_target, v3(0, 0, 0), 0, target);
+    return draw_w;
+}
 
 /* the drawn pose's feet on the ground under them: adjusts pose, returns the body's drop (added to pos.y to draw) */
 static float foot_ik(const Player *p, BoneLocal *pose, float yaw)
@@ -502,6 +518,12 @@ void player_draw(const Player *p)
                                              : p->pose_blend;  /* (the clip's own blend: a cut's run enters at full
                                                                 * weight, .blend 1, but DSR draws it in over its
                                                                 * 0.333 s) */
+            /* an action's fade counts from DSR's next frame: its first frame draws the pose it comes from (live DSR's
+             * drawn skeleton, 6 actions of 5 weapon categories: the weight its blend gives the action is the port's
+             * smoothstep one 60 Hz frame later, 0.017 / 0.072 / 0.154 ... 0.986 against 0.020 / 0.074 / 0.156 ...
+             * 0.980; skel/blendfit.py) */
+            if (key >= 0 && fade_len > 0)
+                fade = -(1.0f / 60) / fade_len;
         } else if (last_key == -2)
             fade = 1;
         last_key = key;
@@ -529,6 +551,8 @@ void player_draw(const Player *p)
         model_blend(from, target, smooth01(fade), cur);
     else
         memcpy(cur, target, sizeof cur);
+    memcpy(draw_from, fade < 1 ? from : target, sizeof draw_from), memcpy(draw_target, target, sizeof draw_target);
+    draw_w = fade < 1 ? smooth01(fade) : 1;
     /* upper-body layer (guard poses, ESD layer 4): its pose replaces the Spine bone and every bone below it,
      * faded in / out over the c1_4 blend time of the guard states (0.1 s) */
     static BoneLocal ovl[MAX_BONES], mixed[MAX_BONES];
@@ -565,6 +589,8 @@ void player_draw(const Player *p)
     const V3 at = v3(p->pos.x, p->pos.y + drop, p->pos.z);
     static float world[MAX_BONES][12];  /* the drawn pose's bones in world space: the weapons hang on two of them */
     model_world(drawn, at, yaw, world);
+    memcpy(draw_pose, drawn, sizeof draw_pose);
+    draw_at[0] = at.x, draw_at[1] = at.y, draw_at[2] = at.z, draw_at[3] = yaw;
     /* the player's shadow (shadow.c): the silhouette, drawn from the sun into its target first; else a blob */
     if (shadow_sil_begin(p->pos)) {
         model_draw(drawn, at, yaw, 0);

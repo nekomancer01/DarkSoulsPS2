@@ -800,6 +800,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     int hits = 0;
     combat_hit_active = 0;
     static unsigned long long fired;  /* the playing anim's BulletBehavior windows launched (bit = window index) */
+    const float prev_t = anim == last_anim ? last_t : -1;
     if (anim != last_anim || t < last_t)
         play++, fired = 0;  /* (a new play of an anim: its windows hit again) */
     last_anim = anim, last_t = t;
@@ -859,6 +860,26 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
             if (n && ar->hit_stop > p->hitstop)  /* AtkParam hitStopTime: the swing stops for a moment on contact */
                 p->hitstop = ar->hit_stop;
         }
+    }
+    /* the whiff: an attack whose ChrActionFlag 42 window closes with nothing hit goes on as its entry + 40 from the same
+     * time, a longer recovery (live DSR, skel/hammerhit.py: the Club's R1 a33 3000 -> 3040 at 0.80 s on every swing
+     * that met nothing, 3000 kept on every hit of a hollow and ended at 2.20 s against 3040's 2.70 s; the axe's R2,
+     * the halberd's R1 / R2 the same). DSR swaps 0-2 frames after the window's end (7 takes): WHIFF_LAG, ASSUMED. Its
+     * pose goes on unbroken (the two clips agree there: the drawn skeleton within 0.2 cm across the swap) */
+    static unsigned act_serial;
+    static int act_hit;
+    if (p->anim_serial != act_serial)
+        act_serial = p->anim_serial, act_hit = 0;
+    if (hits)
+        act_hit = 1;
+    for (int w = 0; an && !act_hit && anim == p->anim && prev_t >= 0 && w < an->nwin; w++) {
+        const float at = an->win[w].end + WHIFF_LAG;
+        if (an->win[w].type != WHIFF_FLAG || prev_t >= at || t < at)
+            continue;
+        const int x = anim_key(an->key + WHIFF);
+        if (x >= 0 && anim_tab[x].id >= 0 && model_anim(anim_tab[x].id) >= 0)
+            player_whiff(p, x);
+        break;
     }
     /* the BulletBehaviors (export_player.py BULLET_J - judge, BULLET_D - its dummy poly at the same start): once, at the
      * window's start, the judge's BehaviorParam_PC row (refType 1) names the Bullet row it launches from that dummy

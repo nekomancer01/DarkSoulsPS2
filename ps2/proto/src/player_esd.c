@@ -257,6 +257,33 @@ void esd_step(Player *p, const Input *in, float dt)
     }
 }
 
+/* The run-up: DSR's halberds (a38, a67: the only sets with x3501 / x3502) play their running attack's run-up first,
+ * reported as the attack all along (ChrCtrl+0x400 383500), the attack itself from its start once the run-up's clip has
+ * played, cut in (no TAE 16, a c1_3 blend of 0). Live DSR's anim pool (skel/skelrec.py's pool, m38_dash / m38_bstep):
+ * a38 3502 out of a dash, 3501 out of a backstep (4502 / 4501 two-handed), each faded in over its 0.167 s and played
+ * to 0.53 s, then 3500 at 1/60 at full weight */
+int run_up_for(const Player *p, int anim)
+{
+    const int x = anims[anim].key % 10000;
+    if (x != 3500 && x != 4500)
+        return -1;
+    /* (out of a backstep: the ESD has stopped it by now, p->anim still names it; a dash is locomotion) */
+    const int b = p->state != ST_MOVE && p->anim >= 0 ? anim_base(p->anim) : -1;
+    const int bstep = b == ANIM_BACKSTEP || (b >= ANIM_STEP_M && b <= ANIM_STEP_O);
+    const int r = anim_key(anims[anim].key + (bstep ? 1 : 2));
+    return r >= 0 && anims[r].id >= 0 && model_anim(anims[r].id) >= 0 ? r : -1;
+}
+
+void run_up_end(Player *p)
+{
+    const int a = p->chain_next - 1, h = p->chain_hand;
+    start_anim(p, p->state, a, anim_stamina(a, h));
+    anim_set_hand(p, h);
+    stamina_due_tick(p);
+    p->anim_src = 1;
+    p->pose_blend = anims[a].blend >= 0 ? anims[a].blend : 0;
+}
+
 int player_esd_state(int group) { return esd_ok ? esd_state(&esd, group) : -1; }
 
 /* Back to the ESD's start states with no pending requests (respawn) */
@@ -307,7 +334,7 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
             v = !p->ovl_loop && p->ovl_t >= anims[p->ovl_anim].length;
             break;
         }
-        v = !(esd_action(p) || p->state == ST_DEAD) || p->t >= anims[p->anim].length ||
+        v = !(esd_action(p) || p->state == ST_DEAD) || (p->t >= anims[p->anim].length && !p->chain_next) ||
             (esd_moving && in_window(p->anim, FLAG_MOVE_CANCEL, p->t));
         /* (the move cancel at the anim's time, not a frame ahead: live DSR plays a run's quick turn a00 640 for 6
          * frames, its window from 0.1 s; the rolls' and attacks' exits are the same either way in every recording) */
@@ -518,7 +545,10 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
         /* attack stamina: BehaviorParam_PC of the anim's AttackBehavior, taken at its first such event (start_anim,
          * TECH_DEBT esd-3) */
         const int hand = anim_hand(p, (int)a[0]);
-        start_anim(p, st, anim, anim_stamina(anim, hand));
+        const int run_up = run_up_for(p, anim);
+        start_anim(p, st, run_up >= 0 ? run_up : anim, run_up >= 0 ? 0 : anim_stamina(anim, hand));
+        if (run_up >= 0)
+            p->chain_next = anim + 1, p->chain_hand = hand;
         anim_set_hand(p, hand);
         stamina_due_tick(p);  /* (an event at 0: paid on the start frame, with the hand's variation) */
         p->anim_src = 1;
