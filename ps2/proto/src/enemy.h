@@ -83,6 +83,7 @@ int enemy_entity_msg(int entity, int msg);  /* EMEVD 4[08] */
 int enemy_entity_warp(int entity, const float pos[3], float yaw);  /* EMEVD 2004[41] on a character */  /* s, 0 = not placed / the anim is not in its chr.bin */
 int enemy_entity_kill(int entity, int award);
 int enemy_kill_near(V3 p, float r);  /* test hook: enemies within r die (ragdoll tests) */
+int enemy_set_hp_near(V3 p, float r, int hp);  /* test hook: enemies within r get hp (damage tests) */
 int enemy_warp_near(const float at[3], const float to[3], int set_yaw, float yaw, int fall);  /* chrwarp / chrdrop */
 /* A hit of hp from the player (test scripts: "ev chr ID damage HP"); 1 if it has such a character */
 int enemy_entity_damage(int entity, int hp);

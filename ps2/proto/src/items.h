@@ -34,7 +34,7 @@ typedef struct {
     u8 tab, sub;
     u16 weight, dur, x0, x1, x2, x3;
     s16 st[16];
-    u32 x4;   /* weapon: saWeaponDamage | attack type bits << 16 (WT_*) */
+    u32 x4;   /* weapon: saWeaponDamage | attack type bits << 16 (WT_*) | guardLevel << 24 | isLuckCorrect << 28 */
 } ItemRow;
 /* itemx.bin weapon attack type bits (x4 >> 16): isNormal / Slash / Blow / ThrustAttackType */
 #define WT_NORMAL 1

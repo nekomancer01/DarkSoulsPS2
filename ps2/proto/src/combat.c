@@ -195,17 +195,24 @@ void combat_unregister(CombatChr *c)
  * at 0, summed. Physical defence is the typed one for a slash / blow / thrust attack (FUN_1402dbda0 param 1-3). The
  * function's extra factors (x1.4 by a flag, x1.125 / x0.8 by a sign test at 0x141A2B5B4..BC) come from callers in
  * the obfuscated .text and are not applied (TECH_DEBT combat-2). Absorption stays the port's physical cut. */
+static void damage_inputs(const CombatChr *t, const CombatAttack *atk, float a[4], float d[4])
+{
+    d[0] = t->def_phys;
+    if (t->has_typed && atk->attr >= ATK_SLASH && atk->attr <= ATK_THRUST)
+        d[0] = t->def_typed[atk->attr - 1];
+    a[0] = atk->phys * atk->atk_phys_rate;
+    for (int e = 0; e < 3; e++)
+        a[1 + e] = atk->el[e] * atk->el_rate[e], d[1 + e] = t->def_el[e];
+}
+
 float combat_damage_on(const CombatChr *t, const CombatAttack *atk)
 {
-    float def = t->def_phys;
-    if (t->has_typed && atk->attr >= ATK_SLASH && atk->attr <= ATK_THRUST)
-        def = t->def_typed[atk->attr - 1];
-    float sum = combat_damage_f(atk->phys * atk->atk_phys_rate, def) * (1 - t->absorb_phys);
-    for (int e = 0; e < 3; e++) {
-        float a = atk->el[e] * atk->el_rate[e];
-        if (a > 0)
-            sum += combat_damage_f(a, t->def_el[e]);
-    }
+    float a[4], d[4];
+    damage_inputs(t, atk, a, d);
+    float sum = combat_damage_f(a[0], d[0]) * (1 - t->absorb_phys);
+    for (int e = 1; e < 4; e++)
+        if (a[e] > 0)
+            sum += combat_damage_f(a[e], d[e]);
     return sum > 0 ? sum : 0;
 }
 
@@ -514,9 +521,12 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
     for (int i = 0; i < COMBAT_MAX_CHRS; i++)
         if (chrs[i] == t)
             since_hit[i] = 0;
-    printf("combat: %s hit by %s, atk %.0f def %.0f dmg %d hp %d level %d dir %.0f%s%s\n", t->team == TEAM_PLAYER ? "player" :
-           t->team == TEAM_ENEMY ? "enemy" : "dummy", atk->team == TEAM_PLAYER ? "player" : "enemy",
-           atk->phys * atk->atk_phys_rate, t->def_phys, dmg, t->hp, level, a * 57.29578f,
+    float ea[4], ed[4];
+    damage_inputs(t, &ga, ea, ed);
+    printf("combat: %s hit by %s, atk %.3f %.3f %.3f %.3f def %.1f %.1f %.1f %.1f dmg %d hp %d level %d dir %.0f ap %d%s%s\n",
+           t->team == TEAM_PLAYER ? "player" : t->team == TEAM_ENEMY ? "enemy" : "dummy",
+           atk->team == TEAM_PLAYER ? "player" : "enemy", ea[0], ea[1], ea[2], ea[3], ed[0], ed[1], ed[2], ed[3], dmg,
+           t->hp, level, a * 57.29578f, atk->atk_param,
            t->guarding && !t->guard_hit ? " guard up" : "", t->guard_hit ? (t->guard_broken ? " guarded BROKEN" : " guarded") : "");
     combat_last = (CombatLast){dmg, atk->atk_param, atk->phys * atk->atk_phys_rate, t->def_phys, t->hp, level};
     return dmg;

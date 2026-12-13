@@ -3137,7 +3137,7 @@ int enemy_entity_kill(int entity, int award)
 int enemy_warp_near(const float at[3], const float to[3], int set_yaw, float yaw, int fall)
 {
     Enemy *best = 0;
-    float bd = 1.5f * 1.5f;
+    float bd = 6.0f * 6.0f;  /* the nearest within 6 m (a knocked-back target moved by the next warp) */
     for (int i = 0; i < nenemies; i++) {
         Enemy *e = &enemies[i];
         const float dx = e->pos.x - at[0], dz = e->pos.z - at[2], d = dx * dx + dz * dz;
@@ -3166,6 +3166,18 @@ int enemy_kill_near(V3 p, float r)
         float dx = e->pos.x - p.x, dy = e->pos.y - p.y, dz = e->pos.z - p.z;
         if (!e->cc.dead && e->registered && dx * dx + dy * dy + dz * dz < r * r)
             e->cc.hp = -1, e->cc.dead = 1, e->awarded = 1, n++;
+    }
+    return n;
+}
+
+int enemy_set_hp_near(V3 p, float r, int hp)
+{
+    int n = 0;
+    for (int i = 0; i < nenemies; i++) {
+        Enemy *e = &enemies[i];
+        float dx = e->pos.x - p.x, dy = e->pos.y - p.y, dz = e->pos.z - p.z;
+        if (!e->cc.dead && e->registered && dx * dx + dy * dy + dz * dz < r * r)
+            e->cc.hp = hp, n++;
     }
     return n;
 }
