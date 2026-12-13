@@ -273,7 +273,9 @@ def anim_record(inv, ent):
             # clip so, export_model.py / export_weapons.py)
             "name": cname, "id": weapon_moves.key(*ent["clip"]), "key": ent["key"], "length": r3(length),
             "loop": int(loop), "speed": r3(speed),
-            "win": [{"type": t, "start": r3(s), "end": r3(e)} for t, s, e in wins] or [{"type": 0, "start": 0, "end": 0}],
+            # (window times unrounded to the ms: a start on the frame grid - the Scimitar R1's 28 / 60 s - rounded up to
+            # 0.467 opened a 60 Hz frame late against DSR's event test)
+            "win": [{"type": t, "start": round(s, 6), "end": round(e, 6)} for t, s, e in wins] or [{"type": 0, "start": 0, "end": 0}],
             "nwin": len(wins),
             "root": [{"x": r4(x - x0), "z": r4(z - z0), "yaw": r4(w - w0)} for x, _, z, w in root]
                     or [{"x": 0, "z": 0, "yaw": 0}],
