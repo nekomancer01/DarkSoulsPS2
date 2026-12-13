@@ -208,8 +208,9 @@ def _ev(v, f):
     return v.at(f) if isinstance(v, _Spline) else v
 
 
-def animation(hkx):
-    """-> (frame count, fps, track->bone list, frames: [[(t xyz, q xyzw, s xyz) per track]])"""
+def animation(hkx, at=None):
+    """-> (frame count, fps, track->bone list, frames: [[(t xyz, q xyzw, s xyz) per track]]); at: float frames to
+    evaluate instead of 0 .. frame count - 1 (the half frames a 60 Hz sampler sees: tools/anim_vr.py)"""
     h = souls.HkTag(hkx)
     if not h.objects("hkaSplineCompressedAnimation"):
         raise souls.UnknownVariant("havok animation class", ",".join(sorted(
@@ -230,8 +231,8 @@ def animation(hkx):
     _, to, tc = h.item(bo2, Bd, "transformTrackToBoneIndices")
     t2b = list(struct.unpack_from(f"<{tc}h", h.data, to)) if tc else list(range(ntracks))
     frames = []
-    for f in range(nframes):
-        blk = min(f // (per_block - 1) if nblocks > 1 else 0, nblocks - 1)
+    for f in (range(nframes) if at is None else at):
+        blk = min(int(f // (per_block - 1)) if nblocks > 1 else 0, nblocks - 1)
         lf = float(f - blk * (per_block - 1)) if nblocks > 1 else float(f)
         row = []
         for pos, rot, scl in blocks[blk]:

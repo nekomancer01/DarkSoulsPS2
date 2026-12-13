@@ -80,7 +80,7 @@ void player_stand(Player *p)
     p->lock = p->lock_keep = 0, p->lock_rel = 0;
     p->strafe_cls = -1, p->strafe_a = 0, p->twist = p->twist_to = 0, p->twist_on = 0, p->lock_ref_on = 0;
     combat_player()->knock_v = 0;
-    p->roll_yaw_set = 0, p->stamina_due = 0, p->sync_b = -1, p->sync_w = 0, p->sync_rate = 1;
+    p->roll_yaw_set = 0, p->stamina_due = 0, p->stamina_paid = 0, p->sync_b = -1, p->sync_w = 0, p->sync_rate = 1;
     /* a Circle press from before the stand does nothing here: no armed backstep, roll or jump (a held Circle still
      * dashes) */
     p->step_armed = 0, p->step_fired = 1, p->jump_window = 0;

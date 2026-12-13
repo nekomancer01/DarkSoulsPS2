@@ -6,9 +6,14 @@
 #include "esd.h"
 #include "model.h"
 #include "player_data.h"
+#include "items.h"
 
-/* the player anims (src/player_data.h, loaded from c0000.pak); after the includes: model.h has an `anims` field */
-#define anims (player_data->anims)
+#include "player_anims.h"
+
+/* the player anims (player_anims.h: player.gd's and the loaded weapon sets'); after the includes: model.h has an
+ * `anims` field */
+#define anims anim_tab
+#define ANIM_COUNT anim_count
 
 /* These DSR frame counts become times here: each test puts its boundary half a DSR frame past the count, between two
  * frames. On the Lab's exact 1/30 s steps that changes no decision; on the console the frame time jitters, and a
@@ -40,13 +45,13 @@ void turn_toward(Player *p, float target, float dt);
 void face_snap(Player *p, float yaw);  /* the facing snaps to yaw; the drawn body follows (body_turn) */
 void body_turn(Player *p, float dt);
 int move_set(void);
-/* the locomotion loops (walk / run / dash) per movement set, one-handed and two-handed (loco_set picks by hold style:
- * two-handed, 2 left / 3 right, plays a10's), and a loop's gait (ESD f219: 1 walk, 2 run, 3 dash) */
-extern const int loco_anim[4][3], loco_anim_2h[4][3];
-#define loco_set(p) ((p)->hold_style >= 2 ? loco_anim_2h : loco_anim)
+/* the locomotion loops (walk / run / dash) per movement set as a00's anims, which loco_clip plays from the weapon's
+ * locomotion set (two-handing the Longsword: a10's), and a loop's gait (ESD f219: 1 walk, 2 run, 3 dash) */
+extern const int loco_anim[4][3];
+#define LOCO_ANIM(p, set, gait) loco_clip(p, loco_anim[set][gait])
 /* locked on: [movement set][walk, run][forward, back, left, right] */
-extern const int strafe_anim[4][2][4], strafe_anim_2h[4][2][4];
-#define strafe_set(p) ((p)->hold_style >= 2 ? strafe_anim_2h : strafe_anim)
+extern const int strafe_anim[4][2][4];
+#define STRAFE_ANIM(p, set, run, dir) loco_clip(p, strafe_anim[set][run][dir])
 #define STOP_IDLE (-2)  /* p->stop_anim: a walk's stop, drawn as the idle (not a00 804) */
 int loco_gait(int a);
 #define IS_RUN(a) (loco_gait(a) == 2)
@@ -54,9 +59,9 @@ int loco_gait(int a);
 /* the quick turns: run a00 640 (group 0 state 38), dash a00 610 (state 37) */
 int is_side_strafe(int a);  /* a locked strafe's left / right loop (any movement set) */
 #define IS_SIDE_STRAFE(a) is_side_strafe(a)
-#define IS_LOCK_TURN(a) ((a) >= ANIM_LOCK_TURN_L && (a) <= ANIM_LOCK_TURN_LR)
-#define IS_QTURN(a) ((a) == ANIM_QUICK_TURN || (a) == ANIM_DASH_TURN)
-int dash_stop_anim(void);  /* a00 511 in the light movement set, 761 in the medium and heavy ones */
+#define IS_LOCK_TURN(a) (anim_base(a) >= ANIM_LOCK_TURN_L && anim_base(a) <= ANIM_LOCK_TURN_LR)
+#define IS_QTURN(a) (anim_base(a) == ANIM_QUICK_TURN || anim_base(a) == ANIM_DASH_TURN)
+int dash_stop_anim(const Player *p);  /* a00 511 in the light movement set, 761 in the medium and heavy ones */
 /* Locomotion moves as DSR's anim blender does (notes/MOVEMENT.md, "Locomotion"): every clip change (idle, walk, run,
  * dash, the dash stop) starts a new clip that fades in by a smoothstep over its own default blend time (TAE event
  * 16: idle / walk 0.30 s, run 0.333, medium run 0.40, dash 0.50; FUN_14043F1E0), while the clip it replaces fades out
@@ -88,8 +93,29 @@ extern float esd_stick_yaw;
 extern int event_anim;
 void update_requests(Player *p);
 void esd_step(Player *p, const Input *in, float dt);  /* the ESD's step, the last thing in the frame */
-int anim_for(int sel, int id);
 int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out);
 int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n);
+
+/* player_weapon.c: the equipped weapons and DSR's anim resolver (FUN_140325f70) */
+int sel_hand(const Player *p, int sel);    /* the hand a weaponSel names (HAND_R / HAND_L) */
+const ItemWeapon *hand_weapon(int h);      /* a hand's active weapon (Fists when empty; NULL without WEPN) */
+int anim_key(int key);                     /* the anim with this key (set * 10000 + id, a00 bare), -1 none */
+int anim_for(const Player *p, int sel, int id);  /* c1_3(weaponSel, animId) -> anim, -1 not exported */
+int loco_set_id(const Player *p);          /* the locomotion set (weaponSel 2): 0 = a00, else a02 / a03 / a10-a16 */
+int anim_base(int a);                      /* the move an anim is a version of (ANIM_<move>) */
+int loco_clip(const Player *p, int a00);   /* an a00 locomotion anim as the current locomotion set plays it */
+int loco_clip_in(int set, int a00);        /* ... as a given set plays it */
+int anim_hand(const Player *p, int sel);   /* the hand an anim requested with this weaponSel plays for */
+int anim_stamina(int a, int hand);         /* its stamina cost from its behaviour windows and the hand's variation */
+int throw_able(const Player *p);
+void anim_set_hand(Player *p, int hand);
+int weapon_too_heavy(const Player *p);     /* STR below the checked weapon's properStrength (vt+0x550) */
+int esd_anim_for(const Player *p, int sel, int id);  /* anim_for with the c1_134 override (FUN_140325f70) */  /* anim_hand + the weapon's variation / model as the anim starts */         /* the right weapon can backstab / riposte (its rows have the throw's) */
+int hand_motion(int h);                    /* wepmotionCategory of a hand's weapon */
+int hand_guard_motion(int h);              /* guardmotionCategory (f278) */
+/* TAE sets by number: a00 shared, a02-a16 the locomotion sets (wepmotionOneHandId / BothHandId), a20-a48 the weapon
+ * categories' attacks (wepmotionCategory), a50 and up the special attacks (spAtkcategory) */
+#define LOCO_SET(s) ((s) > 0 && (s) < 20)
+#define ATTACK_SET(s) ((s) >= 20)
 
 #endif

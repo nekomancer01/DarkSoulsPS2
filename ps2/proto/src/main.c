@@ -36,6 +36,7 @@
 #include "hud.h"
 #include "menu.h"
 #include "items.h"
+#include "weapres.h"
 #include "lpass.h" /* "logic: pass ms" breakdown (Burg plan B6) */
 #include "prof.h"  /* PROF_* hooks: empty except in make PROFILE=1 (tools-hwperf) */
 #include "hitch.h"  /* per-frame worst case, hitches, churn, RAM over time ("hitch:" EE log lines) */
@@ -429,6 +430,7 @@ int main(int argc, char **argv)
     if (vram_free >= 0 && model_compact(model_blob, model_size))  /* R2: verts / tris / UVs / pixels now live in the
                                                                      * VU1 streams and VRAM */
         printf("DSRPROTO player model compacted: RAM free %u -> %u\n", ram_before, ram_free());
+    weapres_init(gs);  /* the equipped weapons from weapons.pak: their meshes and hit dummies (src/weapres.c) */
     /* map.bin: a chunk file whose payload is the exporter's map (src/mapfile.h) */
     const void *map_pay = map_blob ? mapf_payload(map_blob, map_size, "map.bin", MAPF_MAP, NULL) : NULL;
     int map_ok = (world ? world_boot_map() : map_pay && map_init((void *)map_pay)) && map_upload(gs) == 0;

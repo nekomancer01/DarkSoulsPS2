@@ -228,7 +228,7 @@ tool = "export_model.py"
 queue = 12
 args = ["{GAME}", "{G}/model.bin"]
 out = ["{G}/model.bin"]
-tools = ["export_model.py", "resample.py", "havok_anim.py", "souls.py"]
+tools = ["export_model.py", "weapon_moves.py", "resample.py", "havok_anim.py", "souls.py"]
 
 # The player's action logic: c0000.esd (state groups, conditions, bytecode) packed for src/esd.c
 [[step]]
@@ -247,7 +247,7 @@ scope = "shared"
 tool = "export_player.py"
 args = ["{GAME}", "{G}/player.gd"]
 out = ["{G}/player.gd"]
-tools = ["export_player.py", "gamedata.py", "havok_anim.py", "souls.py"]
+tools = ["export_player.py", "weapon_moves.py", "gamedata.py", "havok_anim.py", "souls.py"]
 
 # HP / damage core: stats, CalcCorrectGraph rows, weapon dummy polys, AtkParam windows, the debug dummy's NpcParam
 [[step]]
@@ -256,7 +256,8 @@ scope = "shared"
 tool = "export_combat.py"
 args = ["{GAME}", "{G}/combat.gd"]
 out = ["{G}/combat.gd"]
-tools = ["export_combat.py", "export_effects.py", "ffx.py", "gamedata.py", "havok_anim.py", "souls.py"]
+tools = ["export_combat.py", "weapon_moves.py", "export_effects.py", "export_model.py", "ffx.py", "gamedata.py", "havok_anim.py",
+         "resample.py", "souls.py"]
 
 # New-game progression (src/progress.c): CharaInitParam of the starting class
 [[step]]
@@ -277,6 +278,18 @@ out = ["{D}/c0000.pak"]
 entries = ["model.bin={G}/model.bin", "esd.bin={G}/esd.bin", "player.gd={G}/player.gd", "combat.gd={G}/combat.gd",
            "progress.gd={G}/progress.gd"]
 tools = ["pack.py", "native/lz4pack.c"]
+
+# Every weapon of the game, loaded when equipped (src/weapres.c): its mesh and hit dummies, raw for in-place reads
+[[step]]
+name = "weapons"
+scope = "shared"
+tool = "export_weapons.py"
+goal = true
+args = ["{GAME}", "{D}/weapons.pak"]
+out = ["{D}/weapons.pak"]
+inputs = ["{SRC}/weapres.h"]  # (WR_REGION_KB: the budget check fails the build when a loadout does not fit)
+tools = ["export_weapons.py", "export_model.py", "export_player.py", "export_combat.py", "weapon_moves.py", "anim_vr.py",
+         "gamedata.py", "chunkfile.py", "pack.py", "native/lz4pack.c", "resample.py", "havok_anim.py", "souls.py"]
 
 # HUD and menus: DSR's menu sprites (menu.drb layout), DSFont24, item icons, English FMG text
 [[step]]
