@@ -63,6 +63,9 @@ typedef struct {
                                               * right / left, 6 left / two-handed, 7 any; 0 none) */
     u8 weight_rate;                          /* weaponWeightRate x 100 (0 / 70 / 100): the input of an attack's TAE
                                               * 300 cancel ramps (player_esd.c cancel_ramps) */
+    u8 throw_rate;                           /* throwAtkRate: a backstab / riposte deals (100 + it) % (the Dagger
+                                              * 31, the Rapier 20; most weapons 0) */
+    u8 pad[3];
 } ItemWeapon;
 #define ITEM_FISTS 900000  /* EquipParamWeapon "Fists": the weapon DSR gives an empty hand */
 #define WF_DRAGONSLAYER 1  /* isDragonSlayer: greatbows / great arrows (an ammo fits a bow when the two match) */

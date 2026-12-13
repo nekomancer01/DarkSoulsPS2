@@ -782,8 +782,10 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     }
     p->guarding = p->ovl_anim >= 0 && p->motion_mode == 11 && !esd_action(p);
     /* throw in progress: the thrower is invincible (ASSUMED, TAE flags 67 / 68 of the anim are not read) and each
-     * of its ThrowAttackBehavior windows deals its damage at its start: AR x that judge's atkPhysCorrection / 100,
-     * through i-frames and guards (the axes' and greatswords' backstabs have two: judges 500 and 501) */
+     * of its ThrowAttackBehavior windows deals its damage at its start: AR x that judge's atkPhysCorrection / 100 x
+     * (100 + the weapon's throwAtkRate) / 100, through i-frames and guards (the axes' and greatswords' backstabs have
+     * two: judges 500 and 501). Live DSR (2026-12-13, a hollow's HP drops): the Dagger's backstab 147 (rate 31), the
+     * Rapier's 147 (20), 13 other weapons' (rate 0) as the plain AR x correction */
     if (p->throw_cc && (p->state != ST_ATTACK || p->anim != p->throw_anim))
         p->throw_cc = 0, p->throw_anim = -1;
     for (int w = 0; p->throw_cc && w < anims[p->throw_anim].nwin && w < 64; w++) {
@@ -795,8 +797,9 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         if (corr < 0)
             continue;
         static int win = 0x7E000000;
-        CombatAttack atk = {.team = TEAM_PLAYER, .phys = combat_player_ar(), .atk_phys_rate = corr / 100.0f,
-                            .window = win++, .is_throw = 1};
+        const ItemWeapon *tw_w = hand_weapon(HAND_R);
+        CombatAttack atk = {.team = TEAM_PLAYER, .phys = combat_player_ar() * (100 + (tw_w ? tw_w->throw_rate : 0)) / 100,
+                            .atk_phys_rate = corr / 100.0f, .window = win++, .is_throw = 1};
         atk.src_pos[0] = p->pos.x, atk.src_pos[1] = p->pos.y, atk.src_pos[2] = p->pos.z;
         combat_apply((CombatChr *)p->throw_cc, &atk);
     }
