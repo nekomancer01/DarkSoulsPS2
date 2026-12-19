@@ -802,8 +802,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     }
     /* item use: the item anim's TAE 65 ConsumeCurrentGoods window applies the quick item once per play of the anim
      * (Estus: a charge for goods 201's heal; drinking again restarts 7586, so a restart re-arms it). Not while an
-     * event anim plays: the pickup crouch a00 7503 (also goodsUseAnim 8) carries TAE 65 too, and in DSR a pickup
-     * uses no item; the item anims come from the ESD, never through player_event_anim */
+     * event anim plays: a00 7503 (goodsUseAnim 8, the pickup anim until 2026-11-30) carries TAE 65 too, and in DSR a
+     * pickup uses no item; the item anims come from the ESD, never through player_event_anim */
     if (!esd_action(p) || p->t < p->item_t)
         p->item_used = 0;
     if (esd_action(p) && !player_event_anim_playing(p) && in_window(p->anim, ITEM_USE, p->t) &&
