@@ -129,17 +129,17 @@ MOVES = [
     # ConsumeCurrentGoods is the moment the item takes effect. Estus (goodsUseAnim 10, empty flask 254): state 16 7585
     # (raise), 18 7586 (drink, TAE 65 at 0.27 s; Square again in its Item Key Input window drinks again), 19 7587
     # (lower), empty flask state 17 7588. Other goodsUseAnim values: 0 -> 7500, 1 -> 7530, 2 -> 7540, 3 -> 7550,
-    # 4 -> 7560 / 7561 (loop) / 7562, 5 -> 7502, 6 -> 7570, 7 -> 7580, 8 -> 7503 (PICKUP), 9 -> 7501, 11 -> 6212 /
+    # 4 -> 7560 / 7561 (loop) / 7562, 5 -> 7502, 6 -> 7570, 7 -> 7580, 8 -> 7503, 9 -> 7501, 11 -> 6212 /
     # 6412, 13 -> 7571 / 7570, 15 -> 7571, no usable item -> 7510. (12 -> 6312 / 6512 and 14 -> 7581 / 7582 are not in
     # DSR's c0000 anim archives.) a00 62xx-65xx (groups 1 states 133-181: f227 = MagicParam refType) are spell casts.
     ("ESTUS_RAISE", 3, 7585, False, "CC"), ("ESTUS_DRINK", 3, 7586, False, "CC"),
     ("ESTUS_LOWER", 3, 7587, False, "CC"), ("ESTUS_EMPTY", 3, 7588, False, "CC"),
     ("ITEM_NONE", 3, 7510, False, "CC"),
     ("ITEM_7500", 3, 7500, False, "CC"), ("ITEM_7501", 3, 7501, False, "CC"), ("ITEM_7502", 3, 7502, False, "CC"),
-    ("ITEM_7530", 3, 7530, False, "CC"), ("ITEM_7540", 3, 7540, False, "CC"), ("ITEM_7550", 3, 7550, False, "CC"),
-    ("ITEM_7560", 3, 7560, False, "CC"), ("ITEM_7561", 3, 7561, True, "CC"), ("ITEM_7562", 3, 7562, False, "CC"),
-    ("ITEM_7570", 3, 7570, False, "CC"), ("ITEM_7571", 3, 7571, False, "CC"), ("ITEM_7580", 3, 7580, False, "CC"),
-    ("ITEM_6212", 3, 6212, False, "CC"), ("ITEM_6412", 3, 6412, False, "CC"),
+    ("ITEM_7503", 3, 7503, False, "CC"), ("ITEM_7530", 3, 7530, False, "CC"), ("ITEM_7540", 3, 7540, False, "CC"),
+    ("ITEM_7550", 3, 7550, False, "CC"), ("ITEM_7560", 3, 7560, False, "CC"), ("ITEM_7561", 3, 7561, True, "CC"),
+    ("ITEM_7562", 3, 7562, False, "CC"), ("ITEM_7570", 3, 7570, False, "CC"), ("ITEM_7571", 3, 7571, False, "CC"),
+    ("ITEM_7580", 3, 7580, False, "CC"), ("ITEM_6212", 3, 6212, False, "CC"), ("ITEM_6412", 3, 6412, False, "CC"),
     # Weapon switch (d-pad left / right: group 1 states 218 / 217, c1_4(2, 80 / 81) on layer 4)
     ("SWITCH_L", 2, 80, False, "CC"), ("SWITCH_R", 2, 81, False, "CC"), ("SWITCH_END", 2, 86, False, "CC"),  # 221
     # Two-handing (Triangle -> f104 3 / 1): hold changes with a shield in the left hand (group 1 states 200 -> 203:
@@ -180,9 +180,11 @@ MOVES = [
     ("BONFIRE_SIT_2", 3, 7720, False, "CC"),
     ("BONFIRE_LOOP_2", 3, 7721, True, "CC"),
     ("BONFIRE_STAND_2", 3, 7722, False, "CC"),
-    # Item pickup (src/pickup.c PICKUP_ANIM: treasures, enemy drops): a00 7503, the crouch with the right hand to the
-    # floor (ASSUMED, TECH_DEBT item-2; 8000, ObjActParam row 0, is a lever pull)
-    ("PICKUP", 3, 7503, False, "CC"),
+    # Item pickup (src/pickup.c PICKUP_ANIM: treasures, enemy drops): a00 7520, the standing right-hand swipe, one of
+    # the two a00 anims with the TAE item acquisition flags 75 / 80 / 81 (the other, 7522, is the kneeling reach into a
+    # chest after its lid anim 7521; TECH_DEBT item-2). Was 7503 until 2026-11-30: the Orange Guidance Soapstone's use
+    # anim, goodsUseAnim 8, now ITEM_7503 above.
+    ("PICKUP", 3, 7520, False, "CC"),
     # Dash stop (player.c: the stick centred while dashing): a00 511, clip 1.367 s, TAE 225 regen 0 % 0-1.0 s, move
     # cancel (flag 11) from 0.267 s. Live DSR: centring the stick mid-dash holds regen 1.03 s; releasing only Circle
     # (still moving) holds none (TECH_DEBT gameplay-14)
