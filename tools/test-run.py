@@ -305,6 +305,7 @@ def run(a):
     print(f"[test-run] {name}: {runstamp.line(res['stamp'])}", flush=True)
     if not (pid and ctl and logm):
         res["errors"].append("PCSX2 did not start: " + out.stdout + out.stderr)
+        res["seconds"] = round(time.time() - res.pop("started"), 1)  # (main() prints it: no KeyError over the reason)
         return res
     pid, CTL, log = int(pid[1]), ctl[1], logm[1]
     try:
