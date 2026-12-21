@@ -81,8 +81,9 @@ differ from DSR's:
   solver to 1-2 cm, and side by side it looked closer but still not the same. h\* would be a second collision set in
   memory, and streamed, for every area: a budget decision, not a fidelity one, and it stays open (char-23).
 
-The capsule, and so the gameplay, is unaffected: it is on l\* exactly as DSR's is. The concession is in the drawn pose
-only.
+The capsule, and so the movement, is unaffected: it is on l\* exactly as DSR's is. The concession is in the drawn pose,
+and through it in the height of the melee hits and the arrows, which leave the drawn body as in DSR (combat-15). Over
+240 standing spots of the Burg the drawn body on l\* sits 3.0 cm from where h\* puts it on average (p90 9.3 cm).
 
 ### Rules from exact vertices, applied to a quantized world
 
@@ -326,7 +327,8 @@ the animation; the proxy carries the take-off velocity under a reduced gravity.
   holding its last frame at 1.33 s, then the idle a00 0 from its start over its 0.30 s blend. The idle restarts when
   an action ends (LIVE).
 - **The body's yaw** is the facing plus the turn lag ("Locomotion"); the drawn weapon hangs on the drawn bones. The
-  hit capsules do not: they take the action's clip at the character's position (combat-15).
+  hit capsules take the action's clip (no pose blend) at the drawn body's height: its foot placement offset, on l\*
+  (combat-15).
 - **Foot placement** (`foot_ik`): DSR's solver (`FUN_1402A0200`) with its settings from SkeletonParam row 0
   (`FUN_140380170`, CONST); the solve itself is the port's own. Per leg a ray under the animated ankle (its range
   about the character's ground); the body follows the lowest ground of the feet not raised, up or down, 0.20 a 60 Hz

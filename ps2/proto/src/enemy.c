@@ -995,7 +995,10 @@ static int first_part(CombatChr *c, const float pa[3], const float pb[3], const 
             const M34 *bw = (const M34 *)w[t->rag[k].bone];
             float o[3];
             m34_apply(bw, t->rag[k].t, o);
-            printf("bodies %d %.3f %.3f %.3f\n", k, o[0], o[1], o[2]);
+            float ea[3], eb[3];
+            m34_apply(bw, t->rag[k].a, ea), m34_apply(bw, t->rag[k].b, eb);
+            printf("bodies %d %.3f %.3f %.3f ends %.4f %.4f %.4f %.4f %.4f %.4f r %.4f\n", k, o[0], o[1], o[2], ea[0], ea[1],
+                   ea[2], eb[0], eb[1], eb[2], t->rag[k].radius);
         }
     }
 #endif

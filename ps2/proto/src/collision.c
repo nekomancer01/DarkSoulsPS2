@@ -122,20 +122,48 @@ static const unsigned *ptab_of(const Header2 *h2, int *v)
     return NULL;
 }
 
-static int load_blob(int b, const void *blob, int whole);
-int col_load(int b, const void *blob) { return load_blob(b, blob, 1); }
-int col_load_index(int b, const void *blob) { return load_blob(b, blob, 0); }
-
+static int load_into(ColBlock *c, const void *blob, int whole);
+static void unload1(ColBlock *c);
 static int load_blob(int b, const void *blob, int whole)
 {
     if (b < 0 || b >= COL_BLOCKS)
         return 0;
     col_unload(b);
+    return load_into(&blk[b], blob, whole);
+}
+int col_load(int b, const void *blob) { return load_blob(b, blob, 1); }
+int col_load_index(int b, const void *blob) { return load_blob(b, blob, 0); }
+
+/* The feet's own set (col_feet_load): DSR's foot placement rays read h*, the capsule l* (TECH_DEBT char-23). Queried by
+ * col_floor_feet only, never by the movement, the camera or the hits */
+static ColBlock feet_blk;
+static int floor1(const ColBlock *cb, float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
+int col_feet_load(const void *blob)
+{
+    unload1(&feet_blk);
+    return blob ? load_into(&feet_blk, blob, 1) : 1;
+}
+
+int col_floor_feet(float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit)
+{
+    const ColBlock *f = &feet_blk;
+    if (!f->hdr || x < f->lo[0] || x > f->hi[0] || z < f->lo[2] || z > f->hi[2])
+        return col_floor(x, z, y_top, y_bottom, mask, hit);
+    ColHit h;
+    if (!floor1(f, x, z, y_top, y_bottom, mask, &h))
+        return 0;
+    h.block = -1;
+    if (hit)
+        *hit = h;
+    return 1;
+}
+
+static int load_into(ColBlock *c, const void *blob, int whole)
+{
     const Header *h = blob;
     if (!h || memcmp(h->magic, "DCOL", 4) || (h->version != 1 && h->version != 2))
         return 0;
     const unsigned char *p = blob;
-    ColBlock *c = &blk[b];
     c->stamp = calloc(h->ntris, sizeof *c->stamp);
     if (!c->stamp)
         return 0;
@@ -227,17 +255,21 @@ static int load_blob(int b, const void *blob, int whole)
     return 1;
 }
 
+static void unload1(ColBlock *c)
+{
+    free(c->stamp);
+    free(c->fstamp);
+    free(c->off);
+    free(c->pbuf);
+    free(c->fpg);
+    free(c->pgid);
+    memset(c, 0, sizeof *c);
+}
+
 void col_unload(int b)
 {
-    if (b < 0 || b >= COL_BLOCKS)
-        return;
-    free(blk[b].stamp);
-    free(blk[b].fstamp);
-    free(blk[b].off);
-    free(blk[b].pbuf);
-    free(blk[b].fpg);
-    free(blk[b].pgid);
-    memset(&blk[b], 0, sizeof blk[b]);
+    if (b >= 0 && b < COL_BLOCKS)
+        unload1(&blk[b]);
 }
 
 int col_init(const void *blob)
