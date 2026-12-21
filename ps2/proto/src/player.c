@@ -141,6 +141,23 @@ int in_window(int anim, int type, float t)
     return 0;
 }
 
+/* a TAE window over the frame's anim time range (t0, t1], DSR's event test (FUN_140444780: start <= t_now and
+ * t_prev < end), as the request layer's flag_on: on through the frame its end falls in, where in_window's point test
+ * at t1 was a frame short (TECH_DEBT esd-18). A 30 Hz frame is on when either of DSR's two 60 Hz frames in it is.
+ * The windows lie on the frame grid: 1e-4 s on both sides takes a float sum of the anim clock that lands a hair off a
+ * start or an end as on it (the rolls' flag 8 ends at 11 / 30 s: on through the frame at 0.367 s, 12 frames at
+ * 30 Hz, DSR's 23 at 60; the point test gave 11). t0 > t1 (a new anim this frame): the point test at t1 */
+static int in_window_range(int anim, int type, float t0, float t1)
+{
+    if (t0 > t1)
+        return in_window(anim, type, t1);
+    const AnimData *a = &anims[anim];
+    for (int i = 0; i < a->nwin; i++)
+        if (a->win[i].type == type && a->win[i].start <= t1 + 1e-4f && t0 + 1e-4f < a->win[i].end)
+            return 1;
+    return 0;
+}
+
 /* a TAE flag window as an action's turning reads it: on the anim time the frame began at, the end inclusive (live DSR
  * lk_roll_90 / lk_dash_90: a00 703, flag 7 over 0.133 - 0.6, turns through its 9th frame and again from its 39th) */
 static int in_window_turn(int anim, int type, float t_prev)
@@ -935,8 +952,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         }
         if (p->state != ST_IDLE)  /* (not after the large turn's cut: the run is full) */
             p->lb_act = p->anim, p->lb_act_t = p->t;  /* (it fades out under what follows it) */
-        p->invincible = in_window(p->anim, FLAG_INVINCIBLE, p->t);
-        p->hitting = in_window(p->anim, -1, p->t);
+        p->invincible = in_window_range(p->anim, FLAG_INVINCIBLE, t_prev, p->t);
+        p->hitting = in_window_range(p->anim, -1, t_prev, p->t);
         stamina_tick(p, p->anim, p->t, dt);  /* (the TAE 225 register: regen_step) */
         ticked = 1;
         /* landing is engine-driven (not an ESD state): it ends by itself or by a move cancel. Its last frame has
