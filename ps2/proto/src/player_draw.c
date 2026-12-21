@@ -510,12 +510,12 @@ static float foot_ik(const Player *p, BoneLocal *pose, float yaw)
         ColHit hit;
         o[k] = 0;
         /* (DSR's rays take its h* collision, the capsule l*: at the end of a 180 deg run turn the live solver's ground
-         * heights +0.047 / -0.253 are h*'s +0.061 / -0.241 under the feet, l* has +0.065 / -0.150 there; the port has
-         * only l* in memory, TECH_DEBT char-23) */
+         * heights +0.047 / -0.253 are h*'s +0.061 / -0.241 under the feet, l* has +0.065 / -0.150 there. col_floor_feet
+         * reads a feet-only h* set where one is loaded (the Lab's LAB_FEET_H), l* elsewhere: TECH_DEBT char-23) */
         /* the ray spans raycastDistanceUp / Down about the character's ground, not the ankle: DSR's solver reads the
          * ground under a raised foot (+0xA4: -0.212 m under an ankle 0.56 m up, dashing up stairs), out of reach of a
          * ray 0.55 m down from the ankle */
-        if (col_floor(A[0], A[2], p->pos.y + f[FIK_UP], p->pos.y - f[FIK_DOWN], COL_SOLID, &hit))
+        if (col_floor_feet(A[0], A[2], p->pos.y + f[FIK_UP], p->pos.y - f[FIK_DOWN], COL_SOLID, &hit))
             o[k] = clampf(h + (hit.y - p->pos.y), f[FIK_MIN], f[FIK_MAX]) - h;
         /* raised: the ankle's lift over its rest height, planted .. raised height (0 planted, 1 raised) */
         r[k] = clampf((h - rest[k] - f[FIK_PLANTED]) / fmaxf(f[FIK_RAISED] - f[FIK_PLANTED], 1e-3f), 0, 1);
@@ -567,8 +567,8 @@ static float foot_ik(const Player *p, BoneLocal *pose, float yaw)
             v3_of(w[ankle], A), v3_of(w[toe], T);
             ColHit ha, ht;
             const float dx = T[0] - A[0], dz = T[2] - A[2], dh = sqrtf(dx * dx + dz * dz);
-            if (dh > 0.03f && col_floor(A[0], A[2], A[1] + f[FIK_UP], A[1] - f[FIK_DOWN], COL_SOLID, &ha) &&
-                col_floor(T[0], T[2], T[1] + f[FIK_UP], T[1] - f[FIK_DOWN], COL_SOLID, &ht))
+            if (dh > 0.03f && col_floor_feet(A[0], A[2], A[1] + f[FIK_UP], A[1] - f[FIK_DOWN], COL_SOLID, &ha) &&
+                col_floor_feet(T[0], T[2], T[1] + f[FIK_UP], T[1] - f[FIK_DOWN], COL_SOLID, &ht))
                 target = clampf(atan2f(ht.y - ha.y, dh), -FIK_PITCH_MAX, FIK_PITCH_MAX) * fik.planted[k];
         }
         fik.pitch[k] += (target - fik.pitch[k]) * FIK_GAIN(FIK_PITCH_GAIN);
