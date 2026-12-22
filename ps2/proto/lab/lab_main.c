@@ -177,8 +177,7 @@ static int boot(const char *root, const char *area, const char *script)
     if (!col || !col_init(col))
         return printf("error collision %s\n", area), 0;
     /* LAB_FEET_H=FILE: a feet-only collision.bin for col_floor_feet (h*: DSR's foot placement rays read it, the port's
-     * l*: TECH_DEBT char-23 / combat-15; tools/export_collision.py GAME FILE MAP h with AREA_BLOCK); LAB_MELEE_DROP=0:
-     * the melee hits at the capsule, not the drawn body (combat_melee_drop) */
+     * l*: TECH_DEBT char-23 / combat-15; tools/export_collision.py GAME FILE MAP h with AREA_BLOCK) */
     if (getenv("LAB_FEET_H") && *getenv("LAB_FEET_H")) {
         FILE *f = fopen(getenv("LAB_FEET_H"), "rb");
         long n = f && !fseek(f, 0, SEEK_END) ? ftell(f) : -1;
@@ -187,8 +186,6 @@ static int boot(const char *root, const char *area, const char *script)
             return printf("error feet collision %s\n", getenv("LAB_FEET_H")), 0;
         fclose(f);
     }
-    if (getenv("LAB_MELEE_DROP") && *getenv("LAB_MELEE_DROP"))
-        combat_melee_drop = *getenv("LAB_MELEE_DROP") == '1';
     dg_init(dgb, dg_size, map_chunk_count(), (unsigned)col_tris());  /* (main.c: the boot block's draw groups) */
     if (!lab_noenemies)  /* (main.c: "option noenemies" places no enemy roster) */
         enemy_init(NULL, enemy_blob, enemy_size, lua, (int)lua_size);
@@ -472,7 +469,7 @@ static void replay(const char *path)
             step();
         else
             world_step(), lab_dg_step();
-        player_draw(&pl);  /* (frame.c draws every frame: the hits take its foot placement offset, combat_melee_drop) */
+        player_draw(&pl);  /* (frame.c draws every frame: the hits take its foot placement offset, player_draw_drop) */
         lab_held = 0;
         first = 0;
         frame = u[0];  /* (the .state log names the frame the input belongs to) */
