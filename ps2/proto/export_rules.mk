@@ -163,7 +163,7 @@ $(AREA_DATA)/common.pak: $(G)/enemyCommon.esd.bin $(A)/ai_common.lua0 $(TS)/pack
 	python3 -I ../../tools/pack.py $(AREA_DATA)/common.pak esd.bin=$(G)/enemyCommon.esd.bin ai.lua0=$(A)/ai_common.lua0
 
 # c#### (chr): tools/export_chr.py
-$(A)/c%/chr.bin: $(TS)/export_chr.py.sum $(TS)/resample.py.sum $(TS)/export_model.py.sum $(TS)/havok_anim.py.sum $(TS)/havok_ragdoll.py.sum $(TS)/lua50.py.sum $(TS)/souls.py.sum $(AREA_SIG) $(A)/.chr_bones
+$(A)/c%/chr.bin: $(TS)/export_chr.py.sum $(TS)/anim_vr.py.sum $(TS)/resample.py.sum $(TS)/export_model.py.sum $(TS)/havok_anim.py.sum $(TS)/havok_ragdoll.py.sum $(TS)/lua50.py.sum $(TS)/souls.py.sum $(AREA_SIG) $(A)/.chr_bones
 	@mkdir -p $(@D)
 	$(PY) -I ../../tools/stepcache.py $(BUILD) 'c$*' $(A)/c$*/chr.bin $(A)/c$*/model.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_chr.py "$(GAME)" c$* $(MAP) $(A)/c$* $(or $(LOD_c$*),1) $(or $(TEX_c$*),64) $(CHR_BONES)
 $(A)/c%/model.bin: $(A)/c%/chr.bin
