@@ -760,14 +760,19 @@ static ChrType *load_type(GSGLOBAL *gs, const char *name, const char *dir)
 
 /* ---- ESD hooks (enemyCommon.esd; ids from tools/esd.py dumps, meanings from how the ESD uses them) ---- */
 
+/* a TAE flag window over the action's last step (act_prev_t, act_t], DSR's event test (FUN_140444780: start <= t_now
+ * and t_prev < end), as the player's (player.c in_window_range, TECH_DEBT esd-18): on through the step its end falls
+ * in. 1e-4 s on both sides: the float clock's sum lands a hair off a window edge on the frame grid. (The attack sweeps
+ * keep the point test: DSR's hit record is not a flag, see attack_sweeps) */
 static int in_window(const Enemy *e, int type)
 {
     if (e->act < 0 || !e->act_info)
         return 0;
     const ChrAnim *a = &e->ct->anims[e->act_info - 1];
+    const float t0 = e->act_prev_t <= e->act_t ? e->act_prev_t : e->act_t;
     for (unsigned i = 0; i < a->nwin; i++) {
         const ChrWin *w = &e->ct->wins[a->first_win + i];
-        if (w->type == type && e->act_t >= w->start && e->act_t < w->end)
+        if (w->type == type && w->start <= e->act_t + 1e-4f && t0 + 1e-4f < w->end)
             return 1;
     }
     return 0;
@@ -2034,6 +2039,9 @@ static void attack_sweeps(Enemy *e)
     const float (*world)[12] = NULL;
     for (unsigned i = 0; i < a->nwin; i++) {
         const ChrWin *w = &e->ct->wins[a->first_win + i];
+        /* (the point test, not in_window's range: an attack window is DSR's hit record, made at the event's start and
+         * dropped on the frame its end falls in; live, the Crescent Axe R1's 8-frame window took 8 hit tests on a
+         * swing without hit stop: TECH_DEBT esd-18) */
         if (w->type != W_ATTACK || e->act_t < w->start || e->act_t >= w->end)
             continue;
         if (!world)
