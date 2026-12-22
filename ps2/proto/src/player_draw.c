@@ -261,7 +261,8 @@ void player_torso_frame(Player *p, const AnimData *an, float t, float dt)
     float x = 0;
     for (int w = 0; an && w < an->nwin; w++) {
         const Window *tw = &an->win[w];
-        if (tw->type != TORSO_AIM || t < tw->start || t >= tw->end)
+        /* (DSR's TAE event test over the frame's time range, start <= t and t - dt < end: TECH_DEBT esd-18) */
+        if (tw->type != TORSO_AIM || t + 1e-4f < tw->start || t - dt + 1e-4f >= tw->end)
             continue;
         const float d = PI / 180.0f;
         const int up = (signed char)(an->torso & 0xFF), down = (signed char)(an->torso >> 8 & 0xFF);
