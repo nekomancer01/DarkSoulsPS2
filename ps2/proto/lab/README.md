@@ -47,9 +47,8 @@ REPL through `tools/lab.py`'s Lab class, whose commands read each answer only up
 
 The Lab runs the player's drawn pose (`player_draw`) after every frame's simulate, as frame.c does: the melee hits
 and the bullet launch sit at its foot placement offset (`player_draw_drop`). `LAB_POSEDUMP=1` prints that pose each
-frame (`skel` lines, lab_main.c). Two switches for fidelity checks:
+frame (`skel` lines, lab_main.c). For fidelity checks, one switch:
 
-- `LAB_MELEE_DROP=0`: the melee hits at the capsule, not the drawn body (src/combat.c `combat_melee_drop`).
 - `LAB_FEET_H=FILE`: a feet-only collision.bin that only foot placement reads (`col_floor_feet`), for DSR's own
   input to its foot solver, h* (the port's feet read l*: TECH_DEBT char-23). Where the file does not cover, the feet
   read l*. A world block's h* set: `AREA_BLOCK=m10_01_00_00_w python3 tools/export_collision.py "" FILE m10_01_00_00 h`.
