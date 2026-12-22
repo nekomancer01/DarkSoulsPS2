@@ -562,7 +562,7 @@ queue = 12
 args = ["{GAME}", "{CHR}", "{MAP}", "{A}/{CHR}", "{LOD}", "{TEX}", "{CHR_BONES}"]
 out = ["{A}/{CHR}/chr.bin"]
 side = ["{A}/{CHR}/model.bin"]
-tools = ["export_chr.py", "resample.py", "export_model.py", "havok_anim.py", "havok_ragdoll.py", "lua50.py", "souls.py"]
+tools = ["export_chr.py", "anim_vr.py", "resample.py", "export_model.py", "havok_anim.py", "havok_ragdoll.py", "lua50.py", "souls.py"]
 make = { deps = ["$(AREA_SIG)", "$(A)/.chr_bones"] }
 
 [[step]]

@@ -67,6 +67,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import souls
 import havok_anim as ha
 import havok_ragdoll
+import anim_vr
 import lua50
 import resample  # Image.resize with a fixed pass order (TECH_DEBT build-7)
 import export_model
@@ -294,6 +295,23 @@ def append_compact_anims(path, nbones, anims):
     struct.pack_into("<I", blob, 44, anim_off)
     open(path, "wb").write(blob)
     print(f"  compact anims: {len(blob) - anim_off} bytes for {len(anims)}")
+
+
+def append_vr_anims(path, sk, anims):
+    """Replace model.bin's (empty) anim section by VR clip entries at the end of the file (tools/anim_vr.py; model.c
+    reads them as it does the player's): every track within export_model.VR_MM at the frames and the half frames
+    DSR's 60 Hz sampler sees, at 30 fps where a track needs it. anims: [(id, poses per frame, poses at the half
+    frames)]. Before (TECH_DEBT enemy-15): the compact layout at 15 fps, the same bytes per frame for every moving
+    bone and fast swings off the spline between its keys"""
+    blob = bytearray(open(path, "rb").read())
+    blob += b"\0" * (-len(blob) % 16)
+    anim_off = len(blob)
+    for aid, baked, half in anims:
+        blob += anim_vr.encode(aid, baked, sk, export_model.VR_MM, half)
+    struct.pack_into("<I", blob, 16, len(anims))
+    struct.pack_into("<I", blob, 44, anim_off)
+    open(path, "wb").write(blob)
+    print(f"  VR anims: {len(blob) - anim_off} bytes for {len(anims)}")
 
 
 def event_anims(game, map_id, entities):
@@ -534,9 +552,12 @@ def main():
     for pre, aid, full in ids:
         key = f"{pre}_{aid:04d}.hkx"
         nf, fps, baked = bake(anibnd, pre, aid, ref_full)
+        # (the half frames: what DSR's 60 Hz sampler sees between two frames, the VR encoder's check: anim_vr.py)
+        half = bake(anibnd, pre, aid, ref_full, [f + 0.5 for f in range(nf - 1)])[2] if nf > 1 else None
         if fold:
             baked = [fold(pose) for pose in baked]
-        anims.append((full, baked))
+            half = half and [fold(pose) for pose in half]
+        anims.append((full, baked, half))
         root = souls.root_motion(anibnd[key])
         x0, _, z0, w0 = root[0] if root else (0, 0, 0, 0)
         first_root = len(roots)
@@ -578,7 +599,7 @@ def main():
 
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
-    append_compact_anims(os.path.join(out_dir, "model.bin"), len(names), anims)
+    append_vr_anims(os.path.join(out_dir, "model.bin"), anim_vr.Skeleton(names, parents, ref), anims)
     HDR, VAR, WIN = 72, 316, 116
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
