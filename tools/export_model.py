@@ -272,8 +272,17 @@ def write_model(out, names, parents, ref, mb, anims, compact=frozenset(), vr=Non
     sec["ref"] = len(blob) + HDR
     blob += b"".join(qt(r[1], r[0]) for r in ref)
     sec["verts"] = len(blob) + HDR
+    # vertices identical once packed (the FLVER repeats some across meshes and seams) are written once: model.c's
+    # indexed skin batches then hold them once (every corner still reads the same bytes; 2026-12-22: 1.02 -> 0.82
+    # vertices per triangle over the 75 enemy types)
+    first, packed, remap = {}, [], []
     for pa, pb, na, ba, bb, wa, col, ms in verts:  # normals clamped: c5350's FLVER has components just over 1
-        blob += struct.pack("<6f3b8B1x", *pa, *pb, *(max(-127, min(127, int(round(c * 127)))) for c in na), ba, bb, wa, *col, *ms)
+        b = struct.pack("<6f3b8B1x", *pa, *pb, *(max(-127, min(127, int(round(c * 127)))) for c in na), ba, bb, wa, *col, *ms)
+        remap.append(first.setdefault(b, len(packed)))
+        if remap[-1] == len(packed):
+            packed.append(b)
+    blob += b"".join(packed)
+    tris = [tuple(remap[v] for v in t) for t in tris]
     order = sorted(range(len(tris)), key=lambda i: tri_tex[i])
     groups = []
     for n, i in enumerate(order):
@@ -310,12 +319,12 @@ def write_model(out, names, parents, ref, mb, anims, compact=frozenset(), vr=Non
     blob += b"".join(struct.pack("<iIII", *g) for g in groups)
     sec["uvs"] = len(blob) + HDR
     blob += b"".join(struct.pack("<6f", *(c for uv in tri_uv[i] for c in uv)) for i in order)
-    header = struct.pack("<4s6I8I", b"DSRM", len(names), len(verts), len(tris), len(anims), len(textures),
+    header = struct.pack("<4s6I8I", b"DSRM", len(names), len(packed), len(tris), len(anims), len(textures),
                          len(groups), sec["parents"], sec["ref"], sec["verts"], sec["tris"], sec["anims"],
                          sec["textures"], sec["groups"], sec["uvs"])
     with open(out, "wb") as f:
         f.write(header + blob)
-    print(f"{len(names)} bones, {len(verts)} verts, {len(tris)} tris, {len(anims)} anims, "
+    print(f"{len(names)} bones, {len(packed)} verts ({len(verts)} before merging), {len(tris)} tris, {len(anims)} anims, "
           f"{len(textures)} textures {[(t[0], t[1]) for t in textures]}, {len(groups)} groups, {len(header) + len(blob)} bytes")
 
 
