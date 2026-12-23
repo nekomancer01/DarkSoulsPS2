@@ -84,6 +84,10 @@ void mdl_draw_world(const Model *m, const float (*world)[12], V3 pos, int tint);
  * export_model.py's DSR hide rule (EquipParamProtector invisibleFlag vs #NN# materials): */
 #define MDL_HIDE_HELMET 2      /* the helmet's own meshes */
 #define MDL_HIDE_UNDER_HELM 4  /* head meshes the worn helmet hides */
+/* enemy FLVER LOD k's groups (export_chr.py LOD_SHIFT; groups shared by every exported level carry none): enemy.c hides
+ * the levels it does not draw at the camera's distance */
+#define MDL_LOD(k) (1u << (24 + (k)))
+#define MDL_LOD_ALL (MDL_LOD(0) | MDL_LOD(1) | MDL_LOD(2))
 void mdl_hide(Model *m, unsigned bits);
 
 /* The player's model (player_draw.c): the same calls on the Warrior loaded by model_init */

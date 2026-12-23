@@ -109,7 +109,7 @@ int enemy_no_move;  /* test scripts (nomove 1): DSR's ChrDbg AllNoMove - the pla
 static const float enemy_gov_pose_m[4] = {ANIM_LOD_DIST, 10.0f, 6.0f, 3.0f};
 #define TEAM_NEUTRAL 2      /* NpcParam teamType of the bonfire dummy, NPCs and Frampt */
 
-/* chr.bin v14 (tools/export_chr.py) */
+/* chr.bin v17 (tools/export_chr.py) */
 typedef struct {
     char magic[4];
     unsigned version, anims, windows, variants, anim_off, win_off, root_off, var_off, hide_bits;
@@ -118,8 +118,9 @@ typedef struct {
     unsigned rag_off, rag_n;     /* ragdoll bodies (RagBody, src/ragdoll.h) */
     float rag_reach, rag_top;    /* their bind-pose bounds around the root */
     unsigned lock_off, lock_n;   /* the lock-on points (ChrLock) */
+    float lod_m[2];     /* camera distance up to which FLVER LOD0 / LOD1 are drawn, LOD2 beyond (enemy_draw) */
 } ChrHdr;
-_Static_assert(sizeof(ChrHdr) == 72, "export_chr.py chr.bin header");
+_Static_assert(sizeof(ChrHdr) == 80, "export_chr.py chr.bin header");
 /* a lock-on point: the model's dummy poly 220-227 (DSR's candidates, one per point: FUN_140810180), in a bone's
  * space */
 typedef struct { short bone, id; float p[3]; } ChrLock;
@@ -679,7 +680,7 @@ static int chr_same(const ChrType *t, const void *cb, unsigned size)
 static int type_head(ChrType *t, void *cb, unsigned csize, unsigned hash)
 {
     const ChrHdr *h = cb;
-    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 16 || h->bones > MDL_MAX_BONES ||
+    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 17 || h->bones > MDL_MAX_BONES ||
         !h->variants || h->var_off + h->variants * sizeof(ChrVar) > csize || h->lock_n > COMBAT_LOCK_PTS ||
         h->lock_off + h->lock_n * sizeof(ChrLock) > csize) {
         printf("enemy: %.8s: bad chr.bin\n", t->name);
@@ -2986,7 +2987,12 @@ void enemy_draw(void)
         unsigned show = e->var->show_bits;
         if (e->ev)  /* 2004[26] display mask */
             show = (show | e->ev->disp_on) & ~e->ev->disp_off;
-        mdl_hide(e->ct->model, e->ct->h->hide_bits & ~show);  /* #NN# meshes of other variants */
+        /* the FLVER LOD for the camera distance (DSR's LodBank border distances; export_chr.py writes the levels the
+         * distances reach) */
+        const float *lm = e->ct->h->lod_m;
+        unsigned lod = d3[i] < lm[0] * lm[0] ? MDL_LOD(0) : d3[i] < lm[1] * lm[1] ? MDL_LOD(1) : MDL_LOD(2);
+        /* #NN# meshes of other variants, the other levels */
+        mdl_hide(e->ct->model, (e->ct->h->hide_bits & ~show) | (MDL_LOD_ALL & ~lod));
         /* fade into the fog over the last DRAW_FADE m instead of popping at DRAW_DIST (render-distance; ASSUMED) */
         float fd = (DRAW_DIST - sqrtf(d.x * d.x + d.z * d.z)) / DRAW_FADE;
         vu1_skin_fade(fd < 1 ? 255 * fd : 255);

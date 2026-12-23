@@ -8,7 +8,7 @@ of the in-browser converter, retired for now: notes/TECH_DEBT.md build-23).
 Writes <build dir>/gen/... and <build dir>/data/*.pak exactly as the Makefile's recipes do (same tools, arguments and
 environment); the ELF is the game-free one from CI (make -C ps2/proto elf) and tools/iso9660.py makes the disc.
 
-The steps, their knobs (MAPENV, LOD / TEX per enemy type, DEFAULT_MAP, ...) and the pack entries are tools/recipe.toml's,
+The steps, their knobs (MAPENV, CHR_LOD*_M, TEX per type, DEFAULT_MAP, ...) and the pack entries are tools/recipe.toml's,
 the file the Makefile's export rules are generated from (tools/recipe.py), so the two cannot drift apart. The steps
 that run a host program (the occlusion bake, tools/pvs_bake.c) build it natively as make does; the browser, which has
 no build of it, skips them and leaves their pack entries out, as it skips the sound packs (no MP3 decoder). Each step
