@@ -488,11 +488,14 @@ static void unload_model(ChrType *t)
 }
 
 
+static void model_path(char *path, unsigned cap, const ChrType *t);
+
 /* A type's model from its built model (mdl_load_begin + mdl_load_step on mb: size bytes in a buffer of alloc from
- * the arena or the heap, freed here): its textures kept in RAM (or a loaded twin's set), compact copy, sound bank.
- * The textures go into VRAM only while drawn (model.c mdl_tex_keep): a type no longer waits for room in GSO_CHR's
- * row to load (before, a type whose textures did not fit was refused and tried again 2 s later, not placed meanwhile:
- * 54-106 refusals on the Burg wall route) */
+ * the arena or the heap, freed here): its textures copied out (or a loaded twin's set), compact copy, sound bank.
+ * The textures go into VRAM only while drawn (model.c mdl_tex_keep), the copy lets go once uploaded and comes back
+ * from the pack after a reclaim: a type no longer waits for room in GSO_CHR's row to load (before, a type whose
+ * textures did not fit was refused and tried again 2 s later, not placed meanwhile: 54-106 refusals on the Burg wall
+ * route) */
 static int model_from(ChrType *t, GSGLOBAL *gs, Model *m, void *mb, unsigned size, unsigned alloc, int in_arena)
 {
 #define FREE_MB() (in_arena ? arena_put(mb, alloc) : free(mb))
@@ -502,9 +505,11 @@ static int model_from(ChrType *t, GSGLOBAL *gs, Model *m, void *mb, unsigned siz
         return 0;
     }
     const ChrType *twin = tex_holder(t);  /* the same character from another world block's packs: same textures */
+    char pk[64];
+    model_path(pk, sizeof pk, t);
     if (twin) {
         mdl_tex_keep_share(m, twin->model);
-    } else if (!mdl_tex_keep(m, gs, t->name)) {
+    } else if (!mdl_tex_keep(m, gs, t->name, pk)) {
         printf("enemy: %.5s: no RAM to keep its textures, RAM free %uK\n", t->name, enemy_ram_free() >> 10);
         mdl_free(m), FREE_MB();
         return 0;
@@ -1695,6 +1700,7 @@ static void stream_types(const Player *pl)
     }
     head_poll();
     job_poll();
+    mdl_tex_poll();  /* a reclaimed texture set's read-back (model.c) */
     for (int i = 0; i < ntypes; i++)  /* WORLD_CHR_LITE: let go by its last block, now out */
         if (types[i].doomed && !types[i].loaded && job_t != &types[i])
             type_kill(&types[i]);
@@ -2939,8 +2945,9 @@ void enemy_update(Player *pl, float dt)
                enemy_through_walls, enemy_off_mesh);
         const MdlTexStats *ts = &mdl_tex_stats;
         printf("enemy: chr tex: %d sets (%u KB RAM), %d in VRAM (%u KB); %u placed (%u KB, most %u KB a frame), %u "
-               "reclaimed, %u untextured set-frames\n", ts->sets, ts->ram_kb, ts->resident, ts->vram_kb, ts->uploads,
-               ts->upload_kb, ts->max_frame_kb, ts->evictions, ts->misses);
+               "reclaimed, %u untextured set-frames; %u copies let go, %u read back (%u KB)\n", ts->sets, ts->ram_kb,
+               ts->resident, ts->vram_kb, ts->uploads, ts->upload_kb, ts->max_frame_kb, ts->evictions, ts->misses,
+               ts->dropped, ts->rereads, ts->reread_kb);
     }
 }
 

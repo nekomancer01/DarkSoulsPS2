@@ -50,24 +50,31 @@ void mdl_strip(Model *m);
 int mdl_keep_te(Model *m);
 /* dst draws with src's VRAM textures (a reloaded copy of the same model) instead of uploading its own */
 void mdl_share_textures(Model *dst, const Model *src);
-/* Textures kept in EE RAM and put in VRAM only while drawn (enemies and NPCs, enemy.c): instead of mdl_upload, call
- * before mdl_compact (the pixels and CT16 CLUTs are copied out of the blob into one block). A frame's first draw of the
- * model places the set in GSO_CHR's row and queues its uploads in the character chain (vu1_upload_tex); a set not
- * drawn for GS_RECLAIM_FRAMES gives its VRAM back when a drawn one needs the room, least recently drawn first. A set
- * the row has no room for draws untextured that frame. name: for the log (8 chars). 0 if out of RAM */
-int mdl_tex_keep(Model *m, GSGLOBAL *gs, const char *name);
+/* Textures put in VRAM only while drawn (enemies and NPCs, enemy.c): instead of mdl_upload, call before mdl_compact
+ * (the pixels and CT16 CLUTs are copied out of the blob into one block of EE RAM). A frame's first draw of the model
+ * places the set in GSO_CHR's row and queues its uploads in the character chain (vu1_upload_tex); the RAM copy goes
+ * once they have landed (the next frame), when pack names where the blob came from: a set not drawn for
+ * GS_RECLAIM_FRAMES gives its VRAM back when a drawn one needs the room, least recently drawn first, and is read back
+ * from pack's model.bin (only the LZ4 blocks holding its textures, pack_job_range) when drawn again. A set the row has
+ * no room for, or being read back, draws untextured that frame. name: for the log (8 chars); pack NULL: the copy is
+ * kept for good. 0 if out of RAM */
+int mdl_tex_keep(Model *m, GSGLOBAL *gs, const char *name, const char *pack);
 /* dst draws with src's kept set (a twin of the same character from another block); the set lives while either does */
 void mdl_tex_keep_share(Model *dst, const Model *src);
-/* Once per frame before the draws of kept-set models (the LRU clock) */
+/* Once per frame before the draws of kept-set models (the LRU clock; RAM copies whose uploads landed go) */
 void mdl_tex_frame(void);
+/* Once per frame outside the draws (enemy_update): the read-back of a reclaimed set, a step */
+void mdl_tex_poll(void);
 /* The model's kept set in VRAM for this frame (its draws call it too; call near-first so the nearest get the room
  * when the row runs short). 1 resident or no kept set, 0 drawn untextured this frame */
 int mdl_tex_want(Model *m);
 typedef struct {
     int sets, resident;        /* kept sets / of them in VRAM now */
-    unsigned ram_kb, vram_kb;  /* their EE RAM, their VRAM now */
+    unsigned ram_kb, vram_kb;  /* their EE RAM (copies not yet uploaded, or read back), their VRAM now */
     unsigned uploads, upload_kb, evictions, misses;  /* so far: sets placed (and KB queued), sets reclaimed, frames a
-                                                      * drawn set found no room (drawn untextured) */
+                                                      * drawn set found no room or was being read back (untextured) */
+    unsigned dropped, rereads, reread_kb;  /* so far: RAM copies let go after their upload, sets read back from their
+                                            * pack after a reclaim (and the packed KB read) */
     unsigned max_frame_kb;     /* most KB queued in one frame */
     unsigned frame_kb;         /* this frame */
 } MdlTexStats;

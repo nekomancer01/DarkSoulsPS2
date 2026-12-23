@@ -14,6 +14,7 @@
 #include "vmath.h"
 #include "mapstream.h"
 #include "ticks.h"
+#include "pack.h"
 #ifdef VU1_CHECK
 #include <stdio.h>
 #endif
@@ -706,24 +707,82 @@ int mdl_upload_from(Model *m, const void *blob, GSGLOBAL *gs, GsOwner o)
     return r;
 }
 
-/* ---- kept texture sets (mdl_tex_keep): EE RAM copies, VRAM while drawn ---- */
+/* ---- kept texture sets (mdl_tex_keep): VRAM while drawn, an EE RAM copy until uploaded or read back ---- */
 typedef struct TexSet {
     int refs, n, resident;
     int bad;               /* resident but its uploads did not all go in the chain: placed again next frame */
     int short_on;         /* the last want found no room (the warn line once per spell) */
     unsigned drawn, tried;  /* ts_frame of its last want / last failed placement */
+    unsigned placed;       /* ts_frame of its last placement (its uploads have landed once the clock passed it) */
+    unsigned retry;        /* a failed read-back: not tried again before this ts_frame */
+    unsigned hash;         /* FNV-1a of the first copy: a read-back must match it */
     unsigned blocks;       /* GS blocks the set takes when resident */
-    unsigned char *ram;    /* pixels (16-byte aligned each), then the CT16 CLUTs (512 B each) */
+    unsigned char *ram;    /* pixels (16-byte aligned each), then the CT16 CLUTs (512 B each); NULL once uploaded */
     unsigned bytes;
     unsigned pix[MAX_TEX], clut[MAX_TEX];  /* offsets in ram */
+    unsigned spix[MAX_TEX], sclut[MAX_TEX];  /* where they lie in model.bin (the source CLUTs are CT32, 1 KB) */
+    unsigned src0, src1;   /* the byte range of model.bin holding them all */
     GSTEXTURE tv[MAX_TEX];  /* what the models draw with (Vram 0 while not resident) */
     struct TexSet *next;
     char name[9];
+    char pack[64];         /* the pack its model.bin is in ("": the RAM copy stays) */
 } TexSet;
 static TexSet *ts_all;
 static unsigned ts_frame = GS_RECLAIM_FRAMES;  /* (a new set's drawn 0 is idle from the start) */
 static GSGLOBAL *ts_gs;
+static PackJob ts_job;   /* the read-back of one set at a time */
+static TexSet *ts_jset;  /* the set it reads, NULL idle */
 MdlTexStats mdl_tex_stats;
+
+/* s->ram for its copy (the heap, the streamer's borrowed pages given back if need be); 0 out of RAM */
+static int ts_alloc(TexSet *s)
+{
+    s->ram = memalign(64, s->bytes);
+    if (!s->ram && mapstream_heap_release(s->bytes))
+        s->ram = memalign(64, s->bytes);
+    if (s->ram)
+        mdl_tex_stats.ram_kb += (s->bytes + 1023) / 1024, memset(s->ram, 0, s->bytes);  /* (the padding: ts_hash) */
+    return s->ram != NULL;
+}
+
+static void ts_drop(TexSet *s)
+{
+    if (s->ram)
+        mdl_tex_stats.ram_kb -= (s->bytes + 1023) / 1024;
+    free(s->ram), s->ram = NULL;
+}
+
+/* the copy from model.bin bytes (bin: where its byte 0 would be): T8 pixels as they are, CLUTs CT16 as mdl_upload
+ * makes them (RGB5A1, A = alpha >= 0x40) */
+static void ts_fill(TexSet *s, const unsigned char *bin)
+{
+    for (int i = 0; i < s->n; i++)
+        memcpy(s->ram + s->pix[i], bin + s->spix[i], s->tv[i].Width * s->tv[i].Height);
+    for (int i = 0; i < s->n; i++) {
+        const u32 *c32 = (const u32 *)(bin + s->sclut[i]);
+        u16 *c16 = (u16 *)(s->ram + s->clut[i]);
+        for (int k = 0; k < 256; k++) {
+            u32 c = c32[k];
+            c16[k] = (c >> 3 & 0x1F) | (c >> 11 & 0x1F) << 5 | (c >> 19 & 0x1F) << 10 | ((c >> 24) >= 0x40) << 15;
+        }
+    }
+    SyncDCache(s->ram, s->ram + s->bytes);  /* the uploads read it by DMA */
+}
+
+static unsigned ts_hash(const TexSet *s)
+{
+    unsigned h = 2166136261u;
+    for (unsigned i = 0; i < s->bytes; i++)
+        h = (h ^ s->ram[i]) * 16777619u;
+    return h;
+}
+
+static void *ts_get(unsigned n)
+{
+    void *p = memalign(128, n);
+    return p || !mapstream_heap_release(n) ? p : memalign(128, n);
+}
+static void ts_put_buf(void *p, unsigned n) { (void)n; free(p); }
 
 static void ts_unplace(TexSet *s)
 {
@@ -759,9 +818,11 @@ static unsigned ts_reclaim(unsigned want)
     return got;
 }
 
-/* VRAM for the set and its uploads in the open character chain; 0 = no room (nothing held then) */
+/* VRAM for the set and its uploads in the open character chain; 0 = no room (nothing held then) or no copy */
 static int ts_place(TexSet *s)
 {
+    if (!s->ram)
+        return 0;
     unsigned room = gs_vram_room(GSO_CHR);
     if (s->blocks > room && (ts_reclaim(s->blocks - room), s->blocks > gs_vram_room(GSO_CHR)))
         return 0;
@@ -791,6 +852,7 @@ static int ts_place(TexSet *s)
         return 0;
     }
     unsigned kb = (s->bytes + 1023) / 1024;
+    s->placed = ts_frame;
     mdl_tex_stats.uploads++, mdl_tex_stats.upload_kb += kb, mdl_tex_stats.frame_kb += kb;
     if (mdl_tex_stats.frame_kb > mdl_tex_stats.max_frame_kb)
         mdl_tex_stats.max_frame_kb = mdl_tex_stats.frame_kb;
@@ -807,61 +869,52 @@ static void ts_put(TexSet *s)
             *p = s->next;
             break;
         }
-    mdl_tex_stats.sets--, mdl_tex_stats.ram_kb -= (s->bytes + sizeof *s + 1023) / 1024;
-    free(s->ram), free(s);
+    if (s == ts_jset)  /* its read-back no longer wanted */
+        pack_job_abandon(&ts_job), ts_jset = NULL;
+    mdl_tex_stats.sets--;
+    ts_drop(s), free(s);
 }
 
-int mdl_tex_keep(Model *m, GSGLOBAL *gs, const char *name)
+int mdl_tex_keep(Model *m, GSGLOBAL *gs, const char *name, const char *pack)
 {
     const TexEntry *te = (const TexEntry *)(m->bin + m->hdr->tex_off);
     int n = (int)m->hdr->textures < MAX_TEX ? (int)m->hdr->textures : MAX_TEX;
     if (!n)  /* nothing to keep: drawn untextured as with mdl_upload */
         return m->ntex = 0, 1;
     TexSet *s = calloc(1, sizeof *s);
-    unsigned bytes = 0;
-    for (int i = 0; i < n; i++)
-        bytes += (te[i].w * te[i].h + 15) & ~15u;
-    bytes += n * 512;
-    unsigned char *ram = s ? memalign(64, bytes) : NULL;
-    if (!ram && s && mapstream_heap_release(bytes))
-        ram = memalign(64, bytes);
-    if (!ram) {
-        free(s);
+    if (!s)
         return 0;
-    }
-    ts_gs = gs;
-    s->refs = 1, s->n = n, s->ram = ram, s->bytes = bytes;
-    snprintf(s->name, sizeof s->name, "%.8s", name);
-    unsigned off = 0;
-    for (int i = 0; i < n; i++) {
-        unsigned np = te[i].w * te[i].h;
-        s->pix[i] = off;
-        memcpy(ram + off, m->bin + te[i].pix, np);
-        off += (np + 15) & ~15u;
-    }
-    for (int i = 0; i < n; i++) {  /* CT16 as mdl_upload makes them (RGB5A1, A = alpha >= 0x40) */
-        const u32 *c32 = (const u32 *)(m->bin + te[i].clut);
-        u16 *c16 = (u16 *)(ram + off);
-        s->clut[i] = off;
-        for (int k = 0; k < 256; k++) {
-            u32 c = c32[k];
-            c16[k] = (c >> 3 & 0x1F) | (c >> 11 & 0x1F) << 5 | (c >> 19 & 0x1F) << 10 | ((c >> 24) >= 0x40) << 15;
-        }
-        off += 512;
-    }
-    SyncDCache(ram, ram + bytes);  /* the uploads read it by DMA */
+    s->n = n, s->src0 = ~0u;
     for (int i = 0; i < n; i++) {
         GSTEXTURE *t = &s->tv[i];
         t->Width = te[i].w, t->Height = te[i].h;
         t->PSM = GS_PSM_T8, t->ClutPSM = GS_PSM_CT16, t->ClutStorageMode = GS_CLUT_STORAGE_CSM1;
         t->Filter = GS_FILTER_LINEAR;
         s->blocks += r_vram_blocks(t->Width, t->Height, t->PSM) + r_vram_blocks(16, 16, t->ClutPSM);
+        s->spix[i] = te[i].pix, s->sclut[i] = te[i].clut;
+        unsigned lo = te[i].pix < te[i].clut ? te[i].pix : te[i].clut;
+        unsigned hi = te[i].pix + te[i].w * te[i].h > te[i].clut + 1024 ? te[i].pix + te[i].w * te[i].h : te[i].clut + 1024;
+        s->src0 = lo < s->src0 ? lo : s->src0, s->src1 = hi > s->src1 ? hi : s->src1;
+        s->pix[i] = s->bytes;
+        s->bytes += (te[i].w * te[i].h + 15) & ~15u;
     }
+    for (int i = 0; i < n; i++)
+        s->clut[i] = s->bytes, s->bytes += 512;
+    if (!ts_alloc(s)) {
+        free(s);
+        return 0;
+    }
+    ts_fill(s, m->bin);
+    s->hash = ts_hash(s);
+    ts_gs = gs;
+    s->refs = 1;
+    snprintf(s->name, sizeof s->name, "%.8s", name);
+    snprintf(s->pack, sizeof s->pack, "%s", pack && strlen(pack) < sizeof s->pack ? pack : "");
     s->next = ts_all, ts_all = s;
     static int reg;
     if (!reg++)
         gs_vram_reclaimer(GSO_CHR, ts_reclaim);
-    mdl_tex_stats.sets++, mdl_tex_stats.ram_kb += (bytes + sizeof *s + 1023) / 1024;
+    mdl_tex_stats.sets++;
     m->ts = s, m->texv = s->tv, m->texcap = MAX_TEX, m->ntex = 0;
     return 1;
 }
@@ -878,6 +931,37 @@ void mdl_tex_frame(void)
 {
     ts_frame++;
     mdl_tex_stats.frame_kb = 0;
+    /* the copies uploaded last frame or before: those chains are done (phase_present waited for them, and their gates
+     * for the uploads) */
+    for (TexSet *s = ts_all; s; s = s->next)
+        if (s->ram && s->resident && !s->bad && s->placed < ts_frame && s->pack[0])
+            ts_drop(s), mdl_tex_stats.dropped++;
+}
+
+void mdl_tex_poll(void)
+{
+    TexSet *s = ts_jset;
+    if (!s)
+        return;
+    int r = pack_job_step(&ts_job);
+    if (!r)
+        return;
+    ts_jset = NULL;
+    if (r < 0) {  /* (pack.c logged why) */
+        s->retry = ts_frame + 60;
+        return;
+    }
+    if (ts_alloc(s)) {
+        ts_fill(s, ts_job.out + ts_job.rskip - s->src0);
+        mdl_tex_stats.rereads++, mdl_tex_stats.reread_kb += (ts_job.packed + 1023) / 1024;
+        if (ts_hash(s) != s->hash)
+            printf("TEST error: chr tex: %s read back from %s differs from its first copy\n", s->name, s->pack);
+    } else {
+        printf("chr tex: %s: no RAM to read its textures back (%u KB)\n", s->name, (s->bytes + 1023) / 1024);
+        s->retry = ts_frame + 60;
+    }
+    ts_job.put(ts_job.out, ts_job.alloc);
+    ts_job.out = NULL;
 }
 
 int mdl_tex_want(Model *m)
@@ -888,6 +972,18 @@ int mdl_tex_want(Model *m)
     if (s->bad && s->tried != ts_frame)  /* last frame's partial placement has landed: let go and place again */
         s->bad = 0, ts_unplace(s);
     s->drawn = ts_frame;
+    if (!s->resident && !s->ram) {  /* reclaimed after its copy went: read back (one set at a time), untextured till then */
+        if (!ts_jset && (int)(ts_frame - s->retry) >= 0) {
+            pack_job_start(&ts_job, s->pack, "model.bin", ts_get, ts_put_buf);
+            pack_job_range(&ts_job, s->src0, s->src1);
+            pack_job_first(&ts_job);  /* (one block or two, for a character on screen: before the map's background reads) */
+            ts_jset = s;
+            printf("chr tex: %s read back from its pack (%u KB of model.bin)\n", s->name, (s->src1 - s->src0 + 1023) / 1024);
+        }
+        if (s->tried != ts_frame)
+            s->tried = ts_frame, mdl_tex_stats.misses++;
+        return m->ntex = 0, 0;
+    }
     /* a set that found no room tries again next frame (sets go idle only between frames) */
     if (!s->resident && s->tried != ts_frame && !ts_place(s)) {
         s->tried = ts_frame;

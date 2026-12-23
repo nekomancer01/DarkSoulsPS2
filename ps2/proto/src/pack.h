@@ -88,9 +88,16 @@ typedef struct {
     void *(*get)(unsigned);
     void (*put)(void *, unsigned);
     char path[96];
+    unsigned r0, r1, rskip;  /* pack_job_range: the raw bytes wanted, where byte r0 lies in out */
+    int ranged;              /* its data read is the blocks holding [r0, r1) without the block size table */
     unsigned head[512] __attribute__((aligned(64)));  /* the pack's first sector (header + entry table) */
 } PackJob;
 void pack_job_start(PackJob *j, const char *path, const char *name, void *(*get)(unsigned), void (*put)(void *, unsigned));
+/* after pack_job_start: only raw bytes [r0, r1) of the entry wanted. The job reads the entry's block size table, then
+ * only the 64 KB blocks holding the range, and decodes those: done, out + rskip is byte r0 (out holds raw bytes from
+ * the first of those blocks on; alloc as ever). pack_job_has / pack_job_entry_size do not work on it after the table
+ * read (it goes where the first sector was) */
+void pack_job_range(PackJob *j, unsigned r0, unsigned r1);
 int pack_job_step(PackJob *j);
 /* after pack_job_start: its requests go before the background ones (small reads a turn-on waits for: a block's enemy
  * type heads, WORLD_CHR_LITE), as pack_req_read_first */

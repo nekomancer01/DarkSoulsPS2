@@ -738,7 +738,7 @@ void pack_async_free(void) {}  /* every read has a slot of its own now: nothing 
  * data is read into the tail of the output buffer and decoded in place (an LZ4 block never grows on decode, and a
  * stored block keeps its size, so the write position stays JOB_MARGIN bytes behind the unread input) */
 #define JOB_MARGIN 1024
-enum { J_OPEN, J_OPENING, J_HEAD, J_HEADING, J_DATA, J_READING, J_DECODE, J_CLOSE };
+enum { J_OPEN, J_OPENING, J_HEAD, J_HEADING, J_TABLE, J_TABLING, J_DATA, J_READING, J_DECODE, J_CLOSE };
 /* EE ms of LZ4 decode per pack_job_step: a model.bin took 10-20 ms in one frame (enemy types streaming in, smoke
  * frame 83.6 ms, 2026-11-04); a 64 KB block is ~1-2 ms */
 /* LOGIC_SPREAD (Burg plan B6, lpass.h): 1 ms, the logic pass's budget is 5 ms (a character type's load then takes a
@@ -756,6 +756,8 @@ void pack_job_start(PackJob *j, const char *path, const char *name, void *(*get)
 }
 
 void pack_job_first(PackJob *j) { j->prio = SNDD_PRIO_SYNC; }
+
+void pack_job_range(PackJob *j, unsigned r0, unsigned r1) { j->r0 = r0, j->r1 = r1; }
 
 /* Handles of packs jobs read, with the pack's first sector (header + entry table): the next job on the same pack skips
  * the open and the header read. From cdrom0: an open is an ISO directory search and the header a seek + read, ~0.1-0.3
@@ -893,9 +895,39 @@ int pack_job_step(PackJob *j)
                     j->xoff[x] = e[k].offset + e[k].blocks * 4, j->xsize[x] = e[k].raw;
         e += i;
         j->off = e->offset, j->packed = e->packed, j->raw = e->raw, j->blocks = e->blocks, j->bsize = e->block_size;
+        if (j->r1) {  /* pack_job_range: the block size table first (into head: the cache kept its own copy) */
+            if (j->r0 >= j->r1 || j->r1 > j->raw || !j->bsize || j->blocks * 4 > sizeof j->head)
+                return job_fail(j, "bad range");
+            j->state = J_TABLE;
+            return pack_job_step(j);
+        }
+        j->state = J_DATA;
+        goto data;
+    }
+    case J_TABLE:
+        if (!(j->tk = io_submit(SNDD_READ, j->prio, j->fd, NULL, j->off, head, j->blocks * 4)))
+            return 0;
+        j->state = J_TABLING;
+        return 0;
+    case J_TABLING: {
+        if (!job_done(j, &res))
+            return 0;
+        if (res != (int)(j->blocks * 4))
+            return job_fail(j, "read error");
+        InvalidDCache(head, (char *)head + sizeof j->head - 1);
+        unsigned ka = j->r0 / j->bsize, kb = (j->r1 - 1) / j->bsize, skip = j->blocks * 4, n = 0;
+        for (unsigned k = 0; k <= kb; k++)
+            k < ka ? (skip += head[k] & ~RAW_FLAG) : (n += head[k] & ~RAW_FLAG);
+        unsigned end = (kb + 1) * j->bsize < j->raw ? (kb + 1) * j->bsize : j->raw;
+        if (kb - ka + 1 > sizeof j->cs / sizeof j->cs[0])
+            return job_fail(j, "too many blocks");
+        memcpy(j->cs, head + ka, (kb - ka + 1) * 4);
+        j->off += skip, j->packed = n, j->raw = end - ka * j->bsize, j->blocks = kb - ka + 1;
+        j->rskip = j->r0 - ka * j->bsize, j->ranged = 1;
         j->state = J_DATA;
     }   /* fall through */
     case J_DATA:
+    data:
         if (!j->out) {
             j->alloc = (j->raw + JOB_MARGIN + 64 + 127) & ~127u;
             if (j->packed > j->raw + j->blocks * 4 || !(j->out = j->get(j->alloc)))
@@ -915,8 +947,9 @@ int pack_job_step(PackJob *j)
         InvalidDCache(j->in, j->in + j->packed - 1);
         if (j->blocks > sizeof j->cs / sizeof j->cs[0])
             return job_fail(j, "too many blocks");
-        memcpy(j->cs, j->in, j->blocks * 4);  /* the decoded output overwrites the block size table */
-        j->src = j->in + j->blocks * 4, j->b = 0, j->pos = 0;
+        if (!j->ranged)  /* (a ranged job read its table on its own) */
+            memcpy(j->cs, j->in, j->blocks * 4);  /* the decoded output overwrites the block size table */
+        j->src = j->in + (j->ranged ? 0 : j->blocks * 4), j->b = 0, j->pos = 0;
         j->state = J_DECODE;
     }   /* fall through */
     case J_DECODE: {
