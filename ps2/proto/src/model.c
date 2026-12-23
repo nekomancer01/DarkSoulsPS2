@@ -70,6 +70,7 @@ struct Model {
      * tex_own, else another model's (mdl_share_textures of a set) */
     GSTEXTURE *texv;
     int texcap, tex_own;
+    struct TexSet *ts;  /* mdl_tex_keep: the kept set texv points into (NULL: textures uploaded once, mdl_upload) */
     /* the textures the skin batches' st are built for (skin_plan / skin_step, load time only): the model's own, or for
      * animated objects the pack's shared texture model's (mdl_load_tex). nte also decides at draw time which packets
      * hold st (textured) and which colours */
@@ -705,8 +706,212 @@ int mdl_upload_from(Model *m, const void *blob, GSGLOBAL *gs, GsOwner o)
     return r;
 }
 
+/* ---- kept texture sets (mdl_tex_keep): EE RAM copies, VRAM while drawn ---- */
+typedef struct TexSet {
+    int refs, n, resident;
+    int bad;               /* resident but its uploads did not all go in the chain: placed again next frame */
+    int short_on;         /* the last want found no room (the warn line once per spell) */
+    unsigned drawn, tried;  /* ts_frame of its last want / last failed placement */
+    unsigned blocks;       /* GS blocks the set takes when resident */
+    unsigned char *ram;    /* pixels (16-byte aligned each), then the CT16 CLUTs (512 B each) */
+    unsigned bytes;
+    unsigned pix[MAX_TEX], clut[MAX_TEX];  /* offsets in ram */
+    GSTEXTURE tv[MAX_TEX];  /* what the models draw with (Vram 0 while not resident) */
+    struct TexSet *next;
+    char name[9];
+} TexSet;
+static TexSet *ts_all;
+static unsigned ts_frame = GS_RECLAIM_FRAMES;  /* (a new set's drawn 0 is idle from the start) */
+static GSGLOBAL *ts_gs;
+MdlTexStats mdl_tex_stats;
+
+static void ts_unplace(TexSet *s)
+{
+    for (int i = 0; i < s->n; i++) {
+        GSTEXTURE *t = &s->tv[i];
+        if (t->Vram)
+            r_vram_free_tex(t->Vram, t->Width, t->Height, t->PSM);
+        if (t->VramClut)
+            r_vram_free_clut(t->VramClut, t->ClutPSM);
+        t->Vram = t->VramClut = 0;
+    }
+    if (s->resident)
+        mdl_tex_stats.resident--, mdl_tex_stats.vram_kb -= s->blocks / 4;
+    s->resident = 0;
+}
+
+/* GS reclaimer of GSO_CHR (gs.h) and ts_place's: free resident sets not drawn for GS_RECLAIM_FRAMES, least recently
+ * drawn first, until `want` blocks came back */
+static unsigned ts_reclaim(unsigned want)
+{
+    unsigned got = 0;
+    while (got < want) {
+        TexSet *lru = NULL;
+        for (TexSet *s = ts_all; s; s = s->next)
+            if (s->resident && ts_frame - s->drawn >= GS_RECLAIM_FRAMES && (!lru || s->drawn < lru->drawn))
+                lru = s;
+        if (!lru)
+            break;
+        got += lru->blocks;
+        ts_unplace(lru);
+        mdl_tex_stats.evictions++;
+    }
+    return got;
+}
+
+/* VRAM for the set and its uploads in the open character chain; 0 = no room (nothing held then) */
+static int ts_place(TexSet *s)
+{
+    unsigned room = gs_vram_room(GSO_CHR);
+    if (s->blocks > room && (ts_reclaim(s->blocks - room), s->blocks > gs_vram_room(GSO_CHR)))
+        return 0;
+    HM_TAG("enemy %.5s", s->name);  /* HEAPMAP: its textures in the VRAM census (render.c) */
+    int ok = 1;
+    for (int i = 0; i < s->n && ok; i++) {
+        GSTEXTURE *t = &s->tv[i];
+        t->Vram = r_vram_tex(ts_gs, t->Width, t->Height, t->PSM, GSO_CHR);
+        t->VramClut = r_vram_clut(ts_gs, t->ClutPSM, GSO_CHR);
+        ok = t->Vram && t->VramClut;
+    }
+    HM_TAG0();
+    if (!ok) {  /* VRAM itself full (r_vram said so): nothing kept */
+        ts_unplace(s);
+        return 0;
+    }
+    s->resident = 1;
+    mdl_tex_stats.resident++, mdl_tex_stats.vram_kb += s->blocks / 4;
+    for (int i = 0; i < s->n && ok; i++) {
+        GSTEXTURE *t = &s->tv[i];
+        ok = vu1_upload_tex(t->Vram / 256, t->PSM, t->Width, t->Height, s->ram + s->pix[i], t->Width * t->Height) &&
+             vu1_upload_tex(t->VramClut / 256, t->ClutPSM, 16, 16, s->ram + s->clut[i], 512);
+    }
+    if (!ok) {  /* the chain full: the set keeps its blocks until the next frame (part of it is queued into them, so
+                 * no one else may write there before that lands) and is placed again then */
+        s->bad = 1;
+        return 0;
+    }
+    unsigned kb = (s->bytes + 1023) / 1024;
+    mdl_tex_stats.uploads++, mdl_tex_stats.upload_kb += kb, mdl_tex_stats.frame_kb += kb;
+    if (mdl_tex_stats.frame_kb > mdl_tex_stats.max_frame_kb)
+        mdl_tex_stats.max_frame_kb = mdl_tex_stats.frame_kb;
+    return 1;
+}
+
+static void ts_put(TexSet *s)
+{
+    if (!s || --s->refs > 0)
+        return;
+    ts_unplace(s);  /* (between frames: the chains that drew or uploaded it are done) */
+    for (TexSet **p = &ts_all; *p; p = &(*p)->next)
+        if (*p == s) {
+            *p = s->next;
+            break;
+        }
+    mdl_tex_stats.sets--, mdl_tex_stats.ram_kb -= (s->bytes + sizeof *s + 1023) / 1024;
+    free(s->ram), free(s);
+}
+
+int mdl_tex_keep(Model *m, GSGLOBAL *gs, const char *name)
+{
+    const TexEntry *te = (const TexEntry *)(m->bin + m->hdr->tex_off);
+    int n = (int)m->hdr->textures < MAX_TEX ? (int)m->hdr->textures : MAX_TEX;
+    if (!n)  /* nothing to keep: drawn untextured as with mdl_upload */
+        return m->ntex = 0, 1;
+    TexSet *s = calloc(1, sizeof *s);
+    unsigned bytes = 0;
+    for (int i = 0; i < n; i++)
+        bytes += (te[i].w * te[i].h + 15) & ~15u;
+    bytes += n * 512;
+    unsigned char *ram = s ? memalign(64, bytes) : NULL;
+    if (!ram && s && mapstream_heap_release(bytes))
+        ram = memalign(64, bytes);
+    if (!ram) {
+        free(s);
+        return 0;
+    }
+    ts_gs = gs;
+    s->refs = 1, s->n = n, s->ram = ram, s->bytes = bytes;
+    snprintf(s->name, sizeof s->name, "%.8s", name);
+    unsigned off = 0;
+    for (int i = 0; i < n; i++) {
+        unsigned np = te[i].w * te[i].h;
+        s->pix[i] = off;
+        memcpy(ram + off, m->bin + te[i].pix, np);
+        off += (np + 15) & ~15u;
+    }
+    for (int i = 0; i < n; i++) {  /* CT16 as mdl_upload makes them (RGB5A1, A = alpha >= 0x40) */
+        const u32 *c32 = (const u32 *)(m->bin + te[i].clut);
+        u16 *c16 = (u16 *)(ram + off);
+        s->clut[i] = off;
+        for (int k = 0; k < 256; k++) {
+            u32 c = c32[k];
+            c16[k] = (c >> 3 & 0x1F) | (c >> 11 & 0x1F) << 5 | (c >> 19 & 0x1F) << 10 | ((c >> 24) >= 0x40) << 15;
+        }
+        off += 512;
+    }
+    SyncDCache(ram, ram + bytes);  /* the uploads read it by DMA */
+    for (int i = 0; i < n; i++) {
+        GSTEXTURE *t = &s->tv[i];
+        t->Width = te[i].w, t->Height = te[i].h;
+        t->PSM = GS_PSM_T8, t->ClutPSM = GS_PSM_CT16, t->ClutStorageMode = GS_CLUT_STORAGE_CSM1;
+        t->Filter = GS_FILTER_LINEAR;
+        s->blocks += r_vram_blocks(t->Width, t->Height, t->PSM) + r_vram_blocks(16, 16, t->ClutPSM);
+    }
+    s->next = ts_all, ts_all = s;
+    static int reg;
+    if (!reg++)
+        gs_vram_reclaimer(GSO_CHR, ts_reclaim);
+    mdl_tex_stats.sets++, mdl_tex_stats.ram_kb += (bytes + sizeof *s + 1023) / 1024;
+    m->ts = s, m->texv = s->tv, m->texcap = MAX_TEX, m->ntex = 0;
+    return 1;
+}
+
+void mdl_tex_keep_share(Model *dst, const Model *src)
+{
+    if (!src->ts)
+        return;
+    src->ts->refs++;
+    dst->ts = src->ts, dst->texv = src->ts->tv, dst->texcap = MAX_TEX, dst->ntex = 0;
+}
+
+void mdl_tex_frame(void)
+{
+    ts_frame++;
+    mdl_tex_stats.frame_kb = 0;
+}
+
+int mdl_tex_want(Model *m)
+{
+    TexSet *s = m->ts;
+    if (!s)
+        return 1;
+    if (s->bad && s->tried != ts_frame)  /* last frame's partial placement has landed: let go and place again */
+        s->bad = 0, ts_unplace(s);
+    s->drawn = ts_frame;
+    /* a set that found no room tries again next frame (sets go idle only between frames) */
+    if (!s->resident && s->tried != ts_frame && !ts_place(s)) {
+        s->tried = ts_frame;
+        mdl_tex_stats.misses++;
+        if (!s->short_on++)
+            printf("TEST warn: chr tex: %s (%u KB) drawn untextured: %u KB of the %u KB row drawn lately\n", s->name,
+                   s->blocks / 4, gs_vram_blocks(GSO_CHR) / 4, GSB_CHR_KB);
+    } else if (s->resident && !s->bad) {
+        s->short_on = 0;
+    }
+    if (s->bad)
+        s->tried = ts_frame;
+    int ok = s->resident && !s->bad;
+    m->ntex = ok ? s->n : 0;
+    return ok;
+}
+
 void mdl_free_textures(Model *m)
 {
+    if (m->ts) {
+        ts_put(m->ts);
+        m->ts = NULL, m->texv = m->tex, m->texcap = MAX_TEX, m->ntex = 0;
+        return;
+    }
     for (int i = 0; i < m->ntex; i++) {
         r_vram_free_tex(m->texv[i].Vram, m->texv[i].Width, m->texv[i].Height, m->texv[i].PSM);
         r_vram_free_clut(m->texv[i].VramClut, m->texv[i].ClutPSM);
@@ -864,6 +1069,7 @@ void mdl_free(Model *m)
         return;
     mdl_strip(m);
     free(m->te_own);
+    ts_put(m->ts);
     if (m->tex_own)
         free(m->texv);
     free(m->anims), free(m->apg), free(m->vref);
@@ -1325,6 +1531,7 @@ static void skin_draw(const Model *cm, int tint)
      * untextured; i-frames add a warm gold */
     static const float tint_tex[3] = {70, 45, 0}, tint_flat[3] = {90, 60, 0}, none[3] = {0, 0, 0};
     Model *m = (Model *)cm;  /* (the prebuilt packets are a cache: built here at the first draw) */
+    mdl_tex_want(m);  /* a kept set into VRAM for the frame (ntex 0 when it found no room: drawn untextured) */
     int win = m->nwin ? 0 : -1;
     vu1_skin_tint(tint ? tint_tex : NULL, tint ? tint_flat : NULL);
     vu1_skin_begin(palette, m->hdr->bones, m->nwin ? m->win_ids : NULL, m->nwin ? m->win_n[0] : 0);
