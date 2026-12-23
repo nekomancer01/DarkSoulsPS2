@@ -816,9 +816,14 @@ queue = 12
 args = ["{G}/world_budget.json", "{PVS_PEERS}", "{WORLD_BUDGET_ARGS}"]
 env = { MAP = "{MAP}" }
 out = ["{G}/world_budget.json"]
+# (world_budget.py structural / lite_entries also size each block's objects.bin texture tail, fx.bin, events.bin, the map
+# AI and maptex.bin: inputs, or a cached run keeps the old pools when only those change, and the block report's --check
+# fails; seen 2026-12-22 when objects.bin shrank)
 inputs = ["{A}/map.bin.cells.json", { foreach = "PVS_WITH", as = "d", do = "{d}/map.bin.cells.json" }, "{D}/world.pak",
           "{A}/maptab.bin", { foreach = "PVS_WITH", as = "d", do = "{d}/maptab.bin" }, "{SRC}/world_i.h",
-          "{SRC}/wplan.c", "{SRC}/residency.h"]
+          "{SRC}/wplan.c", "{SRC}/residency.h", "{A}/fx.bin", "{A}/objects.bin", "{A}/events.bin", "{A}/ai_map.lua0",
+          { foreach = "PVS_WITH", as = "d", do = ["{d}/fx.bin", "{d}/objects.bin", "{d}/events.bin", "{d}/ai_map.lua0"] }]
+reads = [{ foreach = "PVS_PEERS", as = "d", do = ["{d}/maptex.bin"] }]
 tools = ["chunkfile.py", "world_budget.py", "residency.py"]
 
 # Coverage scan (Polaris 3.4, tools/scan): every reader over every file of the game, cached per file in build/scan;
