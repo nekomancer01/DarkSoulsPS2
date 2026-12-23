@@ -122,6 +122,18 @@ int gs_vram_admit(GsOwner o, unsigned blocks)
     return 0;
 }
 
+unsigned gs_vram_room(GsOwner o)
+{
+    if (o >= GSO_N)
+        return ~0u;
+    GsOwner p = parent[o];
+    if (!GS_VRAM_ENFORCE || !(p == GSO_CHR || p == GSO_OBJ || p == GSO_FX))
+        return ~0u;
+    /* admit takes blocks while (folded + blocks) / 4 <= budget: up to budget * 4 + 3 - folded */
+    unsigned cap = budget_kb[p] * 4 + 3, f = folded(p);
+    return f < cap ? cap - f : 0;
+}
+
 void gs_vram_credit(u32 vram, unsigned blocks)
 {
     if (!vram || vram / 256 >= GS_BLOCKS)

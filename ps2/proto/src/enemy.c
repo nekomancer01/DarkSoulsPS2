@@ -474,8 +474,7 @@ static void unload_model(ChrType *t)
     if (!t->model)
         return;
     t->loaded = 0;
-    if (!tex_holder(t)) {
-        mdl_free_textures(t->model);
+    if (!tex_holder(t)) {  /* (its kept texture set goes with its last model: mdl_free) */
         char m[6] = {0};
         snd_chr_unload(memcpy(m, t->name, 5));  /* its sound bank (src/sound.c) */
     }
@@ -490,7 +489,10 @@ static void unload_model(ChrType *t)
 
 
 /* A type's model from its built model (mdl_load_begin + mdl_load_step on mb: size bytes in a buffer of alloc from
- * the arena or the heap, freed here): textures uploaded (or a loaded twin's), compact copy, sound bank */
+ * the arena or the heap, freed here): its textures kept in RAM (or a loaded twin's set), compact copy, sound bank.
+ * The textures go into VRAM only while drawn (model.c mdl_tex_keep): a type no longer waits for room in GSO_CHR's
+ * row to load (before, a type whose textures did not fit was refused and tried again 2 s later, not placed meanwhile:
+ * 54-106 refusals on the Burg wall route) */
 static int model_from(ChrType *t, GSGLOBAL *gs, Model *m, void *mb, unsigned size, unsigned alloc, int in_arena)
 {
 #define FREE_MB() (in_arena ? arena_put(mb, alloc) : free(mb))
@@ -500,21 +502,16 @@ static int model_from(ChrType *t, GSGLOBAL *gs, Model *m, void *mb, unsigned siz
         return 0;
     }
     const ChrType *twin = tex_holder(t);  /* the same character from another world block's packs: same textures */
-    HM_TAG("enemy %.5s", t->name);  /* HEAPMAP: its textures in the VRAM census (render.c) */
-    int up = twin ? 0 : mdl_upload(m, gs, GSO_CHR);
-    HM_TAG0();
     if (twin) {
-        mdl_share_textures(m, twin->model);
-    } else if (up < 0) {
-        printf("enemy: %s: textures do not fit in VRAM (free %d)\n", t->name, r_vram_avail(gs));
+        mdl_tex_keep_share(m, twin->model);
+    } else if (!mdl_tex_keep(m, gs, t->name)) {
+        printf("enemy: %.5s: no RAM to keep its textures, RAM free %uK\n", t->name, enemy_ram_free() >> 10);
         mdl_free(m), FREE_MB();
         return 0;
     }
     t->drawable = ((const unsigned *)mb)[3] > 0;  /* model.bin header: tris */
     if (!mdl_compact(m, size) && !(mapstream_heap_release(size / 2) && mdl_compact(m, size))) {
         printf("enemy: %.5s: no RAM to keep the model, RAM free %uK\n", t->name, enemy_ram_free() >> 10);
-        if (!twin)
-            mdl_free_textures(m);
         mdl_free(m), FREE_MB();
         return 0;
     }
@@ -2937,9 +2934,14 @@ void enemy_update(Player *pl, float dt)
     LG_END(sep, LG_MOVE);
     for (int i = 0; i < na; i++)
         wall_check(act[i]);
-    if (test_active() && !(frame % 900))  /* every 30 s of frames: the check ran */
+    if (test_active() && !(frame % 900)) {  /* every 30 s of frames: the check ran */
         printf("enemy: wall check: %u segments, %u through walls, %u off the navmesh in the run\n", enemy_wall_checks,
                enemy_through_walls, enemy_off_mesh);
+        const MdlTexStats *ts = &mdl_tex_stats;
+        printf("enemy: chr tex: %d sets (%u KB RAM), %d in VRAM (%u KB); %u placed (%u KB, most %u KB a frame), %u "
+               "reclaimed, %u untextured set-frames\n", ts->sets, ts->ram_kb, ts->resident, ts->vram_kb, ts->uploads,
+               ts->upload_kb, ts->max_frame_kb, ts->evictions, ts->misses);
+    }
 }
 
 void enemy_draw(void)
@@ -2978,6 +2980,22 @@ void enemy_draw(void)
                     c[k] = c[j], c[j] = t;
                 }
         lim = c[DRAW_MAX - 1];
+    }
+    /* the drawn types' kept textures into VRAM nearest first (model.c mdl_tex_want: when GSO_CHR's row runs short,
+     * the farthest draw untextured) */
+    mdl_tex_frame();
+    {
+        short ord[MAX_ENEMIES];
+        int no = 0;
+        for (int i = 0; i < nenemies; i++)
+            if (d3[i] >= 0 && d3[i] <= lim) {
+                int k = no++;
+                for (; k > 0 && d3[ord[k - 1]] > d3[i]; k--)
+                    ord[k] = ord[k - 1];
+                ord[k] = (short)i;
+            }
+        for (int k = 0; k < no; k++)
+            mdl_tex_want(enemies[ord[k]].ct->model);
     }
     for (int i = 0; i < nenemies; i++) {
         Enemy *e = &enemies[i];

@@ -138,6 +138,8 @@ typedef unsigned (*GsReclaim)(unsigned blocks_wanted);  /* frees idle sets; retu
 void gs_vram_reclaimer(GsOwner o, GsReclaim fn);
 #define GS_RECLAIM_FRAMES 2  /* a set drawn this frame or the last is kept */
 unsigned gs_vram_blocks(GsOwner o);  /* blocks (parent) owner o has in use, its sub-rows folded */
+/* blocks gs_vram_admit would still let owner o take without reclaiming (~0u: o is not refused past its row) */
+unsigned gs_vram_room(GsOwner o);
 /* gsKit_vram_alloc charged to an owner: the bytes gsKit's pointer moved (its rounding included) */
 u32 gs_vram_fixed(GSGLOBAL *g, u32 size, u8 type, GsOwner o, const char *where);
 /* the loading screen's borrowed bytes (+ when it places itself, - when it lets go) */

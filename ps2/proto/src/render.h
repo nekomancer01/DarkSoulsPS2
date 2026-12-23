@@ -81,6 +81,8 @@ void r_ground(float size, float cell);
  * allocation's blocks back (the same w / h / psm / n it was made with) once the GS no longer reads them (callers free
  * between frames: the last frame's chains and gsKit queue are done before the next frame's updates run). */
 u32 r_vram_tex(GSGLOBAL *gs, int w, int h, int psm, GsOwner o);
+/* GS blocks r_vram_tex (or r_vram_clut: 16 x 16) charges for such a texture */
+int r_vram_blocks(int w, int h, int psm);
 u32 r_vram_clut(GSGLOBAL *gs, int clut_psm, GsOwner o);
 u32 r_vram_lin(GSGLOBAL *gs, int n, GsOwner o);
 void r_vram_free_tex(u32 vram, int w, int h, int psm);

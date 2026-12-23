@@ -177,7 +177,7 @@
  * CHAIN_CHR_QW        | 19100    | tune     | -                                             | gfx    | init  | vu1.c         | character chain buffer
  * CHAIN_FX_QW         | 4096     | tune     | -                                             | gfx    | #106  | vu1.c         | particle chain buffer
  * TEXQ_MAP_QW         | 4096     | tune     | -                                             | gfx    | #104  | vu1.c         | map texture queue
- * TEXQ_CHR_QW         | 256      | tune     | -                                             | gfx    | #104  | vu1.c         | character texture queue
+ * TEXQ_CHR_QW         | 1024     | tune     | -                                             | gfx    | #104  | vu1.c         | character texture queue
  * TEXQ_SLICE          | 512      | tune     | -                                             | gfx    | #104  | vu1.c         | IMAGE qwords per GIF packet
  * SKIN_CLIP_MARGIN    | 1.5 m    | tune     | -                                             | gfx    | init  | vu1.c         | bone origin to farthest vertex
  * FX_VU1              | 1        | fallback | -DFX_VU1=0                                    | fx     | #106  | fx.c          | particles on VU1; 0 = EE billboards

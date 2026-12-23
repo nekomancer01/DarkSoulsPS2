@@ -172,7 +172,7 @@ static u32 clut_last, clut_loads;
 #define TEXQ_MAP_QW 4096  /* ~8 qw per texture (11 at 128x128 T8): the first Firelink frame queues ~350 */
 #endif
 #ifndef TEXQ_CHR_QW
-#define TEXQ_CHR_QW 256
+#define TEXQ_CHR_QW 1024  /* ~60 qw per enemy texture set (model.c mdl_tex_keep: placed when drawn) */
 #endif
 #ifndef TEXQ_SLICE
 #define TEXQ_SLICE 512  /* IMAGE qwords per GIF packet: PATH1 / PATH2 get the GIF between packets */
