@@ -228,7 +228,7 @@ tool = "export_model.py"
 queue = 12
 args = ["{GAME}", "{G}/model.bin"]
 out = ["{G}/model.bin"]
-tools = ["export_model.py", "weapon_moves.py", "resample.py", "havok_anim.py", "souls.py"]
+tools = ["export_model.py", "weapon_moves.py", "resample.py", "havok_anim.py", "souls.py", "anim_vr.py"]
 
 # The player's action logic: c0000.esd (state groups, conditions, bytecode) packed for src/esd.c
 [[step]]
