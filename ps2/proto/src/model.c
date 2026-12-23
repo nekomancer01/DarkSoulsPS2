@@ -959,6 +959,28 @@ static inline void vr_ref(const Model *m, int bone, float *q)
         q[c] *= l;
 }
 
+/* the track data's blocks (tools/anim_vr.py CHORD): the keys at the block ends stored, the keys inside a block as the
+ * residual from the chord between them */
+#define VR_CHORD 8
+
+static inline unsigned vr_u24(const unsigned char *p)
+{
+    return p[0] | p[1] << 8 | p[2] << 16;
+}
+
+/* key i of a block of n between its end keys k0, k1: the chord, rounded half away from zero (anim_vr._pred) */
+static inline int vr_pred(int k0, int k1, int i, int n)
+{
+    const int d = (k1 - k0) * i;
+    return k0 + (d >= 0 ? (2 * d + n) / (2 * n) : -((-2 * d + n) / (2 * n)));
+}
+
+/* a residual of width w at bit pos (stored + 1 << (w - 1); width 0: all 0) */
+static inline int vr_res(const unsigned char *p, unsigned pos, int w)
+{
+    return w ? (int)vr_bits(p, pos, w) - (1 << (w - 1)) : 0;
+}
+
 /* scale of a track / static: rotation / 32767 (kinds 0 and 3), translation / (4096 >> shift) m, twist / 8192 rad */
 static inline float vr_scale(int kind)
 {
@@ -1013,16 +1035,32 @@ static void vr_sample(const Model *m, const unsigned char *clip, float f, BoneLo
             }
         }
         a = a < 0 ? 0 : a > 1 ? 1 : a;
-        const unsigned char *p = data + (pos >> 3);
-        const float sc = vr_scale(t->kind), inv = sc / ((1u << bits) - 1);
+        /* keys j and j + 1: both in block b (j <= nk - 2), j + 1 perhaps its end key */
+        const int nb = (nk - 1 + VR_CHORD - 1) / VR_CHORD, ng = (nb + 7) / 8, b = j / VR_CHORD;
+        const unsigned char *tp = data + (pos >> 3), *bs = tp + 3 * ng;
+        const unsigned wbase = (nb + 1) * nc * bits, mask = (1u << bits) - 1;
+        const int a0 = b * VR_CHORD, n = a0 + VR_CHORD < nk - 1 ? VR_CHORD : nk - 1 - a0;
+        unsigned off = wbase + nb * nc * 5 + (b >= 8 ? vr_u24(tp + 3 * (b / 8 - 1)) : 0);
+        for (int bb = b & ~7; bb < b; bb++)  /* (the blocks before b in its group: their residual bits) */
+            for (int c = 0; c < nc; c++)
+                off += (VR_CHORD - 1) * vr_bits(bs, wbase + (bb * nc + c) * 5, 5);
+        const float sc = vr_scale(t->kind), inv = sc / mask;
         float v[3], v1[3];
         for (int c = 0; c < nc; c++) {
-            const float k0 = vr_bits(p, (j * nc + c) * bits, bits);
-            const float k1 = nk > 1 ? vr_bits(p, ((j + 1) * nc + c) * bits, bits) : k0;
+            const int e0 = vr_bits(bs, (b * nc + c) * bits, bits);
+            const int e1 = nb ? (int)vr_bits(bs, ((b + 1) * nc + c) * bits, bits) : e0;
+            const int w = nb ? (int)vr_bits(bs, wbase + (b * nc + c) * 5, 5) : 0;
+            const int i = j - a0;
+            int k0 = e0, k1 = i + 1 >= n ? e1 : 0;  /* (a one-key track: n 0, e1 its key) */
+            if (i)
+                k0 = (vr_pred(e0, e1, i, n) + vr_res(bs, off + (i - 1) * w, w)) & mask;
+            if (i + 1 < n)
+                k1 = (vr_pred(e0, e1, i + 1, n) + vr_res(bs, off + i * w, w)) & mask;
+            off += (n - 1) * w;
             const float sp = inv * t->span[c], lo = t->lo[c] * sc;
             v[c] = lo + k0 * sp, v1[c] = lo + k1 * sp;
         }
-        pos += ((nk * nc * bits + 7) >> 3) << 3;
+        pos += (3 * ng + (((nb + 1) * nc * bits + nb * nc * 5 + (nb ? vr_u24(tp + 3 * (ng - 1)) : 0) + 7) >> 3)) << 3;
         if (kind == 1) {
             for (int c = 0; c < 3; c++)
                 out[t->bone].t[c] = v[c] + (v1[c] - v[c]) * a;

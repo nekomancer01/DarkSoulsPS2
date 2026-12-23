@@ -11,6 +11,7 @@
 #   5 tools/ci/test_residency.py: the per-block budgets of ps2/proto/src/residency.h fit the arena, and
 #     tools/world_budget.py --strict fails a spot over the room (synthetic block, no game data)
 #   5b tools/ci/test_audio_rate.py: the sound exporter's band loss and per-sample rate pick (synthetic signals)
+#   5c tools/ci/test_anim_vr.py: the VR clips' chord-block track data round trips (tools/anim_vr.py, model.c reads it)
 #   6 libmapx against the Python code (tools/mapx/test_mapx.py); the map simplifier: tools/native/simplify.c (the source
 #     of truth) against its frozen reference tools/simplify.py with its own rules off, and its golden outputs at the
 #     shipped settings (tools/mapx/test_simplify_golden.py, simplify_golden.json)
@@ -90,6 +91,8 @@ echo "== map simplifier: simplify.c against the frozen simplify.py, golden outpu
 echo "== residency budgets (ps2/proto/src/residency.h, tools/world_budget.py on a synthetic block)"
 "$PY" -I tools/ci/test_residency.py || fail "tools/ci/test_residency.py"
 "$PY" -I tools/ci/test_audio_rate.py || fail "tools/ci/test_audio_rate.py"
+echo "== VR clip track data (tools/anim_vr.py chord blocks) round trip, synthetic tracks"
+"$PY" -I tools/ci/test_anim_vr.py || fail "tools/ci/test_anim_vr.py"
 echo "== world.bin masks written (export_world.pack_world) and read back like world.c / wplan.c do, synthetic fixture"
 "$PY" -I tools/ci/test_worldbin.py || fail "tools/ci/test_worldbin.py"
 echo "== map.bin and its split files cut into sections (tools/mapwrap.py sections), synthetic DSM5 fixture"
