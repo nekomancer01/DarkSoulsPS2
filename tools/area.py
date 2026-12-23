@@ -57,8 +57,9 @@ BONFIRE = "o0200"
 # placements per byte become static map objects (drawn, not breakable).
 # 2026-11-10: VRAM is per block now (objects_block_add uploads a type's textures while a block holding it is on; ISO Burg
 # runs show 650-870 KB VRAM free) and export_objects.py counts what a block type keeps in EE RAM (VU1 skin streams of
-# OBJ_TRIS-capped meshes; a conservative 3 KB per skin batch), so every Burg breakable fits (measured figures in
-# TECH_DEBT physics-3). OBJ_BLOCK_MB=0.12 = the old cut (fallback).
+# OBJ_TRIS-capped meshes: since 2026-12-22 export_model.skin_bytes, the indexed batches model.c builds; until then a
+# conservative 3 KB per batch of 31 triangles), so every Burg breakable fits (measured figures in TECH_DEBT
+# physics-3). OBJ_BLOCK_MB=0.12 = the old cut (fallback).
 CELL = 32.0
 BLOCK_OBJ_MB = float(os.environ.get("OBJ_BLOCK_MB", 1.3))
 BLOCKS = {
