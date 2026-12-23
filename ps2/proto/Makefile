@@ -333,8 +333,8 @@ AREA_SIG = $(A)/area.sig
 $(A)/area.sig: FORCE
 	@mkdir -p $(@D)
 	@python3 -I ../../tools/area.py --sig $(MAP) $@
-$(A)/.chr_bones: FORCE
-	@mkdir -p $(@D); echo $(CHR_BONES) | cmp -s - $@ || echo $(CHR_BONES) > $@
+$(A)/.chr_knobs: FORCE
+	@mkdir -p $(@D); echo $(CHR_BONES) $(CHR_LOD0_M) $(CHR_LOD1_M) | cmp -s - $@ || echo $(CHR_BONES) $(CHR_LOD0_M) $(CHR_LOD1_M) > $@
 
 
 $(O)/combat.o: src/combat.h
