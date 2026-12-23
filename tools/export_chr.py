@@ -93,6 +93,10 @@ LODS = {0: 0x0, 1: 0x1000000, 2: 0x2000000}
 PALETTE = 61  # bones one VU1 window holds (vu1.c palette room); above it the unused bones are folded
 MAX_SKELETON = 255  # u8 bone ids (model.bin vertices, compact anims): the highest [max bones]
 MAX_ANIMS = 64  # model.c table
+# enemy clips' VR error budget (mm at a bone's reach; the player's and the weapon sets' stay at export_model.VR_MM 2.5):
+# 10 mm costs a type's clips about 30 % less than 2.5 (c2540: 222 -> 154 KB before the chord blocks), the attack shapes
+# ride the hand / weapon bones within 1 cm of DSR's curve at the frames and half frames (TECH_DEBT enemy-15)
+ENEMY_VR_MM = 10.0
 # GetExcelParam index -> NpcThinkParam field (ai_define.lua AI_EXCEL_THINK_PARAM_TYPE__*); None = derived below
 EXCEL = [None, "maxBackhomeDist", "backhomeDist", "backhomeBattleDist", "nonBattleActLife", "BattleStartDist", None,
          "idAttackCannotMove", "battleGoalID", "BackHome_LookTargetTime", "BackHome_LookTargetDist",
@@ -299,7 +303,7 @@ def append_compact_anims(path, nbones, anims):
 
 def append_vr_anims(path, sk, anims):
     """Replace model.bin's (empty) anim section by VR clip entries at the end of the file (tools/anim_vr.py; model.c
-    reads them as it does the player's): every track within export_model.VR_MM at the frames and the half frames
+    reads them as it does the player's): every track within ENEMY_VR_MM at the frames and the half frames
     DSR's 60 Hz sampler sees, at 30 fps where a track needs it. anims: [(id, poses per frame, poses at the half
     frames)]. Before (TECH_DEBT enemy-15): the compact layout at 15 fps, the same bytes per frame for every moving
     bone and fast swings off the spline between its keys"""
@@ -307,7 +311,7 @@ def append_vr_anims(path, sk, anims):
     blob += b"\0" * (-len(blob) % 16)
     anim_off = len(blob)
     for aid, baked, half in anims:
-        blob += anim_vr.encode(aid, baked, sk, export_model.VR_MM, half)
+        blob += anim_vr.encode(aid, baked, sk, ENEMY_VR_MM, half)
     struct.pack_into("<I", blob, 16, len(anims))
     struct.pack_into("<I", blob, 44, anim_off)
     open(path, "wb").write(blob)
