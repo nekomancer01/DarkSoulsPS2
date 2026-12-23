@@ -1,5 +1,6 @@
 """Compare ref/vu1skin.vsm (the old in-place skin program, kept only as this test's reference) with vu1skin2.vsm
-(pipelined) on random batches in the emulator."""
+(pipelined, indexed batches) on random batches in the emulator: the reference reads each triangle's corners in a row,
+vu1skin2 the same vertices once each through the batch's triangle qwords (layout.py SKIN_VB)."""
 import math, os, random, sys
 import gen
 from vuemu import VU1, U, vertices
@@ -40,10 +41,14 @@ def put_lights(vu, lights):
     vu.lights = lights
 
 
-def setup(vu, new, tris, rng, flat, cull, bones=20, zrange=(0.1, 12), split=False):
+def setup(vu, new, tris, rng, flat, cull, bones=20, zrange=(0.1, 12), split=False, indexed=None, corners=None):
     """split: the batch header as a prebuilt model packet holds it (K1 / K2 without the per-draw terms, no PRIM
     template) and the per-draw terms in the SKIN_DRAW block (vu1.c vu1_skin_begin); else everything in the header and
-    the SKIN_DRAW adds zero"""
+    the SKIN_DRAW adds zero. indexed (default: new): the batch's vertices once each at SKIN_VB and one triangle qword
+    per triangle at 9 (u8 4 x vertex number); else every corner's vertex in a row at 9 (the reference program's
+    input). The vertices are a pool of about half as many as corners (<= SKIN_VERTS), each corner one of them
+    (corners: that list, else drawn from rng); vu.corner[i] = the address of corner i's vertex"""
+    indexed = new if indexed is None else indexed
     w = lambda a, v: vu.wq(a, v, True)
     if new:
         w(4, [FOC, -FOCY, ZS, FOG[0]]); w(5, [CX, CY, 0, FOG[1]])
@@ -96,25 +101,40 @@ def setup(vu, new, tris, rng, flat, cull, bones=20, zrange=(0.1, 12), split=Fals
     else:
         vu.wq(top + 8, gif_tag(n, 1, 1, 0x1B, 0, 4) + [0xF412, 0])
     s16 = lambda v: max(-32768, min(32767, int(round(v * 4096)))) & 0xFFFFFFFF
-    for i in range(n):
-        a = top + 9 + 4 * i
+    nv = min(gen.SKIN_VERTS, max(3, (n + 1) // 2))
+    if corners is None:  # three different vertices a triangle (meshes have no degenerate ones: souls.triangles)
+        corners = [c for _ in range(tris) for c in rng.sample(range(nv), 3)]
+    nv = max(corners) + 1
+    assert nv <= gen.SKIN_VERTS and (not indexed or tris <= gen.SKIN_TRIS)
+    vu.corners = corners
+    vu.corner = [top + gen.SKIN_VB + 4 * c if indexed else top + 9 + 4 * i for i, c in enumerate(corners)]
+    if indexed:
+        for t in range(tris):
+            vu.wq(top + 9 + t, [4 * c for c in corners[3 * t:3 * t + 3]] + [0])
+    pool = []
+    for i in range(nv):
         ba, bb = rng.randrange(bones), rng.randrange(bones)
-        vu.wq(a, [s16(rng.uniform(-1, 1)) for _ in range(3)] + [4 * ba])
-        vu.wq(a + 1, [s16(rng.uniform(-1, 1)) for _ in range(3)] + [4 * bb])
-        nv = [rng.uniform(-1, 1) for _ in range(3)]
-        nn = math.sqrt(sum(x * x for x in nv)); nv = [x / nn for x in nv]
+        q = [[s16(rng.uniform(-1, 1)) for _ in range(3)] + [4 * ba],
+             [s16(rng.uniform(-1, 1)) for _ in range(3)] + [4 * bb]]
+        nm = [rng.uniform(-1, 1) for _ in range(3)]
+        nn = math.sqrt(sum(x * x for x in nm)); nm = [x / nn for x in nm]
         wa = rng.choice([1.0, 1.0, rng.random()])
-        vu.wq(a + 2, [s16(x) for x in nv] + [s16(wa)])
+        q.append([s16(x) for x in nm] + [s16(wa)])
         if flat:
-            vu.wq(a + 3, [rng.randrange(256), rng.randrange(256), rng.randrange(256), 0x80])
+            q.append([rng.randrange(256), rng.randrange(256), rng.randrange(256), 0x80])
         else:
-            vu.wq(a + 3, [U(rng.random()), U(rng.random()), 0, 0])
+            q.append([U(rng.random()), U(rng.random()), 0, 0])
+        pool.append(q)
+    for i, c in enumerate(corners if not indexed else range(nv)):
+        a = top + 9 + 4 * i if not indexed else top + gen.SKIN_VB + 4 * c
+        for k in range(4):
+            vu.wq(a + k, list(pool[c][k]))
 
 
-def run(path, entry, new, tris, seed, flat, cull, zrange, split=False):
+def run(path, entry, new, tris, seed, flat, cull, zrange, split=False, indexed=None, corners=None):
     vu = VU1(open(path).read())
     rng = random.Random(seed)
-    setup(vu, new, tris, rng, flat, cull, zrange=zrange, split=split)
+    setup(vu, new, tris, rng, flat, cull, zrange=zrange, split=split, indexed=indexed, corners=corners)
     cyc = vu.run(entry)
     return vertices(vu.kicks), cyc, vu
 
@@ -171,7 +191,7 @@ def lights_check(seeds=8, tris=24):
         vu.run('VU1Skin2_Tex')
         got = vertices(vu.kicks)
         for i, g in enumerate(got):
-            a = top + 9 + 4 * i
+            a = vu.corner[i]
             pa, nm = mem[a], mem[a + 2]
             A = [[F(x) for x in mem[8 + pa[3] + k]] for k in range(3)]
             nv = [sum(A[k][j] * s16(nm[k]) for k in range(3)) for j in range(3)]
@@ -186,5 +206,34 @@ def lights_check(seeds=8, tris=24):
     return bad
 
 
+def full_batch(seeds=4):
+    """A full indexed batch (SKIN_TRIS triangles over SKIN_VERTS vertices; the reference program cannot hold it) draws
+    exactly what its triangles draw in batches of 24 over the same vertices"""
+    bad = 0
+    for seed in range(seeds):
+        flat, cull = seed % 2, (seed // 2) % 2
+        entry = 'VU1Skin2_Flat' if flat else 'VU1Skin2_Tex'
+        n = 3 * gen.SKIN_TRIS
+        rng = random.Random(500 + seed)
+        corners = list(range(gen.SKIN_VERTS)) + [rng.randrange(gen.SKIN_VERTS) for _ in range(n - gen.SKIN_VERTS)]
+        rng.shuffle(corners)
+        whole, _, _ = run(SRC + 'vu1skin2.vsm', entry, 1, gen.SKIN_TRIS, seed, flat, cull, (0.1, 12), corners=corners)
+        parts = []
+        P = 24 - (24 - gen.SKIN_TRIS) % 3  # parts of P triangles: the same light (setup: tris % 3)
+        for t0 in range(0, gen.SKIN_TRIS, P - 1):
+            k = min(P - 1, gen.SKIN_TRIS - t0)
+            # the same vertices (the pool depends only on the seed and the pool size): pad the part to P triangles
+            # on the last vertex (pins the pool size), then keep only this part's triangles' kicks
+            pad = corners[3 * t0:3 * (t0 + k)] + [gen.SKIN_VERTS - 1] * (3 * (P - k))
+            got, _, _ = run(SRC + 'vu1skin2.vsm', entry, 1, P, seed, flat, cull, (0.1, 12), corners=pad)
+            parts += got[:3 * k]
+        if whole != parts:
+            bad += 1
+            print('full batch seed %d: %d of %d vertices differ from the batches of 24' %
+                  (seed, sum(a != b for a, b in zip(whole, parts)) + abs(len(whole) - len(parts)), len(whole)))
+    print('full indexed batches (%d triangles, %d vertices): %d of %d differ' % (gen.SKIN_TRIS, gen.SKIN_VERTS, bad, seeds))
+    return bad
+
+
 if __name__ == '__main__':
-    sys.exit(1 if compare(int(sys.argv[1]) if len(sys.argv) > 1 else 12) + lights_check() else 0)
+    sys.exit(1 if compare(int(sys.argv[1]) if len(sys.argv) > 1 else 12) + lights_check() + full_batch() else 0)

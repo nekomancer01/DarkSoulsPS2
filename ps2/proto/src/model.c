@@ -35,8 +35,9 @@ typedef struct {
     unsigned char metal, spec;  /* _s map metalness / specular intensity x 255 (exporter; 0 in older blobs) */
 } Vertex;
 
-/* VU1 skinning streams (vu1skin2.vsm), built once per model: unindexed batches of <= VU1_SKIN_TRIS triangles per
- * group, each batch one prebuilt VIF packet (vu1_skin_packet, renderer plan PR 8) holding its streams */
+/* VU1 skinning streams (vu1skin2.vsm), built once per model: indexed batches (each vertex once, a triangle stream of
+ * vertex numbers) of <= VU1_SKIN_TRIS triangles over <= VU1_SKIN_VERTS vertices per group, each batch one prebuilt VIF
+ * packet (vu1_skin_packet, renderer plan PR 8) holding its streams */
 #define MAX_TEX 12  /* the Warrior: 7 armour / weapon / skin + back of head, face, eyes, hair */
 /* The anim table is sized per model from its header (the player carries ~100, enemy types up to export_chr.py's
  * MAX_ANIMS): a fixed 64 dropped every player anim past the 64th at load (they drew in the bind pose) */
@@ -83,16 +84,15 @@ struct Model {
     int sk_npg, sk_pg;  /* pages; skin_step: the page the next batch's packet goes in */
     unsigned sk_off;    /* skin_step: where in it */
     int sk_has_ms;   /* the model has metal / specular streams */
-    /* spec: the batch has metal / specular (vu1skin2 TexSpec); t0: its first triangle; win: its bone window; pkt /
-     * bytes: its VIF packet, streams in it: pa / pb = bone A / B position * 4096, 4 * palette slot (s16x4); n = normal
-     * (bone A space) * 4096, weight A * 4096; ms = (0, 0, m, f) x 255 for vu1skin2's specular (NULL when the model
-     * has none); st = st normalized (f32x2), or colour u8x4 if untextured */
+    /* spec: the batch has metal / specular (vu1skin2 TexSpec); t0: its first triangle; nv: its vertices; win: its
+     * bone window; pkt / bytes: its VIF packet (vu1_skin_packet: the vertex streams and the triangle stream) */
     struct SkBatch {
         short group, tris, spec, win;
         short hdr;  /* Polaris 2.2: its header block (skin_pk_build) */
+        short nv;
         unsigned t0;
         int bytes;
-        void *pkt, *pa, *pb, *n, *ms, *st;
+        void *pkt;
     } *sk_batch;
     int nsk, nplan;
     /* bone windows (models with more than MDL_WIN_BONES bones, else nwin = 0 and the palette is uploaded whole):
@@ -131,7 +131,30 @@ static short fx12(float v)
     return v > 32767 ? 32767 : v < -32768 ? -32768 : (short)(v < 0 ? v - 0.5f : v + 0.5f);
 }
 
-/* Batch plan: batches of <= VU1_SKIN_TRIS triangles per group in draw order; with more than MDL_WIN_BONES bones each
+/* The current batch's vertices (indexed batches; skin_plan, skin_step): a corner's vertex number and, in textured
+ * groups, its st (model.bin keeps st per corner) name the batch vertex; vx_corner[k] = the first corner of batch vertex
+ * k. A 128-slot open hash on the vertex number, emptied per batch by its stamp. */
+static struct { unsigned stamp; unsigned short v, k; } vx_tab[128];
+static unsigned vx_stamp;
+static unsigned vx_corner[VU1_SKIN_VERTS];
+static int vx_n;
+static void vx_reset(void) { vx_stamp++, vx_n = 0; }
+/* the batch vertex of corner c (triangle c / 3), -1 when it has none yet (add: then it gets the next one) */
+static int vx_find(const Model *m, unsigned c, int textured, int add)
+{
+    unsigned v = m->tris[c], h = (v * 2654435761u) >> 25;
+    for (; vx_tab[h].stamp == vx_stamp; h = (h + 1) & 127)
+        if (vx_tab[h].v == v && (!textured || !memcmp(&m->uvs[2 * c], &m->uvs[2 * vx_corner[vx_tab[h].k]], 8)))
+            return vx_tab[h].k;
+    if (!add)
+        return -1;
+    vx_tab[h].stamp = vx_stamp, vx_tab[h].v = v, vx_tab[h].k = vx_n;
+    vx_corner[vx_n] = c;
+    return vx_n++;
+}
+
+/* Batch plan: batches of <= VU1_SKIN_TRIS triangles over <= VU1_SKIN_VERTS vertices per group in draw order (a batch
+ * also ends where the next triangle's new vertices would not fit); with more than MDL_WIN_BONES bones each
  * batch also gets a bone window, greedily: a batch joins the current window while the bones it needs fit in the
  * MDL_WIN_BONES palette slots together with the window's others; a batch is cut short where the next triangle's bones
  * would not fit, and the next batch starts a new window. A new window keeps what the slots hold: a bone already in a
@@ -144,7 +167,7 @@ static short fx12(float v)
  * "model.bin did not load" x7 on the ISO Burg route, 2026-11-08). Fixed-size pages are the RenderWare free-list /
  * Sony shell MemoryPool idea (sdk-ref rwplcore.h RwFreeList, sdk303 extralibs/Shell/Core/shellMemory.c): any freed
  * page fits the next type's page, so loading and unloading types no longer leaves holes too small for the next one.
- * 64 KB = mapstream.c's page (a page from the arena fits any free arena page); a packet is <= 24 triangles (~3.5 KB),
+ * 64 KB = mapstream.c's page (a page from the arena fits any free arena page); a packet is <= 63 vertices (~2.6 KB),
  * so a page wastes at most one packet's room. */
 #ifndef MDL_SKIN_PAGE
 #define MDL_SKIN_PAGE (64u << 10)
@@ -176,10 +199,17 @@ static void skin_plan(Model *m, int fill, int ms, int *nb, int *nw, int *nid)
     for (unsigned g = 0; g < hdr->groups; g++) {
         const Group *gr = &m->groups[g];
         unsigned t = gr->first, end = gr->first + gr->count;
+        int textured = gr->tex >= 0 && gr->tex < m->nte;
         while (t < end) {
             unsigned t0 = t, nt = 0;
             int cut = 0;
+            vx_reset();
             while (nt < VU1_SKIN_TRIS && t < end) {
+                int add = 0;
+                for (int k = 0; k < 3; k++)
+                    add += vx_find(m, t * 3 + k, textured, 0) < 0;
+                if (vx_n + add > VU1_SKIN_VERTS)
+                    break;  /* the batch's vertices are full; the next batch goes on in this window */
                 if (windowed) {
                     unsigned char tb[6];
                     int n = 0, extra = 0;
@@ -225,15 +255,17 @@ static void skin_plan(Model *m, int fill, int ms, int *nb, int *nw, int *nid)
                         need[s] = 1, nneed++;
                     }
                 }
+                for (int k = 0; k < 3; k++)
+                    vx_find(m, t * 3 + k, textured, 1);
                 nt++, t++;
             }
             if (!fill) {
-                unsigned pb = vu1_skin_packet(NULL, nt, gr->tex >= 0 && gr->tex < m->nte, ms, NULL);
+                unsigned pb = vu1_skin_packet(NULL, nt, vx_n, textured, ms, NULL);
                 plan_bytes += pb;
                 plan_packet(pb);
             }
             if (fill) {
-                m->sk_batch[b].group = g, m->sk_batch[b].tris = nt, m->sk_batch[b].t0 = t0;
+                m->sk_batch[b].group = g, m->sk_batch[b].tris = nt, m->sk_batch[b].t0 = t0, m->sk_batch[b].nv = vx_n;
                 m->sk_batch[b].win = windowed ? w : -1, m->sk_batch[b].spec = 0;
             }
             b++;
@@ -417,7 +449,7 @@ static void skin_pk_build(Model *m)
         if (j < 0) {
             h = nh++;
             m->pk_entry[h] = vu1_skin_hdr(m->pk_hdr + h * 2 * VU1_SKIN_HDR_QW, gt, textured, g->flags & 1, sb->tris,
-                                          g->flags >> 28 ? g->flags >> 28 : 1, sb->ms && sb->spec);
+                                          g->flags >> 28 ? g->flags >> 28 : 1, m->sk_has_ms && sb->spec);
         } else {
             h = m->sk_batch[j].hdr;
         }
@@ -458,19 +490,26 @@ static int skin_step(Model *m, unsigned budget)
             }
         {
             struct SkBatch *sb = &m->sk_batch[b];
-            void *s[5];
-            unsigned need = vu1_skin_packet(NULL, nt, textured, m->sk_has_ms, NULL);
+            void *s[6];
+            unsigned need = vu1_skin_packet(NULL, nt, sb->nv, textured, m->sk_has_ms, NULL);
             if (m->sk_off + need > m->sk_psz[m->sk_pg])  /* the same cut as plan_packet */
                 m->sk_pg++, m->sk_off = 0;
             sb->pkt = m->sk_page[m->sk_pg] + m->sk_off;
-            sb->bytes = vu1_skin_packet(sb->pkt, nt, textured, m->sk_has_ms, s);
+            sb->bytes = vu1_skin_packet(sb->pkt, nt, sb->nv, textured, m->sk_has_ms, s);
             m->sk_off += sb->bytes;
-            sb->pa = s[0], sb->pb = s[1], sb->n = s[2], sb->ms = s[3], sb->st = s[4];
-            short (*pa)[4] = sb->pa, (*pb)[4] = sb->pb, (*nr)[4] = sb->n;
-            unsigned char (*msq)[4] = sb->ms;
-            float (*st)[2] = sb->st;
-            for (unsigned k = 0; k < nt * 3; k++) {
-                const Vertex *v = &m->verts[m->tris[t0 * 3 + k]];
+            /* the triangle stream: 4 x each corner's batch vertex (the plan's vertices, in the plan's order) */
+            unsigned char *ix = s[5];
+            vx_reset();
+            for (unsigned k = 0; k < nt * 3; k++)
+                ix[k] = 4 * vx_find(m, t0 * 3 + k, textured, 1);
+            if (vx_n != sb->nv)  /* (cannot happen: skin_plan counted them the same way) */
+                printf("model: skin batch %d has %d vertices, planned %d\n", b, vx_n, sb->nv);
+            short (*pa)[4] = s[0], (*pb)[4] = s[1], (*nr)[4] = s[2];
+            unsigned char (*msq)[4] = s[3];
+            float (*st)[2] = s[4];
+            for (int k = 0; k < vx_n && k < sb->nv; k++) {
+                unsigned cn = vx_corner[k];
+                const Vertex *v = &m->verts[m->tris[cn]];
                 for (int c = 0; c < 3; c++) {
                     pa[k][c] = fx12(v->pa[c]);
                     pb[k][c] = fx12(v->pb[c]);
@@ -490,8 +529,8 @@ static int skin_step(Model *m, unsigned budget)
                         q[0] = q[1] = 0, q[2] = (unsigned char)(mm * 255 + 0.5f), q[3] = (unsigned char)(f * 255 + 0.5f);
                         sb->spec |= q[2] | q[3];
                     }
-                    st[k][0] = m->uvs[t0 * 6 + k * 2] * iw;
-                    st[k][1] = m->uvs[t0 * 6 + k * 2 + 1] * ih;
+                    st[k][0] = m->uvs[cn * 2] * iw;
+                    st[k][1] = m->uvs[cn * 2 + 1] * ih;
                 } else {
                     unsigned char *col = (unsigned char *)st + k * 4;
                     col[0] = v->r, col[1] = v->g, col[2] = v->b, col[3] = 0x80;
@@ -1328,8 +1367,8 @@ static void skin_draw(const Model *cm, int tint)
         }
 #endif
         vu1_skin_add_pkt(gt, textured, g->flags & 1, sb->tris, !tint ? none : gt && textured ? tint_tex : tint_flat,
-                         sb->pa, sb->pb, sb->n, sb->st, g->flags >> 28 ? g->flags >> 28 : 1 /* Blinn 2^k from the _s roughness (export_model) */,
-                         sb->ms && sb->spec ? sb->ms : NULL, sb->pkt, sb->bytes);
+                         g->flags >> 28 ? g->flags >> 28 : 1 /* Blinn 2^k from the _s roughness (export_model) */,
+                         m->sk_has_ms && sb->spec, sb->pkt, sb->bytes);
     }
 }
 
