@@ -972,6 +972,9 @@ static inline unsigned vr_u24(const unsigned char *p)
 static inline int vr_pred(int k0, int k1, int i, int n)
 {
     const int d = (k1 - k0) * i;
+    if (n == VR_CHORD)  /* (every block but a track's last: shifts, no divide) */
+        return k0 + (d >= 0 ? (int)((unsigned)(2 * d + VR_CHORD) / (2 * VR_CHORD))
+                         : -(int)((unsigned)(-2 * d + VR_CHORD) / (2 * VR_CHORD)));
     return k0 + (d >= 0 ? (2 * d + n) / (2 * n) : -((-2 * d + n) / (2 * n)));
 }
 
@@ -1041,15 +1044,18 @@ static void vr_sample(const Model *m, const unsigned char *clip, float f, BoneLo
         const unsigned wbase = (nb + 1) * nc * bits, mask = (1u << bits) - 1;
         const int a0 = b * VR_CHORD, n = a0 + VR_CHORD < nk - 1 ? VR_CHORD : nk - 1 - a0;
         unsigned off = wbase + nb * nc * 5 + (b >= 8 ? vr_u24(tp + 3 * (b / 8 - 1)) : 0);
-        for (int bb = b & ~7; bb < b; bb++)  /* (the blocks before b in its group: their residual bits) */
-            for (int c = 0; c < nc; c++)
-                off += (VR_CHORD - 1) * vr_bits(bs, wbase + (bb * nc + c) * 5, 5);
+        for (int bb = b & ~7; bb < b; bb++) {  /* (the blocks before b in its group: their residual bits; a block's
+                                                * nc widths in one read) */
+            const unsigned ws = vr_bits(bs, wbase + bb * nc * 5, nc * 5);
+            off += (VR_CHORD - 1) * ((ws & 31) + (ws >> 5 & 31) + (ws >> 10));
+        }
+        const unsigned wb = nb ? vr_bits(bs, wbase + b * nc * 5, nc * 5) : 0;
         const float sc = vr_scale(t->kind), inv = sc / mask;
         float v[3], v1[3];
         for (int c = 0; c < nc; c++) {
             const int e0 = vr_bits(bs, (b * nc + c) * bits, bits);
             const int e1 = nb ? (int)vr_bits(bs, ((b + 1) * nc + c) * bits, bits) : e0;
-            const int w = nb ? (int)vr_bits(bs, wbase + (b * nc + c) * 5, 5) : 0;
+            const int w = wb >> 5 * c & 31;
             const int i = j - a0;
             int k0 = e0, k1 = i + 1 >= n ? e1 : 0;  /* (a one-key track: n 0, e1 its key) */
             if (i)
