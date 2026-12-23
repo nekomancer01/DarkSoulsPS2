@@ -227,6 +227,38 @@ class MeshBuilder:
                 self.tri_uv.append([(0, 0)] * 3)
 
 
+def skin_bytes(blob, nte=None):
+    """EE RAM of the VU1 skin packets src/model.c builds for this model.bin at load: skin_plan's indexed batches (per
+    group, <= SKIN_TRIS triangles over <= SKIN_VERTS vertices, a corner's vertex keyed by its number and, textured, its
+    st) at vu1_skin_packet's sizes. nte: texture entries the batches are built for (mdl_load_tex: the pack's shared
+    list) instead of the header's. Models over one bone window (MDL_WIN_BONES) cut batches at window ends too: not
+    counted (objects stay far under it)."""
+    from vu1layout import L
+    _, bones, nv, nt, _, ntex, ng, _, _, vo, to, _, _, go, uo = struct.unpack_from("<4s6I8I", blob)
+    nte = ntex if nte is None else nte
+    ms = any(blob[vo + 36 * i + 34] or blob[vo + 36 * i + 35] for i in range(nv))
+    tris = struct.unpack_from(f"<{3 * nt}H", blob, to)
+    total = 0
+    for g in range(ng):
+        tex, first, count, _ = struct.unpack_from("<iIII", blob, go + 16 * g)
+        textured = 0 <= tex < nte
+        key = (lambda c: (tris[c], blob[uo + 8 * c:uo + 8 * c + 8])) if textured else (lambda c: tris[c])
+        t, end = first, first + count
+        while t < end:
+            seen, n = set(), 0
+            while n < L.SKIN_TRIS and t < end:
+                new = {key(3 * t + k) for k in range(3)} - seen
+                if len(seen) + len(new) > L.SKIN_VERTS:
+                    break
+                seen |= new
+                n, t = n + 1, t + 1
+            v = (len(seen) + 2) // 3 * 3
+            q16, q8 = (v * 8 + 15) // 16, (v * 4 + 15) // 16
+            total += 16 * (3 * (1 + q16) + ((1 + q8) if ms else 0) + 1 + (q16 if textured else q8) + 1 +
+                           (n * 3 + 15) // 16)
+    return total
+
+
 def compact_anim(aid, baked, nbones, fps=15):
     """One anim in the compact layout (same as export_chr.append_compact_anims): u32 id, u32 frames | 1 << 31, u8 fps,
     rotated bones, translated bones, pad, their bone ids (padded to 4), base pose PackedBone[bones], then per frame

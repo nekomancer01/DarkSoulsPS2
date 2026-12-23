@@ -60,7 +60,7 @@ import srcsum
 import chunkfile
 import resample  # Image.resize with a fixed pass order (TECH_DEBT build-7)
 import havok_anim as ha
-from export_model import MeshBuilder, bind_world, write_model
+from export_model import MeshBuilder, bind_world, skin_bytes, write_model
 
 BITS_INTACT, BITS_BROKEN = 8, 16
 TEX = 64    # EE RAM / VRAM budget (< 0.3 MB for all breakables with the VU1 skin streams)
@@ -85,13 +85,12 @@ LOD_TOL_BROKEN = float(os.environ.get("OBJ_LOD_TOL_BROKEN", 0.06))
 LOD_FAR_BROKEN = float(os.environ.get("OBJ_LOD_FAR_BROKEN", 0.3))
 MAX_PIECES = 32  # src/objects.c MAX_PIECES
 OBJ_BUDGET = 0.4  # MB of EE RAM for breakables (HANDOFF RAM table); per area: tools/area.py obj_budget
-SKIN_BATCH_TRIS, SKIN_BATCH_BYTES = 31, 96 * 32  # model.c: VU1_SKIN_TRIS, SK_V x 4 streams x 8 B
 # Animated objects: resident from boot like the breakables (every block's types load at boot, src/world.c), so a budget
 # per block; LOD face set ANIM_LOD (doors are seen up close: 0), textures at TEX like the pots (VRAM is tight)
 ANIM_BUDGET = float(os.environ.get("ANIM_BUDGET", 0.25))  # MB per area / block
 ANIM_LOD = int(os.environ.get("ANIM_LOD", 0))
 ANIM_TEX_H = int(os.environ.get("ANIM_TEX_H", 16))  # texture height (width 128; VRAM: 2 KB each at 16)
-ANIM_MAX_TRIS = 600  # a type over this takes the next LOD (skin streams ~100 B per triangle)
+ANIM_MAX_TRIS = 600  # a type over this takes the next LOD (skin streams: export_model.skin_bytes)
 # Elevators (A9 moves the platform and the player on it) and objects whose bones leave model.bin's +-8 m range stay
 # static map objects; their anims stay event stubs
 ANIM_SKIP = set(os.environ.get("ANIM_SKIP", "o1460").split(","))
@@ -291,7 +290,7 @@ def cap_tris(groups, cap):
     """groups [(mesh, face set, FLVER bone, flat triangle indices)] of one state (intact or broken) -> the same with at
     most ~cap triangles in all: each group keeps its share (at least one triangle), simplified by meshoptimizer's edge
     collapse on the bone-local positions (UV seams stay). The FLVER's coarsest LOD is still 1000-2000 triangles for the
-    Burg's roped barrels o1154 / o1155 (EE RAM: ~100 B of VU1 skin stream per triangle; TECH_DEBT physics-3)"""
+    Burg's roped barrels o1154 / o1155 (EE RAM: about 50 B of VU1 skin stream per triangle; TECH_DEBT physics-3)"""
     total = sum(len(g[3]) // 3 for g in groups)
     if cap <= 0 or total <= cap:
         return groups
@@ -590,11 +589,8 @@ def type_model(game, model, files, dds, shared=None, lods=(LOD_INTACT, LOD_BROKE
     with open(out, "rb") as f:
         blob = f.read()
     os.unlink(out)
-    # runtime heap of mdl_load's skin streams: one batch per <= 31 triangles of each (texture, flags) group
-    groups = {}
-    for key in mb.tri_tex:
-        groups[key] = groups.get(key, 0) + 1
-    heap = sum((n + SKIN_BATCH_TRIS - 1) // SKIN_BATCH_TRIS for n in groups.values()) * SKIN_BATCH_BYTES
+    # runtime heap of mdl_load's skin streams (with the shared list, built for the map's textures: mdl_load_tex)
+    heap = skin_bytes(blob, len(own))
     return blob, pieces, cylinder, fr, rest, heap
 
 
@@ -725,10 +721,7 @@ def anim_type_model(game, model, files, dds, shared_tex):
         blob = f.read()
     anim_bytes = len(blob) - n0
     os.unlink(out)
-    groups = {}
-    for key in mb.tri_tex:
-        groups[key] = groups.get(key, 0) + 1
-    heap = sum((n + SKIN_BATCH_TRIS - 1) // SKIN_BATCH_TRIS for n in groups.values()) * SKIN_BATCH_BYTES
+    heap = skin_bytes(blob, len(shared_tex[0]))  # streams built for the pack's texture model (mdl_load_tex)
     print(f"{model}: animated, {len(names)} bones, {tris} tris, anims {[a for a, _ in anims]}, {len(bodies_out)} "
           f"bodies, model {len(blob)} B + skin streams {heap} B")
     # EE RAM after mdl_compact: skin streams + header / parents / ref / groups (~1 KB) + the anims
