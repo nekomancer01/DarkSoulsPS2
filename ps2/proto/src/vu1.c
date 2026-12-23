@@ -8,8 +8,9 @@
  * MSCAL waits for the previous batch's program and swaps the double buffer.
  *
  * VU1 data memory: 0-7 camera constants. Map chains: double buffers at 8 and 504 (BASE 8, OFFSET 496).
- * Skin chains (vu1_skin_begin): bone palette at 8..8+4*bones-1 (<= 61 bones), buffers at 252 and 638 (BASE 252,
- * OFFSET 386); a skin batch is a 9-qword header + 4 qwords per vertex, <= VU1_SKIN_TRIS triangles. */
+ * Skin chains (vu1_skin_begin): bone palette window at 8.., input buffers BASE SKIN_IN / OFFSET SKIN_IN_SIZE
+ * (vu1_layout.h); a skin batch is indexed: a 9-qword header, a qword per triangle (<= VU1_SKIN_TRIS) and its vertices
+ * once each (<= VU1_SKIN_VERTS, 4 qwords). */
 #include <kernel.h>
 #include <dma.h>
 #include "ticks.h"
@@ -73,10 +74,10 @@ extern u32 VU1Fx_CodeEnd __attribute__((section(".vudata")));
  * match gen.py): input double buffer MAP_IN (MAP_IN_QW each = 7 + 9 x 54 tris; a clip batch keeps its scratch after
  * its <= 32 triangles), two one-triangle output slots 994 / 1004 shared with vu1map2, the 5 clip planes at MAP_PLANES */
 #define CLIP_CODE VU1L_CODE_CLIP
-/* vu1skinclip.vsm (char-6, generated): skinned batches of a character near the camera (vu1_skin_begin decides),
- * <= SKIN_CLIP_TRIS triangles each; same clip core as vu1clip.vsm, skin pass layout */
+/* vu1skinclip.vsm (char-6, generated): skinned batches of a character near the camera (vu1_skin_begin decides), whole
+ * indexed batches; same clip core as vu1clip.vsm, its scratch in the other input buffer (such a character's batches
+ * are single-buffered: OFFSET 0, FLUSHE before each) */
 #define SKINCLIP_CODE VU1L_CODE_SKINCLIP
-#define SKIN_CLIP_TRIS VU1L_SKIN_CLIP_TRIS
 #ifndef SKIN_CLIP_MARGIN  /* m: bone origin to its farthest vertex (weapon blades included), conservatively */
 #define SKIN_CLIP_MARGIN 1.5f
 #endif
@@ -1218,10 +1219,6 @@ void vu1_skin_begin(const void *palette, int bones, const unsigned char *win, in
     /* one call per skinned character in the chain: FLUSHE waits for the previous character's last batch (it reads
      * the palette about to be overwritten); OFFSET also resets the double buffer to BASE */
     int nup = win ? nwin : bones;
-    room(palette_qw(win, nup) + 8 + 2 + SPEC_QW + 1 + VU1L_SKIN_DRAW_QW + 1 + VU1L_LIGHT_QW);
-    tag(0, T_CNT, 0, VIF(V_FLUSHE, 0, 0), VIF(V_STCYCL, 0, 0x0101));
-    tag(0, T_CNT, 0, VIF(V_BASE, 0, SKIN2_IN), VIF(V_OFFSET, 0, SKIN2_IN_QW));
-    palette_put(palette, win, nup);
     {   /* char-6: a bone origin (view space, palette col3) within SKIN_CLIP_MARGIN of the near plane or the guard
          * band -> this character's batches use the clipping program */
         V3 e, r, u, f;
@@ -1234,7 +1231,16 @@ void vu1_skin_begin(const void *palette, int bones, const unsigned char *win, in
             skin_clip = z < R_NEAR || fabsf(pb[12]) + SKIN_CLIP_MARGIN > z * R_GUARD / fx ||
                         fabsf(pb[13]) + SKIN_CLIP_MARGIN > z * R_GUARD / fy;
         }
+#ifdef SKIN_CLIP_FORCE  /* debug (make DEFS=-DSKIN_CLIP_FORCE): every character through vu1skinclip, single-buffered */
+        skin_clip = 1;
+#endif
     }
+    room(palette_qw(win, nup) + 8 + 2 + SPEC_QW + 1 + VU1L_SKIN_DRAW_QW + 1 + VU1L_LIGHT_QW);
+    tag(0, T_CNT, 0, VIF(V_FLUSHE, 0, 0), VIF(V_STCYCL, 0, 0x0101));
+    /* the clip program keeps its scratch in the other input buffer: its draws single-buffered (vu1_skin_add_pkt sends
+     * FLUSHE before each batch) */
+    tag(0, T_CNT, 0, VIF(V_BASE, 0, SKIN2_IN), VIF(V_OFFSET, 0, skin_clip ? 0 : SKIN2_IN_QW));
+    palette_put(palette, win, nup);
     /* constants 4-7 as vu1_map_fog writes them (XYZF2 Z scale, the map's fog terms in .w): characters fog like the
      * map around them (DSR fogs every model with the same row) */
     V3 eye, right, up, fwd;
@@ -1408,20 +1414,21 @@ void vu1_skin_call(const void *seg, unsigned last_cbp)
     vu1_stats.skin_calls++;
 }
 
-int vu1_skin_packet(void *buf, int tris, int textured, int ms, void *streams[5])
+int vu1_skin_packet(void *buf, int tris, int verts, int textured, int ms, void *streams[6])
 {
-    /* the stream unpacks of vu1_skin_add below, each behind a code qword (VIF codes, NOP-padded in front) and each
-     * stream padded to a qword with zeros (= VIF NOPs) */
-    int n = tris * 3, q16 = (n * 8 + 15) / 16, q8 = (n * 4 + 15) / 16, at = 0;
+    /* the vertex stream unpacks (every 4th qword from SKIN_VB: STCYCL 1,4) and the triangle stream (V3-8 from 9), each
+     * behind a code qword (VIF codes, NOP-padded in front) and each stream padded to a qword with zeros (= VIF NOPs) */
+    int n = verts, q16 = (n * 8 + 15) / 16, q8 = (n * 4 + 15) / 16, at = 0, vb = VU1L_SKIN_VB;
     u32 *w = buf;
-    const u32 code[5][2] = {
-        {VIF(V_STCYCL, 0, 0x0104), VIF(UNPACK_V4_16, n, U_FLG | 9)},
-        {VIF(V_NOP, 0, 0), VIF(UNPACK_V4_16, n, U_FLG | 10)},
-        {VIF(V_NOP, 0, 0), VIF(UNPACK_V4_16, n, U_FLG | 11)},
-        {0, VIF(UNPACK_V4_8, n, U_FLG | U_USN | 12)},  /* after STMASK 0xF0: .zw of qword 3 kept for st */
-        {VIF(V_NOP, 0, 0), textured ? VIF(ms ? UNPACK_V2_32 | 0x10 : UNPACK_V2_32, n, U_FLG | 12)
-                                    : VIF(UNPACK_V4_8, n, U_FLG | U_USN | 12)}};
-    for (int s = 0; s < 5; s++) {
+    const u32 code[6][2] = {
+        {VIF(V_STCYCL, 0, 0x0104), VIF(UNPACK_V4_16, n, U_FLG | vb)},
+        {VIF(V_NOP, 0, 0), VIF(UNPACK_V4_16, n, U_FLG | (vb + 1))},
+        {VIF(V_NOP, 0, 0), VIF(UNPACK_V4_16, n, U_FLG | (vb + 2))},
+        {0, VIF(UNPACK_V4_8, n, U_FLG | U_USN | (vb + 3))},  /* after STMASK 0xF0: .zw of qword 3 kept for st */
+        {VIF(V_NOP, 0, 0), textured ? VIF(ms ? UNPACK_V2_32 | 0x10 : UNPACK_V2_32, n, U_FLG | (vb + 3))
+                                    : VIF(UNPACK_V4_8, n, U_FLG | U_USN | (vb + 3))},
+        {VIF(V_STCYCL, 0, 0x0101), VIF(UNPACK_V3_8, tris, U_FLG | U_USN | 9)}};
+    for (int s = 0; s < 6; s++) {
         if (s == 3 && !ms) {
             if (streams)
                 streams[3] = NULL;
@@ -1433,23 +1440,16 @@ int vu1_skin_packet(void *buf, int tris, int textured, int ms, void *streams[5])
             if (streams)
                 streams[s] = c + 4;
         }
-        at += 1 + (s == 3 || (s == 4 && !textured) ? q8 : q16);
+        at += 1 + (s == 5 ? (tris * 3 + 15) / 16 : s == 3 || (s == 4 && !textured) ? q8 : q16);
     }
     return at * 16;
 }
 
-void vu1_skin_add(GSTEXTURE *t, int cull, int tris, const float *tint, const void *pa, const void *pb,
-                  const void *nrm, const void *st_or_col, int spec_k, const void *ms)
+void vu1_skin_add_pkt(GSTEXTURE *t, int st, int cull, int tris, const float *tint, int spec_k, int ms,
+                      const void *pkt, int pkt_bytes)
 {
     FRAME_DRAW_STRICT(FE_VU1_ADD);
-    vu1_skin_add_pkt(t, t != NULL, cull, tris, tint, pa, pb, nrm, st_or_col, spec_k, ms, NULL, 0);
-}
-
-void vu1_skin_add_pkt(GSTEXTURE *t, int st, int cull, int tris, const float *tint, const void *pa, const void *pb,
-                      const void *nrm, const void *st_or_col, int spec_k, const void *ms, const void *pkt, int pkt_bytes)
-{
-    FRAME_DRAW_STRICT(FE_VU1_ADD);
-    if (tris <= 0)  /* an UNPACK of 0 vectors would take 256 */
+    if (tris <= 0 || !pkt)  /* an UNPACK of 0 vectors would take 256 */
         return;
     /* The unpacks must match the data. A V4_8 colour unpack of an st stream (texture missing) took n of its 2n words,
      * a V2_32 st unpack of a colour stream 2n words of n: the DMA still sends whole qwords, so the words left over in
@@ -1459,24 +1459,17 @@ void vu1_skin_add_pkt(GSTEXTURE *t, int st, int cull, int tris, const float *tin
         t = NULL;  /* colour data: the flat program, whatever texture the group names */
     int grey = st && !t;  /* st data, no texture: flat program, constant colour (K2 = 0 ignores qword 3) */
     if (grey)
-        ms = NULL;
-    if (skin_clip && tris > SKIN_CLIP_TRIS) {  /* the clip program keeps its scratch after the batch */
-        int k = SKIN_CLIP_TRIS * 3;
-        /* streams: no packet */
-        vu1_skin_add_pkt(t, st, cull, SKIN_CLIP_TRIS, tint, pa, pb, nrm, st_or_col, spec_k, ms, NULL, 0);
-        vu1_skin_add_pkt(t, st, cull, tris - SKIN_CLIP_TRIS, tint, (const char *)pa + k * 8, (const char *)pb + k * 8,
-                         (const char *)nrm + k * 8, (const char *)st_or_col + k * (st ? 8 : 4), spec_k,
-                         ms ? (const char *)ms + k * 4 : NULL, NULL, 0);
-        return;
-    }
+        ms = 0;
     use_prog(skin_clip ? P_SKINCLIP : P_SKIN2);
-    if (!room(18))
+    if (!room(19))
         return;
-    int n = tris * 3, fge = skin_fog[2] < 255 || skin_fmax < 255 ? 0x20 : 0;  /* FGE only when the row fogs at all */
+    if (skin_clip)  /* single-buffered (vu1_skin_begin): the batch before must be done with the buffer */
+        tag(0, T_CNT, 0, VIF(V_FLUSHE, 0, 0), VIF(V_NOP, 0, 0));
+    int fge = skin_fog[2] < 255 || skin_fmax < 255 ? 0x20 : 0;  /* FGE only when the row fogs at all */
     tag(9, T_CNT, 0, VIF(V_STCYCL, 0, 0x0101), VIF(UNPACK_V4_32, 9, U_FLG));
     int kk = spec_k < 1 ? 1 : spec_k > 5 ? 5 : spec_k;
     if (!skin_clip) {  /* vu1skin2: the static header (skin2_hdr); tint, amb, sun and fog come from the SKIN_DRAW block */
-        skin2_hdr(cp, t, grey, cull, tris, kk, ms != NULL, t ? cld(t->VramClut) : 0);
+        skin2_hdr(cp, t, grey, cull, tris, kk, ms, t ? cld(t->VramClut) : 0);
         cp += 18;
     } else {
         q64((u64)tris | ((u64)(cull ? 0x22 : 0) << 32), 0);
@@ -1511,28 +1504,8 @@ void vu1_skin_add_pkt(GSTEXTURE *t, int st, int cull, int tris, const float *tin
          * it in front of each kick of output with NLOOP and EOP set */
         q64(GIF_SET_TAG(3, 1, 1, (t ? 0x1B : 0x0B) | fge, 0, 3), 0x412);
     }
-    if (pkt) {  /* PR 8: the batch's prebuilt packet (vu1_skin_packet) in one REF */
-        tag(pkt_bytes / 16, T_REF, pkt, VIF(V_NOP, 0, 0), VIF(V_NOP, 0, 0));
-        u32 entry = skin_clip ? SKINCLIP_CODE : !t ? SKIN2_FLAT : ms ? SKIN2_TEXSPEC : SKIN2_TEX;
-        mscal(entry);
-        return;
-    }
-    tag((n * 8 + 15) / 16, T_REF, pa, VIF(V_STCYCL, 0, 0x0104), VIF(UNPACK_V4_16, n, U_FLG | 9));
-    tag((n * 8 + 15) / 16, T_REF, pb, VIF(V_NOP, 0, 0), VIF(UNPACK_V4_16, n, U_FLG | 10));
-    tag((n * 8 + 15) / 16, T_REF, nrm, VIF(V_NOP, 0, 0), VIF(UNPACK_V4_16, n, U_FLG | 11));
-    if (st) {
-        /* qword 3 = st (f32, .xy) + metal m / spec factor f (u8, .zw: unpacked first, then protected by the mask;
-         * without an m / f stream the mask fills .zw from ROW = 0) */
-        if (ms) {
-            tag(0, T_CNT, 0, VIF(V_STMASK, 0, 0), 0xF0);
-            tag((n * 4 + 15) / 16, T_REF, ms, VIF(V_NOP, 0, 0), VIF(UNPACK_V4_8, n, U_FLG | U_USN | 12));
-            tag((n * 8 + 15) / 16, T_REF, st_or_col, VIF(V_NOP, 0, 0), VIF(UNPACK_V2_32 | 0x10, n, U_FLG | 12));
-        } else {
-            tag((n * 8 + 15) / 16, T_REF, st_or_col, VIF(V_NOP, 0, 0), VIF(UNPACK_V2_32, n, U_FLG | 12));
-        }
-    } else {
-        tag((n * 4 + 15) / 16, T_REF, st_or_col, VIF(V_NOP, 0, 0), VIF(UNPACK_V4_8, n, U_FLG | U_USN | 12));
-    }
+    /* PR 8: the batch's prebuilt packet (vu1_skin_packet) in one REF */
+    tag(pkt_bytes / 16, T_REF, pkt, VIF(V_NOP, 0, 0), VIF(V_NOP, 0, 0));
     u32 entry = skin_clip ? SKINCLIP_CODE : !t ? SKIN2_FLAT : ms ? SKIN2_TEXSPEC : SKIN2_TEX;
     mscal(entry);
 }
