@@ -39,6 +39,7 @@ class VU1:
         self.clip_hist = []  # (issue cycle, clip register after)
         self.clip = 0
         self.top = 0
+        self.itop = 0  # VIF ITOP at the MSCAL (xitop)
         self.kicks = []
 
     # ---------------- memory helpers
@@ -353,8 +354,8 @@ class VU1:
         if base == 'fmand':
             v = self.flag_at(self.mac_hist, c) & self.geti(ops[1])
             return [lambda: self.seti(ops[0], v)], None
-        if base == 'xtop':
-            v = self.top
+        if base in ('xtop', 'xitop'):
+            v = self.top if base == 'xtop' else self.itop
             return [lambda: self.seti(ops[0], v)], None
         if base == 'xgkick':
             self.kick(self.geti(ops[0]))

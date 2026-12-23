@@ -105,7 +105,7 @@ def setup(vu, new, tris, rng, flat, cull, bones=20, zrange=(0.1, 12), split=Fals
     if corners is None:  # three different vertices a triangle (meshes have no degenerate ones: souls.triangles)
         corners = [c for _ in range(tris) for c in rng.sample(range(nv), 3)]
     nv = max(corners) + 1
-    assert nv <= gen.SKIN_VERTS and (not indexed or tris <= gen.SKIN_TRIS)
+    assert nv <= gen.SKIN_VERTS and (not indexed or tris <= gen.SKIN_TRIS)  # (SKIN_VERTS: a multiple of 3)
     vu.corners = corners
     vu.corner = [top + gen.SKIN_VB + 4 * c if indexed else top + 9 + 4 * i for i, c in enumerate(corners)]
     if indexed:
@@ -125,7 +125,10 @@ def setup(vu, new, tris, rng, flat, cull, bones=20, zrange=(0.1, 12), split=Fals
         else:
             q.append([U(rng.random()), U(rng.random()), 0, 0])
         pool.append(q)
-    for i, c in enumerate(corners if not indexed else range(nv)):
+    if indexed:  # vu1_skin_packet: the vertices padded to a multiple of 3 with the last one, ITOP = their count / 3
+        pool += [pool[-1]] * (-nv % 3)
+        vu.itop = len(pool) // 3
+    for i, c in enumerate(corners if not indexed else range(len(pool))):
         a = top + 9 + 4 * i if not indexed else top + gen.SKIN_VB + 4 * c
         for k in range(4):
             vu.wq(a + k, list(pool[c][k]))

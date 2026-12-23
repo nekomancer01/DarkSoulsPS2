@@ -135,6 +135,7 @@ static u32 clut_last, clut_loads;
 #define VIF(cmd, num, imm) ((u64)(imm) | ((u64)(num) << 16) | ((u64)(cmd) << 24))
 #define V_NOP 0x00
 #define V_STCYCL 0x01
+#define V_ITOP 0x04   /* ITOPS: the vertex passes of an indexed skin batch (vu1skin2 xitop) */
 #define V_STMOD 0x05  /* 1: offset mode (unpacked + ROW), only around a V2-8 st stream (MAP_ST8); 0 everywhere else */
 #define V_STMASK 0x20
 #define V_STROW 0x30
@@ -330,7 +331,7 @@ static int chk_run(const u128 *start, const u128 *end, int ch, ChkVif *v, const 
                     err = "UNPACK past the end of VU1 data memory";
             } else
                 switch (cmd) {
-                case V_NOP: case V_FLUSHE: case V_FLUSH: case V_FLUSHA: case V_MSCAL:
+                case V_NOP: case V_FLUSHE: case V_FLUSH: case V_FLUSHA: case V_MSCAL: case V_ITOP:
                     break;
                 case V_STCYCL:
                     cl = imm & 255, wl = imm >> 8;
@@ -1417,8 +1418,10 @@ void vu1_skin_call(const void *seg, unsigned last_cbp)
 int vu1_skin_packet(void *buf, int tris, int verts, int textured, int ms, void *streams[6])
 {
     /* the vertex stream unpacks (every 4th qword from SKIN_VB: STCYCL 1,4) and the triangle stream (V3-8 from 9), each
-     * behind a code qword (VIF codes, NOP-padded in front) and each stream padded to a qword with zeros (= VIF NOPs) */
-    int n = verts, q16 = (n * 8 + 15) / 16, q8 = (n * 4 + 15) / 16, at = 0, vb = VU1L_SKIN_VB;
+     * behind a code qword (VIF codes, NOP-padded in front) and each stream padded to a qword with zeros (= VIF NOPs).
+     * The vertices are padded to a multiple of 3 (vu1skin2's vertex pass takes three at a time; the caller repeats the
+     * last one) and ITOP names the passes */
+    int n = (verts + 2) / 3 * 3, q16 = (n * 8 + 15) / 16, q8 = (n * 4 + 15) / 16, at = 0, vb = VU1L_SKIN_VB;
     u32 *w = buf;
     const u32 code[6][2] = {
         {VIF(V_STCYCL, 0, 0x0104), VIF(UNPACK_V4_16, n, U_FLG | vb)},
@@ -1436,7 +1439,8 @@ int vu1_skin_packet(void *buf, int tris, int verts, int textured, int ms, void *
         }
         if (w) {
             u32 *c = w + at * 4;
-            c[0] = s == 3 ? VIF(V_STMASK, 0, 0) : 0, c[1] = s == 3 ? 0xF0 : 0, c[2] = code[s][0], c[3] = code[s][1];
+            c[0] = s == 3 ? VIF(V_STMASK, 0, 0) : 0, c[1] = s == 3 ? 0xF0 : s == 0 ? VIF(V_ITOP, 0, n / 3) : 0;
+            c[2] = code[s][0], c[3] = code[s][1];
             if (streams)
                 streams[s] = c + 4;
         }

@@ -63,12 +63,12 @@ SKIN_TOP = 980  # LIGHT (Polaris 2.2 PR 3; was SPEC 992): the skin pass's input 
 SKIN_IN_SIZE = (SKIN_TOP - SKIN_IN - 2 * SKIN_OUT_SIZE) // 2
 # Indexed batches (each vertex once per batch, model.c skin_plan): header 0-8, SKIN_TRIS triangle qwords at 9 (u8 x3
 # from a V3-8 unpack: 4 x the corners' vertex numbers), SKIN_VERTS vertices of 4 qwords at SKIN_VB. The u8 holds 4 x
-# a vertex number, so 63 vertices at most; SKIN_TRIS is what the buffer leaves after them (72 triangles; 61 bones: 48
-# triangles, 58 vertices). Whole-model packets measured 47.4 -> 18.9 MB over the 75 enemy types (110 -> 44 B per
-# triangle; 2026-12-22)
+# a vertex number, so 63 vertices at most (a multiple of 3: vu1skin2's vertex pass takes three at a time); SKIN_TRIS
+# is what the buffer leaves after them (72 triangles; 61 bones: 48 triangles, 57 vertices). Whole-model packets
+# measured 47.4 -> 18.9 MB over the 75 enemy types (110 -> 44 B per triangle; 2026-12-22)
 SKIN_TRIS = max(48, SKIN_IN_SIZE - 9 - 4 * 63)
 SKIN_VB = 9 + SKIN_TRIS
-SKIN_VERTS = min(63, (SKIN_IN_SIZE - SKIN_VB) // 4)
+SKIN_VERTS = min(63, (SKIN_IN_SIZE - SKIN_VB) // 4) // 3 * 3
 SKIN_OUT0 = SKIN_IN + 2 * SKIN_IN_SIZE
 SKIN_OUT1 = SKIN_OUT0 + SKIN_OUT_SIZE
 # Specular constant block (skin pass, written per draw by vu1_skin_begin; view space): 0-2 Mn_k = (Ls_k, 2 Up_k,

@@ -229,7 +229,8 @@ void vu1_skin_call(const void *seg, unsigned last_cbp);
 #define VU1_SKIN_VERTS VU1L_SKIN_VERTS  /* its vertices, each once (a triangle qword's u8 holds 4 x vertex number) */
 /* Prebuilt skin batches (renderer plan PR 8; indexed since 2026-12-22): vu1_skin_packet writes the VIF packet of one
  * batch of `tris` triangles over `verts` vertices into buf (16-byte aligned, zeroed, NULL = size only), each stream
- * behind its own code qword, and returns its size in bytes and the streams' places for the caller to fill:
+ * behind its own code qword, and returns its size in bytes and the streams' places for the caller to fill (the
+ * vertex streams hold (verts + 2) / 3 * 3 vertices: the caller repeats the last one into the pad):
  * per vertex pa, pb (s16x4: bone-local position * 4096, palette offset 4 * bone), nrm (s16x4: normal in bone A space
  * * 4096, weight of A * 4096), ms (u8x4 (0, 0, m, f) x 255, or NULL without ms), st (f32x2 normalized, textured) or
  * colour (u8x4); then per triangle u8 x3 {4 a, 4 b, 4 c}, 4 x its corners' vertex numbers (streams[5]). */

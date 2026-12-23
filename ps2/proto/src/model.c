@@ -507,8 +507,8 @@ static int skin_step(Model *m, unsigned budget)
             short (*pa)[4] = s[0], (*pb)[4] = s[1], (*nr)[4] = s[2];
             unsigned char (*msq)[4] = s[3];
             float (*st)[2] = s[4];
-            for (int k = 0; k < vx_n && k < sb->nv; k++) {
-                unsigned cn = vx_corner[k];
+            for (int k = 0; k < (sb->nv + 2) / 3 * 3; k++) {  /* (vu1_skin_packet's pad: the last vertex again) */
+                unsigned cn = vx_corner[k < vx_n ? k : vx_n - 1];
                 const Vertex *v = &m->verts[m->tris[cn]];
                 for (int c = 0; c < 3; c++) {
                     pa[k][c] = fx12(v->pa[c]);
