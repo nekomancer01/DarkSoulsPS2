@@ -821,7 +821,9 @@ static int enemy_env(EsdCtx *c, int id, const float *a, int n, float *out)
     case 202:  v = 99999; break;                             /* scripted event request: none */
     case 205:  v = 0; break;
     case 206:  v = !e->damaged; break;                       /* 0 on the frame a hit landed (damage branches) */
-    case 222:  {  /* hit direction, as esd_env_move.c reads the reaction poses: 3 front, 2 behind, 0 / 1 sides */
+    case 222:  {  /* hit direction, as esd_env_move.c read the reaction poses: 3 front, 2 behind, 0 / 1 sides (not the
+                   * player's combat_damage_dir: live, hollow A hit from the front played 2000 with 2300, TECH_DEBT
+                   * enemy-5) */
         float d = e->cc.hit_dir;
         v = fabsf(d) < PI / 4 ? 3 : fabsf(d) > 3 * PI / 4 ? 2 : d > 0 ? 0 : 1;
         break;
