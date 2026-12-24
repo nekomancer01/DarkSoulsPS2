@@ -146,8 +146,13 @@ typedef struct {
     float part_rate[10];      /* by damage part id (RagBody.part): 0 = 1, 1-6 partsDamageRate1-6, 7 weakPartsDamageRate,
                                * 8 / 9 partsDamageRate7 / 8 */
     int parts_type;           /* NpcParam partsDamageType: 0 = a hit in an attack's core is x1.125, the rates unused */
+    int turn_anim[5];         /* EnemyTurnAnim (turn_step): MoveParam turnL, trunR, largeTurnL, largeTurnR, and 606 */
+    float turn_thr;           /* deg: a turn anim past this angle (FUN_14039E0F0 5; 35 for NpcParam moveType 4) */
+    unsigned char turn_keep;  /* +0x34 (moveType 4): a playing turn anim leaves the next turn's start allowed */
+    unsigned char turn_wait;  /* +0x35 (isMoveAnimWait): a turn anim hands over to the plain turn 90 % through */
+    unsigned char move_type, pad_t;
 } ChrVar;
-_Static_assert(sizeof(ChrVar) == 316, "export_chr.py chr.bin variant record");
+_Static_assert(sizeof(ChrVar) == 344, "export_chr.py chr.bin variant record");
 typedef struct { int id; float length; unsigned first_win, nwin, first_root, nroot; int first_y; } ChrAnim;
 _Static_assert(sizeof(ChrAnim) == 28, "export_chr.py chr.bin anim record");
 typedef struct {
@@ -269,6 +274,9 @@ typedef struct {
     float pw[3];        /* this frame's desired displacement (move_by, the root motion's height), px_step's input */
     unsigned char px_live;  /* enemy_px[index] follows it (0: seat it afresh where it stands) */
     unsigned char px_ng;    /* the last frame's TAE IGNORE_GRAVITY (flag 27): this frame's +0x1F2 (as the player's) */
+    /* the turn-in-place anim (turn_step): its anim id (-1 none), slot, chr.bin info + 1, time, and share */
+    int turn_id, turn_slot, turn_info;
+    float turn_t, turn_share;
     int ev_msg;         /* the last TAE event message its action sent (EMEVD 4[08]), held EV_MSG_HOLD s */
     float ev_msg_t;
     Ragdoll *rag;       /* from rag_pool while its ragdoll is simulated, NULL otherwise */
@@ -893,6 +901,7 @@ static void start_action(Enemy *e, int anim, int layer, float blend, int loop)
     e->act_info = ai ? (int)(ai - e->ct->anims) + 1 : 0;
     e->act_t = e->act_prev_t = 0;
     e->act_serial++;
+    e->turn_id = -1;  /* (an action replaces the turn anim) */
 }
 
 static int enemy_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
@@ -1088,7 +1097,7 @@ static void place(ChrType *t, const unsigned char *r, int i, int block, int seed
     e->wc_ok = 0, e->wc_moves = 0;
     e->yaw = e->home_yaw = f[3];
     e->dg = dg_char(block, f);
-    e->act = -1;
+    e->act = -1, e->turn_id = -1;
     int full;
     e->loco_anim = anim_slot(e, 0, &full);
     if (t->loaded && e->pose)  /* else the pose is sampled when it gets one or the type comes in (pose_manage) */
@@ -1778,9 +1787,9 @@ int enemy_stream_settled(void)
 /* ---- update ---- */
 
 /* Root-motion sample of the action anim at time t (x, z, yaw in model space, linear between 30 fps samples) */
-static void root_at(const Enemy *e, float t, float *o)
+static void root_at_info(const Enemy *e, int info, float t, float *o)
 {
-    const ChrAnim *a = &e->ct->anims[e->act_info - 1];
+    const ChrAnim *a = &e->ct->anims[info - 1];
     if (!a->nroot) {
         o[0] = o[1] = o[2] = 0;
         return;
@@ -1794,6 +1803,11 @@ static void root_at(const Enemy *e, float t, float *o)
     float k = f - i;
     for (int c = 0; c < 3; c++)
         o[c] = e->ct->root[a->first_root + i][c] * (1 - k) + e->ct->root[a->first_root + j][c] * k;
+}
+
+static void root_at(const Enemy *e, float t, float *o)
+{
+    root_at_info(e, e->act_info, t, o);
 }
 
 /* Root height of the action anim at time t (m above its start; 0 for anims without one) */
@@ -1955,6 +1969,8 @@ static int px_step(Enemy *e, float dt, int walking)
      * LIVE 2026-12-24: the Firelink rat at level 5 had it, the hollows at 0 not; hollow A forced into it
      * ([0x141C749D0] 1, enematk takes/px/f6d: 597 updates) follows havok/model.py --unlifted to the update */
     p->unlifted = CHR_OMIT && e->om.level != 0;
+    /* a turn anim's share (ChrProxy+0x1C0, FUN_1402BB460): the feet follow the update's result that much */
+    p->follow = e->turn_id >= 0 && (e->act < 0 || act_ended(e)) ? e->turn_share : 1.0f;
     static PxProxy before;
     if (guard)
         before = *p;
@@ -2291,6 +2307,67 @@ static int dead_ragdoll(Enemy *e, float dt)
     return 1;
 }
 
+/* The turn-in-place controller (NS_FRPG::EnemyTurnAnim at ChrCtrl+0x308; READ: its update around 0x14039D1A0, the
+ * selector FUN_14039D030, set up by FUN_14037F7B0 / FUN_14039E8B0 / FUN_14039E0F0; LIVE: enematk takes px/t_*, rat2):
+ * asked to face a yaw while it may turn in place (DSR's EnemyCtrl move request FUN_14037FB90 with its turn flag), a
+ * character past the threshold angle (5 deg; 35 for moveType 4) plays a turn anim, MoveParam's turnL / trunR to 90 deg
+ * (share = the angle / 90), largeTurnL / R past it (the angle / 180), whose root rotation and movement it takes x the
+ * share (ChrProxy+0x1BC / +0x1C0: hollow A's 11.3 deg turn 602 moved its feet 0.1255 of each proxy update and turned
+ * 0.196 rad); while one plays it plays on (with isMoveAnimWait: to 90 % of it); otherwise the plain turn at
+ * turnVellocity. ASSUMED: "may turn in place" = standing, no action playing (ChrCtrl+0x1B0 and [+0x1A8]+0x140 == -1:
+ * FUN_140378D00's ChrIns flags not decoded); never the 606 alternative ([+0x1A8]+0x1B8's source not decoded); the
+ * one-frame turn speed modes (+0x2C x1.25 / x1.75, from [+0x1A8]+0x1C8) not set by the port's AI. */
+#define TURN_BLEND 0.25f  /* s: the anim pool's blend into a turn anim (LIVE: 602 from 0 over 0.25 s) */
+static float turn_len(const Enemy *e)
+{
+    return e->turn_info ? e->ct->anims[e->turn_info - 1].length : 0;
+}
+
+static void turn_end(Enemy *e)
+{
+    if (e->turn_id < 0)
+        return;
+    e->turn_id = -1;
+    if (e->pose)
+        memcpy(e->from, e->pose, pose_bytes(e));
+    e->blend = 0, e->blend_time = TURN_BLEND;
+}
+
+/* one 60 Hz step of the controller towards face_yaw; free_: it may start a turn anim. Returns 1 when the plain turn
+ * runs this step (the caller turns it at turnVellocity) */
+static int turn_step(Enemy *e, float face_yaw, int free_)
+{
+    const ChrVar *v = e->var;
+    const float ang = wrap(face_yaw - e->yaw), deg = fabsf(ang) * (180 / PI), len = turn_len(e);
+    const int playing = e->turn_id >= 0 && e->turn_t < len;
+    const int near_end = v->turn_wait && playing && len > 0 && e->turn_t >= 0.9f * len;
+    if (!near_end && playing)
+        return 0;  /* (state 0: it plays on, the share applied) */
+    if (!near_end && ((v->turn_keep && playing) || free_)) {
+        int anim = -1;
+        float share = 1;
+        if (deg > 90)  /* (FUN_14039D030: DAT_141A2C138 90 deg; the share over DAT_1412CCC88 180) */
+            anim = v->turn_anim[ang > 0 ? 3 : 2], share = deg / 180;
+        else if (deg > v->turn_thr)  /* (over DAT_14130D8CC 90) */
+            anim = v->turn_anim[ang > 0 ? 1 : 0], share = deg / 90;
+        int full, slot = anim >= 0 ? anim_slot(e, anim, &full) : -1;
+        const ChrAnim *ai = slot >= 0 ? anim_info(e->ct, full) : NULL;
+        if (slot >= 0 && ai) {  /* (state 1: the turn anim starts) */
+            if (e->pose)
+                memcpy(e->from, e->pose, pose_bytes(e));
+            e->blend = 0, e->blend_time = TURN_BLEND;
+            e->turn_id = anim, e->turn_slot = slot, e->turn_info = (int)(ai - e->ct->anims) + 1;
+            e->turn_t = 0, e->turn_share = share;
+            if (test_active())
+                printf("enemy: turn anim %d %s entity %d anim %d share %.4f (%.1f deg)\n", e->index, e->ct->name,
+                       e->entity, anim, (double)share, (double)(ang * (180 / PI)));
+            return 0;
+        }
+    }
+    turn_end(e);  /* (state 2: the turn anims stopped, the plain turn) */
+    return 1;
+}
+
 static void update_one(Enemy *e, Player *pl, float dt)
 {
     ChrType *t = e->ct;
@@ -2438,6 +2515,20 @@ static void update_one(Enemy *e, Player *pl, float dt)
             LG_END(root, LG_MOVE);
         }
     }
+    /* the turn anim's time and root motion (turn_step), its rotation and movement x its share */
+    if (e->turn_id >= 0 && (e->act < 0 || act_ended(e)) && !e->cc.dead) {
+        const float t0 = e->turn_t;
+        e->turn_t += dt;
+        float r0[3], r1[3];
+        root_at_info(e, e->turn_info, t0, r0);
+        root_at_info(e, e->turn_info, e->turn_t, r1);
+        const float dx = r1[0] - r0[0], dz = r1[1] - r0[1], c = cosf(e->yaw + PI), s = sinf(e->yaw + PI);
+        mv_tag = MV_ROOT;
+        move_by(e, c * dx + s * dz, -s * dx + c * dz, 0);  /* (the proxy's feet follow x the share: px_step) */
+        e->yaw = wrap(e->yaw - (r1[2] - r0[2]) * e->turn_share);
+        if (e->turn_t >= turn_len(e))
+            turn_end(e);
+    }
     int moving = !e->cc.dead && !e->air && (e->act < 0 || act_ended(e)) && e->loco_enabled && o->move;
     int loco = 0;
     float walk_speed = 0;  /* > 0: the AI walks this frame (m/s) */
@@ -2499,6 +2590,10 @@ static void update_one(Enemy *e, Player *pl, float dt)
      * shelf enematk replay.py traj; one test at 30 Hz lost half a frame's turn at each edge, 2-3 deg) */
     if (o->face && !e->cc.dead)
         for (int k = 0; k < 2; k++) {
+            /* the turn-in-place controller (turn_step) when it stands; the plain turn otherwise */
+            const int free_ = !moving && !e->air && (e->act < 0 || act_ended(e));
+            if ((free_ || e->turn_id >= 0) && !turn_step(e, o->face_yaw, free_))
+                continue;
             if (in_window_at(e, F_NO_TURN, e->act_t - (1 - k) * dt * 0.5f, dt * 0.5f))
                 continue;
             float d = wrap(o->face_yaw - e->yaw), step = e->var->turn * (PI / 180) * dt * 0.5f;
@@ -2532,7 +2627,9 @@ static void update_one(Enemy *e, Player *pl, float dt)
     }
     LG_BEGIN(pose);
     BoneLocal target[mdl_bones(t->model)];  /* VLA: the type's bones (<= 7 KB at MDL_MAX_BONES) */
-    if (e->act >= 0 && e->act_slot >= 0)
+    if (e->turn_id >= 0 && e->turn_slot >= 0 && (e->act < 0 || act_ended(e)))
+        mdl_sample(t->model, e->turn_slot, e->turn_t, 0, target);  /* the turn anim (turn_step) */
+    else if (e->act >= 0 && e->act_slot >= 0)
         mdl_sample(t->model, e->act_slot, e->act_t, e->act_loop, target);
     else {
         mdl_sample(t->model, e->loco_anim, e->loco_t, 1, target);

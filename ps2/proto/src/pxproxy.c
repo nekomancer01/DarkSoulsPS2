@@ -460,6 +460,7 @@ void px_init(PxProxy *p, const float feet[3])
     p->grounded = 1;
     p->gtri = p->gblock = -1;
     px_shape(p, 0.4f, 1.5f, 1);
+    p->follow = 1;
 }
 
 void px_shape(PxProxy *p, float r, float h, int dyn)
@@ -518,7 +519,8 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
         p->lift = 0;
         p->grounded = check_support(p) || (st & (PX_ST_1F4 | PX_ST_1F2)) || gm < 1.0f;
         p->airtime = p->grounded ? 0 : p->airtime + dt;  /* (+0x1B4, FUN_1402BC4D0) */
-        cpy3(p->feet, pos);
+        for (int i = 0; i < 3; i++)  /* (FUN_1402BB460: feet += (result - feet) x +0x1C0) */
+            p->feet[i] += (pos[i] - p->feet[i]) * p->follow;
         return;
     }
     float ls = p->ed ? PX_LIFT_ED : PX_LIFT;
@@ -544,5 +546,7 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
     if ((st & (PX_ST_1F4 | PX_ST_1F2)) || gm < 1.0f)
         p->grounded = 1;  /* FUN_1402BC4D0 after the update: +0x32 := 1 in these states (never airborne) */
     p->airtime = p->grounded ? 0 : p->airtime + dt;
-    p->feet[0] = pos[0], p->feet[1] = pos[1] + off, p->feet[2] = pos[2];
+    const float res[3] = {pos[0], pos[1] + off, pos[2]};
+    for (int i = 0; i < 3; i++)  /* (FUN_1402BB460: feet += (result - feet) x +0x1C0) */
+        p->feet[i] += (res[i] - p->feet[i]) * p->follow;
 }

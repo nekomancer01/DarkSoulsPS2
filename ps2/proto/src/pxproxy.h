@@ -42,6 +42,8 @@ typedef struct {
     unsigned char unlifted; /* +0x6D: the next updates take FUN_1402BC9B0's path (an omitted character: no lift, no
                              * sweep, Havok's checkSupport grounds it, extra down friction 1); the caller sets it */
     float airtime;          /* +0x1B4: time since the last grounded update */
+    float follow;           /* +0x1C0: the feet move this share of the update's result (FUN_1402BB460: a turn anim's
+                             * share, else 1); the caller sets it before each update */
 } PxProxy;
 
 /* another character's proxy capsule for the casts (px_chars): feet, radius r, height h (axis r .. h - r) */

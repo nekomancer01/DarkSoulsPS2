@@ -438,6 +438,18 @@ def event_anims(game, map_id, entities):
     return out
 
 
+def turn_set(P, npc):
+    """EnemyTurnAnim's settings for an NpcParam row (FUN_14037F7B0 / FUN_14039E8B0 / FUN_14039E0F0): the MoveParam row
+    moveAnimId's turnL, trunR, largeTurnL, largeTurnR (-1: none), 606, the threshold 5 deg (35 for moveType 4), and
+    the flags moveType 4 (+0x34: a playing turn anim may be replaced), isMoveAnimWait (+0x35: a turn anim hands over to
+    the plain turn 90 % through), moveType (9: another controller class, FUN_14039C2D0, not decoded)"""
+    mv = P["MoveParam"].get(npc["moveAnimId"])
+    f = mv[1] if mv else {}
+    t = npc["moveType"]
+    return (f.get("turnL", -1), f.get("trunR", -1), f.get("largeTurnL", -1), f.get("largeTurnR", -1), 606,
+            35.0 if t == 4 else 5.0, int(t == 4), int(npc.get("isMoveAnimWait", 0)), t, 0)
+
+
 def npc_scaling(P, npc):
     """The NpcParam's resident SpEffects (spEffectID0..7: the area tiers 7000-7011, the 7100 elite rate ...) multiplied:
     (hp rate, [def rate phys, mag, fire, thun], [atk rate phys, mag, fire, thun]). DSR applies the attack rates to an
@@ -584,10 +596,13 @@ def main():
     throw_anims = {f["defAnimId"] for _, f in P["ThrowParam"].values()
                    if f["AtkChrId"] == 0 and f["DefChrId"] in (chr_num, 0) and f["defAnimId"] > 0}
     ev_anims = event_anims(game, map_id, entities) if entities else set()
+    # the turn-in-place anims (EnemyTurnAnim, FUN_14039E8B0: MoveParam turnL / trunR / largeTurnL / largeTurnR of the
+    # NpcParam's moveAnimId row, and 606, FUN_14039E8B0's fixed alternative to the large turns), kept with the essentials
+    turn_anims = {a for _, _, npc, _ in variants for a in turn_set(P, npc)[:5] if a > 0}
     # MAX_ANIMS keeps the first ones: the essentials and the events' anims before the script constants
-    want = sorted(set(ANIMS) | throw_anims | script_anims(game, map_id, goal_ids) | ev_anims |
+    want = sorted(set(ANIMS) | turn_anims | throw_anims | script_anims(game, map_id, goal_ids) | ev_anims |
                   {t["callHelp_CallActionId"] for _, _, _, t in variants if t["callHelp_CallActionId"] > 0},
-                  key=lambda a: (a not in ANIMS and a not in ev_anims, a))
+                  key=lambda a: (a not in ANIMS and a not in ev_anims and a not in turn_anims, a))
     offsets = sorted({npc["animIdOffset"] for _, _, npc, _ in variants if npc["animIdOffset"] > 0})
     ids = []
     for aid in want:
@@ -694,7 +709,7 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
     append_vr_anims(os.path.join(out_dir, "model.bin"), anim_vr.Skeleton(names, parents, ref), anims)
-    HDR, VAR, WIN = 80, 316, 116
+    HDR, VAR, WIN = 80, 344, 116
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
     win_off = anim_off + 28 * len(info)
@@ -727,6 +742,9 @@ def main():
         prates = [1.0] + [npc[f"partsDamageRate{k}"] for k in range(1, 7)] + [npc["weakPartsDamageRate"],
                                                                             npc["partsDamageRate7"], npc["partsDamageRate8"]]
         v += struct.pack("<10fi", *prates, npc["partsDamageType"])
+        # the turn-in-place controller (enemy.c turn_step): its anims, the angle it starts a turn anim past (deg), and
+        # NpcParam moveType 4's flag +0x34 / isMoveAnimWait's +0x35
+        v += struct.pack("<5if4B", *turn_set(P, npc))
         assert len(v) == VAR, len(v)
         var_blob += v
     spine = next((i for i, n in enumerate(names) if "spine" in n.lower()), -1)
