@@ -134,6 +134,7 @@ void pack_job_start(PackJob *j, const char *path, const char *name, void *(*get)
     }
 }
 int pack_job_step(PackJob *j) { return j->state; }
+void pack_job_range(PackJob *j, unsigned r0, unsigned r1) { j->r0 = r0, j->r1 = r1, j->rskip = 0, j->ranged = 1; }  /* (the Lab never reclaims a texture set: no read-back runs) */
 void pack_job_cancel(PackJob *j) { (void)j; }
 void pack_job_first(PackJob *j) { (void)j; }  /* (no request queue: the job is done already) */
 void pack_job_abandon(PackJob *j) { pack_job_cancel(j); }
