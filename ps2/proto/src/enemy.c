@@ -777,6 +777,20 @@ static int in_window(const Enemy *e, int type)
     return 0;
 }
 
+/* ... at one 60 Hz frame of the action's time, ts (DSR's TAE event rule: start <= ts, the frame before < end) */
+static int in_window_at(const Enemy *e, int type, float ts, float step)
+{
+    if (e->act < 0 || !e->act_info)
+        return 0;
+    const ChrAnim *a = &e->ct->anims[e->act_info - 1];
+    for (unsigned i = 0; i < a->nwin; i++) {
+        const ChrWin *w = &e->ct->wins[a->first_win + i];
+        if (w->type == type && w->start <= ts + 1e-4f && ts - step + 1e-4f < w->end)
+            return 1;
+    }
+    return 0;
+}
+
 static float act_length(const Enemy *e)
 {
     if (e->act_info)
@@ -2417,11 +2431,16 @@ static void update_one(Enemy *e, Player *pl, float dt)
     LG_BEGIN(fall);
     fall_step(e, dt);
     LG_END(fall, LG_MOVE);
-    /* turning: NpcParam turnVellocity, not inside TAE "disable turning" windows */
-    if (o->face && !e->cc.dead && !in_window(e, F_NO_TURN)) {
-        float d = wrap(o->face_yaw - e->yaw), step = e->var->turn * (PI / 180) * dt;
-        e->yaw = wrap(e->yaw + (d > step ? step : d < -step ? -step : d));
-    }
+    /* turning: NpcParam turnVellocity, not inside TAE "disable turning" windows, as DSR's two 60 Hz frames of a 30 Hz
+     * one, each with its own flag 7 test (live, hollow A's 3000: the turn stops on the 60 Hz frame its window opens,
+     * shelf enematk replay.py traj; one test at 30 Hz lost half a frame's turn at each edge, 2-3 deg) */
+    if (o->face && !e->cc.dead)
+        for (int k = 0; k < 2; k++) {
+            if (in_window_at(e, F_NO_TURN, e->act_t - (1 - k) * dt * 0.5f, dt * 0.5f))
+                continue;
+            float d = wrap(o->face_yaw - e->yaw), step = e->var->turn * (PI / 180) * dt * 0.5f;
+            e->yaw = wrap(e->yaw + (d > step ? step : d < -step ? -step : d));
+        }
     if (e->test_act == e->act_serial + 1 && e->act >= 0 && !act_ended(e) && test_active())  /* chract: per frame */
         printf("enemy: act %d frame %u t %.4f pos %.4f %.4f %.4f yaw %.4f player %.4f %.4f %.4f\n", e->index, frame,
                (double)e->act_t, (double)e->pos.x, (double)e->pos.y, (double)e->pos.z, (double)e->yaw,
