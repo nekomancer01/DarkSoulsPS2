@@ -22,6 +22,7 @@
 #include "bullet.h"
 #include "progress.h"
 #include "speffect.h"
+#include "ragdoll.h"
 
 CombatChr combat_dummy;
 CombatLast combat_last;
@@ -587,7 +588,7 @@ int combat_cast(const float pa[3], const float pb[3], int has_prev, const float 
             continue;
         /* broad phase: the vertical capsule (widened to its hit capsules' bounds) along the cast, 9 steps */
         float rr = c->radius, h = c->height;
-        if (c->hit_test)
+        if (c->hit_test || c->first_part)
             rr = c->reach > rr ? c->reach : rr, h = c->top > h ? c->top : h;
         float lo = c->pos[1] + rr, hi = c->pos[1] + h - rr;
         if (hi < lo)
@@ -771,6 +772,25 @@ int combat_hand_phys_corr(int hand, int judge)
 
 static CombatChr player_chr;
 
+/* The player's hit capsules: c0000.hkx's ragdoll bodies (combat.gd rag, export_combat.py) on the drawn pose, as an
+ * enemy's (enemy.c first_part). Live DSR (shelf enematk, a hardware trap on FUN_1403c7520 / FUN_1403c6850): hollow
+ * A's 3000 cast its 0.2 m sphere 0.36 m from the player's axis at 1.0 m without a contact and met the body the next
+ * frame, 16 cm in front of the axis; the port's 0.4 m capsule took that hit a frame early */
+_Static_assert(sizeof(PlayerRag) == sizeof(RagBody), "combat.gd rag: RagBody's layout");
+static int player_first_part(CombatChr *c, const float pa[3], const float pb[3], const float a[3], const float b[3],
+                             float r)
+{
+    (void)c;
+    static float w[MAX_BONES][12];
+    const int n = NPLAYER_RAG > 0 ? player_drawn_world(w) : 0;
+    for (int k = 0; k < NPLAYER_RAG && n; k++)
+        if (combat_data->rag[k].bone >= n)
+            return -1;  /* (a body on a bone the drawn skeleton lacks: none on c0000) */
+    if (!n)
+        return -1;
+    return rag_first_hit((const RagBody *)combat_data->rag, NPLAYER_RAG, (const float (*)[12])w, pa, pb, a, b, r);
+}
+
 int combat_throw_attack(int hand, int judge, float rate, CombatAttack *atk)
 {
     const AtkRow *ar = combat_hand_atk(hand, judge);
@@ -869,6 +889,8 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     player_chr.pos[0] = p->pos.x, player_chr.pos[1] = p->pos.y, player_chr.pos[2] = p->pos.z;
     player_chr.yaw = p->yaw;
     player_chr.radius = 0.4f, player_chr.height = 1.5f;
+    player_chr.reach = 1.0f, player_chr.top = 2.0f;  /* (combat_cast's broad phase around the bodies, any pose) */
+    player_chr.first_part = player_first_part;
     player_chr.team = TEAM_PLAYER;
     /* HP: merge both sides since the last sync - the player side (fall damage, respawn, estus) changed p->hp, combat
      * (enemy sweeps, which run after this) changed player_chr.hp */

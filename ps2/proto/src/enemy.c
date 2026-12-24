@@ -238,6 +238,8 @@ typedef struct {
     int act_loop;
     unsigned act_serial;
     unsigned test_act;  /* test scripts (chract): act_serial + 1 of the action a script started (it faces the player) */
+    V3 pos0;            /* last frame's spot and yaw (attack_sweeps: the 60 Hz test half way through a 30 Hz frame) */
+    float yaw0;
     /* locomotion */
     int loco_enabled, loco_anim;
     float loco_t;
@@ -2059,23 +2061,53 @@ static int nav_route(Enemy *e, V3 dest, V3 *wp)
     return 1;
 }
 
+/* DSR's hit test of an enemy's attack (FUN_1403c8dd0 -> FUN_1403c6850, one call per hit shape per 60 Hz frame). Live
+ * (shelf enematk, hardware traps on hollow A's 3000 / 3001 at the player): an AttackBehavior's hit record is made in a
+ * frame's TAE update and tested from the next frame's hit pass, every 60 Hz frame, until the frame after the one its end
+ * falls in (3000's window 0.8667-1.0333: tests at anim time 0.8833 ... 1.0500; 3001's 0.8000-0.9333: 0.8167 ...
+ * 0.9500): a test at ts when the window was open at ts - 1/60 by DSR's event rule (start <= t, t_prev < end). Each test
+ * casts the shape with this frame's orientation from the last test's place of its first dummy poly (the record's first
+ * test: none) against the player's hit capsules on the drawn pose (combat_cast, player_first_part); the contact, the
+ * damage sum and the HP write fall in one frame. A 30 Hz frame tests its two 60 Hz frames, the first at the action
+ * clip's pose half way, placed half way between last frame's spot and this one's */
+#define HIT_DT (1 / 60.0f)
+static int hit_live(const ChrWin *w, float ts)
+{
+    return w->start <= ts - HIT_DT + 1e-4f && ts - 2 * HIT_DT < w->end - 1e-4f;
+}
+
+static struct {  /* the open hit records' last shape ends: (enemy, action, window), tested last on `frame` */
+    const Enemy *e;
+    unsigned serial, frame;
+    int win;
+    float a[3], b[3];
+} hit_rec[16];
+
 static void attack_sweeps(Enemy *e)
 {
     if (e->act < 0 || !e->act_info || e->cc.dead)
         return;
-    const ChrAnim *a = &e->ct->anims[e->act_info - 1];
-    const float (*world)[12] = NULL;
-    for (unsigned i = 0; i < a->nwin; i++) {
-        const ChrWin *w = &e->ct->wins[a->first_win + i];
-        /* (the point test, not in_window's range: an attack window is DSR's hit record, made at the event's start and
-         * dropped on the frame its end falls in; live, the Crescent Axe R1's 8-frame window took 8 hit tests on a
-         * swing without hit stop: TECH_DEBT esd-18) */
-        if (w->type != W_ATTACK || e->act_t < w->start || e->act_t >= w->end)
+    const ChrAnim *an = &e->ct->anims[e->act_info - 1];
+    const Model *m = e->ct->model;
+    float subs[2];
+    int nsub = 0;
+    if (e->act_prev_t >= 0 && e->act_t - e->act_prev_t > 1.5f * HIT_DT)
+        subs[nsub++] = (e->act_prev_t + e->act_t) * 0.5f;
+    subs[nsub++] = e->act_t;
+    for (unsigned i = 0; i < an->nwin; i++) {
+        const ChrWin *w = &e->ct->wins[an->first_win + i];
+        if (w->type != W_ATTACK || (!hit_live(w, subs[0]) && !hit_live(w, subs[nsub - 1])))
             continue;
-        if (!world)
-            world = enemy_world(e, 1);
-        V3 pa = mdl_point(world[w->bone_a], w->a), pb = mdl_point(world[w->bone_b], w->b);
-        float fa[3] = {pa.x, pa.y, pa.z}, fb[3] = {pb.x, pb.y, pb.z};
+        int r = -1, old = 0;
+        for (int k = 0; k < 16; k++) {
+            if (hit_rec[k].e == e && hit_rec[k].serial == e->act_serial && hit_rec[k].win == (int)i)
+                r = k;
+            if (hit_rec[k].frame < hit_rec[old].frame)
+                old = k;
+        }
+        int have = r >= 0 && hit_rec[r].frame + 1 == frame;
+        if (r < 0)
+            r = old, hit_rec[r].e = e, hit_rec[r].serial = e->act_serial, hit_rec[r].win = (int)i;
         const unsigned short *ar = e->var->atk_rate;  /* the NpcParam SpEffects' attack power rates (export_chr.py) */
         CombatAttack atk = {.team = TEAM_ENEMY, .atk_param = w->atk_param, .phys = w->phys * ar[0] / 1000.0f,
                             .atk_phys_rate = w->phys_rate,
@@ -2092,13 +2124,40 @@ static void attack_sweeps(Enemy *e)
                             .st = {w->st_type, w->st_build, w->st_hp, w->st_tick, w->st_time, w->st_rate},
                             .knock = w->knock};
         memcpy(atk.src_pos, &e->pos, 12);
-        int h = combat_sweep(fa, fb, w->radius, &atk);
-        if (h)
-            ev_chr_player_hit(e->entity);  /* EMEVD 4[01] with the player as target */
-        if (h && test_active())
-            printf("enemy: hit %d frame %u act %d t %.4f window %.4f-%.4f core %d\n", e->index, frame, e->act,
-                   (double)e->act_t, (double)w->start, (double)w->end, atk.core);
-        hits_on_player += h;
+        for (int s = 0; s < nsub; s++) {
+            const float ts = subs[s];
+            if (!hit_live(w, ts)) {
+                have = 0;
+                continue;
+            }
+            float wa[12], wb[12];
+            if (s + 1 < nsub) {  /* half way: the clip at ts, placed half way */
+                BoneLocal pose[mdl_bones(m)];
+                mdl_sample(m, e->act_slot, ts, e->act_loop, pose);
+                V3 p = v3((e->pos0.x + e->pos.x) * 0.5f, (e->pos0.y + e->pos.y) * 0.5f, (e->pos0.z + e->pos.z) * 0.5f);
+                float yaw = e->yaw0 + wrap(e->yaw - e->yaw0) * 0.5f;
+                mdl_bone_world(m, pose, p, yaw, w->bone_a, wa);
+                mdl_bone_world(m, pose, p, yaw, w->bone_b, wb);
+            } else {
+                const float (*world)[12] = enemy_world(e, 1);
+                memcpy(wa, world[w->bone_a], sizeof wa), memcpy(wb, world[w->bone_b], sizeof wb);
+            }
+            V3 pa = mdl_point(wa, w->a), pb = mdl_point(wb, w->b);
+            float fa[3] = {pa.x, pa.y, pa.z}, fb[3] = {pb.x, pb.y, pb.z};
+            int h = combat_cast(hit_rec[r].a, hit_rec[r].b, have, fa, fb, w->radius, &atk);
+            if (test_active() && e->test_act == e->act_serial + 1)
+                printf("enemy: test %d t %.4f a %.4f %.4f %.4f b %.4f %.4f %.4f cast %d hit %d\n", e->index,
+                       (double)ts, (double)fa[0], (double)fa[1], (double)fa[2], (double)fb[0], (double)fb[1],
+                       (double)fb[2], have, h);
+            memcpy(hit_rec[r].a, fa, 12), memcpy(hit_rec[r].b, fb, 12), have = 1;
+            if (h)
+                ev_chr_player_hit(e->entity);  /* EMEVD 4[01] with the player as target */
+            if (h && test_active())
+                printf("enemy: hit %d frame %u act %d t %.4f window %.4f-%.4f core %d\n", e->index, frame, e->act,
+                       (double)ts, (double)w->start, (double)w->end, atk.core);
+            hits_on_player += h;
+        }
+        hit_rec[r].frame = frame;
     }
 }
 
@@ -2226,6 +2285,7 @@ static int dead_ragdoll(Enemy *e, float dt)
 static void update_one(Enemy *e, Player *pl, float dt)
 {
     ChrType *t = e->ct;
+    e->pos0 = e->pos, e->yaw0 = e->yaw;
     /* hits taken -> the damage env functions. Each ESD group steps once per frame, so a one-frame flag can be missed
      * (e.g. while group 0 leaves a hit-reaction state): latch it until group 0 changes state (0.2 s at most), and
      * keep a dead enemy flagged until a death anim plays */

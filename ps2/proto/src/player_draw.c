@@ -315,6 +315,14 @@ int player_draw_bones(float (*ms)[12], float at[4])
     memcpy(at, draw_at, sizeof draw_at);
     return SK_BONES < MAX_BONES ? SK_BONES : MAX_BONES;
 }
+static int drawn_once;
+int player_drawn_world(float (*w)[12])
+{
+    if (!drawn_once)
+        return 0;
+    model_world(draw_pose, v3(draw_at[0], draw_at[1], draw_at[2]), draw_at[3], w);
+    return SK_BONES < MAX_BONES ? SK_BONES : MAX_BONES;
+}
 static BoneLocal draw_from[MAX_BONES], draw_target[MAX_BONES];  /* the last frame's fade: its two poses */
 static float draw_w = 1;                                            /* and the target's weight */
 float player_draw_fade(float (*from)[12], float (*target)[12])
@@ -751,7 +759,7 @@ void player_draw(const Player *p)
     static float world[MAX_BONES][12];  /* the drawn pose's bones in world space: the weapons hang on two of them */
     model_world(drawn, at, yaw, world);
     memcpy(draw_pose, drawn, sizeof draw_pose);
-    draw_at[0] = at.x, draw_at[1] = at.y, draw_at[2] = at.z, draw_at[3] = yaw;
+    draw_at[0] = at.x, draw_at[1] = at.y, draw_at[2] = at.z, draw_at[3] = yaw, drawn_once = 1;
     /* the player's shadow (shadow.c): the silhouette, drawn from the sun into its target first; else a blob */
     if (shadow_sil_begin(p->pos)) {
         model_draw(drawn, at, yaw, 0);

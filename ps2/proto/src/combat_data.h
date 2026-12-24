@@ -2,7 +2,7 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef COMBAT_DATA_H
 #define COMBAT_DATA_H
-#define COMBAT_LAYOUT 0x04f2aeefu
+#define COMBAT_LAYOUT 0xf8be9c3au
 
 #include <stddef.h>
 
@@ -45,6 +45,30 @@ typedef struct {
     float p[3];
 } BodyDummy;
 _Static_assert(sizeof(BodyDummy) == 16 && offsetof(BodyDummy, id) == 0 && offsetof(BodyDummy, bone) == 2 && offsetof(BodyDummy, p) == 4, "BodyDummy layout differs from tools/gamedata.py");
+
+/* one of c0000.hkx's ragdoll bodies, laid out as src/ragdoll.h's RagBody (export_chr.py ragdoll_blob): the player's hit capsules, on its drawn pose (DSR casts an enemy's attack shapes against them) */
+typedef struct {
+    short bone;
+    short parent;
+    float a[3];
+    float b[3];
+    float ba[3];
+    float bb[3];
+    float radius;
+    float mass;
+    float q[4];
+    float t[3];
+    float piv_c[3];
+    float piv_p[3];
+    float axis_c[3];
+    float axis_p[3];
+    float cone;
+    float twist_min;
+    float twist_max;
+    short part;
+    short pad;
+} PlayerRag;
+_Static_assert(sizeof(PlayerRag) == 152 && offsetof(PlayerRag, bone) == 0 && offsetof(PlayerRag, parent) == 2 && offsetof(PlayerRag, a) == 4 && offsetof(PlayerRag, b) == 16 && offsetof(PlayerRag, ba) == 28 && offsetof(PlayerRag, bb) == 40 && offsetof(PlayerRag, radius) == 52 && offsetof(PlayerRag, mass) == 56 && offsetof(PlayerRag, q) == 60 && offsetof(PlayerRag, t) == 76 && offsetof(PlayerRag, piv_c) == 88 && offsetof(PlayerRag, piv_p) == 100 && offsetof(PlayerRag, axis_c) == 112 && offsetof(PlayerRag, axis_p) == 124 && offsetof(PlayerRag, cone) == 136 && offsetof(PlayerRag, twist_min) == 140 && offsetof(PlayerRag, twist_max) == 144 && offsetof(PlayerRag, part) == 148 && offsetof(PlayerRag, pad) == 150, "PlayerRag layout differs from tools/gamedata.py");
 
 /* CalcCorrectGraph row: id, stageMaxVal[5], stageMaxGrowVal[5], adjPt_maxGrowVal[5] */
 typedef struct {
@@ -195,8 +219,10 @@ typedef struct {
     int sk_l_weapon;
     const BodyDummy *body_dummies;
     int nbody_dummies;
+    const PlayerRag *rag;
+    int nrag;
 } CombatData;
-_Static_assert(sizeof(CombatData) == 744 && offsetof(CombatData, pl_vit) == 0 && offsetof(CombatData, pl_str) == 4 && offsetof(CombatData, pl_dex) == 8 && offsetof(CombatData, pl_end) == 12 && offsetof(CombatData, pl_equip_weight) == 16 && offsetof(CombatData, wep_atk_phys) == 20 && offsetof(CombatData, wep_correct_str) == 24 && offsetof(CombatData, wep_correct_dex) == 28 && offsetof(CombatData, wep_req_str) == 32 && offsetof(CombatData, wep_req_dex) == 36 && offsetof(CombatData, wep_poise_dmg) == 40 && offsetof(CombatData, graph_weapon) == 44 && offsetof(CombatData, graph_100) == 104 && offsetof(CombatData, graph_150) == 164 && offsetof(CombatData, graph_113) == 224 && offsetof(CombatData, graph_102) == 284 && offsetof(CombatData, graph_110) == 344 && offsetof(CombatData, graph_111) == 404 && offsetof(CombatData, graph_112) == 464 && offsetof(CombatData, sk_bones) == 524 && offsetof(CombatData, sk_r_weapon) == 528 && offsetof(CombatData, sk_parent) == 532 && offsetof(CombatData, dummy_hp) == 536 && offsetof(CombatData, dummy_def_phys) == 540 && offsetof(CombatData, dummy_radius) == 544 && offsetof(CombatData, dummy_height) == 548 && offsetof(CombatData, dummy_poise) == 552 && offsetof(CombatData, graphs) == 556 && offsetof(CombatData, ngraphs) == 560 && offsetof(CombatData, sk_spine) == 564 && offsetof(CombatData, throws) == 568 && offsetof(CombatData, nthrows) == 572 && offsetof(CombatData, knock_rows) == 576 && offsetof(CombatData, trail_time) == 704 && offsetof(CombatData, trail_rgba) == 708 && offsetof(CombatData, behaviors) == 724 && offsetof(CombatData, nbehaviors) == 728 && offsetof(CombatData, sk_l_weapon) == 732 && offsetof(CombatData, body_dummies) == 736 && offsetof(CombatData, nbody_dummies) == 740, "CombatData layout differs from tools/gamedata.py");
+_Static_assert(sizeof(CombatData) == 752 && offsetof(CombatData, pl_vit) == 0 && offsetof(CombatData, pl_str) == 4 && offsetof(CombatData, pl_dex) == 8 && offsetof(CombatData, pl_end) == 12 && offsetof(CombatData, pl_equip_weight) == 16 && offsetof(CombatData, wep_atk_phys) == 20 && offsetof(CombatData, wep_correct_str) == 24 && offsetof(CombatData, wep_correct_dex) == 28 && offsetof(CombatData, wep_req_str) == 32 && offsetof(CombatData, wep_req_dex) == 36 && offsetof(CombatData, wep_poise_dmg) == 40 && offsetof(CombatData, graph_weapon) == 44 && offsetof(CombatData, graph_100) == 104 && offsetof(CombatData, graph_150) == 164 && offsetof(CombatData, graph_113) == 224 && offsetof(CombatData, graph_102) == 284 && offsetof(CombatData, graph_110) == 344 && offsetof(CombatData, graph_111) == 404 && offsetof(CombatData, graph_112) == 464 && offsetof(CombatData, sk_bones) == 524 && offsetof(CombatData, sk_r_weapon) == 528 && offsetof(CombatData, sk_parent) == 532 && offsetof(CombatData, dummy_hp) == 536 && offsetof(CombatData, dummy_def_phys) == 540 && offsetof(CombatData, dummy_radius) == 544 && offsetof(CombatData, dummy_height) == 548 && offsetof(CombatData, dummy_poise) == 552 && offsetof(CombatData, graphs) == 556 && offsetof(CombatData, ngraphs) == 560 && offsetof(CombatData, sk_spine) == 564 && offsetof(CombatData, throws) == 568 && offsetof(CombatData, nthrows) == 572 && offsetof(CombatData, knock_rows) == 576 && offsetof(CombatData, trail_time) == 704 && offsetof(CombatData, trail_rgba) == 708 && offsetof(CombatData, behaviors) == 724 && offsetof(CombatData, nbehaviors) == 728 && offsetof(CombatData, sk_l_weapon) == 732 && offsetof(CombatData, body_dummies) == 736 && offsetof(CombatData, nbody_dummies) == 740 && offsetof(CombatData, rag) == 744 && offsetof(CombatData, nrag) == 748, "CombatData layout differs from tools/gamedata.py");
 
 extern const CombatData *combat_data;  /* NULL until gamedata_init() */
 #define PL_VIT (combat_data->pl_vit)
@@ -223,6 +249,7 @@ extern const CombatData *combat_data;  /* NULL until gamedata_init() */
 #define NTHROWS (combat_data->nthrows)
 #define NBEHAVIORS (combat_data->nbehaviors)
 #define NBODY_DUMMIES (combat_data->nbody_dummies)
+#define NPLAYER_RAG (combat_data->nrag)
 #define graph_weapon (combat_data->graph_weapon)
 #define graph_100 (combat_data->graph_100)
 #define graph_150 (combat_data->graph_150)

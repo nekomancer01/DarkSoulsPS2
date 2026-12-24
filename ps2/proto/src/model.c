@@ -1480,6 +1480,19 @@ void mdl_world(const Model *m, const BoneLocal *pose, V3 pos, float yaw, float (
     chain(m, pose, &place, (M34 *)world);
 }
 
+void mdl_bone_world(const Model *m, const BoneLocal *pose, V3 pos, float yaw, int bone, float out[12])
+{
+    int up[MDL_MAX_BONES + 1], n = 0;
+    for (int b = bone; b >= 0 && n <= MDL_MAX_BONES; b = m->parents[b])
+        up[n++] = b;
+    M34 w = placement(pos, yaw);
+    while (n--) {
+        M34 local = m34_from_qt(pose[up[n]].q, pose[up[n]].t);
+        w = m34_mul(&w, &local);
+    }
+    memcpy(out, &w, sizeof w);
+}
+
 V3 mdl_point(const float *w, const float *l)
 {
     return v3(w[0] * l[0] + w[1] * l[1] + w[2] * l[2] + w[9], w[3] * l[0] + w[4] * l[1] + w[5] * l[2] + w[10],

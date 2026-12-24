@@ -9,7 +9,7 @@ Usage: export_combat.py <game dir> <out.gd>"""
 import os, struct, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gamedata, souls, havok_anim, weapon_moves
+import gamedata, souls, havok_anim, havok_ragdoll, weapon_moves
 from gamedata import FLOAT, INT, S8, S16, Ptr, Struct
 
 WARRIOR = 3000
@@ -41,6 +41,12 @@ ATKROW = Struct("AtkRow", [("id", INT), ("phys_corr", INT), ("sa_corr", INT), ("
 BODYDUMMY = Struct("BodyDummy", [("id", S16), ("bone", S16), ("p", FLOAT, 3)],
                    "a dummy poly of the player's body (c0000.flver), sorted by id (the first of an id): the skeleton bone "
                    "it follows (-1 the character's placement) and its position in that bone's bind space")
+RAG = Struct("PlayerRag", [("bone", S16), ("parent", S16), ("a", FLOAT, 3), ("b", FLOAT, 3), ("ba", FLOAT, 3),
+                           ("bb", FLOAT, 3), ("radius", FLOAT), ("mass", FLOAT), ("q", FLOAT, 4), ("t", FLOAT, 3),
+                           ("piv_c", FLOAT, 3), ("piv_p", FLOAT, 3), ("axis_c", FLOAT, 3), ("axis_p", FLOAT, 3),
+                           ("cone", FLOAT), ("twist_min", FLOAT), ("twist_max", FLOAT), ("part", S16), ("pad", S16)],
+             "one of c0000.hkx's ragdoll bodies, laid out as src/ragdoll.h's RagBody (export_chr.py ragdoll_blob): the "
+             "player's hit capsules, on its drawn pose (DSR casts an enemy's attack shapes against them)")
 KNOCK = Struct("KnockRow", [("cont", FLOAT, 8), ("dec", FLOAT, 8)],
                "KnockBackParam row: keep-speed and slow-down time (s) per reaction size, in the order of KNOCK_KINDS")
 THROW = Struct("ThrowRow", [("def_chr", INT), ("dist", FLOAT), ("ang_min", FLOAT), ("ang_max", FLOAT), ("type", INT),
@@ -93,7 +99,7 @@ RECORD = Struct("CombatData", [
     ("dummy_radius", FLOAT), ("dummy_height", FLOAT), ("dummy_poise", INT), ("graphs", Ptr(GRAPH)), ("ngraphs", INT),
     ("sk_spine", INT), ("throws", Ptr(THROW)), ("nthrows", INT), ("knock_rows", KNOCK, 2),
     ("trail_time", FLOAT), ("trail_rgba", INT, 4), ("behaviors", Ptr(BEHAV)), ("nbehaviors", INT),
-    ("sk_l_weapon", INT), ("body_dummies", Ptr(BODYDUMMY)), ("nbody_dummies", INT)],
+    ("sk_l_weapon", INT), ("body_dummies", Ptr(BODYDUMMY)), ("nbody_dummies", INT), ("rag", Ptr(RAG)), ("nrag", INT)],
     "Warrior stats + start equip weight, the start weapon's values (before the first chrstat recalc), CalcCorrectGraph "
     "rows (stageMaxVal[5], stageMaxGrowVal[5], adjPt_maxGrowVal[5]; graph_weapon = the weapon's correctType), c0000 "
     f"skeleton, debug dummy (NpcParam {DUMMY_NPC}), every CalcCorrectGraph row a weapon correctType names (sorted by "
@@ -213,11 +219,11 @@ def HEADER():
     macros = [f"#define {m} (combat_data->{m.lower()})" for m in names]
     macros += ["#define NGRAPHS (combat_data->ngraphs)", "#define NTHROWS (combat_data->nthrows)",
                "#define NBEHAVIORS (combat_data->nbehaviors)",
-               "#define NBODY_DUMMIES (combat_data->nbody_dummies)"]
+               "#define NBODY_DUMMIES (combat_data->nbody_dummies)", "#define NPLAYER_RAG (combat_data->nrag)"]
     macros += [f"#define {a} (combat_data->{a})" for a in
                ["graph_weapon"] + [f"graph_{rid}" for rid in GRAPH_ROWS] + ["sk_parent", "graphs", "throws", "knock_rows",
                 "trail_time", "trail_rgba", "behaviors", "body_dummies"]]
-    return gamedata.header("combat", [HIT, ATKROW, BODYDUMMY, GRAPH, THROW, KNOCK, BEHAV, BULLET, SPROW, VARROWS, RECORD], RECORD,
+    return gamedata.header("combat", [HIT, ATKROW, BODYDUMMY, RAG, GRAPH, THROW, KNOCK, BEHAV, BULLET, SPROW, VARROWS, RECORD], RECORD,
                            ([f"#define SK_BONES_MAX {SK_BONES_MAX}  /* cap for arrays sized by the skeleton */"], macros))
 
 
@@ -248,6 +254,36 @@ def body_dummies(game, names):
     return [out[k] for k in sorted(out)]
 
 
+def player_rag(game, names, parents, ref):
+    """c0000.hkx's ragdoll bodies as RAG values (the player's hit capsules: 16 bodies, the chest 0.165 m, the thighs
+    0.108). Each follows its skeleton bone (the anibnd's, which the drawn pose uses) or its nearest ancestor there; its
+    capsule ends and frames in that bone's bind space, as export_chr.py ragdoll_blob puts an enemy's (same layout)"""
+    import export_model
+    files = {souls.basename(n): d for _, n, d in souls.bnd3(souls.read(f"{game}/chr/c0000.chrbnd.dcx"))}
+    rag = havok_ragdoll.ragdoll(files["c0000.hkx"])
+    parts = havok_ragdoll.hit_parts(rag, files.get("c0000.hkxpwv"))
+    world = havok_anim.world(parents, ref)
+    parent_of = {j["child"]: j for j in rag["joints"]}
+    out = []
+    r4 = lambda v: [round(c, 5) for c in v]  # noqa: E731
+    for k, b in enumerate(rag["bodies"]):
+        fi = names.index(b["bone"]) if b["bone"] in names else 0
+        bw = world[fi]
+        bt, bq = b["world"]
+        wa = [bt[i] + v for i, v in enumerate(havok_anim.qrot(bq, b["a"]))]
+        wb = [bt[i] + v for i, v in enumerate(havok_anim.qrot(bq, b["b"]))]
+        j = parent_of.get(k)
+        out.append({"bone": fi, "parent": j["parent"] if j else -1, "a": r4(export_model.to_local(bw, wa)),
+                    "b": r4(export_model.to_local(bw, wb)), "ba": r4(b["a"]), "bb": r4(b["b"]),
+                    "radius": round(b["radius"], 5), "mass": round(b["mass"], 5),
+                    "q": r4(havok_anim.qmul(export_model.qconj(bw[1]), bq)), "t": r4(export_model.to_local(bw, bt)),
+                    "piv_c": r4(j["pivot_child"] if j else (0, 0, 0)), "piv_p": r4(j["pivot_parent"] if j else (0, 0, 0)),
+                    "axis_c": r4(j["axis_child"] if j else (1, 0, 0)), "axis_p": r4(j["axis_parent"] if j else (1, 0, 0)),
+                    "cone": round(j["cone"], 5) if j else 0, "twist_min": round(j["twist_min"], 5) if j else 0,
+                    "twist_max": round(j["twist_max"], 5) if j else 0, "part": parts[k], "pad": 0})
+    return out
+
+
 def graph_row(P, rid):
     r = P["CalcCorrectGraph"][rid][1]
     return ([r[f"stageMaxVal{i}"] for i in range(5)] + [r[f"stageMaxGrowVal{i}"] for i in range(5)] +
@@ -267,7 +303,7 @@ def main():
                                                                         "equip_Leg") if init[k] in P["EquipParamProtector"])
     chr_dir = os.path.join(game, "chr")
     anibnd = {souls.basename(n): d for _, n, d in souls.bnd3(souls.read(f"{chr_dir}/c0000.anibnd.dcx"))}
-    names, parents, _ = havok_anim.skeleton(anibnd["Skeleton.hkx"])
+    names, parents, sk_ref = havok_anim.skeleton(anibnd["Skeleton.hkx"])
     wbone = names.index(WEAPON_BONE)
 
     beh = P["BehaviorParam_PC"]
@@ -327,6 +363,8 @@ def main():
     value["trail_time"], value["trail_rgba"] = trail_time, trail_rgba
     value["body_dummies"] = body_dummies(game, names)
     value["nbody_dummies"] = len(value["body_dummies"])
+    value["rag"] = player_rag(game, names, parents, sk_ref)
+    value["nrag"] = len(value["rag"])
     n = gamedata.write(out, "combat", RECORD, value)
     print(f"{out}: weight {weight:.1f}, {len(rows)} common behaviour rows, R_Weapon bone {wbone}, {n} B")
 
