@@ -283,6 +283,25 @@ static int constraints(const PxProxy *p, PxPlane *pl)
     return n;
 }
 
+/* hkpCharacterProxy::checkSupport down (FUN_140A790D0, the manifold not refreshed: hk+0xE4 0 on every character,
+ * LIVE): the manifold's planes solved for 1/60 s from (0, -1, 0); unchanged (each component within 0.001) or no
+ * touched plane facing up past -0.08: unsupported (0), else supported / sliding (1) */
+static int check_support(const PxProxy *p)
+{
+    PxPlane pl[PX_MAX_PLANES];
+    unsigned char touched[PX_MAX_PLANES];
+    const int np = constraints(p, pl);
+    const float down[3] = {0, -1, 0};
+    float D[3], vout[3], t;
+    px_solve_touched(down, pl, np, 1 / 60.0f, 1 / 60.0f, PX_MAX_SV, D, vout, &t, touched);
+    if (fabsf(vout[0] - down[0]) <= 0.001f && fabsf(vout[1] - down[1]) <= 0.001f && fabsf(vout[2] - down[2]) <= 0.001f)
+        return 0;
+    for (int i = 0; i < np; i++)
+        if (touched[i] && -pl[i].n[1] < -0.08f)  /* (n . down below DAT_14146977C) */
+            return 1;
+    return 0;
+}
+
 /* hkpCharacterProxy::integrate (FUN_140A78ED0 / FUN_140A7A210) from *pos with velocity *vel over dt */
 static void integrate(PxProxy *p, float pos[3], float vel[3], float dt, unsigned mask)
 {
@@ -452,7 +471,8 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
 {
     if (st & PX_ST_1F2)
         p->f1f3 = 1;  /* (FUN_14031FCA0: +0x1F3 latched while +0x1F2) */
-    p->airborne = !p->grounded;  /* FUN_140379880: +0x1F0 = !+0x32 */
+    /* FUN_140379880: +0x1F0 = !+0x32; a +0x6D character is not airborne for its first second off the ground */
+    p->airborne = !p->grounded && !(p->unlifted && p->airtime < 1.0f);
     float d0[3];  /* +0xD0 as this update reads it (then it takes the last integrate's velocity, 0x1402BBE40) */
     cpy3(d0, p->d0);
     cpy3(p->d0, p->hvel);
@@ -463,8 +483,8 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
     if (no_slide) {
         float s = sinf(yaw), c = cosf(yaw);
         v[0] = (c * want[0] + s * want[2]) / dt, v[1] = want[1] / dt, v[2] = (-s * want[0] + c * want[2]) / dt;
-    } else if (p->f1f3 && !p->airborne) {
-        cpy3(v, d0);  /* +0x1F3: +0xD0 carried (two integrates back), the desired displacement ignored */
+    } else if ((p->f1f3 || (p->unlifted && !p->grounded)) && !p->airborne) {
+        cpy3(v, d0);  /* +0x1F3, or +0x6D off the ground: +0xD0 carried (two integrates back), the move ignored */
     } else if (p->airborne) {
         /* the proxy's own velocity out of the last integrate, clamped (DAT_141A2AE54 / 58 / 5C), x / z damped */
         v[0] = p->hvel[0] < -6 ? -6 : p->hvel[0] > 6 ? 6 : p->hvel[0];
@@ -488,6 +508,19 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
     p->ran = 1;
     if (!no_slide)  /* (FUN_1402BBE40: no gravity in states +0x1F2 / +0x1F4 either) */
         v[1] += PX_GRAVITY * dt * gm;  /* (the y part scaled by +0x1E4) */
+    if (p->unlifted) {  /* FUN_1402BC9B0: integrate from the feet (extra down friction 1), then checkSupport */
+        float pos[3];
+        cpy3(pos, p->feet);
+        px_solve_friction(1.0f);
+        integrate(p, pos, v, dt, mask);
+        px_solve_friction(0.0f);
+        cpy3(p->hvel, v);
+        p->lift = 0;
+        p->grounded = check_support(p) || (st & (PX_ST_1F4 | PX_ST_1F2)) || gm < 1.0f;
+        p->airtime = p->grounded ? 0 : p->airtime + dt;  /* (+0x1B4, FUN_1402BC4D0) */
+        cpy3(p->feet, pos);
+        return;
+    }
     float ls = p->ed ? PX_LIFT_ED : PX_LIFT;
     /* the headroom-lowered lift with +0x23C bit 0x20 (FUN_1402BC650); else the static one */
     float l = p->dyn ? lift_of(p, p->feet, ls, mask) : ls;
@@ -510,5 +543,6 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
     float off = sweep(p, pos, ls, x1f8, gm, st, mask);
     if ((st & (PX_ST_1F4 | PX_ST_1F2)) || gm < 1.0f)
         p->grounded = 1;  /* FUN_1402BC4D0 after the update: +0x32 := 1 in these states (never airborne) */
+    p->airtime = p->grounded ? 0 : p->airtime + dt;
     p->feet[0] = pos[0], p->feet[1] = pos[1] + off, p->feet[2] = pos[2];
 }

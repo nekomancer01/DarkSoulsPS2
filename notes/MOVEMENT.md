@@ -261,7 +261,10 @@ the player's alone). The characters' capsules are in each other's integrate cast
 on one is a plane of velocity 0 and priority 0 (a phantom, READ `FUN_140A7C040`), so each holds the other 0.05 m off
 and neither pushes. DSR updates the enemies before the player: an enemy sees the player where it stood at the end of
 the last frame (LIVE). Hollow A's recorded proxy (walks, attacks, pressed on the player) and the player's walking into
-it follow the reference model to under 0.1 mm per update.
+it follow the reference model to under 0.1 mm per update. An omitted character (update-omission level not 0) takes
+DSR's cheaper update, ChrProxy+0x6D (READ `FUN_1402BC9B0`): no lift and no sweep, the move straight from the feet,
+grounded by Havok's `checkSupport` (the manifold's planes solved for 1/60 s from a downward velocity), and the solver's
+extra down static friction at 1 (a slide down a contact plane sticks while no faster than the push into it).
 
 What took the most finding out, and is worth knowing:
 
@@ -350,7 +353,7 @@ the animation; the proxy carries the take-off velocity under a reduced gravity.
 | Row | What |
 |---|---|
 | collision-2 | The proxy's remaining gaps: the +0x6D path (some other characters), the anti-tunnel cast never seen hit |
-| enemy-29 | The enemies' proxies: the TAE gravity ramp, the update order (the player sees them a frame late), the turn-in-place feet |
+| enemy-29 | The enemies' proxies: the update order (the player sees them a frame late), the turn-in-place feet |
 | collision-16 | Walk-offs at sharp edges a frame early or late: the 1/128 m collision grid |
 | collision-18 | Exact sweep ties on coincident surfaces: DSR's float rounding decides |
 | collision-19 | DSR reports a face's own normal where the port's sweep reports an edge contact's |

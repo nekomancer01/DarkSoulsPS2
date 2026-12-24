@@ -1950,6 +1950,11 @@ static int px_step(Enemy *e, float dt, int walking)
     }
     /* the leash (enemy-21) on the character's own moves, a walk or root motion, from the ground */
     const int guard = !e->air && (walking || (e->wc_moves & MV_ROOT)) && (w[0] != 0 || w[2] != 0);
+    /* ChrProxy+0x6D (FUN_140379880 -> FUN_1402BB020): an omitted character (its update-omission level, ChrIns+0x164,
+     * not 0: omit.c's) takes the cheaper update - no lift, no sweep, Havok's checkSupport, extra down friction 1.
+     * LIVE 2026-12-24: the Firelink rat at level 5 had it, the hollows at 0 not; hollow A forced into it
+     * ([0x141C749D0] 1, enematk takes/px/f6d: 597 updates) follows havok/model.py --unlifted to the update */
+    p->unlifted = CHR_OMIT && e->om.level != 0;
     static PxProxy before;
     if (guard)
         before = *p;

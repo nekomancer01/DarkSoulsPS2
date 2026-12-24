@@ -39,6 +39,9 @@ typedef struct {
     float r;                /* ChrProxy+0x228: the capsule's radius, the lift's sphere (the NpcParam hit radius) */
     float h;                /* +0x224: the capsule's height, the lift's headroom (0 .. h; the hit height) */
     unsigned char dyn;      /* +0x23C bit 0x20: the lift's headroom cast and the anti-tunnel cast (the player's) */
+    unsigned char unlifted; /* +0x6D: the next updates take FUN_1402BC9B0's path (an omitted character: no lift, no
+                             * sweep, Havok's checkSupport grounds it, extra down friction 1); the caller sets it */
+    float airtime;          /* +0x1B4: time since the last grounded update */
 } PxProxy;
 
 /* another character's proxy capsule for the casts (px_chars): feet, radius r, height h (axis r .. h - r) */
