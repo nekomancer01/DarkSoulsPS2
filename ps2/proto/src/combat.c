@@ -452,6 +452,14 @@ static float knock_dist(const CombatChr *c, float t)
     return s;
 }
 
+/* Live DSR (shelf enematk replay.py hits; the player turned by enemyrec.py --pyaw so hollow A's attacks came from every
+ * side; the angle on the contact's frame): hits at -42..+18 deg played a00 2002, +45.3..+82 2001, -132..-117 2000,
+ * +138..+153 2003, the player ESD's c1_3(2, 2000 + f222): front |a| < 45 deg, behind |a| > 135, 1 for a > 0 */
+int combat_damage_dir(float a)
+{
+    return a > -0.785398f && a < 0.785398f ? 2 : a >= 2.356194f || a <= -2.356194f ? 3 : a > 0 ? 1 : 0;
+}
+
 void combat_knock_step(CombatChr *c, float dt, float out[2])
 {
     out[0] = out[1] = 0;
