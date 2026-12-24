@@ -2081,7 +2081,7 @@ static int nav_route(Enemy *e, V3 dest, V3 *wp)
  * falls in (3000's window 0.8667-1.0333: tests at anim time 0.8833 ... 1.0500; 3001's 0.8000-0.9333: 0.8167 ...
  * 0.9500): a test at ts when the window was open at ts - 1/60 by DSR's event rule (start <= t, t_prev < end). Each test
  * casts the shape with this frame's orientation from the last test's place of its first dummy poly (the record's first
- * test: none) against the player's hit capsules on the drawn pose (combat_cast, player_first_part); the contact, the
+ * test: no cast, and it finds nothing, combat_cast) against the player's hit capsules on the drawn pose (combat_cast, player_first_part); the contact, the
  * damage sum and the HP write fall in one frame. A 30 Hz frame tests its two 60 Hz frames, the first at the action
  * clip's pose half way, placed half way between last frame's spot and this one's */
 #define HIT_DT (1 / 60.0f)
