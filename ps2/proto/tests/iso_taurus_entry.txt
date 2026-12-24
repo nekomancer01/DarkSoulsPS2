@@ -62,8 +62,10 @@ shot jump_3
 wait 1
 shot jump_landed
 ev expect chr 1010700 ybelow 20
-# 11015382 ends (its flag goes on) once 9061 has played to its end: then the AI is on
-wait 2.5
+# 11015382 ends (its flag goes on) once 9061 (4.33 s) has played to its end: then the AI is on. The shots above freeze
+# the world while they are taken, which holds the event's wait too (~7 s from the trigger here). The old 2.5 s passed
+# only when the boss's type loaded after the trigger: the event's wait was then 0 and the AI came on mid-leap
+wait 6.5
 ev expect flag 11015382 1
 ev expect bossbar 0 1010700
 wait 2

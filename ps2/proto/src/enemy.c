@@ -1873,6 +1873,7 @@ static int sight_line(V3 from, V3 to)
 
 /* MOVE_PROF: the frame's moves (move_by: added up) and the proxy updates (px_step) */
 static unsigned mp_sub[4];  /* MOVE_PROF: ticks in the proxy updates / the leash (nav) */
+static unsigned mp_px[2][3];  /* MOVE_PROF: proxy updates [lifted, +0x6D][ran, skipped still, ticks] */
 static int move_by(Enemy *e, float dx, float dz, int walking)
 {
     (void)walking;
@@ -1895,7 +1896,11 @@ static int move_prof(Enemy *e, float dx, float dz, int walking)
             for (int i = 0; i < 5; i++)
                 printf(" %s %.1f / %.2f / %.1f / %.1f", nm[i], mp_n[i] / 120.0f, mp_t[i] / 120.0f / 294912.0f,
                        mp_c[i] / 120.0f, mp_tiny[i] / 120.0f);
-            printf(" | ms proxy %.2f leash %.2f\n", mp_sub[0] / 120.0f / 294912.0f, mp_sub[1] / 120.0f / 294912.0f);
+            printf(" | ms proxy %.2f leash %.2f | px lifted %.1f ran %.1f still %.2f ms, 6D %.1f ran %.1f still %.2f ms\n",
+                   mp_sub[0] / 120.0f / 294912.0f, mp_sub[1] / 120.0f / 294912.0f, mp_px[0][0] / 120.0f,
+                   mp_px[0][1] / 120.0f, mp_px[0][2] / 120.0f / 294912.0f, mp_px[1][0] / 120.0f, mp_px[1][1] / 120.0f,
+                   mp_px[1][2] / 120.0f / 294912.0f);
+            memset(mp_px, 0, sizeof mp_px);
             memset(mp_sub, 0, sizeof mp_sub);
             memset(mp_n, 0, sizeof mp_n), memset(mp_t, 0, sizeof mp_t), memset(mp_c, 0, sizeof mp_c);
             memset(mp_tiny, 0, sizeof mp_tiny), mp_frames = 0;
@@ -1981,7 +1986,9 @@ static int px_step(Enemy *e, float dt, int walking)
     px_chars(px_list, nenemies + px_player_ok, i);
     for (int k = 0; k < n; k++) {
         const float wk[3] = {w[0] / n, w[1] / n, w[2] / n};
+        unsigned tk = lpass_now();
         px_update(p, wk, 0, dt / n, 0, 1.0f, k == 0 ? st0 : st1, COL_SOLID);
+        mp_px[p->unlifted][p->ran ? 0 : 1]++, mp_px[p->unlifted][2] += lpass_now() - tk;
     }
     px_chars(NULL, 0, -1);
     mp_sub[0] += lpass_now() - t0;
