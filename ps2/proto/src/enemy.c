@@ -307,8 +307,9 @@ static int ntypes;
 static Enemy enemies[MAX_ENEMIES];
 static PxProxy enemy_px[MAX_ENEMIES];  /* each character's proxy (~0.5 KB) */
 /* the characters' capsules every proxy update sees (px_chars): enemies[i] at [i] (r 0: not in the world), the player
- * at [nenemies] where it stood at the end of the last frame (DSR updates the enemies first: hollow A's proxy saw the
- * player there, LIVE 2026-12-24) */
+ * at [nenemies], all where they stood at the end of the last frame (LIVE 2026-12-24: hollow A's proxy saw the player
+ * there; c2500 on the Burg stairs saw every other enemy there, its 523 updates exact against the model with the
+ * last-frame places, up to 6.8 cm off with this frame's) */
 static PxChar px_list[MAX_ENEMIES + 1];
 static V3 px_player_prev;
 static int px_player_ok;
@@ -2052,8 +2053,7 @@ static int px_step(Enemy *e, float dt, int walking)
         if (e->pos.y < FALL_KILL_Y && !e->cc.dead)
             e->cc.hp = -1, e->cc.dead = 1;
     }
-    px_list[i].x = e->pos.x, px_list[i].y = e->pos.y, px_list[i].z = e->pos.z;  /* the later ones see it here */
-    return 0;
+    return 0;  /* (px_list keeps its last-frame place: the other enemies see it there, LIVE) */
 }
 
 /* The way to dest over the navmesh: the next corner, searched again every NAV_REPLAN s or when dest moved > 1 m;
