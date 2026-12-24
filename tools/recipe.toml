@@ -253,7 +253,7 @@ scope = "shared"
 tool = "export_combat.py"
 args = ["{GAME}", "{G}/combat.gd"]
 out = ["{G}/combat.gd"]
-tools = ["export_combat.py", "weapon_moves.py", "export_effects.py", "export_model.py", "ffx.py", "gamedata.py", "havok_anim.py",
+tools = ["export_combat.py", "havok_ragdoll.py", "weapon_moves.py", "export_effects.py", "export_model.py", "ffx.py", "gamedata.py", "havok_anim.py",
          "resample.py", "souls.py"]
 
 # New-game progression (src/progress.c): CharaInitParam of the starting class
@@ -285,8 +285,8 @@ goal = true
 args = ["{GAME}", "{D}/weapons.pak"]
 out = ["{D}/weapons.pak"]
 inputs = ["{SRC}/weapres.h"]  # (WR_REGION_KB: the budget check fails the build when a loadout does not fit)
-tools = ["export_weapons.py", "export_model.py", "export_player.py", "export_combat.py", "weapon_moves.py", "anim_vr.py",
-         "gamedata.py", "chunkfile.py", "pack.py", "native/lz4pack.c", "resample.py", "havok_anim.py", "souls.py",
+tools = ["export_weapons.py", "export_model.py", "export_player.py", "export_combat.py", "havok_ragdoll.py", "weapon_moves.py",
+         "anim_vr.py", "gamedata.py", "chunkfile.py", "pack.py", "native/lz4pack.c", "resample.py", "havok_anim.py", "souls.py",
          "export_effects.py", "ffx.py", "material.py", "dsr_light.py", "srcsum.py", "area.py"]  # (the bullets' models: the sfx bundles)
 
 # HUD and menus: DSR's menu sprites (menu.drb layout), DSFont24, item icons, English FMG text
