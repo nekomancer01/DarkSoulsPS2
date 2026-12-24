@@ -87,12 +87,12 @@
  * A load counts twice the model: its model.bin buffer takes the heap when the arena has no room, beside the compact
  * copy (the Taurus Demon's load took RAM to 278 KB under the bridge, ISO 2026-11-06) */
 #define STREAM_RAM_FLOOR (1536u << 10)
-#ifndef CHR_PUSH_WEIGHT
-#define CHR_PUSH_WEIGHT 1  /* the player / enemy capsule push shared by NpcParam weight (0 = the enemy takes it all) */
-#endif
-#define PLAYER_WEIGHT 100.0f  /* kg (ASSUMED: the human NpcParam rows) */
+/* The player's and an enemy's capsules block each other's moves at the two radii + keepDistance (0.05, the proxy's
+ * PX_KEEP); neither pushes the other (enemy_block_player, player_block). Live DSR, AllNoMove off (shelf enematk): the
+ * player running into idle hollow A stopped at 0.8500 m and slid round it at 0.851-0.852, the hollow unmoved; hollow
+ * A's attacks 3000 / 3002, root motion into the standing player, held at 0.850 for 14 frames, the player unmoved */
+#define CHR_KEEP 0.05f
 int enemy_ai_all_off;
-int enemy_no_move;  /* test scripts (nomove 1): DSR's ChrDbg AllNoMove - the player's capsule pushes no enemy */
 #ifndef ENEMY_TMP_GENTLE
 #define ENEMY_TMP_GENTLE 1  /* arena_get: never clear drawn cells while the heap has room (0 = the old order) */
 #endif
@@ -138,7 +138,7 @@ typedef struct {
     float def_type_pct[3];    /* NpcParam def_slash / def_blow / def_thrust: % on def_phys against typed attacks */
     float nose_dist, ear_ang_x, ear_ang_y;  /* NpcThinkParam (read by the AI) */
     int skip_arrival_visible_check;
-    float weight;             /* NpcParam weight (kg): how far the player's capsule pushes it (CHR_PUSH_WEIGHT) */
+    float weight;             /* NpcParam weight (kg; no use: characters do not push each other, CHR_KEEP) */
     float lock_dist;          /* NpcParam lockDist (m): the lock-on's extra radius (combat.c) */
     unsigned short atk_rate[4];  /* x1000: its resident SpEffects' attack power rates (physics, magic, fire, thunder;
                                   * the area tier 7002: 1125). hp / def_* have those rows' rates in already */
@@ -237,6 +237,7 @@ typedef struct {
     float act_t, act_prev_t;
     int act_loop;
     unsigned act_serial;
+    unsigned test_act;  /* test scripts (chract): act_serial + 1 of the action a script started (it faces the player) */
     /* locomotion */
     int loco_enabled, loco_anim;
     float loco_t;
@@ -1867,12 +1868,27 @@ static int wall_between(const Enemy *e, const float p[3])
 
 static unsigned mp_sub[4];  /* MOVE_PROF: ticks in col_walk / leash (nav) / wall ray / ledge floor, all moves */
 #define MP_SUB(i, x) ({ unsigned mp_t0_ = lpass_now(); __typeof__(x) mp_r_ = (x); mp_sub[i] += lpass_now() - mp_t0_; mp_r_; })
+/* the player's capsule blocks an enemy's move (CHR_KEEP): a move ending inside the two radii + keepDistance ends on
+ * that circle instead, round the player (the slide); the player is not moved */
+static void player_block(const Enemy *e, float *dx, float *dz)
+{
+    const Player *pl = last_player;
+    if (!pl || e->var->radius <= 0 || pl->pos.y + COL_PLAYER_H < e->pos.y || pl->pos.y > e->pos.y + e->var->height)
+        return;
+    const float x = e->pos.x + *dx - pl->pos.x, z = e->pos.z + *dz - pl->pos.z, d = sqrtf(x * x + z * z);
+    const float min = e->var->radius + COL_PLAYER_R + CHR_KEEP;
+    if (d >= min || d < 1e-4f)
+        return;
+    *dx = pl->pos.x + x * (min / d) - e->pos.x, *dz = pl->pos.z + z * (min / d) - e->pos.z;
+}
+
 static int move_by(Enemy *e, float dx, float dz, int walking)
 {
     if (!e->air && (mv_tag == MV_ROOT || mv_tag == MV_WALK) && (e->sep_c[0] != 0 || e->sep_c[1] != 0)) {
         dx += e->sep_c[0], dz += e->sep_c[1];
         e->sep_c[0] = e->sep_c[1] = 0;
     }
+    player_block(e, &dx, &dz);
     e->wc_moves |= mv_tag | (e->air ? MV_AIR : 0);
     if (e->ev && e->ev->no_maphit) {  /* 2004[31]: through the map */
         e->pos.x += dx, e->pos.z += dz;
@@ -2278,8 +2294,11 @@ static void update_one(Enemy *e, Player *pl, float dt)
             printf("ai: state %d %s entity %d %d -> %d dist %.1f dy %.1f\n", e->index, e->ct->name, e->entity, st0,
                    e->ai.state, (double)v3dist(e->pos, pl->pos), (double)(pl->pos.y - e->pos.y));
     }
-    else if (!e->cc.dead)
+    else if (!e->cc.dead) {
         e->ai.out = (AiOut){.req = -1, .guard = -1};  /* logic off / special wait: stands still */
+        if (e->test_act == e->act_serial + 1 && playing)  /* chract: the Attack goal's turn while it plays (ai.c) */
+            e->ai.out.face = 1, e->ai.out.face_yaw = atan2f(pl->pos.x - e->pos.x, pl->pos.z - e->pos.z);
+    }
     LG_END_X(ai, LG_AI);
     e->req = e->cc.dead ? -1 : o->req;
     /* a destination: the way there over the navmesh replaces the straight line */
@@ -2418,6 +2437,10 @@ static void update_one(Enemy *e, Player *pl, float dt)
         float d = wrap(o->face_yaw - e->yaw), step = e->var->turn * (PI / 180) * dt;
         e->yaw = wrap(e->yaw + (d > step ? step : d < -step ? -step : d));
     }
+    if (e->test_act == e->act_serial + 1 && e->act >= 0 && !act_ended(e) && test_active())  /* chract: per frame */
+        printf("enemy: act %d frame %u t %.4f pos %.4f %.4f %.4f yaw %.4f player %.4f %.4f %.4f\n", e->index, frame,
+               (double)e->act_t, (double)e->pos.x, (double)e->pos.y, (double)e->pos.z, (double)e->yaw,
+               (double)pl->pos.x, (double)pl->pos.y, (double)pl->pos.z);
 
     /* pose: only for characters on screen or inside an attack window (the hit capsules read it); beyond
      * ANIM_LOD_DIST every other frame (CHR pass budget) */
@@ -2925,17 +2948,7 @@ void enemy_update(Player *pl, float dt)
     for (int i = 0; i < na; i++) {
         if (!act[i]->ct->drawable)
             continue;
-        {
-            /* CHR_PUSH_WEIGHT (default on; 0 = the enemy takes the whole push, the old path): the overlap is
-             * shared by weight, the enemy moving PLAYER_WEIGHT / (both) of it and the player the rest (Havok
-             * character proxies push each other by mass: the Taurus Demon, NpcParam weight 500 kg, was shoved around
-             * like a hollow, Ame's report 2026-11-17 21:31 t 352.8). PLAYER_WEIGHT ASSUMED: the player's own row is
-             * not decoded; most human NpcParam rows say 100 kg */
-            float w = act[i]->var->weight > 1 ? act[i]->var->weight : PLAYER_WEIGHT;
-            float share = enemy_no_move ? 0.0f : CHR_PUSH_WEIGHT ? PLAYER_WEIGHT / (PLAYER_WEIGHT + w) : 1.0f;
-            /* (the player's own share is taken in its move: enemy_block_player) */
-            separate(act[i], pl->pos, COL_PLAYER_R, share);
-        }
+        /* (the player: no push either way, each blocks the other's move: player_block, enemy_block_player) */
         for (int j = i + 1; j < na; j++) {
             if (!act[j]->ct->drawable)
                 continue;
@@ -3264,10 +3277,9 @@ int enemy_kill_near(V3 p, float r)
 }
 
 /* The player's move against the characters' capsules (player_move.c, each proxy step): a living enemy within reach
- * height-wise blocks the player at the two radii + keepDistance (0.05, the proxy's PX_KEEP), the player's part of it
- * (all of it with enemy_no_move; else its weight share, the rest left to the enemy's separate()). Live DSR (the damage
+ * height-wise blocks the player at the two radii + keepDistance (CHR_KEEP), the enemy unmoved. Live DSR (the damage
  * rig, AllNoMove hollow): a Longsword R1 from 1.1 m stopped at 0.85 m = 0.4 + 0.4 + 0.05 from the hollow; the port had
- * walked to 0.42 m and was pushed out after */
+ * walked to 0.42 m and was pushed out after. AllNoMove off: the same (CHR_KEEP) */
 void enemy_block_player(float pos[3], float r, float h)
 {
     for (int i = 0; i < nenemies; i++) {
@@ -3277,12 +3289,10 @@ void enemy_block_player(float pos[3], float r, float h)
         if (pos[1] + h < e->pos.y || pos[1] > e->pos.y + e->var->height)
             continue;
         const float dx = pos[0] - e->pos.x, dz = pos[2] - e->pos.z, d = sqrtf(dx * dx + dz * dz);
-        const float min = r + e->var->radius + 0.05f;
+        const float min = r + e->var->radius + CHR_KEEP;
         if (d >= min || d < 1e-4f)
             continue;
-        const float w = e->var->weight > 1 ? e->var->weight : PLAYER_WEIGHT;
-        const float share = enemy_no_move ? 0.0f : CHR_PUSH_WEIGHT ? PLAYER_WEIGHT / (PLAYER_WEIGHT + w) : 1.0f;
-        const float k = (min - d) * (1 - share) / d;
+        const float k = (min - d) / d;
         pos[0] += dx * k, pos[2] += dz * k;
     }
 }
@@ -3302,6 +3312,7 @@ int enemy_act_near(V3 p, float r, int anim)
     if (!best)
         return 0;
     start_action(best, anim, 0, 0.25f, 0);
+    best->test_act = best->act_serial + 1;
     printf("enemy: test act %d %s plays %d (%s) frame %u\n", best->index, best->ct->name, anim,
            best->act_info ? "in its chr.bin" : "NOT in its chr.bin", frame);
     return 1;
