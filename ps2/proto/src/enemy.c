@@ -2065,6 +2065,9 @@ static void attack_sweeps(Enemy *e)
         int h = combat_sweep(fa, fb, w->radius, &atk);
         if (h)
             ev_chr_player_hit(e->entity);  /* EMEVD 4[01] with the player as target */
+        if (h && test_active())
+            printf("enemy: hit %d frame %u act %d t %.4f window %.4f-%.4f core %d\n", e->index, frame, e->act,
+                   (double)e->act_t, (double)w->start, (double)w->end, atk.core);
         hits_on_player += h;
     }
 }
@@ -3267,6 +3270,26 @@ void enemy_block_player(float pos[3], float r, float h)
         const float k = (min - d) * (1 - share) / d;
         pos[0] += dx * k, pos[2] += dz * k;
     }
+}
+
+/* chract: an action replayed from a DSR take (shelf enematk): the AI's choice played as the ESD would start it
+ * (start_action, DSR's 0.25 s blend from what plays); logged with the frame, as each hit of it (attack_sweeps) */
+int enemy_act_near(V3 p, float r, int anim)
+{
+    Enemy *best = NULL;
+    float bd = r * r;
+    for (int i = 0; i < nenemies; i++) {
+        Enemy *e = &enemies[i];
+        float dx = e->pos.x - p.x, dy = e->pos.y - p.y, dz = e->pos.z - p.z, d = dx * dx + dy * dy + dz * dz;
+        if (!e->cc.dead && e->registered && d < bd)
+            best = e, bd = d;
+    }
+    if (!best)
+        return 0;
+    start_action(best, anim, 0, 0.25f, 0);
+    printf("enemy: test act %d %s plays %d (%s) frame %u\n", best->index, best->ct->name, anim,
+           best->act_info ? "in its chr.bin" : "NOT in its chr.bin", frame);
+    return 1;
 }
 
 int enemy_set_hp_near(V3 p, float r, int hp)
