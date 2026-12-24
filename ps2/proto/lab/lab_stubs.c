@@ -146,11 +146,10 @@ void r_vram_free_clut(u32 vram, int clut_psm) { (void)vram, (void)clut_psm; }
 void r_vram_free_tex(u32 vram, int w, int h, int psm) { (void)vram, (void)w, (void)h, (void)psm; }
 void g2d_tex_upload(GSGLOBAL *gs, GSTEXTURE *t) { (void)gs, (void)t; }
 void dmaKit_wait_fast(void) {}
-void vu1_skin_add_pkt(GSTEXTURE *t, int st, int cull, int tris, const float *tint, const void *pa, const void *pb,
-                      const void *nrm, const void *st_or_col, int spec_k, const void *ms, const void *pkt, int pkt_bytes)
+void vu1_skin_add_pkt(GSTEXTURE *t, int st, int cull, int tris, const float *tint, int spec_k, int ms,
+                      const void *pkt, int pkt_bytes)
 {
-    (void)t, (void)st, (void)cull, (void)tris, (void)tint, (void)pa, (void)pb, (void)nrm, (void)st_or_col, (void)spec_k,
-        (void)ms, (void)pkt, (void)pkt_bytes;
+    (void)t, (void)st, (void)cull, (void)tris, (void)tint, (void)spec_k, (void)ms, (void)pkt, (void)pkt_bytes;
 }
 void vu1_skin_begin(const void *palette, int bones, const unsigned char *win, int nwin) { (void)palette, (void)bones, (void)win, (void)nwin; }
 void vu1_skin_light(const float amb[3], const float sun[3]) { (void)amb, (void)sun; }
@@ -158,12 +157,13 @@ void vu1_skin_lights(const float sun_dir[3], int np, const float (*dir)[3], cons
 {
     (void)sun_dir, (void)np, (void)dir, (void)col;
 }
-/* the skin streams' layout as vu1.c builds it (model.c fills the streams; the VIF codes are left zero here) */
-int vu1_skin_packet(void *buf, int tris, int textured, int ms, void *streams[5])
+/* the skin streams' layout as vu1.c builds it (model.c fills the streams; the VIF codes are left zero here): five
+ * vertex streams of `verts` entries, then the triangle stream (u8 x3 per triangle) */
+int vu1_skin_packet(void *buf, int tris, int verts, int textured, int ms, void *streams[6])
 {
-    int n = tris * 3, q16 = (n * 8 + 15) / 16, q8 = (n * 4 + 15) / 16, at = 0;
+    int n = verts, q16 = (n * 8 + 15) / 16, q8 = (n * 4 + 15) / 16, at = 0;
     u32 *w = buf;
-    for (int s = 0; s < 5; s++) {
+    for (int s = 0; s < 6; s++) {
         if (s == 3 && !ms) {
             if (streams)
                 streams[3] = NULL;
@@ -171,7 +171,7 @@ int vu1_skin_packet(void *buf, int tris, int textured, int ms, void *streams[5])
         }
         if (w && streams)
             streams[s] = w + at * 4 + 4;
-        at += 1 + (s == 3 || (s == 4 && !textured) ? q8 : q16);
+        at += 1 + (s == 5 ? (tris * 3 + 15) / 16 : s == 3 || (s == 4 && !textured) ? q8 : q16);
     }
     return at * 16;
 }
