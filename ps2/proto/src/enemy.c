@@ -1965,6 +1965,18 @@ static int move_prof(Enemy *e, float dx, float dz, int walking)
 #define move_by move_prof
 
 
+/* The ground under a character at (x, z), its feet from top down to bottom: where DSR's character proxy's ground sweep
+ * holds it, a sphere of COL_SWEEP_K x its radius (col_sphere_floor), as col_walk. Live (2026-12-24, the hollows' paths
+ * of nine DSR takes on Firelink's slope fed to the port's proxy, 6,863 moving frames): the proxy gives DSR's height to
+ * 1.9 mm (mean; p95 3.3 mm), the sphere alone 2.4 mm (p95 7 mm), the old point floor (col_floor) 2.0 cm lower (p95
+ * 3.9 cm, up to 15 cm). The player's own path there: the proxy 2.0 mm too (the port's collision grid). The sphere's
+ * radius follows the character's (the hollow's 0.4 m: its proxy's, as the 0.85 m keep between characters); for other
+ * radii ASSUMED (enemy-29) */
+static int enemy_floor(const Enemy *e, float x, float z, float top, float bottom, unsigned mask, ColHit *hit)
+{
+    return col_sphere_floor(x, z, top, bottom, COL_SWEEP_K * e->var->radius, mask, hit);
+}
+
 /* Gravity for an airborne character (as the player: 9.8 m/s^2, at most 50 m/s down, collision-2): lands on the
  * collision floor; a kill plane / lethal fall triangle or y below FALL_KILL_Y kills it; a landing takes the player's
  * fall damage as a share of its HP (ASSUMED for enemies: combat_fall_rate, 5 m .. 20 m) */
@@ -1978,7 +1990,7 @@ static void fall_step(Enemy *e, float dt)
         e->vy = -50;
     float y = e->pos.y + e->vy * dt;
     ColHit hit;
-    if (col_floor(e->pos.x, e->pos.z, e->pos.y + 0.05f, y, COL_SOLID | COL_DEATH, &hit)) {
+    if (enemy_floor(e, e->pos.x, e->pos.z, e->pos.y + 0.05f, y, COL_SOLID | COL_DEATH, &hit)) {
         if (test_active() && e->fall_y0 - hit.y > WC_FALL_M)  /* a long fall: from where, by what move */
             printf("enemy: fell %d %s entity %d block %d %.1f m to %.2f %.2f %.2f (left the ground at y %.2f), floor tri "
                    "%d/%d filter %u, moves%s%s%s%s r %.2f\n", e->index, e->ct->name, e->entity, e->block,
@@ -2025,7 +2037,7 @@ static void root_rise(Enemy *e, float dy, int may_land)
         return;
     }
     ColHit hit;
-    if (col_floor(e->pos.x, e->pos.z, e->pos.y + 0.05f, e->pos.y + dy, COL_SOLID | COL_DEATH, &hit)) {
+    if (enemy_floor(e, e->pos.x, e->pos.z, e->pos.y + 0.05f, e->pos.y + dy, COL_SOLID | COL_DEATH, &hit)) {
         e->pos.y = hit.y, e->air = 0, e->vy = 0, e->root_fly = 0, e->fly_landed = e->act_serial + 1u;
         if ((1u << hit.hit_filter) & COL_DEATH && !e->cc.dead)
             e->cc.hp = -1, e->cc.dead = 1;
@@ -3200,7 +3212,7 @@ int enemy_entity_warp(int entity, const float pos[3], float yaw)
         if (e->entity != entity)
             continue;
         ColHit h;
-        int ok = col_floor(pos[0], pos[2], pos[1] + 2, pos[1] - 5, COL_SOLID, &h);
+        int ok = enemy_floor(e, pos[0], pos[2], pos[1] + 2, pos[1] - 5, COL_SOLID, &h);
         e->pos = v3(pos[0], ok ? h.y : pos[1], pos[2]);
         e->yaw = yaw, e->air = 0, e->vy = 0, e->root_fly = 0, e->fall_y0 = e->pos.y;
         if (test_active())
@@ -3319,7 +3331,7 @@ int enemy_warp_near(const float at[3], const float to[3], int set_yaw, float yaw
     if (!best)
         return 0;
     ColHit h;
-    const int ok = !fall && col_floor(to[0], to[2], to[1] + 1, to[1] - 2, COL_SOLID, &h);
+    const int ok = !fall && enemy_floor(best, to[0], to[2], to[1] + 1, to[1] - 2, COL_SOLID, &h);
     best->pos = v3(to[0], ok ? h.y : to[1], to[2]);
     best->air = fall != 0, best->vy = 0, best->root_fly = 0, best->fall_y0 = best->pos.y;
     if (set_yaw)

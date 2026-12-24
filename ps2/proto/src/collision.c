@@ -1299,7 +1299,7 @@ int col_walk(float pos[3], float dx, float dz, float r, float height, float step
 {
     ColHit h;
     col_move(pos, dx, dz, r, height, step_up, mask);
-    if (!col_floor(pos[0], pos[2], pos[1] + step_up, pos[1] - step_down, mask, &h))
+    if (!col_sphere_floor(pos[0], pos[2], pos[1] + step_up, pos[1] - step_down, COL_SWEEP_K * r, mask, &h))
         return 0;
     pos[1] = h.y;
     if (hit)
