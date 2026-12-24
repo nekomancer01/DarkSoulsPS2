@@ -203,3 +203,73 @@ int px_cast_tri(const float p[3], const float q[3], const float d[3], float r, c
         *hit_f = f, cpy3(hit_n, n), *hit_gap = gap, out |= PX_CAST_HIT;
     return out;
 }
+
+/* the closest points' normal between two segments (from y to x); coincident: up (as the model) */
+static float seg_seg_n(const float *p, const float *q, const float *s0, const float *s1, float *n)
+{
+    float x[3], y[3], v[3];
+    seg_seg(p, q, s0, s1, x, y);
+    sub3(x, y, v);
+    float dist = sqrtf(dot3(v, v));
+    if (dist > 1e-9f)
+        n[0] = v[0] / dist, n[1] = v[1] / dist, n[2] = v[2] / dist;
+    else
+        n[0] = 0, n[1] = 1, n[2] = 0;
+    return dist;
+}
+
+int px_cast_seg(const float p[3], const float q[3], const float d[3], float r, const float s0[3], const float s1[3],
+                float start_tol, float max_extra, float *start_gap, float start_n[3], float *hit_f, float hit_n[3],
+                float *hit_gap)
+{
+    float n[3];
+    float len = sqrtf(dot3(d, d));
+    float d0 = seg_seg_n(p, q, s0, s1, n);
+    if (d0 - r >= start_tol + len)
+        return 0;
+    float gap = d0 - r;
+    int out = 0;
+    if (gap < start_tol) {
+        *start_gap = gap, cpy3(start_n, n);
+        out |= PX_CAST_START;
+    }
+    if (len < 1e-9f)
+        return out;
+    float path = dot3(d, n);
+    if (!(gap + path <= 0 && max_extra + path < 0))
+        return out;
+    if (gap <= PX_CAST_EARLY_OUT) {
+        if (gap <= 0 || gap <= -path)
+            *hit_f = 0, cpy3(hit_n, n), *hit_gap = gap, out |= PX_CAST_HIT;
+        return out;
+    }
+    float f = 0;
+    int ok = 0, it;
+    for (it = 0; it < PX_CAST_ITERS; it++) {
+        f += gap / -path;
+        if (f > 1)
+            break;
+        float pf[3], qf[3];
+        lerp3(p, d, f, pf), lerp3(q, d, f, qf);
+        float dist = seg_seg_n(pf, qf, s0, s1, n);
+        if (dist < 1e-9f) {
+            ok = 1;
+            break;
+        }
+        path = dot3(d, n);
+        if (path >= 0)
+            break;
+        gap = dist - r;
+        if (-path < f * -path + gap)
+            break;
+        if (gap <= PX_CAST_EARLY_OUT) {
+            ok = 1;
+            break;
+        }
+    }
+    if (it == PX_CAST_ITERS)
+        ok = f <= 1;
+    if (ok && f <= 1)
+        *hit_f = f, cpy3(hit_n, n), *hit_gap = gap, out |= PX_CAST_HIT;
+    return out;
+}

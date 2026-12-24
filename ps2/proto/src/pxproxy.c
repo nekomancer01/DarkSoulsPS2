@@ -12,10 +12,11 @@
 #include "pxproxy.h"
 #include "pxsolve.h"
 
-/* Havok proxy (live, hkpCharacterProxy offsets) */
-#define PX_R 0.4f               /* capsule radius; axis 0.4 .. 1.1 above the proxy position (shape phantom, live) */
-#define PX_AXIS_A 0.4f
-#define PX_AXIS_B 1.1f
+/* Havok proxy (live, hkpCharacterProxy offsets); the shape is the character's (px_shape): the player's capsule r 0.4,
+ * axis 0.4 .. 1.1 above the proxy position (shape phantom, live) */
+#define PX_R (p->r)
+#define PX_AXIS_A (p->r)
+#define PX_AXIS_B (p->h - p->r)
 #define PX_KEEP 0.05f           /* +0xA8 keepDistance */
 #define PX_KEEP_TOL 0.1f        /* +0xAC keepContactTolerance */
 #define PX_ANGLE_SENS 10.0f     /* +0xB0 contactAngleSensitivity */
@@ -28,9 +29,9 @@
 /* DSR around Havok (ChrProxy, live / exe) */
 #define PX_LIFT 0.31f           /* +0xE4 */
 #define PX_LIFT_ED 0.8f         /* +0xE8, with the +0xED material class (FUN_1402BC4D0 copies it to +0x6C) */
-#define PX_HEADROOM 1.5f        /* +0x224: the lift cast's length */
-#define PX_LIFT_R 0.4f          /* +0x228: the lift cast's sphere */
-#define PX_SWEEP_R 0.32f        /* 0.8 x +0x228 (DAT_1412B1A24) */
+#define PX_HEADROOM (p->h)      /* +0x224: the lift cast's length (the player's 1.5) */
+#define PX_LIFT_R (p->r)        /* +0x228: the lift cast's sphere (0.4) */
+#define PX_SWEEP_R (0.8f * p->r) /* 0.8 x +0x228 (DAT_1412B1A24; the player's 0.32) */
 #define PX_SWEEP_D 0.8f         /* +0xE0: the sweep's reach below the lift */
 #define PX_SWEEP_START 0.01f    /* DAT_141A2AE74 */
 #define PX_GRAVITY -9.8f        /* world gravity (live) */
@@ -100,6 +101,15 @@ static int cast_fn(const ColTri *t, void *u)
     return 0;
 }
 
+/* the other characters' capsules (px_chars) */
+static const PxChar *chars;
+static int nchars, self_char = -1;
+
+void px_chars(const PxChar *c, int n, int self)
+{
+    chars = c, nchars = n, self_char = self;
+}
+
 /* Havok's linear cast (hkpWorld::linearCast, the iterative cast per triangle) of the segment base + a..b up (a == b:
  * a sphere) with radius r along d */
 static void cast(Cast *k, const float base[3], float a, float b, float r, const float d[3], float tol, float mx,
@@ -115,6 +125,31 @@ static void cast(Cast *k, const float base[3], float a, float b, float r, const 
         lo[i] = (d[i] < 0 ? m0 + d[i] : m0) - r - tol, hi[i] = (d[i] > 0 ? m1 + d[i] : m1) + r + tol;
     }
     col_each_tri(lo, hi, mask, cast_fn, k);
+    /* the other characters' proxy capsules, in the capsule casts only (integrate's: LIVE 2026-12-24, hollow A's proxy
+     * against the player's capsule, havok/model.py --others: every update with the contact to 0.1 mm; the sweep, lift
+     * and support spheres do not see them there); after the map's triangles at equal fractions */
+    for (int i = 0; a != b && i < nchars; i++) {
+        const PxChar *o = &chars[i];
+        if (i == self_char || o->r <= 0)
+            continue;
+        const float s0[3] = {o->x, o->y + o->r, o->z}, s1[3] = {o->x, o->y + o->h - o->r, o->z};
+        if (s0[0] + o->r < lo[0] || s0[0] - o->r > hi[0] || s0[2] + o->r < lo[2] || s0[2] - o->r > hi[2] ||
+            s1[1] + o->r < lo[1] || s0[1] - o->r > hi[1])
+            continue;
+        float sg, sn[3], hf, hn[3], hg;
+        int fl = px_cast_seg(k->p, k->q, k->d, k->r + o->r, s0, s1, k->tol, k->mx, &sg, sn, &hf, hn, &hg);
+        if ((fl & PX_CAST_START) && k->want_starts && k->nstart < PX_STARTS_MAX) {
+            PxContact *s = &k->starts[k->nstart++];
+            cpy3(s->n, sn), s->d = sg, s->tri = i, s->block = PX_CHAR_BLOCK;
+        }
+        if ((fl & PX_CAST_HIT) && k->nhit < PX_HITS_MAX) {
+            int j = k->nhit++;
+            while (j > 0 && k->hits[j - 1].f > hf)
+                k->hits[j] = k->hits[j - 1], j--;
+            PxHit *h = &k->hits[j];
+            h->f = hf, cpy3(h->c.n, hn), h->c.d = hg, h->c.tri = i, h->c.block = PX_CHAR_BLOCK, h->material = 0;
+        }
+    }
     if (a == b && k->nhit > 1) {
         /* a sphere cast (the sweep, the lift, the support test: one closest hit kept): of the hits at the first
          * fraction (to 1e-5: one edge seen from several triangles; above float noise, under the 2.8e-5 DSR resolved by
@@ -227,7 +262,7 @@ static int constraints(const PxProxy *p, PxPlane *pl)
         cpy3(q->n, p->man[i].n);
         q->w = p->man[i].d - PX_KEEP;
         q->v[0] = q->v[1] = q->v[2] = 0;
-        q->prio = 2;  /* the fixed map */
+        q->prio = p->man[i].block == PX_CHAR_BLOCK ? 0 : 2;  /* the fixed map; another character's phantom: 0 */
         if (q->w < -PX_EPS) {
             float s = PX_RECOVER * -q->w;
             q->v[0] = q->n[0] * s, q->v[1] = q->n[1] * s, q->v[2] = q->n[2] * s;
@@ -317,7 +352,7 @@ static void set_material(PxProxy *p, unsigned char m)
 }
 
 /* the lift (FUN_1402BD420): a sphere cast up the headroom from the lifted feet; a hit lowers the lift (to 0 at most) */
-static float lift_of(const float feet[3], float ls, unsigned mask)
+static float lift_of(const PxProxy *p, const float feet[3], float ls, unsigned mask)
 {
     static Cast k;
     const float base[3] = {feet[0], feet[1] + ls, feet[2]}, d[3] = {0, PX_HEADROOM, 0};
@@ -328,11 +363,12 @@ static float lift_of(const float feet[3], float ls, unsigned mask)
     return l > 0 ? l : 0;
 }
 
-/* the still character's support test (FUN_1402BD650): a sphere r 0.1 from feet + 0.01 down 0.32 */
-static int supported(const float feet[3], unsigned mask)
+/* the still character's support test (FUN_1402BD650): a sphere r 0.1 from feet + 0.01 down 0.8 x the capsule radius
+ * (the player's 0.32) */
+static int supported(const PxProxy *p, const float feet[3], unsigned mask)
 {
     static Cast k;
-    const float base[3] = {feet[0], feet[1] + 0.01f, feet[2]}, d[3] = {0, -0.32f, 0};
+    const float base[3] = {feet[0], feet[1] + 0.01f, feet[2]}, d[3] = {0, -0.8f * p->r, 0};
     cast(&k, base, 0, 0, 0.1f, d, PX_EPS, PX_EPS, 0, mask);
     return k.nhit > 0;
 }
@@ -404,6 +440,12 @@ void px_init(PxProxy *p, const float feet[3])
     p->gn[1] = 1;
     p->grounded = 1;
     p->gtri = p->gblock = -1;
+    px_shape(p, 0.4f, 1.5f, 1);
+}
+
+void px_shape(PxProxy *p, float r, float h, int dyn)
+{
+    p->r = r, p->h = h, p->dyn = (unsigned char)(dyn != 0);
 }
 
 void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, float gm, unsigned st, unsigned mask)
@@ -438,7 +480,7 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
     }
     /* a still, supported character skips the Havok step (FUN_1402BB150) */
     p->ran = 0;
-    if (dot3(v, v) <= PX_STILL2 && supported(p->feet, mask)) {
+    if (dot3(v, v) <= PX_STILL2 && supported(p, p->feet, mask)) {
         if ((st & (PX_ST_1F4 | PX_ST_1F2)) || gm < 1.0f)
             p->grounded = 1;  /* (FUN_1402BB150 does the same for a skipped update) */
         return;
@@ -447,7 +489,8 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
     if (!no_slide)  /* (FUN_1402BBE40: no gravity in states +0x1F2 / +0x1F4 either) */
         v[1] += PX_GRAVITY * dt * gm;  /* (the y part scaled by +0x1E4) */
     float ls = p->ed ? PX_LIFT_ED : PX_LIFT;
-    float l = lift_of(p->feet, ls, mask);
+    /* the headroom-lowered lift with +0x23C bit 0x20 (FUN_1402BC650); else the static one */
+    float l = p->dyn ? lift_of(p, p->feet, ls, mask) : ls;
     p->lift = l;
     float pos[3] = {p->feet[0], p->feet[1] + l, p->feet[2]}, pre[3];
     cpy3(pre, pos);
@@ -455,7 +498,7 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
     cpy3(p->hvel, v);
     /* the anti-tunnel cast (FUN_1402BC870): a capsule r 0.2 along the integrate's move; a hit cuts it there */
     float dm[3] = {pos[0] - pre[0], pos[1] - pre[1], pos[2] - pre[2]};
-    if (dot3(dm, dm) > 0) {
+    if (p->dyn && dot3(dm, dm) > 0) {  /* (with +0x23C bit 0x20) */
         static Cast k;
         cast(&k, pre, PX_AXIS_A, PX_AXIS_B, 0.2f, dm, PX_EPS, PX_EPS, 0, mask);
         if (k.nhit && k.hits[0].f >= 0 && k.hits[0].f <= 1)

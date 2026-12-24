@@ -57,7 +57,6 @@ _Static_assert(sizeof(ColPage) == 32, "ColPage");
 /* COL_SCAN (frame-time pass 2026-11-09): each_tri2's list loop tests the
  * triangle's integer box before its v1 number / stamp lookups and takes the fragment's vertex and number tables once
  * (iso_ame_report3 caves: ~5000 list entries a frame for ~250 triangles tested) */
-#define COL_MOVE_MAX 20.0f  /* metres per call; larger moves are refused */
 
 /* One collision.bin per world block (src/world.c), all in one world frame. The queries below take the block they run
  * on; the public functions loop over the loaded blocks and skip those whose bounds the query cannot touch. */
@@ -1278,33 +1277,6 @@ int col_ray(const float from[3], const float to[3], unsigned mask, ColHit *hit)
     if (found && hit)
         *hit = best;
     return found;
-}
-
-int col_move(float pos[3], float dx, float dz, float r, float height, float step, unsigned mask)
-{
-    float len = sqrtf(dx * dx + dz * dz);
-    if (!(len < COL_MOVE_MAX))  /* also NaN: a saturated move would otherwise loop ~2^31 substeps on the EE */
-        return 0;
-    int n = (int)(len / (r * 0.5f)) + 1, touched = 0;
-    for (int i = 0; i < n; i++) {
-        pos[0] += dx / n;
-        pos[2] += dz / n;
-        touched |= col_push_capsule(pos, r, height, step, mask) > 0;
-    }
-    return touched;
-}
-
-int col_walk(float pos[3], float dx, float dz, float r, float height, float step_up, float step_down, unsigned mask,
-             ColHit *hit)
-{
-    ColHit h;
-    col_move(pos, dx, dz, r, height, step_up, mask);
-    if (!col_sphere_floor(pos[0], pos[2], pos[1] + step_up, pos[1] - step_down, COL_SWEEP_K * r, mask, &h))
-        return 0;
-    pos[1] = h.y;
-    if (hit)
-        *hit = h;
-    return 1;
 }
 
 static int ray1(ColBlock *cb, const float from[3], const float to[3], unsigned mask, ColHit *hit)

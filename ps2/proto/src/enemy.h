@@ -93,7 +93,11 @@ extern int enemy_active, enemy_drawn;
 /* test scripts' "ai 0": every character's logic off, as DSR's debug flag ChrDbg AllNoUpdateAI (they stand where they
  * are, their ESD still runs): a still lock-on target for the comparison takes */
 extern int enemy_ai_all_off;
-void enemy_block_player(float pos[3], float r, float h);  /* the player's move against the enemies' capsules */
+/* the enemies' capsules for the player's proxy (px_chars): the ones alive in combat range, where they stand (DSR
+ * updates them before the player, which sees this frame's places: the port's player runs first and sees the last
+ * frame's, enemy-29) */
+#include "pxproxy.h"
+int enemy_px_chars(PxChar *out, int max);
 
 /* combat_throw_hook: start the enemy side of a player backstab / riposte (ThrowParam), see enemy.c */
 #include "combat.h"

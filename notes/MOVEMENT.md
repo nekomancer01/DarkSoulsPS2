@@ -132,9 +132,8 @@ them. A concession like the grid is a row in `TECH_DEBT.md`, so it can be revisi
 - **Coverage is what was recorded:** Firelink, the Burg's stairs, the lift, the crow route's jump; walls, stairs,
   slopes, ledges, falls, rolls, attacks, turns; one character (the Warrior). A rule is checked as far as its
   recordings reach, and "Known differences" and `TECH_DEBT.md` name what has none.
-- **Not yet through the proxy:** enemies still move with collision.c's simpler `col_move` (collision-2), and keyframed
-  object bodies (the Firelink lift's cars, doors) are not in the proxy's world (collision-20). Their rules are
-  measured; the port's code is not written yet.
+- **Not yet in the proxy's world:** keyframed object bodies (the Firelink lift's cars, doors; collision-20). Their
+  rules are measured; the port's code is not written yet.
 
 ## The frame
 
@@ -222,8 +221,8 @@ Walking is the engine's, not the ESD's: DSR's WalkAnim / TurnAnim run while the 
 
 DSR wraps Havok's `hkpCharacterProxy` in its own `ChrProxy`. The port reimplements both (`pxproxy.c`), one update per
 60 Hz step, against the map's l\* collision. `player_move.c` feeds it the frame's move (the root motion of the
-playing animation or the locomotion loop, and the enemies' pushes), split evenly over the frame's updates, and takes
-the feet, the velocity and the ground back.
+playing animation or the locomotion loop), split evenly over the frame's updates, and takes the feet, the velocity and
+the ground back.
 
 One update (`px_update`):
 
@@ -254,6 +253,15 @@ One update (`px_update`):
    400-599 always do (collision.bin keeps the classes of ids over 255 in its material byte: tools/export_collision.py).
 7. **Placement**: the feet at the sweep's result; a moving platform's displacement added (the port has no moving
    platforms yet: collision-20).
+
+**Other characters** (enemy-29). Every enemy has the same proxy (`enemy.c` `px_step`, one update a frame), with its
+own capsule and one flag off (LIVE, every character loaded at Firelink: radius +0x228 = the NpcParam hit radius, height
++0x224 = the hit height; ChrProxy+0x23C bit 0x20, the headroom cast of step 3 and the anti-tunnel cast of step 5, is
+the player's alone). The characters' capsules are in each other's integrate casts, not in the sphere casts: a contact
+on one is a plane of velocity 0 and priority 0 (a phantom, READ `FUN_140A7C040`), so each holds the other 0.05 m off
+and neither pushes. DSR updates the enemies before the player: an enemy sees the player where it stood at the end of
+the last frame (LIVE). Hollow A's recorded proxy (walks, attacks, pressed on the player) and the player's walking into
+it follow the reference model to under 0.1 mm per update.
 
 What took the most finding out, and is worth knowing:
 
@@ -341,7 +349,8 @@ the animation; the proxy carries the take-off velocity under a reduced gravity.
 
 | Row | What |
 |---|---|
-| collision-2 | The proxy's remaining gaps: the +0x6D path (other characters), the anti-tunnel cast never seen hit; enemies still on `col_move` |
+| collision-2 | The proxy's remaining gaps: the +0x6D path (some other characters), the anti-tunnel cast never seen hit |
+| enemy-29 | The enemies' proxies: the TAE gravity ramp, the update order (the player sees them a frame late), the turn-in-place feet |
 | collision-16 | Walk-offs at sharp edges a frame early or late: the 1/128 m collision grid |
 | collision-18 | Exact sweep ties on coincident surfaces: DSR's float rounding decides |
 | collision-19 | DSR reports a face's own normal where the port's sweep reports an edge contact's |

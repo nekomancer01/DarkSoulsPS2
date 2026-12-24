@@ -2,7 +2,7 @@
 # Burg tower (o1405 1011890, SFX 81005 1011891), the walk through it (m10_01 event 11015380: turn to 1012897, a00 7410),
 # then along the bridge into region 1012701, which starts 11015382: the boss's special wait 9001 ends and 2003[18]
 # plays 9061 on 1010700, its jump down from its tower onto the bridge (11.5 m of root height inside the anim's
-# IGNORE_GRAVITY window, enemy.c ENEMY_ROOT_Y), the event waits for the anim, then the AI goes on and 11015384 shows
+# IGNORE_GRAVITY window, enemy.c px_step: the proxy's +0x1F2), the event waits for the anim, then the AI goes on and 11015384 shows
 # the bar. Enemies on, god mode (the walker cannot fight):
 #   tools/test-run.py build/proto.sym.elf ps2/proto/tests/iso_taurus_entry.txt <out> --iso build/proto.iso --timeout 600
 option hud

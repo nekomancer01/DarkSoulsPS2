@@ -60,8 +60,8 @@ extern int col_contacts;
 int col_floor(float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
 /* The ground under a sphere of radius r lowered straight down at (x, z), its bottom from y_top to y_bottom: hit->y is
  * where its bottom rests, hit->n the contact normal (from the touched point to the centre: a slope's own normal on a
- * face, tilted on an edge). The shape of the proxy's ground sweep (FUN_1402BCB00): the enemies' ground (col_walk,
- * enemy.c) and a test spawn where the sweep would hold it (testscript.c); the player's own sweep is pxproxy.c's cast */
+ * face, tilted on an edge). The shape of the proxy's ground sweep (FUN_1402BCB00): a warped enemy's ground (enemy.c
+ * enemy_floor) and a test spawn where the sweep would hold it (testscript.c); the characters' own is pxproxy.c's cast */
 int col_sphere_floor(float x, float z, float y_top, float y_bottom, float r, unsigned mask, ColHit *hit);
 /* col_floor in one world block's collision only (map.c: each block's draw groups follow its own part under the player) */
 int col_floor_block(int block, float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
@@ -75,21 +75,10 @@ int col_floor_feet(float x, float z, float y_top, float y_bottom, unsigned mask,
  * horizontally only, so the caller's move slides along walls. The capsule spans pos.y + step .. pos.y + height
  * (radius r, rounded ends): anything lower than `step` (stairs, kerbs) is left to col_floor.
  * Returns the number of contacts resolved (0 = was free). */
-/* The normal.y below which col_push_capsule / col_move treat a triangle as wall (default COL_WALKABLE_NY). (The
- * player moves through its own character proxy, pxproxy.c, with Havok's maxSlope; col_move is the enemies'.) */
+/* The normal.y below which col_push_capsule treats a triangle as wall (default COL_WALKABLE_NY). (The characters move
+ * through their character proxies, pxproxy.c, with Havok's maxSlope.) */
 extern float col_wall_ny;
 int col_push_capsule(float pos[3], float r, float height, float step, unsigned mask);
-
-/* Move feet `pos` by the horizontal (dx, dz) in substeps of at most r / 2, pushing out after each: tunnel-free wall
- * sliding. y is not changed. Returns 1 if any wall was touched. */
-int col_move(float pos[3], float dx, float dz, float r, float height, float step, unsigned mask);
-
-/* One walk step for a character: col_move, then the ground under the result within [y - step_down, y + step_up]:
- * col_sphere_floor with the proxy's ground sweep sphere, COL_SWEEP_K x r. Returns 1 and sets pos[1] to it if there is
- * one, 0 if not (x/z still moved, y unchanged: falling / ledge, the caller decides). hit (may be NULL) gets the
- * ground triangle. */
-int col_walk(float pos[3], float dx, float dz, float r, float height, float step_up, float step_down, unsigned mask,
-             ColHit *hit);
 
 /* Segment from -> to against triangles of `mask` (two-sided). Returns 1 with the nearest hit (hit->t in [0, 1]).
  * Camera: eye = from + (to - from) * max(0, t - margin / length). */
@@ -110,8 +99,6 @@ int col_each_tri(const float lo[3], const float hi[3], unsigned mask, ColTriFn f
 /* Player capsule (NpcParam hitRadius / hitHeight) and step limits used by the prototype */
 #define COL_PLAYER_R 0.4f
 #define COL_PLAYER_H 1.5f
-#define COL_STEP_UP 0.6f
-#define COL_STEP_DOWN 1.2f
 /* The character proxy's ground sweep: a sphere of 0.8 x its lift sphere (DAT_1412B1A24; pxproxy.c PX_SWEEP_R) */
 #define COL_SWEEP_K 0.8f
 

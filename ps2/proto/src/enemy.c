@@ -3,14 +3,14 @@
  *
  * Frame of one character: combat sync (hits taken -> the ESD's damage env functions) -> AI (ai.c: goals -> one
  * action request, locomotion, facing, guard pose) -> ESD (enemyCommon: turns the request into anims, c1_0 / c1_3) ->
- * anim time, root motion of the action anim or locomotion (walk / run anims at their own root-motion speed) over
- * col_walk -> turning (NpcParam turnVellocity, not during TAE flag 7) -> pose -> attack sweeps (TAE AttackBehavior
+ * anim time, root motion of the action anim or locomotion (walk / run anims at their own root-motion speed) through
+ * DSR's character proxy (pxproxy.c, one update a frame: px_step) -> turning (NpcParam turnVellocity, not during TAE flag 7) -> pose -> attack sweeps (TAE AttackBehavior
  * windows, AtkParam_Npc dummy-poly capsule).
  * Physics from the chr hkx ragdoll (chr.bin v6, src/ragdoll.c): weapons hit the ragdoll's capsules (pelvis, spine,
  * head, limbs) instead of one cylinder, and a dead character falls into a simulated ragdoll at the death anim's TAE
  * flag 12 (or its end). Movement: towards a destination the AI names (MoveToSomewhere, approaches, BackToHome) the
- * route follows the navmesh (src/nav.c); walking stops at ledges, root motion and pushes can carry a character off
- * one, and it falls under gravity.
+ * route follows the navmesh (src/nav.c); walking stops at ledges, root motion and knockback can carry a character off
+ * one, and it falls under gravity (the proxy).
  * Each placement uses its own chr.bin variant (NpcParam + ThinkParam row): HP, defence, capsule, model masks
  * (#NN# meshes), animIdOffset (a01_ / a02_ anims tried first), think values. teamType 2 characters (bonfire dummy,
  * NPCs, Frampt) ignore the player until hit. */
@@ -36,6 +36,7 @@
 #include "esd.h"
 #include "combat.h"
 #include "collision.h"
+#include "pxproxy.h"
 #include "pack.h"
 #include "mapstream.h"
 #include "world.h"  /* world_yield_spill */
@@ -87,11 +88,11 @@
  * A load counts twice the model: its model.bin buffer takes the heap when the arena has no room, beside the compact
  * copy (the Taurus Demon's load took RAM to 278 KB under the bridge, ISO 2026-11-06) */
 #define STREAM_RAM_FLOOR (1536u << 10)
-/* The player's and an enemy's capsules block each other's moves at the two radii + keepDistance (0.05, the proxy's
- * PX_KEEP); neither pushes the other (enemy_block_player, player_block). Live DSR, AllNoMove off (shelf enematk): the
- * player running into idle hollow A stopped at 0.8500 m and slid round it at 0.851-0.852, the hollow unmoved; hollow
- * A's attacks 3000 / 3002, root motion into the standing player, held at 0.850 for 14 frames, the player unmoved */
-#define CHR_KEEP 0.05f
+/* The characters' capsules are in each other's proxy casts (px_chars): each holds the proxy's keepDistance (0.05) off
+ * the other, neither pushes the other. Live DSR, AllNoMove off (shelf enematk): the player running into idle hollow A
+ * stopped at 0.8500 m and slid round it at 0.851-0.852, the hollow unmoved; hollow A's attacks 3000 / 3002, root motion
+ * into the standing player, held at 0.850 for 14 frames, the player unmoved. Both proxies' recorded updates against the
+ * other's capsule (enematk takes px/lk_a_s1, px/wi_fwd): havok/model.py to 0.1 mm, pxproxy.c to 0.005 mm of it */
 int enemy_ai_all_off;
 #ifndef ENEMY_TMP_GENTLE
 #define ENEMY_TMP_GENTLE 1  /* arena_get: never clear drawn cells while the heap has room (0 = the old order) */
@@ -138,7 +139,7 @@ typedef struct {
     float def_type_pct[3];    /* NpcParam def_slash / def_blow / def_thrust: % on def_phys against typed attacks */
     float nose_dist, ear_ang_x, ear_ang_y;  /* NpcThinkParam (read by the AI) */
     int skip_arrival_visible_check;
-    float weight;             /* NpcParam weight (kg; no use: characters do not push each other, CHR_KEEP) */
+    float weight;             /* NpcParam weight (kg; no use: characters do not push each other, px_chars) */
     float lock_dist;          /* NpcParam lockDist (m): the lock-on's extra radius (combat.c) */
     unsigned short atk_rate[4];  /* x1000: its resident SpEffects' attack power rates (physics, magic, fire, thunder;
                                   * the area tier 7002: 1125). hp / def_* have those rows' rates in already */
@@ -262,14 +263,14 @@ typedef struct {
     int awarded;  /* this death's souls / humanity points given (or none due: killed before, 2004[04] arg 2 = 0) */
     unsigned char rec[ENEMY_REC];  /* its enemies.bin record and seed index: enemy_respawn places it again from them */
     int seed_i;
-    /* physics */
-    float vy, fall_y0;  /* airborne: vertical speed, height it left the ground at */
-    int air;
+    /* physics: its character proxy (enemy_px[index], px_step) */
+    float vy, fall_y0;  /* the proxy's vertical speed; airborne: the height it left the ground at */
+    int air;            /* the proxy's last sweep found no ground */
+    float pw[3];        /* this frame's desired displacement (move_by, the root motion's height), px_step's input */
+    unsigned char px_live;  /* enemy_px[index] follows it (0: seat it afresh where it stands) */
+    unsigned char px_ng;    /* the last frame's TAE IGNORE_GRAVITY (flag 27): this frame's +0x1F2 (as the player's) */
     int ev_msg;         /* the last TAE event message its action sent (EMEVD 4[08]), held EV_MSG_HOLD s */
     float ev_msg_t;
-    int root_fly;       /* inside an IGNORE_GRAVITY window of an anim with root heights: the anim sets y (root_rise) */
-    float fly_peak;     /* the highest root height of this flight (a landing counts only coming down from it) */
-    unsigned fly_landed;/* act_serial + 1 of the action that landed: no second take-off in it */
     Ragdoll *rag;       /* from rag_pool while its ragdoll is simulated, NULL otherwise */
     int rag_done;       /* the ragdoll ran (the pose is its last, kept) */
     /* navmesh route (src/nav.c): next corner towards the AI's destination, replanned every NAV_REPLAN s */
@@ -282,8 +283,6 @@ typedef struct {
     int leash_ok;
     int stuck;        /* LOGIC_SPREAD: frames in a row its walk got nowhere (a wall it cannot pass) */
     float stuck_t;    /* > 0: standing that long before it tries again */
-    float sep[2];  /* LOGIC_SPREAD: this frame's capsule pushes, walked once (sep_flush) */
-    float sep_c[2];  /* SEP_CARRY: pushes waiting for the character's next root / walk move */
     unsigned wc_moves;
 } Enemy;
 
@@ -294,6 +293,13 @@ static void pose_fill(Enemy *e);
 static int chr_same(const ChrType *t, const void *cb, unsigned size);
 static int ntypes;
 static Enemy enemies[MAX_ENEMIES];
+static PxProxy enemy_px[MAX_ENEMIES];  /* each character's proxy (~0.5 KB) */
+/* the characters' capsules every proxy update sees (px_chars): enemies[i] at [i] (r 0: not in the world), the player
+ * at [nenemies] where it stood at the end of the last frame (DSR updates the enemies first: hollow A's proxy saw the
+ * player there, LIVE 2026-12-24) */
+static PxChar px_list[MAX_ENEMIES + 1];
+static V3 px_player_prev;
+static int px_player_ok;
 
 /* World bone matrices of posed enemies (mdl_world), kept while pose, pos and yaw stay the same, so the hurtbox tests,
  * the attack sweeps, the ragdoll start and the draw chain each pose once. A few enemies fight at once: WCACHE slots,
@@ -1807,23 +1813,21 @@ static float root_y_at(const Enemy *e, float t)
     return y[i] * (1 - k) + y[j] * k;
 }
 
-/* A horizontal move over the map collision. walking: the AI's own locomotion, which stops at a ledge (DSR's AI keeps
- * to the navmesh); otherwise (root motion, push-outs) a move off a ledge leaves the character airborne and it falls
- * (fall_step). Returns 1 if it moved. */
+/* A move this frame: added to the character's desired displacement, which its proxy takes in one update (px_step).
+ * walking: the AI's own locomotion, which stops at a ledge (DSR's AI keeps to the navmesh: px_step undoes a walk that
+ * leaves the ground); root motion and knockback can carry it off one, and it falls. */
 /* wall check: which kind of move is running (the move_by callers set it; wall_check names them on a hit) */
-#define WC_H 1.0f        /* m above the feet: above kerbs and steps (COL_STEP_UP 0.6), below every character's top */
+#define WC_H 1.0f        /* m above the feet: above kerbs and steps, below every character's top */
 #define WC_FALL_M 4.0f  /* m: a landing this far below where it left the ground is logged ("enemy: fell") */
 enum { MV_ROOT = 1, MV_WALK = 2, MV_SEP = 4, MV_AIR = 8, MV_FALL = 16, MV_GROUND_LOST = 32, MV_NO_FLOOR = 64, MV_LEASH = 128 };
-/* Burg plan B7: see move_by */
-#define WALL_FLOOR_DEPTH 60.0f  /* m: deeper than any drop in DSR's maps a character survives or dies of (ASSUMED) */
 static unsigned mv_tag;
 
 /* ENEMY_WALLS (Burg plan B7, Ame's report 2026-11-09: enemies through the walls on the stairs after the Firelink ->
  * Burg tunnel). On the ISO the hollows there chasing the player went past the end of their navmesh by their attacks'
  * root motion, through a stair railing the exported collision lacks, and fell 5-20 m (tests/iso_burg_walls.txt,
  * "enemy: fell" lines). A grounded character that stands on its block's navmesh keeps to it: a move that ends more
- * than LEASH_M from the last point it stood on the mesh, off the mesh, is refused, as a walk at a ledge is; so is any
- * character's own move (root motion, push-apart) off a ledge. Exempt: a character in a damage reaction (the player's
+ * than LEASH_M from the last point it stood on the mesh, off the mesh, is refused (px_step), as a walk at a ledge is.
+ * Exempt: a character in a damage reaction (the player's
  * hits still knock it off ledges, as in DSR); from the mesh rule, one placed off the mesh or on a block without one. ASSUMED (DSR's character proxy and AI keep
  * enemies on walkable space by rules not decoded; TECH_DEBT enemy-21) */
 #define LEASH_M 1.0f
@@ -1853,83 +1857,13 @@ static int sight_line(V3 from, V3 to)
     return !col_ray(a, b, COL_SOLID, &hit);
 }
 
-/* ENEMY_WALLS: the move's push-out let the centre through a thin wall (the same test as wall_check, at WC_H above the
- * feet; two characters stacked on one spot on the Burg stairs, pushed apart into a wall, 2026-11-09 ISO) */
-static int wall_between(const Enemy *e, const float p[3])
-{
-    float h = e->var->height < WC_H * 1.5f ? e->var->height * 0.66f : WC_H;
-    float a[3] = {e->pos.x, e->pos.y + h, e->pos.z}, b[3] = {p[0], p[1] + h, p[2]};
-    ColHit hit;
-    return (a[0] != b[0] || a[2] != b[2]) && col_ray(a, b, COL_SOLID, &hit) && fabsf(hit.n[1]) < COL_WALKABLE_NY;
-}
-
-/* SEP_CARRY (Burg plan B9 polish): the capsule pushes
- * between characters (sep_flush) ride along with the character's next root motion or walk, one col_walk for both, and
- * walk on their own only past SEP_CARRY_M. At the Burg bonfire crowd ~5 push walks a frame took 4.4 ms (0.85 ms each,
- * ~2 wall contacts each), beside 8 walks for 2.4 ms ("enemy: moves", iso_ame_report3 on the ISO, 2026-11-09) */
-#define SEP_CARRY_M 0.15f  /* m (ASSUMED: under a capsule radius, a frame late at most a few cm) */
-
-static unsigned mp_sub[4];  /* MOVE_PROF: ticks in col_walk / leash (nav) / wall ray / ledge floor, all moves */
-#define MP_SUB(i, x) ({ unsigned mp_t0_ = lpass_now(); __typeof__(x) mp_r_ = (x); mp_sub[i] += lpass_now() - mp_t0_; mp_r_; })
-/* the player's capsule blocks an enemy's move (CHR_KEEP): a move ending inside the two radii + keepDistance ends on
- * that circle instead, round the player (the slide); the player is not moved */
-static void player_block(const Enemy *e, float *dx, float *dz)
-{
-    const Player *pl = last_player;
-    if (!pl || e->var->radius <= 0 || pl->pos.y + COL_PLAYER_H < e->pos.y || pl->pos.y > e->pos.y + e->var->height)
-        return;
-    const float x = e->pos.x + *dx - pl->pos.x, z = e->pos.z + *dz - pl->pos.z, d = sqrtf(x * x + z * z);
-    const float min = e->var->radius + COL_PLAYER_R + CHR_KEEP;
-    if (d >= min || d < 1e-4f)
-        return;
-    *dx = pl->pos.x + x * (min / d) - e->pos.x, *dz = pl->pos.z + z * (min / d) - e->pos.z;
-}
-
+/* MOVE_PROF: the frame's moves (move_by: added up) and the proxy updates (px_step) */
+static unsigned mp_sub[4];  /* MOVE_PROF: ticks in the proxy updates / the leash (nav) */
 static int move_by(Enemy *e, float dx, float dz, int walking)
 {
-    if (!e->air && (mv_tag == MV_ROOT || mv_tag == MV_WALK) && (e->sep_c[0] != 0 || e->sep_c[1] != 0)) {
-        dx += e->sep_c[0], dz += e->sep_c[1];
-        e->sep_c[0] = e->sep_c[1] = 0;
-    }
-    player_block(e, &dx, &dz);
+    (void)walking;
     e->wc_moves |= mv_tag | (e->air ? MV_AIR : 0);
-    if (e->ev && e->ev->no_maphit) {  /* 2004[31]: through the map */
-        e->pos.x += dx, e->pos.z += dz;
-        return 1;
-    }
-    float p[3] = {e->pos.x, e->pos.y, e->pos.z};
-    if (e->air) {  /* in the air: walls only, gravity sets y */
-        col_move(p, dx, dz, e->var->radius, e->var->height, COL_STEP_UP, COL_SOLID);
-        e->pos.x = p[0], e->pos.z = p[2];
-        return 1;
-    }
-    int on_floor = MP_SUB(0, col_walk(p, dx, dz, e->var->radius, e->var->height, COL_STEP_UP, COL_STEP_DOWN, COL_SOLID, 0));
-    if (!MP_SUB(1, leash_ok(e, p, on_floor)) || MP_SUB(2, wall_between(e, p))) {
-        e->wc_moves |= MV_LEASH;
-        return 0;
-    }
-    if (on_floor) {
-        e->pos = v3(p[0], p[1], p[2]);
-        return 1;
-    }
-    if (walking)
-        return 0;  /* no floor within a step: stay on this side of the ledge */
-    /* ENEMY_WALLS (Burg plan B7): a root motion or push off a ledge falls only when some loaded collision lies below;
-     * with none within WALL_FLOOR_DEPTH the floor there belongs to a block that is not on (a seam): it stays, as the
-     * player is held at a seam (world_hold), instead of falling through the world to FALL_KILL_Y */
-    ColHit below;
-    if (!MP_SUB(3, col_floor(p[0], p[2], e->pos.y + COL_STEP_UP, e->pos.y - WALL_FLOOR_DEPTH,
-                                            COL_SOLID | COL_DEATH, &below))) {
-        e->wc_moves |= MV_NO_FLOOR;
-        return 0;
-    }
-    e->pos.x = p[0], e->pos.z = p[2];
-    e->air = 1, e->vy = 0, e->fall_y0 = e->pos.y;
-    e->wc_moves |= MV_GROUND_LOST;
-    if (test_active())  /* which move took it off the ground, and where */
-        printf("enemy: left the ground %d %s at %.2f %.2f %.2f by %s (%.3f %.3f)\n", e->index, e->ct->name,
-               (double)p[0], (double)e->pos.y, (double)p[2], mv_tag == MV_ROOT ? "root motion" : mv_tag == MV_SEP ?
-               "push-apart" : mv_tag == MV_WALK ? "walk" : "?", (double)dx, (double)dz);
+    e->pw[0] += dx, e->pw[2] += dz;
     return 1;
 }
 
@@ -1947,8 +1881,7 @@ static int move_prof(Enemy *e, float dx, float dz, int walking)
             for (int i = 0; i < 5; i++)
                 printf(" %s %.1f / %.2f / %.1f / %.1f", nm[i], mp_n[i] / 120.0f, mp_t[i] / 120.0f / 294912.0f,
                        mp_c[i] / 120.0f, mp_tiny[i] / 120.0f);
-            printf(" | ms walk %.2f leash %.2f wall %.2f ledge %.2f\n", mp_sub[0] / 120.0f / 294912.0f,
-                   mp_sub[1] / 120.0f / 294912.0f, mp_sub[2] / 120.0f / 294912.0f, mp_sub[3] / 120.0f / 294912.0f);
+            printf(" | ms proxy %.2f leash %.2f\n", mp_sub[0] / 120.0f / 294912.0f, mp_sub[1] / 120.0f / 294912.0f);
             memset(mp_sub, 0, sizeof mp_sub);
             memset(mp_n, 0, sizeof mp_n), memset(mp_t, 0, sizeof mp_t), memset(mp_c, 0, sizeof mp_c);
             memset(mp_tiny, 0, sizeof mp_tiny), mp_frames = 0;
@@ -1965,89 +1898,130 @@ static int move_prof(Enemy *e, float dx, float dz, int walking)
 #define move_by move_prof
 
 
-/* The ground under a character at (x, z), its feet from top down to bottom: where DSR's character proxy's ground sweep
- * holds it, a sphere of COL_SWEEP_K x its radius (col_sphere_floor), as col_walk. Live (2026-12-24, the hollows' paths
+/* The ground under a character at (x, z), its feet from top down to bottom (a warp's landing spot): where DSR's
+ * character proxy's ground sweep holds it, a sphere of COL_SWEEP_K x its radius (col_sphere_floor). Live (2026-12-24, the hollows' paths
  * of nine DSR takes on Firelink's slope fed to the port's proxy, 6,863 moving frames): the proxy gives DSR's height to
  * 1.9 mm (mean; p95 3.3 mm), the sphere alone 2.4 mm (p95 7 mm), the old point floor (col_floor) 2.0 cm lower (p95
  * 3.9 cm, up to 15 cm). The player's own path there: the proxy 2.0 mm too (the port's collision grid). The sphere's
- * radius follows the character's (the hollow's 0.4 m: its proxy's, as the 0.85 m keep between characters); for other
- * radii ASSUMED (enemy-29) */
+ * radius follows the character's: ChrProxy+0x228 is the hit radius (LIVE: 0.1, 0.4, 0.6 m, enematk/pxprobe.py) */
 static int enemy_floor(const Enemy *e, float x, float z, float top, float bottom, unsigned mask, ColHit *hit)
 {
     return col_sphere_floor(x, z, top, bottom, COL_SWEEP_K * e->var->radius, mask, hit);
 }
 
-/* Gravity for an airborne character (as the player: 9.8 m/s^2, at most 50 m/s down, collision-2): lands on the
- * collision floor; a kill plane / lethal fall triangle or y below FALL_KILL_Y kills it; a landing takes the player's
- * fall damage as a share of its HP (ASSUMED for enemies: combat_fall_rate, 5 m .. 20 m) */
-static void fall_step(Enemy *e, float dt)
+/* One proxy update a frame (DSR's ChrProxy update, pxproxy.c) on the frame's desired displacement (e->pw): the map,
+ * the other characters' capsules (px_list), gravity, the slope slide, the ground sweep. A TAE IGNORE_GRAVITY window
+ * (flag 27) is the proxy's +0x1F2 (no gravity, the root motion's height moves it, held off the ground it nears), read a
+ * frame late as the player's (FUN_14032FC90); the TAE's gravity ramp (type 27, +0x1E4) is not read for enemies: 1
+ * (enemy-29). The enemy's proxy: the player's Havok values with its own capsule (NpcParam hit radius / height) and
+ * +0x23C bit 0x20 clear (no headroom cast, no anti-tunnel cast), LIVE 2026-12-24 (enematk/pxprobe.py: every Firelink
+ * character); hollow A's recorded proxy (enematk takes/px/lk_a_s1: 596 updates, walks, attacks, contacts with the
+ * player) replays in havok/model.py to under 0.1 mm per update, pxproxy.c to 0.005 mm of the model.
+ * walking: a walk that leaves the ground undoes the update (the AI's ledge rule), and so does the leash (leash_ok,
+ * enemy-21) for a walk or root motion from the ground; a move off the ground over a world block still loading
+ * (world_hold) waits, as the player's. Returns 1 when a walk was undone. */
+#define PX_FOLLOW 0.5f  /* m: moved this far at most since its last update (a warp's settle), the proxy follows */
+static int px_step(Enemy *e, float dt, int walking)
 {
-    if (!e->air || (e->ev && e->ev->no_maphit) || e->root_fly)
-        return;
-    e->wc_moves |= MV_FALL;
-    e->vy -= 9.8f * dt;
-    if (e->vy < -50)
-        e->vy = -50;
-    float y = e->pos.y + e->vy * dt;
-    ColHit hit;
-    if (enemy_floor(e, e->pos.x, e->pos.z, e->pos.y + 0.05f, y, COL_SOLID | COL_DEATH, &hit)) {
-        if (test_active() && e->fall_y0 - hit.y > WC_FALL_M)  /* a long fall: from where, by what move */
-            printf("enemy: fell %d %s entity %d block %d %.1f m to %.2f %.2f %.2f (left the ground at y %.2f), floor tri "
-                   "%d/%d filter %u, moves%s%s%s%s r %.2f\n", e->index, e->ct->name, e->entity, e->block,
-                   (double)(e->fall_y0 - hit.y), (double)e->pos.x, (double)hit.y, (double)e->pos.z, (double)e->fall_y0,
-                   hit.block, hit.tri, hit.hit_filter, e->wc_moves & MV_ROOT ? " root" : "", e->wc_moves & MV_WALK ? " walk" : "",
-                   e->wc_moves & MV_SEP ? " sep" : "", e->wc_moves & MV_GROUND_LOST ? " ledge" : "", (double)e->var->radius);
-        e->pos.y = hit.y, e->air = 0, e->vy = 0;
-        float rate = (1u << hit.hit_filter) & COL_DEATH ? 1 : combat_fall_rate(e->fall_y0 - hit.y);
-        if (rate > 0 && !e->cc.dead) {
-            e->cc.hp -= (int)ceilf(rate * e->cc.hp_max);
-            if (e->cc.hp <= 0)
-                e->cc.hp = -1, e->cc.dead = 1;
+    const int i = (int)(e - enemies);
+    PxProxy *p = &enemy_px[i];
+    float w[3] = {e->pw[0], e->pw[1], e->pw[2]};
+    e->pw[0] = e->pw[1] = e->pw[2] = 0;
+    const int ng = e->act >= 0 && e->act_info && !act_ended(e) && in_window(e, F_NO_GRAVITY);
+    const unsigned st0 = e->px_ng ? PX_ST_1F2 : 0, st1 = ng ? PX_ST_1F2 : 0;
+    e->px_ng = (unsigned char)ng;
+    if (e->ev && e->ev->no_maphit) {  /* 2004[31]: through the map */
+        e->pos.x += w[0], e->pos.y += w[1], e->pos.z += w[2];
+        e->px_live = 0;
+        return 0;
+    }
+    const float ex = e->pos.x - p->feet[0], ey = e->pos.y - p->feet[1], ez = e->pos.z - p->feet[2];
+    if (e->px_live && (fabsf(ex) > 1e-3f || fabsf(ey) > 1e-3f || fabsf(ez) > 1e-3f) && fabsf(ex) < PX_FOLLOW &&
+        fabsf(ey) < PX_FOLLOW && fabsf(ez) < PX_FOLLOW)
+        p->feet[0] = e->pos.x, p->feet[1] = e->pos.y, p->feet[2] = e->pos.z;
+    if (!e->px_live || fabsf(p->feet[0] - e->pos.x) > 1e-3f || fabsf(p->feet[1] - e->pos.y) > 1e-3f ||
+        fabsf(p->feet[2] - e->pos.z) > 1e-3f) {  /* placed, warped, respawned: afresh there */
+        const float at[3] = {e->pos.x, e->pos.y, e->pos.z};
+        px_init(p, at);
+        px_shape(p, e->var->radius > 0 ? e->var->radius : 0.4f, e->var->height > 0 ? e->var->height : 1.5f, 0);
+        p->grounded = !e->air;
+        p->hvel[1] = e->air ? e->vy : 0;
+        e->px_live = 1;
+    }
+    /* the leash (enemy-21) on the character's own moves, a walk or root motion, from the ground */
+    const int guard = !e->air && (walking || (e->wc_moves & MV_ROOT)) && (w[0] != 0 || w[2] != 0);
+    static PxProxy before;
+    if (guard)
+        before = *p;
+    const float old[3] = {p->feet[0], p->feet[1], p->feet[2]};
+    int n = (int)(dt * 60.0f + 0.5f);
+    n = n < 1 ? 1 : n > 4 ? 4 : n;
+    unsigned t0 = lpass_now();
+    px_chars(px_list, nenemies + px_player_ok, i);
+    for (int k = 0; k < n; k++) {
+        const float wk[3] = {w[0] / n, w[1] / n, w[2] / n};
+        px_update(p, wk, 0, dt / n, 0, 1.0f, k == 0 ? st0 : st1, COL_SOLID);
+    }
+    px_chars(NULL, 0, -1);
+    mp_sub[0] += lpass_now() - t0;
+    if (guard) {
+        unsigned t1 = lpass_now();
+        const int leash = leash_ok(e, p->feet, p->grounded);
+        mp_sub[1] += lpass_now() - t1;
+        if ((walking && !p->grounded) || !leash) {
+            e->wc_moves |= p->grounded ? MV_LEASH : MV_NO_FLOOR;
+            *p = before;
+            return walking;
         }
-        return;
     }
-    e->pos.y = y;
-    if (y < FALL_KILL_Y && !e->cc.dead)
-        e->cc.hp = -1, e->cc.dead = 1;
-}
-
-/* ENEMY_ROOT_Y (default 1; DEFS=-DENEMY_ROOT_Y=0 = the old flat root motion): inside a TAE IGNORE_GRAVITY (27)
- * window the root motion's height moves the character (the player's proxy reads the same flag, player_move.c). The
- * Taurus Demon's entry (m10_01 event 11015382: 2003[18] Force Animation 9061 on 1010700) leaps up 3.3 m and comes down
- * 11.5 m onto the bridge inside its 0-1.73 s window; its 3008 jump attack the same. Coming down, the first collision
- * floor stops it (it lands there, no fall damage: DSR's anims carry DISABLE_FALL_MOTION 51 over the same window);
- * the window over in the air, gravity takes it from there (fall_step). ASSUMED: DSR's ChrProxy is not decoded for
- * root heights; the anims' own flag windows and the landing frames (TAE 96 / 144 at 1.70-1.80 s) match this. */
-#ifndef ENEMY_ROOT_Y
-#define ENEMY_ROOT_Y 1
-#endif
-/* the window over (or the anim): still in the air, gravity takes it from here; a fall is counted from here */
-static void fly_end(Enemy *e)
-{
-    if (e->root_fly && e->air)
-        e->fall_y0 = e->pos.y;
-    e->root_fly = 0;
-}
-
-#define FLY_LAND_DROP 0.3f  /* m below the flight's peak before a floor can stop it (the take-off floor is not one) */
-static void root_rise(Enemy *e, float dy, int may_land)
-{
-    if (dy >= 0 || !may_land) {
-        e->pos.y += dy;
-        return;
+    if (!p->grounded && world_hold(p->feet)) {  /* over a world block still loading (src/world.c): wait there */
+        p->feet[0] = old[0], p->feet[1] = old[1], p->feet[2] = old[2];
+        p->hvel[0] = p->hvel[1] = p->hvel[2] = 0;
+        e->wc_moves |= MV_NO_FLOOR;
+        return 0;
     }
     ColHit hit;
-    if (enemy_floor(e, e->pos.x, e->pos.z, e->pos.y + 0.05f, e->pos.y + dy, COL_SOLID | COL_DEATH, &hit)) {
-        e->pos.y = hit.y, e->air = 0, e->vy = 0, e->root_fly = 0, e->fly_landed = e->act_serial + 1u;
-        if ((1u << hit.hit_filter) & COL_DEATH && !e->cc.dead)
-            e->cc.hp = -1, e->cc.dead = 1;
-        if (test_active())
-            printf("enemy: root landing %d %s entity %d at %.2f %.2f %.2f, %.1f m below its take-off\n", e->index,
-                   e->ct->name, e->entity, (double)e->pos.x, (double)e->pos.y, (double)e->pos.z,
-                   (double)(e->fall_y0 - e->pos.y));
-        return;
+    const int lethal = p->feet[1] < old[1] && col_floor(p->feet[0], p->feet[2], old[1], p->feet[1], COL_DEATH, &hit);
+    if (lethal) {  /* a kill plane / lethal fall triangle crossed: it dies there */
+        p->feet[1] = hit.y, p->grounded = 1;
+        p->hvel[0] = p->hvel[1] = p->hvel[2] = 0;
     }
-    e->pos.y += dy;
+    const int was_air = e->air;
+    e->pos = v3(p->feet[0], p->feet[1], p->feet[2]);
+    e->vy = p->hvel[1];
+    if (was_air)
+        e->wc_moves |= MV_FALL;
+    if (p->grounded) {
+        if (was_air) {  /* landed: the player's fall damage as a share of its HP (ASSUMED for enemies, 5 m .. 20 m) */
+            if (test_active() && e->fall_y0 - e->pos.y > WC_FALL_M)  /* a long fall: from where, by what move */
+                printf("enemy: fell %d %s entity %d block %d %.1f m to %.2f %.2f %.2f (left the ground at y %.2f), "
+                       "moves%s%s%s r %.2f\n", e->index, e->ct->name, e->entity, e->block,
+                       (double)(e->fall_y0 - e->pos.y), (double)e->pos.x, (double)e->pos.y, (double)e->pos.z,
+                       (double)e->fall_y0, e->wc_moves & MV_ROOT ? " root" : "", e->wc_moves & MV_WALK ? " walk" : "",
+                       e->wc_moves & MV_GROUND_LOST ? " ledge" : "", (double)e->var->radius);
+            const float rate = lethal ? 1 : combat_fall_rate(e->fall_y0 - e->pos.y);
+            if (rate > 0 && !e->cc.dead) {
+                e->cc.hp -= (int)ceilf(rate * e->cc.hp_max);
+                if (e->cc.hp <= 0)
+                    e->cc.hp = -1, e->cc.dead = 1;
+            }
+        } else if (lethal && !e->cc.dead)
+            e->cc.hp = -1, e->cc.dead = 1;
+        e->air = 0;
+    } else {
+        if (!was_air) {
+            e->air = 1, e->fall_y0 = old[1];
+            e->wc_moves |= MV_GROUND_LOST;
+            if (test_active())  /* which move took it off the ground, and where */
+                printf("enemy: left the ground %d %s at %.2f %.2f %.2f by %s\n", e->index, e->ct->name,
+                       (double)e->pos.x, (double)e->pos.y, (double)e->pos.z,
+                       e->wc_moves & MV_ROOT ? "root motion" : e->wc_moves & MV_WALK ? "walk" : "?");
+        }
+        if (e->pos.y < FALL_KILL_Y && !e->cc.dead)
+            e->cc.hp = -1, e->cc.dead = 1;
+    }
+    px_list[i].x = e->pos.x, px_list[i].y = e->pos.y, px_list[i].z = e->pos.z;  /* the later ones see it here */
+    return 0;
 }
 
 /* The way to dest over the navmesh: the next corner, searched again every NAV_REPLAN s or when dest moved > 1 m;
@@ -2449,46 +2423,44 @@ static void update_one(Enemy *e, Player *pl, float dt)
             /* model space -> world: the model faces -Z; place rotation is yaw + pi */
             float c = cosf(e->yaw + PI), s = sinf(e->yaw + PI);
             mv_tag = MV_ROOT;
-            int fly = ENEMY_ROOT_Y && e->ct->anims[e->act_info - 1].first_y >= 0 && in_window(e, F_NO_GRAVITY);
-            if (fly && e->fly_landed == e->act_serial + 1u)
-                fly = 0;  /* came down already: the rest of the window stands on that floor */
-            if (fly && !e->root_fly && !e->air)  /* takes off: walls only from here (move_by), the anim sets y */
-                e->air = 1, e->vy = 0, e->fall_y0 = e->pos.y, e->fly_peak = root_y_at(e, e->act_prev_t);
-            if (!fly)
-                fly_end(e);
-            e->root_fly = fly && e->air;
             move_by(e, c * dx + s * dz, -s * dx + c * dz, 0);
-            if (e->root_fly) {
-                float y1 = root_y_at(e, e->act_t);
-                if (y1 > e->fly_peak)
-                    e->fly_peak = y1;
-                root_rise(e, y1 - root_y_at(e, e->act_prev_t), y1 < e->fly_peak - FLY_LAND_DROP);
-            }
+            /* inside a TAE IGNORE_GRAVITY window the root motion's height moves it too (px_step: the proxy's +0x1F2).
+             * The Taurus Demon's entry (m10_01 event 11015382: 2003[18] Force Animation 9061 on 1010700) leaps up 3.3 m
+             * and comes down 11.5 m onto the bridge inside its 0-1.73 s window; its 3008 jump attack the same */
+            if (e->ct->anims[e->act_info - 1].first_y >= 0 && in_window(e, F_NO_GRAVITY))
+                e->pw[1] += root_y_at(e, e->act_t) - root_y_at(e, e->act_prev_t);
             e->yaw = wrap(e->yaw - (r1[2] - r0[2]));
             LG_END(root, LG_MOVE);
-        } else
-            fly_end(e);
-    } else
-        fly_end(e);
+        }
+    }
     int moving = !e->cc.dead && !e->air && (e->act < 0 || act_ended(e)) && e->loco_enabled && o->move;
     int loco = 0;
+    float walk_speed = 0;  /* > 0: the AI walks this frame (m/s) */
     if (moving) {
         /* SpEffect stateInfo 102 (the Stone Greatsword's aura, SpEffect 500): the AI's run becomes a walk (READ:
          * EnemyCtrl's move request FUN_14037fb90 passes HasState(102) to WalkAnim, which turns gait 1 into 0) */
         const int run = o->run && !sp_state(&e->cc, 102);
         float rel = wrap(o->move_yaw - e->yaw), speed = run ? t->run_speed : t->walk_speed;
         loco = run ? 500 : fabsf(rel) < PI / 4 ? 200 : fabsf(rel) > 3 * PI / 4 ? 201 : rel > 0 ? 202 : 203;
-        LG_BEGIN(walk);
-        mv_tag = MV_WALK;
-        V3 p0 = e->pos;
         if (e->stuck_t > 0)
             e->stuck_t -= dt, moving = 0, loco = 0;  /* against a wall it cannot pass: stands, as at a ledge */
-        else if (!move_by(e, sinf(o->move_yaw) * speed * dt, cosf(o->move_yaw) * speed * dt, 1))
-            moving = 0, loco = 0, e->nav_t = 0;  /* at a ledge: stands (and searches the route again) */
         else {
+            mv_tag = MV_WALK;
+            move_by(e, sinf(o->move_yaw) * speed * dt, cosf(o->move_yaw) * speed * dt, 1);
+            walk_speed = speed;
+        }
+    } else if (o->guard > 0 && !e->cc.dead)
+        loco = o->guard;  /* guard pose while standing (DoEzAction 9910 / Guard goal) */
+    LG_BEGIN(walk);
+    {   /* the frame's proxy update: every move above (root motion, walk, knockback), gravity, the characters */
+        V3 p0 = e->pos;
+        if (px_step(e, dt, walk_speed > 0))
+            moving = 0, loco = 0, e->nav_t = 0;  /* at a ledge: stands (and searches the route again) */
+        else if (walk_speed > 0) {
+            const float speed = walk_speed;
             /* a walk that got under a tenth of its step for STUCK_FRAMES frames in a row is pinned on a wall (no route
              * to the player, who stands above or behind it: the Burg bonfire, 2026-11-08 ISO, two hollows pushing at
-             * the same wall for 20 s, each push a col_walk with contacts, ~1 ms of EE a frame). It stands STUCK_HOLD s
+             * the same wall for 20 s, each push a wall walk with contacts, ~1 ms of EE a frame). It stands STUCK_HOLD s
              * and searches the route again, as the ledge rule does. ASSUMED timings: DSR's own stuck rule is not decoded */
             float gx = e->pos.x - p0.x, gz = e->pos.z - p0.z, step = speed * dt;
             e->stuck = gx * gx + gz * gz < 0.01f * step * step ? e->stuck + 1 : 0;
@@ -2500,9 +2472,8 @@ static void update_one(Enemy *e, Player *pl, float dt)
                 ai_raise(&e->ai, AI_I_HitEnemyWall);
             }
         }
-        LG_END(walk, LG_MOVE);
-    } else if (o->guard > 0 && !e->cc.dead)
-        loco = o->guard;  /* guard pose while standing (DoEzAction 9910 / Guard goal) */
+    }
+    LG_END(walk, LG_MOVE);
     int full, la = anim_slot(e, loco, &full);
     if (la < 0)
         la = anim_slot(e, 0, &full);
@@ -2518,9 +2489,6 @@ static void update_one(Enemy *e, Player *pl, float dt)
         snd_anim(SND_OWNER_ENEMY(e->index), atoi(e->ct->name + 1), acting ? e->act : la_ok ? mdl_anim_id(t->model, e->loco_anim) : -1,
                  acting ? e->act_t : len > 0 ? fmodf(e->loco_t, len) : e->loco_t, (const float *)&e->pos);
     }
-    LG_BEGIN(fall);
-    fall_step(e, dt);
-    LG_END(fall, LG_MOVE);
     /* turning: NpcParam turnVellocity, not inside TAE "disable turning" windows, as DSR's two 60 Hz frames of a 30 Hz
      * one, each with its own flag 7 test (live, hollow A's 3000: the turn stops on the 60 Hz frame its window opens,
      * shelf enematk replay.py traj; one test at 30 Hz lost half a frame's turn at each edge, 2-3 deg) */
@@ -2592,42 +2560,6 @@ static void update_one(Enemy *e, Player *pl, float dt)
     LG_BEGIN(hits);
     attack_sweeps(e);
     LG_END(hits, LG_HITS);
-}
-
-/* Character capsules push each other apart (DSR: Havok character proxies); only the enemy moves, through col_walk */
-static void separate(Enemy *e, V3 other, float other_r, float share)
-{
-    if (e->cc.dead || fabsf(e->pos.y - other.y) > e->var->height)
-        return;
-    float dx = e->pos.x - other.x, dz = e->pos.z - other.z, d = sqrtf(dx * dx + dz * dz);
-    float min = e->var->radius + other_r;
-    if (d >= min)
-        return;
-    if (d < 1e-3f)
-        dx = sinf(e->yaw + PI), dz = cosf(e->yaw + PI), d = 1;  /* exactly on top: back off along its facing */
-    float k = (min - d) * share / d;
-    /* summed over every pair, one move per character after the loop (sep_flush) */
-    e->sep[0] += dx * k, e->sep[1] += dz * k;
-}
-
-/* LOGIC_SPREAD: a character pushed by several others (a crowd at a bonfire) made one col_walk per pair, each ~0.1 ms
- * of EE at the Burg (2026-11-08 ISO); the pushes are summed and walked once. Under 1 mm it stands */
-static void sep_flush(Enemy *e)
-{
-    float x = e->sep[0], z = e->sep[1];
-    e->sep[0] = e->sep[1] = 0;
-    if (!e->air && !e->cc.dead) {  /* with the next root / walk move, unless it grew past SEP_CARRY_M */
-        x += e->sep_c[0], z += e->sep_c[1];
-        if (x * x + z * z < SEP_CARRY_M * SEP_CARRY_M) {
-            e->sep_c[0] = x, e->sep_c[1] = z;
-            return;
-        }
-        e->sep_c[0] = e->sep_c[1] = 0;
-    }
-    if (x * x + z * z < 1e-6f)
-        return;
-    mv_tag = MV_SEP;
-    move_by(e, x, z, 1);
 }
 
 /* The player's noise for the AI's hearing (DSR: sound events from TAE / footsteps; radii here are guesses) */
@@ -2974,9 +2906,7 @@ void enemy_update(Player *pl, float dt)
     }
     enemy_active = nc2;
     /* CHR_OMIT: levels for the active characters (src/omit.h: DSR FUN_14036e8d0), then the ones due this frame
-     * update with the time gathered since their last update; the rest stand as obstacles for the push-apart */
-    Enemy *idle[MAX_ENEMIES];
-    int ni = 0;
+     * update with the time gathered since their last update; the rest stand, obstacles in the proxies' casts */
     if (CHR_OMIT) {
         static OmitIn oin[MAX_ENEMIES];
         V3 eye, right, up, fwd;
@@ -2998,13 +2928,19 @@ void enemy_update(Player *pl, float dt)
         }
         omit_rank(oin, nc2);
     }
+    /* the characters the proxies see (px_list): the ones in the world, alive, with a capsule */
+    for (int i = 0; i < nenemies; i++) {
+        const Enemy *e = &enemies[i];
+        const int in = e->ct->loaded && e->ct->drawable && !e->cc.dead && !ev_off[i] && e->var->radius > 0 &&
+                       dg_mask_shown(e->block, e->dg) && v3dist(e->pos, pl->pos) < ACTIVE_DIST + 10;
+        px_list[i] = (PxChar){e->pos.x, e->pos.y, e->pos.z, in ? e->var->radius : 0, e->var->height};
+    }
+    px_list[nenemies] = (PxChar){px_player_prev.x, px_player_prev.y, px_player_prev.z, COL_PLAYER_R, COL_PLAYER_H};
     for (int k = 0; k < nc2; k++) {
         Enemy *e = cand[k];
         float run_dt = dt;
-        if (CHR_OMIT && !omit_step(&e->om, dt, frame, (unsigned)e->index, &run_dt)) {
-            idle[ni++] = e;
-            continue;
-        }
+        if (CHR_OMIT && !omit_step(&e->om, dt, frame, (unsigned)e->index, &run_dt))
+            continue;  /* (left out this frame: it stands, an obstacle in px_list) */
         update_one(e, pl, run_dt);
         act[na++] = e;
     }
@@ -3038,25 +2974,9 @@ void enemy_update(Player *pl, float dt)
         }
     }
 #endif
-    LG_BEGIN(sep);
-    for (int i = 0; i < na; i++) {
-        if (!act[i]->ct->drawable)
-            continue;
-        /* (the player: no push either way, each blocks the other's move: player_block, enemy_block_player) */
-        for (int j = i + 1; j < na; j++) {
-            if (!act[j]->ct->drawable)
-                continue;
-            V3 pi = act[i]->pos;
-            separate(act[i], act[j]->pos, act[j]->var->radius, 0.5f);
-            separate(act[j], pi, act[i]->var->radius, 0.5f);
-        }
-        for (int j = 0; j < ni; j++)  /* left out this frame: they hold still, the updated one moves its share */
-            if (idle[j]->ct->drawable)
-                separate(act[i], idle[j]->pos, idle[j]->var->radius, 0.5f);
-        sep_flush(act[i]);
+    for (int i = 0; i < na; i++)
         memcpy(act[i]->cc.pos, &act[i]->pos, 12);
-    }
-    LG_END(sep, LG_MOVE);
+    px_player_prev = pl->pos, px_player_ok = 1;  /* the next frame's enemies see the player here */
     for (int i = 0; i < na; i++)
         wall_check(act[i]);
     if (test_active() && !(frame % 900)) {  /* every 30 s of frames: the check ran */
@@ -3230,7 +3150,7 @@ int enemy_entity_warp(int entity, const float pos[3], float yaw)
         ColHit h;
         int ok = enemy_floor(e, pos[0], pos[2], pos[1] + 2, pos[1] - 5, COL_SOLID, &h);
         e->pos = v3(pos[0], ok ? h.y : pos[1], pos[2]);
-        e->yaw = yaw, e->air = 0, e->vy = 0, e->root_fly = 0, e->fall_y0 = e->pos.y;
+        e->yaw = yaw, e->air = 0, e->vy = 0, e->px_live = 0, e->fall_y0 = e->pos.y;
         if (test_active())
             printf("enemy: event warp %d %s entity %d to %.2f %.2f %.2f\n", i, e->ct->name, entity, (double)e->pos.x,
                    (double)e->pos.y, (double)e->pos.z);
@@ -3349,7 +3269,7 @@ int enemy_warp_near(const float at[3], const float to[3], int set_yaw, float yaw
     ColHit h;
     const int ok = !fall && enemy_floor(best, to[0], to[2], to[1] + 1, to[1] - 2, COL_SOLID, &h);
     best->pos = v3(to[0], ok ? h.y : to[1], to[2]);
-    best->air = fall != 0, best->vy = 0, best->root_fly = 0, best->fall_y0 = best->pos.y;
+    best->air = fall != 0, best->vy = 0, best->px_live = 0, best->fall_y0 = best->pos.y;
     if (set_yaw)
         best->yaw = best->cc.yaw = yaw;
     best->cc.pos[0] = best->pos.x, best->cc.pos[1] = best->pos.y, best->cc.pos[2] = best->pos.z;
@@ -3374,21 +3294,16 @@ int enemy_kill_near(V3 p, float r)
  * height-wise blocks the player at the two radii + keepDistance (CHR_KEEP), the enemy unmoved. Live DSR (the damage
  * rig, AllNoMove hollow): a Longsword R1 from 1.1 m stopped at 0.85 m = 0.4 + 0.4 + 0.05 from the hollow; the port had
  * walked to 0.42 m and was pushed out after. AllNoMove off: the same (CHR_KEEP) */
-void enemy_block_player(float pos[3], float r, float h)
+int enemy_px_chars(PxChar *out, int max)
 {
-    for (int i = 0; i < nenemies; i++) {
-        Enemy *e = &enemies[i];
+    int n = 0;
+    for (int i = 0; i < nenemies && n < max; i++) {
+        const Enemy *e = &enemies[i];
         if (e->cc.dead || !e->registered || !e->ct || !e->ct->drawable || e->var->radius <= 0)
             continue;
-        if (pos[1] + h < e->pos.y || pos[1] > e->pos.y + e->var->height)
-            continue;
-        const float dx = pos[0] - e->pos.x, dz = pos[2] - e->pos.z, d = sqrtf(dx * dx + dz * dz);
-        const float min = r + e->var->radius + CHR_KEEP;
-        if (d >= min || d < 1e-4f)
-            continue;
-        const float k = (min - d) / d;
-        pos[0] += dx * k, pos[2] += dz * k;
+        out[n++] = (PxChar){e->pos.x, e->pos.y, e->pos.z, e->var->radius, e->var->height};
     }
+    return n;
 }
 
 /* chract: an action replayed from a DSR take (shelf enematk): the AI's choice played as the ESD would start it

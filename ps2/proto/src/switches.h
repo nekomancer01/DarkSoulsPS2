@@ -207,7 +207,6 @@
  * ENEMY_NEAR_PLACE    | 1        | fallback | -DENEMY_NEAR_PLACE=0                          | game   | #210  | enemy.c       | characters placed within 70 m, a few a frame; 0 = every placement of a block at once
  * POSE_SLOTS          | 40       | tune     | -                                             | game   | #212  | enemy.c       | shared pose pool slots (MAX_ENEMIES = one each, the old layout)
  * POSE_FILL           | 1        | fallback | -DPOSE_FILL=0                                 | game   | #297  | enemy.c       | a big type's pose block (above MAX_BONES bones) sampled once the type is in, reference pose without an anim, unposed characters not drawn; 0 = sampled only by place() when the type was already loaded
- * ENEMY_ROOT_Y        | 1        | fallback | -DENEMY_ROOT_Y=0                              | game   | #248  | enemy.c       | root-motion height inside TAE IGNORE_GRAVITY windows (Taurus Demon's 9061 jump down); 0 = flat root motion
  * NO_AI_SCRIPTS       | off      | debug    | -DNO_AI_SCRIPTS                               | game   | init  | enemy.c       | no ESD / Lua
  * ENEMY_ONLY          | off      | debug    | -DENEMY_ONLY=c2900_c2540                      | game   | init  | enemy.c       | only these types
  * ENEMY_HIT_TEST      | off      | debug    | -DENEMY_HIT_TEST                              | game   | init  | enemy.c       | a hit on the nearest enemy every 2 s

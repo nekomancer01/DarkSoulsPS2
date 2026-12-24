@@ -23,4 +23,9 @@ int px_cast_tri(const float p[3], const float q[3], const float d[3], float r, c
                 const float c[3], float start_tol, float max_extra, float *start_gap, float start_n[3], float *hit_f,
                 float hit_n[3], float *hit_gap);
 
+/* the same cast against a segment s0 s1 (another character's capsule axis; r: the two radii) */
+int px_cast_seg(const float p[3], const float q[3], const float d[3], float r, const float s0[3], const float s1[3],
+                float start_tol, float max_extra, float *start_gap, float start_n[3], float *hit_f, float hit_n[3],
+                float *hit_gap);
+
 #endif

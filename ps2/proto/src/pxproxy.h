@@ -35,10 +35,30 @@ typedef struct {
     int gtri, gblock;       /* the last sweep's ground triangle (-1: none) */
     float lift;             /* the lift used this update (diagnostics) */
     int ran;                /* 1 if this update ran Havok (0: skipped as still and supported) */
+    /* the character's proxy (px_shape): */
+    float r;                /* ChrProxy+0x228: the capsule's radius, the lift's sphere (the NpcParam hit radius) */
+    float h;                /* +0x224: the capsule's height, the lift's headroom (0 .. h; the hit height) */
+    unsigned char dyn;      /* +0x23C bit 0x20: the lift's headroom cast and the anti-tunnel cast (the player's) */
 } PxProxy;
 
-/* a proxy standing at feet: no contacts, no slide, grounded */
+/* another character's proxy capsule for the casts (px_chars): feet, radius r, height h (axis r .. h - r) */
+typedef struct {
+    float x, y, z, r, h;
+} PxChar;
+/* a manifold point on another character's capsule: block PX_CHAR_BLOCK, tri its index in px_chars (section 6 of the
+ * shelf SPEC: a phantom, not a rigid body - velocity 0, priority 0) */
+#define PX_CHAR_BLOCK 0x7FFFFFFF
+/* the characters the next updates see (n of them; self: the updating character's own index, -1 none). The list is
+ * read during px_update: keep it alive. DSR: an enemy's proxy sees the player where it stood after the last frame
+ * (LIVE 2026-12-24) */
+void px_chars(const PxChar *c, int n, int self);
+
+/* a proxy standing at feet: no contacts, no slide, grounded; the player's shape */
 void px_init(PxProxy *p, const float feet[3]);
+/* the character's proxy: capsule radius r and height h, dyn = +0x23C bit 0x20 (LIVE 2026-12-24, every character in
+ * Firelink and the Burg: the capsule from 0 to h with radius r, axis r .. h - r, +0x224 = h, +0x228 = r for r 0.1, 0.4,
+ * 0.6; bit 0x20 set for the player only) */
+void px_shape(PxProxy *p, float r, float h, int dyn);
 
 /* One proxy update (one frame at DSR's 60 Hz): want = the desired displacement this frame in the character's frame
  * (ChrProxy+0x70), yaw = its rotation about up (+0x4), dt = the frame's time (1/60), x1f8 = ChrProxy+0x1F8 (a doubled
