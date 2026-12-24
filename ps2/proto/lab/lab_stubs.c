@@ -144,6 +144,15 @@ u32 r_vram_tex(GSGLOBAL *gs, int w, int h, int psm, GsOwner o) { (void)gs, (void
 u32 r_vram_clut(GSGLOBAL *gs, int clut_psm, GsOwner o) { (void)gs, (void)clut_psm, (void)o; return 256; }
 void r_vram_free_clut(u32 vram, int clut_psm) { (void)vram, (void)clut_psm; }
 void r_vram_free_tex(u32 vram, int w, int h, int psm) { (void)vram, (void)w, (void)h, (void)psm; }
+int r_vram_blocks(int w, int h, int psm) { (void)w, (void)h, (void)psm; return 1; }
+void gs_vram_reclaimer(GsOwner o, GsReclaim fn) { (void)o, (void)fn; }
+unsigned gs_vram_blocks(GsOwner o) { (void)o; return 0; }
+unsigned gs_vram_room(GsOwner o) { (void)o; return ~0u; }
+int vu1_upload_tex(u32 tbp, int psm, int w, int h, const void *pix, int bytes)
+{
+    (void)tbp, (void)psm, (void)w, (void)h, (void)pix, (void)bytes;
+    return 1;
+}
 void g2d_tex_upload(GSGLOBAL *gs, GSTEXTURE *t) { (void)gs, (void)t; }
 void dmaKit_wait_fast(void) {}
 void vu1_skin_add_pkt(GSTEXTURE *t, int st, int cull, int tris, const float *tint, int spec_k, int ms,
