@@ -145,8 +145,9 @@ int in_window(int anim, int type, float t)
  * t_prev < end), as the request layer's flag_on: on through the frame its end falls in, where in_window's point test
  * at t1 was a frame short (TECH_DEBT esd-18). A 30 Hz frame is on when either of DSR's two 60 Hz frames in it is.
  * The windows lie on the frame grid: 1e-4 s on both sides takes a float sum of the anim clock that lands a hair off a
- * start or an end as on it (the rolls' flag 8 ends at 11 / 30 s: on through the frame at 0.367 s, 12 frames at
- * 30 Hz, DSR's 23 at 60; the point test gave 11). t0 > t1 (a new anim this frame): the point test at t1 */
+ * start or an end as on it (the rolls' flag 8 ends at 11 / 30 s: on through the frame at 0.367 s, 11 frames at
+ * 30 Hz from the anim's first update, live DSR's 22 at 60; the point test gave 10). t0 > t1 (a new anim this frame):
+ * the point test at t1 */
 static int in_window_range(int anim, int type, float t0, float t1)
 {
     if (t0 > t1)
