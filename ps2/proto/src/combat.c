@@ -414,9 +414,16 @@ int combat_lockable(const CombatChr *c)
     return !c->dead && c->fall <= LOCK_FALL_MAX;
 }
 
+/* A knockback moves its target from the third 60 Hz frame after the contact (live DSR, shelf enematk: the player hit by
+ * hollow A, its HP on the contact's frame, the damage anim's action the next, its pool control the one after, the first
+ * move 8.6 cm the third; hollow A hit by the player's R1 the same, 14.1 cm on the third): the profile from 2/60 s on */
+#define KNOCK_DELAY (2 / 60.0f)
+
 /* distance covered t s into a knockback: v0 for cont s, then slowing linearly to 0 over dec s */
 static float knock_dist(const CombatChr *c, float t)
 {
+    if (t <= 0)
+        return 0;  /* (the delay after the hit: KNOCK_DELAY) */
     float s = c->knock_v * (t < c->knock_cont ? t : c->knock_cont), u = t - c->knock_cont;
     if (u > 0) {
         u = u < c->knock_dec0 ? u : c->knock_dec0;
@@ -521,7 +528,10 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
         float len = sqrtf(dx * dx + dz * dz);
         if (cont + dec * 0.5f > 0 && len > 1e-3f) {
             t->knock_dir[0] = -dx / len, t->knock_dir[1] = -dz / len;
-            t->knock_v = d / (cont + dec * 0.5f), t->knock_cont = cont, t->knock_dec0 = dec, t->knock_dec = 0;
+            /* it starts KNOCK_DELAY after the contact; a target updated later in this frame (the enemies: the
+             * player's hits land before enemy_update) waits that step too */
+            t->knock_v = d / (cont + dec * 0.5f), t->knock_cont = cont, t->knock_dec0 = dec;
+            t->knock_dec = -(KNOCK_DELAY + (atk->team == TEAM_PLAYER ? 1 / 30.0f : 0));
         }
     }
     if (atk->st.type > 0 && combat_status_hook && !t->guard_hit)  /* a guarded hit builds no status (ASSUMED) */
