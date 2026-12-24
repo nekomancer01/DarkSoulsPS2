@@ -14,7 +14,7 @@ done
 T="$ROOT/ps2/proto/tests"
 python3 "$ROOT/tools/lab.py" run "$T/save_write.txt" "$T/save_check.txt" "$T/save_death.txt" \
     "$T/ev_door_save1.txt" "$T/ev_door_save2.txt" "$T/ev_door.txt" "$T/ev_warp.txt" "$T/ev_elevator.txt" \
-    "$T/block_obj.txt" "$T/obj1.txt" "$T/world_route.txt" "$T/world_asylum.txt" "$T/lab_bow.txt" || FAIL=$((FAIL + 1))
+    "$T/block_obj.txt" "$T/obj1.txt" "$T/world_route.txt" "$T/world_asylum.txt" "$T/lab_bow.txt" "$T/lab_push.txt" || FAIL=$((FAIL + 1))
 S="$ROOT/build/save/det_walk_open.trace.state"
 if [ -f "$S" ]; then
     python3 "$ROOT/tools/lab.py" run "$ROOT/ps2/proto/tests/det_walk_open.txt" --state "$S" || FAIL=$((FAIL + 1))
