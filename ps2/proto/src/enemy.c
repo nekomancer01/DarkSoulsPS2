@@ -173,6 +173,7 @@ _Static_assert(sizeof(ChrWin) == 116, "export_chr.py chr.bin window record");
 #define EV_MSG_HOLD 0.1f   /* s a TAE event message stays visible to EMEVD 4[08] (ASSUMED, enemy_entity_msg) */
 #define W_EVENT_MSG 10000  /* window type 10000 + id: a TAE 231 event message (export_chr.py EVENT_MSG) */
 #define F_NO_GRAVITY 27  /* IGNORE_GRAVITY (export_player.py FLAG_IGNORE_GRAVITY): root motion sets the height */
+#define F_CORE 42        /* the attack's core: its hits x1.125 (FUN_1402d9660 p10, as the player's: combat.c core_on) */
 #define F_STEP_B 79
 #define F_COMBO 86       /* -> ctx+0x19C bit4: f120 (next attack of a combo) answers inside it */
 
@@ -2045,6 +2046,10 @@ static void attack_sweeps(Enemy *e)
                             .el_rate = {1, 1, 1}, .attr = w->attr,
                             .stam_dmg = w->stam, .unblockable = w->no_guard, .src = &e->cc,
                             .parryable = in_window(e, F_PARRY),
+                            /* live DSR (TECH_DEBT enemy-28): the hollows' 13000-13004 (animIdOffset 10000), flag 42
+                             * over each AttackBehavior, hit the player x1.125 against the port's damage; the 3000s,
+                             * without it, x1. The player has no damage parts: the part rate never replaces it */
+                            .core = in_window(e, F_CORE), .core_rate = 1.125f,
                             .st = {w->st_type, w->st_build, w->st_hp, w->st_tick, w->st_time, w->st_rate},
                             .knock = w->knock};
         memcpy(atk.src_pos, &e->pos, 12);

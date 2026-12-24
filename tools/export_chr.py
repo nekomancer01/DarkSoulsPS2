@@ -84,8 +84,9 @@ SCRIPT_ANIM = [(3000, 3999), (700, 799), (6000, 6999), (9900, 9999)]
 # 27 IGNORE_GRAVITY (export_player.py): inside it the root motion's height moves the character (the Taurus Demon's
 # 9061 jump down from its tower, 11.5 m; its 3008 jump attack);
 # 12: the ragdoll takes over (ASSUMED from where it sits: only in the deaths 22xx, ladder falls 16xx and thrown deaths
-# 25xx, near the moment the body reaches the ground; TECH_DEBT enemy-17)
-FLAGS = (5, 7, 8, 11, 12, 23, 24, 27, 79, 86)
+# 25xx, near the moment the body reaches the ground; TECH_DEBT enemy-17);
+# 42 the attack's core: a hit while it is open takes FUN_1402d9660's x1.125, as the player's (live, TECH_DEBT enemy-28)
+FLAGS = (5, 7, 8, 11, 12, 23, 24, 27, 42, 79, 86)
 EVENT_MSG = 10000  # window type of a TAE 231 event message: 10000 + its id (enemy.c W_EVENT_MSG)
 LODS = {0: 0x0, 1: 0x1000000, 2: 0x2000000}
 PALETTE = 61  # bones one VU1 window holds (vu1.c palette room); above it the unused bones are folded
