@@ -36,7 +36,7 @@ int test_god;
 
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_BEHIND, C_FRONT, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
        C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE, C_AI,
-       C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT };
+       C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY };
 
 /* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
  * read as a huge finite value), so a NaN marker would pass for the yaw, and wrap() (vmath.h) never ends on it */
@@ -128,6 +128,7 @@ static int parse(Prog *p, char *text)
         {"chrdrop", C_CHRDROP, 0},  /* chrdrop X0 Y0 Z0 X Y Z [YAW]: as chrwarp, left in the air at X Y Z to fall */
         {"chrkill", C_CHRKILL, 3},  /* chrkill X Y Z: the living enemy nearest it dies (within 0.5 m across) */
         {"chrhp", C_CHRHP, 4},  /* chrhp X Y Z HP: the living enemy nearest it gets HP (damage tests: many hits) */
+        {"chry", C_CHRY, 4},  /* chry X Z MIN MAX: the living enemy nearest (X, MIN, Z), within 0.5 m across, stands in [MIN, MAX] */
         {"chract", C_CHRACT, 4},  /* chract X Y Z ANIM: the living enemy there starts action ANIM (a DSR take's attack) */
         {"loadscreen", C_LOADSCR, 1},  /* the loading screen held open for n s (src/loading.c), for screenshots */
         {"pad", C_PAD, 0},  /* one press of the named buttons (menus, bonfire): test_pad() */  /* player HP below 0, as EMEVD's kill of the player (event.c OP_KILL): ESD death, respawn */
@@ -601,6 +602,17 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             if (!enemy_nearest_live(at, &e, &ey) || (e.x - at[0]) * (e.x - at[0]) + (e.z - at[2]) * (e.z - at[2]) > 0.25f ||
                 !enemy_set_hp_near(e, 0.1f, (int)c->a[3]))
                 printf("TEST error chrhp: none near %.2f %.2f %.2f\n", (double)at[0], (double)at[1], (double)at[2]);
+            break;
+        }
+        case C_CHRY: {
+            const float at[3] = {c->a[0], c->a[2], c->a[1]};
+            V3 e;
+            float ey;
+            const int found = enemy_nearest_live(at, &e, &ey) &&
+                              (e.x - at[0]) * (e.x - at[0]) + (e.z - at[2]) * (e.z - at[2]) <= 0.25f;
+            const int ok = found && e.y >= c->a[2] && e.y <= c->a[3];
+            printf("TEST chr expect y %.4f %.4f in %.4f .. %.4f: %.4f %s\n", (double)at[0], (double)at[2],
+                   (double)c->a[2], (double)c->a[3], found ? (double)e.y : -999.0, ok ? "PASS" : "FAIL");
             break;
         }
         case C_CHRACT: {
