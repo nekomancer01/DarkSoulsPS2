@@ -777,16 +777,15 @@ static int in_window(const Enemy *e, int type)
     return 0;
 }
 
-/* a flag window at the 60 Hz frame ending at t (DSR's event test over (t - 1/60, t]): the core of a hit tested at t, as
- * the player's (combat.c core_on), not over the whole 30 Hz step */
-static int in_window_at(const Enemy *e, int type, float t)
+/* ... at one 60 Hz frame of the action's time, ts (DSR's TAE event rule: start <= ts, the frame before < end) */
+static int in_window_at(const Enemy *e, int type, float ts, float step)
 {
     if (e->act < 0 || !e->act_info)
         return 0;
     const ChrAnim *a = &e->ct->anims[e->act_info - 1];
     for (unsigned i = 0; i < a->nwin; i++) {
         const ChrWin *w = &e->ct->wins[a->first_win + i];
-        if (w->type == type && w->start <= t + 1e-4f && t - 1 / 60.0f + 1e-4f < w->end)
+        if (w->type == type && w->start <= ts + 1e-4f && ts - step + 1e-4f < w->end)
             return 1;
     }
     return 0;
@@ -2089,7 +2088,7 @@ static void attack_sweeps(Enemy *e)
                             /* live DSR (TECH_DEBT enemy-28): the hollows' 13000-13004 (animIdOffset 10000), flag 42
                              * over each AttackBehavior, hit the player x1.125 against the port's damage; the 3000s,
                              * without it, x1. The player has no damage parts: the part rate never replaces it */
-                            .core = in_window_at(e, F_CORE, e->act_t), .core_rate = 1.125f,
+                            .core = in_window_at(e, F_CORE, e->act_t, 1 / 60.0f), .core_rate = 1.125f,  /* (the hit's 60 Hz frame) */
                             .st = {w->st_type, w->st_build, w->st_hp, w->st_tick, w->st_time, w->st_rate},
                             .knock = w->knock};
         memcpy(atk.src_pos, &e->pos, 12);
@@ -2432,11 +2431,16 @@ static void update_one(Enemy *e, Player *pl, float dt)
     LG_BEGIN(fall);
     fall_step(e, dt);
     LG_END(fall, LG_MOVE);
-    /* turning: NpcParam turnVellocity, not inside TAE "disable turning" windows */
-    if (o->face && !e->cc.dead && !in_window(e, F_NO_TURN)) {
-        float d = wrap(o->face_yaw - e->yaw), step = e->var->turn * (PI / 180) * dt;
-        e->yaw = wrap(e->yaw + (d > step ? step : d < -step ? -step : d));
-    }
+    /* turning: NpcParam turnVellocity, not inside TAE "disable turning" windows, as DSR's two 60 Hz frames of a 30 Hz
+     * one, each with its own flag 7 test (live, hollow A's 3000: the turn stops on the 60 Hz frame its window opens,
+     * shelf enematk replay.py traj; one test at 30 Hz lost half a frame's turn at each edge, 2-3 deg) */
+    if (o->face && !e->cc.dead)
+        for (int k = 0; k < 2; k++) {
+            if (in_window_at(e, F_NO_TURN, e->act_t - (1 - k) * dt * 0.5f, dt * 0.5f))
+                continue;
+            float d = wrap(o->face_yaw - e->yaw), step = e->var->turn * (PI / 180) * dt * 0.5f;
+            e->yaw = wrap(e->yaw + (d > step ? step : d < -step ? -step : d));
+        }
     if (e->test_act == e->act_serial + 1 && e->act >= 0 && !act_ended(e) && test_active())  /* chract: per frame */
         printf("enemy: act %d frame %u t %.4f pos %.4f %.4f %.4f yaw %.4f player %.4f %.4f %.4f\n", e->index, frame,
                (double)e->act_t, (double)e->pos.x, (double)e->pos.y, (double)e->pos.z, (double)e->yaw,
