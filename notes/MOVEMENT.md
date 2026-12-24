@@ -353,7 +353,7 @@ the animation; the proxy carries the take-off velocity under a reduced gravity.
 | Row | What |
 |---|---|
 | collision-2 | The proxy's remaining gaps: the +0x6D path (some other characters), the anti-tunnel cast never seen hit |
-| enemy-29 | The enemies' proxies: the update order (the player sees them a frame late) |
+| enemy-29 | The enemies' proxies: the update order, a concession (the player sees them a frame late; the enemies run while VU1 draws the map) |
 | collision-16 | Walk-offs at sharp edges a frame early or late: the 1/128 m collision grid |
 | collision-18 | Exact sweep ties on coincident surfaces: DSR's float rounding decides |
 | collision-19 | DSR reports a face's own normal where the port's sweep reports an edge contact's |

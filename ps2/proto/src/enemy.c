@@ -169,6 +169,7 @@ typedef struct {
 } ChrWin;
 _Static_assert(sizeof(ChrWin) == 116, "export_chr.py chr.bin window record");
 #define W_ATTACK -1
+#define W_TURN_SPEED -2  /* TAE 224: the turn speed (deg/s, in phys) while it lasts (export_chr.py) */
 #define F_PARRY 5
 #define PARRIED_TIME 2.0f  /* s a parried enemy stays open to a riposte (ASSUMED, TECH_DEBT combat-11) */
 #define F_NO_TURN 7
@@ -277,6 +278,9 @@ typedef struct {
     /* the turn-in-place anim (turn_step): its anim id (-1 none), slot, chr.bin info + 1, time, and share */
     int turn_id, turn_slot, turn_info;
     float turn_t, turn_share;
+    unsigned char turn_mode;  /* EnemyTurnAnim +0x2C: the plain turn's remainder x1.25 (1 / 2) or x1.75 (3 / 4) */
+    int loco_info;            /* chr.bin info + 1 of the locomotion anim (its TAE 224 turn speed) */
+    float loco_since;         /* s the locomotion anim has played (WalkAnim +0x1B8: the 606 large turn past 0.5) */
     int ev_msg;         /* the last TAE event message its action sent (EMEVD 4[08]), held EV_MSG_HOLD s */
     float ev_msg_t;
     Ragdoll *rag;       /* from rag_pool while its ragdoll is simulated, NULL otherwise */
@@ -2320,10 +2324,12 @@ static int dead_ragdoll(Enemy *e, float dt)
  * character past the threshold angle (5 deg; 35 for moveType 4) plays a turn anim, MoveParam's turnL / trunR to 90 deg
  * (share = the angle / 90), largeTurnL / R past it (the angle / 180), whose root rotation and movement it takes x the
  * share (ChrProxy+0x1BC / +0x1C0: hollow A's 11.3 deg turn 602 moved its feet 0.1255 of each proxy update and turned
- * 0.196 rad); while one plays it plays on (with isMoveAnimWait: to 90 % of it); otherwise the plain turn at
- * turnVellocity. ASSUMED: "may turn in place" = standing, no action playing (ChrCtrl+0x1B0 and [+0x1A8]+0x140 == -1:
- * FUN_140378D00's ChrIns flags not decoded); never the 606 alternative ([+0x1A8]+0x1B8's source not decoded); the
- * one-frame turn speed modes (+0x2C x1.25 / x1.75, from [+0x1A8]+0x1C8) not set by the port's AI. */
+ * 0.196 rad); while one plays it plays on (with isMoveAnimWait: to 90 % of it); otherwise the plain turn at the
+ * turn speed (turn_speed: TAE 224, else turnVellocity), its remainder under a step x the mode of the step before
+ * (+0x2C from WalkAnim +0x1C8). "May turn in place": ChrCtrl+0x1B0 (FUN_140378D00) and WalkAnim not moving (+0x140
+ * -1): LIVE +0x1B0 was 0 on every action frame of five takes (1,468) and 1 on every loco / turn one; its stamina term
+ * (ChrIns+0x3F8 >= 1, +0x1F4 <= 0) is not modelled (the port's enemies have no stamina). A large turn takes 606 past
+ * 0.5 s of the move anim (WalkAnim +0x1B8) when the type has one (only c1200 does). */
 #define TURN_BLEND 0.25f  /* s: the anim pool's blend into a turn anim (LIVE: 602 from 0 over 0.25 s) */
 static float turn_len(const Enemy *e)
 {
@@ -2340,8 +2346,34 @@ static void turn_end(Enemy *e)
     e->blend = 0, e->blend_time = TURN_BLEND;
 }
 
+/* the turn speed (deg/s) now: the TAE 224 window of the current anim (the action, else the turn anim, else the
+ * locomotion loop: DSR's latest-started anim's, LIVE the rat's walk 201 at 60 deg/s blending in under its 604),
+ * else NpcParam turnVellocity (the -1 default, FUN_14038A3E0). act_ts: the action's time to test */
+static float turn_speed(const Enemy *e, float act_ts)
+{
+    int info = 0;
+    float t = 0;
+    if (e->act >= 0 && e->act_info && !act_ended(e))
+        info = e->act_info, t = act_ts;
+    else if (e->turn_id >= 0 && e->turn_info)
+        info = e->turn_info, t = e->turn_t;
+    else if (e->loco_info) {
+        const float len = e->ct->anims[e->loco_info - 1].length;
+        info = e->loco_info, t = len > 0 ? fmodf(e->loco_t, len) : 0;
+    }
+    if (info) {
+        const ChrAnim *a = &e->ct->anims[info - 1];
+        for (unsigned i = 0; i < a->nwin; i++) {
+            const ChrWin *w = &e->ct->wins[a->first_win + i];
+            if (w->type == W_TURN_SPEED && w->start <= t + 1e-4f && t + 1e-4f < w->end)
+                return w->phys;
+        }
+    }
+    return e->var->turn;
+}
+
 /* one 60 Hz step of the controller towards face_yaw; free_: it may start a turn anim. Returns 1 when the plain turn
- * runs this step (the caller turns it at turnVellocity) */
+ * runs this step (the caller turns it at turn_speed, the remainder under a step x the mode) */
 static int turn_step(Enemy *e, float face_yaw, int free_)
 {
     const ChrVar *v = e->var;
@@ -2353,8 +2385,12 @@ static int turn_step(Enemy *e, float face_yaw, int free_)
     if (!near_end && ((v->turn_keep && playing) || free_)) {
         int anim = -1;
         float share = 1;
-        if (deg > 90)  /* (FUN_14039D030: DAT_141A2C138 90 deg; the share over DAT_1412CCC88 180) */
+        if (deg > 90) {  /* (FUN_14039D030: DAT_141A2C138 90 deg; the share over DAT_1412CCC88 180) */
             anim = v->turn_anim[ang > 0 ? 3 : 2], share = deg / 180;
+            int f6;  /* 606 instead past 0.5 s of the move anim (+0x38 = WalkAnim +0x1B8, FUN_14037FB90), if it has one */
+            if (e->loco_since > 0.5f && v->turn_anim[4] >= 0 && anim_slot(e, v->turn_anim[4], &f6) >= 0)
+                anim = v->turn_anim[4];
+        }
         else if (deg > v->turn_thr)  /* (over DAT_14130D8CC 90) */
             anim = v->turn_anim[ang > 0 ? 1 : 0], share = deg / 90;
         int full, slot = anim >= 0 ? anim_slot(e, anim, &full) : -1;
@@ -2584,7 +2620,11 @@ static void update_one(Enemy *e, Player *pl, float dt)
         if (e->act < 0)
             memcpy(e->from, e->pose, pose_bytes(e)), e->blend = 0, e->blend_time = BLEND_DEFAULT;
         e->loco_anim = la;
-    }
+        e->loco_since = 0;
+        const ChrAnim *li = anim_info(e->ct, full);
+        e->loco_info = li ? (int)(li - e->ct->anims) + 1 : 0;
+    } else if (e->loco_enabled)  /* (WalkAnim's update returns early without it: +0x1B8 kept) */
+        e->loco_since += dt;
     e->loco_t += dt;
     {  /* TAE sound events of the action anim, else the locomotion loop (src/sound.c) */
         int acting = e->act >= 0 && !act_ended(e), la_ok = e->loco_anim >= 0 && t->model;
@@ -2601,10 +2641,21 @@ static void update_one(Enemy *e, Player *pl, float dt)
             const int free_ = !moving && !e->air && (e->act < 0 || act_ended(e));
             if ((free_ || e->turn_id >= 0) && !turn_step(e, o->face_yaw, free_))
                 continue;
-            if (in_window_at(e, F_NO_TURN, e->act_t - (1 - k) * dt * 0.5f, dt * 0.5f))
+            const float ts = e->act_t - (1 - k) * dt * 0.5f, d = wrap(o->face_yaw - e->yaw);
+            const unsigned char mode = e->turn_mode;
+            /* WalkAnim's turn-rate class of this step's remaining angle (FUN_1403A2700: over 75 deg/s x dt 3 / 4, over
+             * 30 1 / 2; only with locomotion on, +0x160), for the next step's plain turn (EnemyTurnAnim +0x2C) */
+            if (e->loco_enabled) {
+                const float ad = fabsf(d), h = dt * 0.5f * (PI / 180);
+                e->turn_mode = ad > 75 * h ? (d > 0 ? 4 : 3) : ad > 30 * h ? (d > 0 ? 2 : 1) : 0;
+            }
+            if (in_window_at(e, F_NO_TURN, ts, dt * 0.5f))
                 continue;
-            float d = wrap(o->face_yaw - e->yaw), step = e->var->turn * (PI / 180) * dt * 0.5f;
-            e->yaw = wrap(e->yaw + (d > step ? step : d < -step ? -step : d));
+            /* the plain turn (state 2): a full step at the turn speed, a remainder under it x the mode's factor
+             * (LIVE, the rat's capture: 0.0216 -> 0.0378 in mode 4, -0.0167 -> -0.0208 in mode 1) */
+            const float step = turn_speed(e, ts) * (PI / 180) * dt * 0.5f;
+            const float mult = mode == 1 || mode == 2 ? 1.25f : mode == 3 || mode == 4 ? 1.75f : 1.0f;
+            e->yaw = wrap(e->yaw + (fabsf(d) >= step && d != 0 ? copysignf(step, d) : d * mult));  /* (speed 0: none) */
         }
     if (e->test_act == e->act_serial + 1 && e->act >= 0 && !act_ended(e) && test_active())  /* chract: per frame */
         printf("enemy: act %d frame %u t %.4f pos %.4f %.4f %.4f yaw %.4f player %.4f %.4f %.4f\n", e->index, frame,

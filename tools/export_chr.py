@@ -689,6 +689,11 @@ def main():
                 # Message: the Taurus Demon's 3008 / 3009 jump attacks send 710 / 700, m10_01 event 11015386 aligns it)
                 windows.append((EVENT_MSG + p[0], 0, 0, 0, 0, s, e, 0, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0,
                                 0, (0, 0, 0, 0, 0, 0), 0.0, 0.0))
+            elif etype == 224 and p:  # the turn speed (deg/s) while it lasts (FUN_14033FD90 case 0xE0 ->
+                # [ChrCtrl+0x48]+0x98; -1 outside: NpcParam turnVellocity): its value in the phys field (enemy.c W_TURN_SPEED)
+                spd = struct.unpack("<f", struct.pack("<I", p[0] & 0xFFFFFFFF))[0]
+                windows.append((-2, 0, 0, 0, 0, s, e, spd, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
+                                (0, 0, 0, 0, 0, 0), 0.0, 0.0))
             elif etype == 1:  # AttackBehavior: AttackType, AttackIndex, BehaviorJudgeID
                 b = beh.get(200000000 + npc0["behaviorVariationId"] * 1000 + p[2])
                 a = atk.get(b[1]["refId"]) if b and b[1]["refId"] >= 0 else None
