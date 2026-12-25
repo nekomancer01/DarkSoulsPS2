@@ -53,6 +53,8 @@ typedef struct {
     unsigned sup_mask, sup_gen; /* (sup_gen 0: none; collision.c col_gen starts at 1) */
     unsigned char sup_val;
     unsigned cc_pos;        /* this character's candidate cache entry (collision.c col_cache_select; 0: none) */
+    float share;            /* CONCESSION (enemy-29): the DSR 60 Hz updates this update stands for (0 or 1: one), its
+                             * per-update decays and slide steps compounded; the caller sets it */
 } PxProxy;
 
 /* another character's proxy capsule for the casts (px_chars): feet, radius r, height h (axis r .. h - r) */

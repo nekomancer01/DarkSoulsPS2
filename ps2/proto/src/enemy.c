@@ -2038,6 +2038,7 @@ static int px_step(Enemy *e, float dt, int walking)
         n = 1, merged = 0;
     /* the lean's step per update: DSR's tenth per 60 Hz update, compounded over a merged update's share */
     const float lean_k = merged ? 1.0f - powf(0.9f, (float)n60 / n) : 0.1f;
+    p->share = merged ? (float)n60 / n : 1.0f;  /* (its slide and air decays likewise: pxproxy.c per_update) */
     unsigned t0 = lpass_now();
     px_chars(px_list, nenemies + px_player_ok, i, e->var->chr_layer);
     px_bodies(px_bones[px_bones_cur], npx_bones[px_bones_cur]);

@@ -603,18 +603,26 @@ static float sweep(PxProxy *p, const float pos[3], float l, int x1f8, float gm, 
     return off;
 }
 
+/* DSR's per-update factor f over a merged update (p->share 60 Hz updates: a concession, enemy-29) */
+static float per_update(float f, const PxProxy *p)
+{
+    return p->share > 1 ? powf(f, p->share) : f;
+}
+
 /* the slope slide (FUN_1402BBE40, per update) */
 static void slide_update(PxProxy *p)
 {
     float *s = p->slide;
     if (!p->steep || p->ec || p->ed) {
-        s[0] *= PX_SLIDE_DECAY, s[1] *= PX_SLIDE_DECAY, s[2] *= PX_SLIDE_DECAY;
+        const float k = per_update(PX_SLIDE_DECAY, p);
+        s[0] *= k, s[1] *= k, s[2] *= k;
         if (dot3(s, s) < PX_SLIDE_STOP2)
             s[0] = s[1] = s[2] = 0;
     } else {
         const float *n = p->gn;
         float gn = PX_SLIDE_G * n[1];  /* g . n, g = (0, -0.5, 0) */
-        s[0] += -gn * n[0], s[1] += PX_SLIDE_G - gn * n[1], s[2] += -gn * n[2];
+        const float m = p->share > 1 ? p->share : 1;
+        s[0] += m * -gn * n[0], s[1] += m * (PX_SLIDE_G - gn * n[1]), s[2] += m * -gn * n[2];
         s[0] = s[0] < -35 ? -35 : s[0] > 35 ? 35 : s[0];
         s[1] = s[1] < -60 ? -60 : s[1] > 60 ? 60 : s[1];
         s[2] = s[2] < -35 ? -35 : s[2] > 35 ? 35 : s[2];
@@ -661,7 +669,8 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
         v[0] = p->hvel[0] < -6 ? -6 : p->hvel[0] > 6 ? 6 : p->hvel[0];
         v[1] = p->hvel[1] < -50 ? -50 : p->hvel[1] > 1 ? 1 : p->hvel[1];
         v[2] = p->hvel[2] < -6 ? -6 : p->hvel[2] > 6 ? 6 : p->hvel[2];
-        v[0] *= PX_AIR_XZ, v[2] *= PX_AIR_XZ;
+        const float k = per_update(PX_AIR_XZ, p);
+        v[0] *= k, v[2] *= k;
     } else {
         /* the desired displacement turned by the yaw about up (FUN_1408E53E0), per second, plus the slide */
         float s = sinf(yaw), c = cosf(yaw);
