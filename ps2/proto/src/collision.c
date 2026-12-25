@@ -54,6 +54,18 @@ typedef struct {
 _Static_assert(sizeof(ColPage) == 32, "ColPage");
 
 #define MAX_PUSH_ITERS 4
+/* (int)floorf / (int)ceilf without the library call (lossless-collision: the same integer for every float in int range;
+ * the EE has no floor instruction, newlib's floorf is a call of ~25 instructions) */
+static inline int ifloor(float x)
+{
+    int i = (int)x;
+    return (float)i > x ? i - 1 : i;
+}
+static inline int iceil(float x)
+{
+    int i = (int)x;
+    return (float)i < x ? i + 1 : i;
+}
 /* COL_SCAN (frame-time pass 2026-11-09): each_tri2's list loop tests the
  * triangle's integer box before its v1 number / stamp lookups and takes the fragment's vertex and number tables once
  * (iso_ame_report3 caves: ~5000 list entries a frame for ~250 triangles tested) */
@@ -87,6 +99,7 @@ typedef struct {
     unsigned *pgid;  /* CTP2: per page its first triangle slot and its v1 numbers' offset in the page (NULL: gid) */
 } ColBlock;
 static ColBlock blk[COL_BLOCKS];
+void col_cache_drop(void);
 static int ray1(ColBlock *c, const float from[3], const float to[3], unsigned mask, ColHit *hit);
 static int floor2(const ColBlock *cb, float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
 static int ray2(ColBlock *cb, const float from[3], const float to[3], unsigned mask, ColHit *hit);
@@ -128,6 +141,7 @@ static int load_blob(int b, const void *blob, int whole)
     if (b < 0 || b >= COL_BLOCKS)
         return 0;
     col_unload(b);
+    col_cache_drop();
     return load_into(&blk[b], blob, whole);
 }
 int col_load(int b, const void *blob) { return load_blob(b, blob, 1); }
@@ -267,6 +281,7 @@ static void unload1(ColBlock *c)
 
 void col_unload(int b)
 {
+    col_cache_drop();
     if (b >= 0 && b < COL_BLOCKS)
         unload1(&blk[b]);
 }
@@ -278,6 +293,7 @@ int col_init(const void *blob)
 
 int col_tris_enable(int b, unsigned first, unsigned count, int on)
 {
+    col_cache_drop();
     if (b < 0 || b >= COL_BLOCKS || !blk[b].hdr || first + count > blk[b].ntris)
         return 0;
     ColBlock *c = &blk[b];
@@ -303,6 +319,7 @@ int col_pages(int b, float *tile)
 
 void col_page_set(int b, int i, const void *buf)
 {
+    col_cache_drop();
     if (b >= 0 && b < COL_BLOCKS && blk[b].pbuf && i >= 0 && (unsigned)i < blk[b].npg)
         blk[b].pbuf[i] = buf;
 }
@@ -349,8 +366,8 @@ static void tri_normal(const float *a, const float *b, const float *c, float *n)
 static inline int cell_index(const ColBlock *c, float x, float z, int *ix, int *iz)
 {
     const Header *h = c->hdr;
-    *ix = (int)floorf((x - h->x0) * c->inv_cell);
-    *iz = (int)floorf((z - h->z0) * c->inv_cell);
+    *ix = ifloor((x - h->x0) * c->inv_cell);
+    *iz = ifloor((z - h->z0) * c->inv_cell);
     return *ix >= 0 && *iz >= 0 && *ix < (int)h->gw && *iz < (int)h->gd;
 }
 
@@ -731,7 +748,7 @@ static inline void qbox(const ColBlock *c, const Frag *f, const float *flo, cons
     for (int k = 0; k < 3; k++) {
         float a = (flo[k] - h->origin[k]) * inv - f->lo[k] - 1, b = (fhi[k] - h->origin[k]) * inv - f->lo[k] + 1;
         a = a < -2 ? -2 : a > 70000 ? 70000 : a, b = b < -2 ? -2 : b > 70000 ? 70000 : b;
-        q->lo[k] = (int)floorf(a), q->hi[k] = (int)ceilf(b);
+        q->lo[k] = ifloor(a), q->hi[k] = iceil(b);
     }
 }
 static inline int qbox_out(const ColBlock *c, const Frag *f, const unsigned char *t, const QBox *q)
@@ -748,8 +765,8 @@ static int each_tri2(ColBlock *c, const float lo[3], const float hi[3], unsigned
                      const float *flo, const float *fhi)
 {
     const Header2 *h2 = c->h2;
-    int tx0 = (int)floorf((lo[0] - h2->x0) * c->inv_top), tz0 = (int)floorf((lo[2] - h2->z0) * c->inv_top);
-    int tx1 = (int)floorf((hi[0] - h2->x0) * c->inv_top), tz1 = (int)floorf((hi[2] - h2->z0) * c->inv_top);
+    int tx0 = ifloor((lo[0] - h2->x0) * c->inv_top), tz0 = ifloor((lo[2] - h2->z0) * c->inv_top);
+    int tx1 = ifloor((hi[0] - h2->x0) * c->inv_top), tz1 = ifloor((hi[2] - h2->z0) * c->inv_top);
     tx0 = tx0 < 0 ? 0 : tx0, tz0 = tz0 < 0 ? 0 : tz0;
     tx1 = tx1 >= (int)h2->gw ? (int)h2->gw - 1 : tx1, tz1 = tz1 >= (int)h2->gd ? (int)h2->gd - 1 : tz1;
     if (tx0 > tx1 || tz0 > tz1)
@@ -773,8 +790,8 @@ static int each_tri2(ColBlock *c, const float lo[3], const float hi[3], unsigned
                 if (flo)
                     qbox(c, f, flo, fhi, &qb);
                 forigin(c, f, &fx0, &fz0);
-                int ix0 = (int)floorf((lo[0] - fx0) * c->inv_fcell), iz0 = (int)floorf((lo[2] - fz0) * c->inv_fcell);
-                int ix1 = (int)floorf((hi[0] - fx0) * c->inv_fcell), iz1 = (int)floorf((hi[2] - fz0) * c->inv_fcell);
+                int ix0 = ifloor((lo[0] - fx0) * c->inv_fcell), iz0 = ifloor((lo[2] - fz0) * c->inv_fcell);
+                int ix1 = ifloor((hi[0] - fx0) * c->inv_fcell), iz1 = ifloor((hi[2] - fz0) * c->inv_fcell);
                 ix0 = ix0 < 0 ? 0 : ix0, iz0 = iz0 < 0 ? 0 : iz0;
                 ix1 = ix1 >= f->gw ? f->gw - 1 : ix1, iz1 = iz1 >= f->gd ? f->gd - 1 : iz1;
                 const unsigned char *tr = ftris(c, f), *ls = flist(c, f);
@@ -845,7 +862,7 @@ static int each_tri2(ColBlock *c, const float lo[3], const float hi[3], unsigned
 static int floor2(const ColBlock *cb, float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit)
 {
     const Header2 *h2 = cb->h2;
-    int tx = (int)floorf((x - h2->x0) * cb->inv_top), tz = (int)floorf((z - h2->z0) * cb->inv_top);
+    int tx = ifloor((x - h2->x0) * cb->inv_top), tz = ifloor((z - h2->z0) * cb->inv_top);
     if (tx < 0 || tz < 0 || tx >= (int)h2->gw || tz >= (int)h2->gd)
         return 0;
     unsigned k = tz * h2->gw + tx;
@@ -859,7 +876,7 @@ static int floor2(const ColBlock *cb, float x, float z, float y_top, float y_bot
         const Frag *f = &cb->frag[cb->toplist[j]];
         float fx0, fz0;
         forigin(cb, f, &fx0, &fz0);
-        int ix = (int)floorf((x - fx0) * cb->inv_fcell), iz = (int)floorf((z - fz0) * cb->inv_fcell);
+        int ix = ifloor((x - fx0) * cb->inv_fcell), iz = ifloor((z - fz0) * cb->inv_fcell);
         if (ix < 0 || iz < 0 || ix >= f->gw || iz >= f->gd)
             continue;
         const unsigned char *tr = ftris(cb, f), *ls = flist(cb, f);
@@ -999,8 +1016,8 @@ static int push2(ColBlock *cb, float pos[3], float *p0, float *p1, float *lo, fl
     const Header2 *h2 = cb->h2;
     PushGather q = {cand, 0, 0, 0, 0, 0, h2->x0, h2->z0, h2->fcell,
                     {lo[0] - PUSH2_REACH, lo[1], lo[2] - PUSH2_REACH}, {hi[0] + PUSH2_REACH, hi[1], hi[2] + PUSH2_REACH}};
-    q.ix0 = (int)floorf((lo[0] - h2->x0) * cb->inv_fcell), q.iz0 = (int)floorf((lo[2] - h2->z0) * cb->inv_fcell);
-    int ix1 = (int)floorf((hi[0] - h2->x0) * cb->inv_fcell), iz1 = (int)floorf((hi[2] - h2->z0) * cb->inv_fcell);
+    q.ix0 = ifloor((lo[0] - h2->x0) * cb->inv_fcell), q.iz0 = ifloor((lo[2] - h2->z0) * cb->inv_fcell);
+    int ix1 = ifloor((hi[0] - h2->x0) * cb->inv_fcell), iz1 = ifloor((hi[2] - h2->z0) * cb->inv_fcell);
     q.ix0 = q.ix0 < 0 ? 0 : q.ix0, q.iz0 = q.iz0 < 0 ? 0 : q.iz0;
     if (ix1 < q.ix0 || iz1 < q.iz0)
         return 0;
@@ -1264,6 +1281,8 @@ int col_each_tri(const float lo[3], const float hi[3], unsigned mask, ColTriFn f
     return 0;
 }
 
+#include "colcache.inc"
+
 int col_ray(const float from[3], const float to[3], unsigned mask, ColHit *hit)
 {
     ColHit h, best;
@@ -1313,7 +1332,7 @@ static int ray1(ColBlock *cb, const float from[3], const float to[3], unsigned m
     if (t0 > t1)
         return 0;
     float sx = gx + ddx * t0, sz = gz + ddz * t0;
-    int ix = (int)floorf(sx), iz = (int)floorf(sz);
+    int ix = ifloor(sx), iz = ifloor(sz);
     if (ix >= (int)hdr->gw) ix = hdr->gw - 1;
     if (iz >= (int)hdr->gd) iz = hdr->gd - 1;
     if (ix < 0) ix = 0;

@@ -61,17 +61,42 @@ typedef struct { float f; PxContact c; unsigned char material; } PxHit;
 typedef struct {
     float p[3], q[3], d[3], r, tol, mx;
     PxContact starts[PX_STARTS_MAX];
-    int nstart, want_starts;
+    int nstart, want_starts, sphere;
     PxHit hits[PX_HITS_MAX];
     int nhit;
+    int ntry;  /* start points offered (over PX_STARTS_MAX: the cache's visit order would matter, walk the map) */
 } Cast;
 
+#define PX_MEMO_MAX 32
+static PxSegTri memo[PX_MEMO_MAX];
+static struct { int tri, block; } memo_k[PX_MEMO_MAX];
+static int memo_n;
+static float memo_pq[6];
+static int memo_ok;  /* memo_pq holds the segment of the memo's entries */
 static int cast_fn(const ColTri *t, void *u)
 {
     Cast *k = u;
     float sg, sn[3], hf, hn[3], hg;
-    int fl = px_cast_tri(k->p, k->q, k->d, k->r, t->a, t->b, t->c, k->tol, k->mx, &sg, sn, &hf, hn, &hg);
-    if ((fl & PX_CAST_START) && k->want_starts && k->nstart < PX_STARTS_MAX) {
+    /* (lossless-collision: the hits the cast's reader can use - a sphere cast those within 1e-5 of the first, the
+     * capsule cast with start points its first alone, the move cast every one) */
+    const int cut = !k->nhit ? 0 : k->sphere ? 2 : k->want_starts ? 1 : 0;
+    /* (the start distance shared by the casts of one segment: memo keyed by the triangle) */
+    PxSegTri *m = NULL;
+    if (!k->sphere) {
+        for (int i = 0; i < memo_n; i++)
+            if (memo_k[i].tri == t->tri && memo_k[i].block == t->block) {
+                m = &memo[i];
+                break;
+            }
+        if (!m && memo_n < PX_MEMO_MAX) {
+            memo_k[memo_n].tri = t->tri, memo_k[memo_n].block = t->block;
+            m = &memo[memo_n++];
+            m->have = 0;
+        }
+    }
+    int fl = px_cast_tri_memo(k->p, k->q, k->d, k->r, t->a, t->b, t->c, k->tol, k->mx, cut, cut ? k->hits[0].f : 0, m,
+                              &sg, sn, &hf, hn, &hg);
+    if ((fl & PX_CAST_START) && k->want_starts && k->ntry++ < PX_STARTS_MAX) {
         PxContact *s = &k->starts[k->nstart++];
         cpy3(s->n, sn), s->d = sg, s->tri = t->tri, s->block = t->block;
     }
@@ -101,6 +126,7 @@ static int cast_fn(const ColTri *t, void *u)
     return 0;
 }
 
+static int nnear_c = -1, nnear_b = -1;  /* (the near lists below: -1 none) */
 /* the other characters' capsules (px_chars) */
 static const PxChar *chars;
 static int nchars, self_char = -1, self_layer = PX_LAYER_PLAYER;
@@ -108,6 +134,7 @@ static int nchars, self_char = -1, self_layer = PX_LAYER_PLAYER;
 void px_chars(const PxChar *c, int n, int self, int layer)
 {
     chars = c, nchars = n, self_char = self, self_layer = layer;
+    nnear_c = -1;
 }
 
 /* the big creatures' ragdoll bodies (px_bodies) */
@@ -117,6 +144,73 @@ static int nbodies;
 void px_bodies(const PxBody *b, int n)
 {
     bodies = b, nbodies = n;
+    nnear_b = -1;
+}
+
+/* the characters and bodies a cast inside the update's box can meet (lossless-collision): the per-character filters
+ * and the box test once per update instead of once per cast; a cast outside the box walks the whole lists */
+#define PX_NEAR_MAX 64
+static unsigned short near_c[PX_NEAR_MAX], near_b[PX_NEAR_MAX];
+static float near_lo[3], near_hi[3];
+static void near_build(const float lo[3], const float hi[3])
+{
+    cpy3(near_lo, lo), cpy3(near_hi, hi);
+    nnear_c = 0;
+    for (int i = 0; i < nchars; i++) {
+        const PxChar *o = &chars[i];
+        if (i == self_char || o->r <= 0 || !px_layers_collide(self_layer, o->layer))
+            continue;
+        const float s0[3] = {o->x, o->y + o->r, o->z}, s1[3] = {o->x, o->y + o->h - o->r, o->z};
+        if (s0[0] + o->r < lo[0] || s0[0] - o->r > hi[0] || s0[2] + o->r < lo[2] || s0[2] - o->r > hi[2] ||
+            s1[1] + o->r < lo[1] || s0[1] - o->r > hi[1])
+            continue;
+        if (nnear_c == PX_NEAR_MAX) {
+            nnear_c = -1;
+            break;
+        }
+        near_c[nnear_c++] = (unsigned short)i;
+    }
+    nnear_b = 0;
+    for (int i = 0; i < nbodies; i++) {
+        const PxBody *o = &bodies[i];
+        if (!px_layers_collide(self_layer, o->layer))
+            continue;
+        float bl[3], bh[3];
+        for (int j = 0; j < 3; j++)
+            bl[j] = (o->a[j] < o->b[j] ? o->a[j] : o->b[j]) - o->r, bh[j] = (o->a[j] > o->b[j] ? o->a[j] : o->b[j]) + o->r;
+        if (bh[0] < lo[0] || bl[0] > hi[0] || bh[1] < lo[1] || bl[1] > hi[1] || bh[2] < lo[2] || bl[2] > hi[2])
+            continue;
+        if (nnear_b == PX_NEAR_MAX) {
+            nnear_b = -1;
+            break;
+        }
+        near_b[nnear_b++] = (unsigned short)i;
+    }
+}
+
+/* the candidate cache (lossless-collision): every cast of an update inside one box around the feet, gathered once
+ * (col_cache_gather) and kept while the next updates' boxes stay inside it */
+#define PX_CC_NEED 0.1f   /* the update's box past the casts' reach */
+#define PX_CC_SLACK 0.3f  /* a new gather's box past that, so the next updates' boxes stay inside it */
+static void cache_prepare(const PxProxy *p, int x1f8, unsigned mask)
+{
+    /* the casts' reach from the feet: integrate's capsule (from the lifted feet; the feet for +0x6D) widened by
+     * keepContactTolerance + keepDistance, the lift's headroom sphere (+0x23C bit 0x20), the sweep's sphere down to its
+     * reach, the still test's support sphere */
+    const float reach = PX_SWEEP_D * (x1f8 ? 2 : 1), hw = p->r + PX_KEEP_TOL + PX_KEEP;
+    const float lift = p->unlifted ? 0 : p->ed ? PX_LIFT_ED : PX_LIFT;
+    const float up = lift + p->h + PX_KEEP_TOL + PX_KEEP + (p->dyn ? p->r : 0);
+    float down = p->unlifted ? PX_KEEP_TOL + PX_KEEP : reach + 1.6f * p->r + 0.02f;
+    down = down > 0.8f * p->r + 0.12f ? down : 0.8f * p->r + 0.12f;
+    const float nd = PX_CC_NEED, sl = PX_CC_SLACK;
+    float lo[3] = {p->feet[0] - hw - nd, p->feet[1] - down - nd, p->feet[2] - hw - nd};
+    float hi[3] = {p->feet[0] + hw + nd, p->feet[1] + up + nd, p->feet[2] + hw + nd};
+    near_build(lo, hi);
+    if (!col_cache_covers(lo, hi, mask)) {
+        for (int i = 0; i < 3; i++)
+            lo[i] -= sl, hi[i] += sl;
+        col_cache_gather(lo, hi, mask);
+    }
 }
 
 /* Havok's linear cast (hkpWorld::linearCast, the iterative cast per triangle) of the segment base + a..b up (a = b = 0:
@@ -129,16 +223,30 @@ static void cast(Cast *k, const float base[3], float a, float b, float r, const 
     k->q[0] = base[0], k->q[1] = base[1] + b, k->q[2] = base[2];
     cpy3(k->d, d);
     k->r = r, k->tol = tol, k->mx = mx, k->want_starts = want_starts, k->nstart = k->nhit = 0;
+    k->sphere = a == b;
+    if (!k->sphere && (!memo_ok || memcmp(memo_pq, k->p, 12) | memcmp(memo_pq + 3, k->q, 12)))  /* (another segment: memo afresh) */
+        memo_n = 0, memo_ok = 1, cpy3(memo_pq, k->p), cpy3(memo_pq + 3, k->q);
     float lo[3], hi[3];
     for (int i = 0; i < 3; i++) {
         float m0 = k->p[i] < k->q[i] ? k->p[i] : k->q[i], m1 = k->p[i] > k->q[i] ? k->p[i] : k->q[i];
         lo[i] = (d[i] < 0 ? m0 + d[i] : m0) - r - tol, hi[i] = (d[i] > 0 ? m1 + d[i] : m1) + r + tol;
     }
-    col_each_tri(lo, hi, mask, cast_fn, k);
+    k->ntry = 0;
+    if (col_cache_each(lo, hi, mask, cast_fn, k) < 0)
+        col_each_tri(lo, hi, mask, cast_fn, k);
+    else if (k->ntry > PX_STARTS_MAX) {  /* (the first PX_STARTS_MAX in the map walk's order: walk it) */
+        k->nstart = k->nhit = k->ntry = 0;
+        col_each_tri(lo, hi, mask, cast_fn, k);
+    }
     /* the other characters' proxy capsules, in the capsule casts only (integrate's: LIVE 2026-12-24, hollow A's proxy
      * against the player's capsule, havok/model.py --others: every update with the contact to 0.1 mm; the sweep, lift
      * and support spheres do not see them there); after the map's triangles at equal fractions */
-    for (int i = 0; (a != 0 || b != 0) && i < nchars; i++) {
+    /* (the update's near lists when the cast's box is inside theirs: the same characters in the same order) */
+    const int in_near = nnear_c >= 0 && nnear_b >= 0 && lo[0] >= near_lo[0] && lo[1] >= near_lo[1] &&
+                        lo[2] >= near_lo[2] && hi[0] <= near_hi[0] && hi[1] <= near_hi[1] && hi[2] <= near_hi[2];
+    const int nci = in_near ? nnear_c : nchars, nbi = in_near ? nnear_b : nbodies;
+    for (int ii = 0; (a != 0 || b != 0) && ii < nci; ii++) {
+        const int i = in_near ? near_c[ii] : ii;
         const PxChar *o = &chars[i];
         if (i == self_char || o->r <= 0 || !px_layers_collide(self_layer, o->layer))
             continue;
@@ -162,7 +270,8 @@ static void cast(Cast *k, const float base[3], float a, float b, float r, const 
     }
     /* the big creatures' ragdoll bodies: keyframed rigid bodies, in the capsule casts only (LIVE, px_bodies); after
      * the characters at equal fractions */
-    for (int i = 0; (a != 0 || b != 0) && i < nbodies; i++) {
+    for (int ii = 0; (a != 0 || b != 0) && ii < nbi; ii++) {
+        const int i = in_near ? near_b[ii] : ii;
         const PxBody *o = &bodies[i];
         if (!px_layers_collide(self_layer, o->layer))
             continue;
@@ -556,6 +665,8 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
      * ragdoll body (FUN_1402B0D60: Havok getClosestPoints with filter 0x34, layer 52, which meets 11 alone), tested
      * while a big creature updates (bones_gate), every update for the player (+0x23C bit 0x20), every 10th (+0x100)
      * for the others. Overlap = the capsules within each other (ASSUMED: the query's tolerance not read) */
+    memo_n = 0, memo_ok = 0;  /* (each update afresh: the map may change between updates) */
+    cache_prepare(p, x1f8, mask);
     p->ran = 0;
     const int still_test = p->bones_gate && nbodies > 0 && (p->dyn || p->ticks % 10 == 0);
     p->ticks++;
@@ -608,3 +719,4 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
     for (int i = 0; i < 3; i++)  /* (FUN_1402BB460: feet += (result - feet) x +0x1C0) */
         p->feet[i] += (res[i] - p->feet[i]) * p->follow;
 }
+
