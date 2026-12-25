@@ -150,7 +150,8 @@ typedef struct {
     float turn_thr;           /* deg: a turn anim past this angle (FUN_14039E0F0 5; 35 for NpcParam moveType 4) */
     unsigned char turn_keep;  /* +0x34 (moveType 4): a playing turn anim leaves the next turn's start allowed */
     unsigned char turn_wait;  /* +0x35 (isMoveAnimWait): a turn anim hands over to the plain turn 90 % through */
-    unsigned char move_type, pad_t;
+    unsigned char move_type;
+    unsigned char chr_layer;  /* its proxy's Havok collision layer: 5 with NpcParam useRagdoll (the big creatures), else 2 */
 } ChrVar;
 _Static_assert(sizeof(ChrVar) == 344, "export_chr.py chr.bin variant record");
 typedef struct { int id; float length; unsigned first_win, nwin, first_root, nroot; int first_y; } ChrAnim;
@@ -1988,14 +1989,14 @@ static int px_step(Enemy *e, float dt, int walking)
     int n = (int)(dt * 60.0f + 0.5f);
     n = n < 1 ? 1 : n > 4 ? 4 : n;
     unsigned t0 = lpass_now();
-    px_chars(px_list, nenemies + px_player_ok, i);
+    px_chars(px_list, nenemies + px_player_ok, i, e->var->chr_layer);
     for (int k = 0; k < n; k++) {
         const float wk[3] = {w[0] / n, w[1] / n, w[2] / n};
         unsigned tk = lpass_now();
         px_update(p, wk, 0, dt / n, 0, 1.0f, k == 0 ? st0 : st1, COL_SOLID);
         mp_px[p->unlifted][p->ran ? 0 : 1]++, mp_px[p->unlifted][2] += lpass_now() - tk;
     }
-    px_chars(NULL, 0, -1);
+    px_chars(NULL, 0, -1, 0);
     mp_sub[0] += lpass_now() - t0;
     if (guard) {
         unsigned t1 = lpass_now();
@@ -3093,9 +3094,11 @@ void enemy_update(Player *pl, float dt)
         const Enemy *e = &enemies[i];
         const int in = e->ct->loaded && e->ct->drawable && !e->cc.dead && !ev_off[i] && e->var->radius > 0 &&
                        dg_mask_shown(e->block, e->dg) && v3dist(e->pos, pl->pos) < ACTIVE_DIST + 10;
-        px_list[i] = (PxChar){e->pos.x, e->pos.y, e->pos.z, in ? e->var->radius : 0, e->var->height};
+        px_list[i] = (PxChar){e->pos.x, e->pos.y, e->pos.z, in ? e->var->radius : 0, e->var->height,
+                              e->var->chr_layer};
     }
-    px_list[nenemies] = (PxChar){px_player_prev.x, px_player_prev.y, px_player_prev.z, COL_PLAYER_R, COL_PLAYER_H};
+    px_list[nenemies] = (PxChar){px_player_prev.x, px_player_prev.y, px_player_prev.z, COL_PLAYER_R, COL_PLAYER_H,
+                                 PX_LAYER_PLAYER};
     for (int k = 0; k < nc2; k++) {
         Enemy *e = cand[k];
         float run_dt = dt;
@@ -3461,7 +3464,7 @@ int enemy_px_chars(PxChar *out, int max)
         const Enemy *e = &enemies[i];
         if (e->cc.dead || !e->registered || !e->ct || !e->ct->drawable || e->var->radius <= 0)
             continue;
-        out[n++] = (PxChar){e->pos.x, e->pos.y, e->pos.z, e->var->radius, e->var->height};
+        out[n++] = (PxChar){e->pos.x, e->pos.y, e->pos.z, e->var->radius, e->var->height, e->var->chr_layer};
     }
     return n;
 }

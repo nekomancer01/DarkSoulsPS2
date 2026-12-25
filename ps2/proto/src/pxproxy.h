@@ -49,14 +49,27 @@ typedef struct {
 /* another character's proxy capsule for the casts (px_chars): feet, radius r, height h (axis r .. h - r) */
 typedef struct {
     float x, y, z, r, h;
+    int layer;  /* its Havok collision layer (PX_LAYER_*) */
 } PxChar;
+/* The characters' Havok collision layers (NS_FRPG::FrpgCollisionFilter, its per-layer rows at +0x48 read live
+ * 2026-12-24, enematk hkrows.py; the base layer from FUN_14037CBD0 / ChrProxy+0x1C4, survey.py over 359 characters):
+ * the player 1 and the enemies 2 collide with each other; an enemy with NpcParam useRagdoll (the Taurus Demon, the
+ * wandering demon, the armored tusk, the Hellkite, the giant crow) takes 5, which collides only with another 5 - the
+ * player and the other enemies pass through it. (Dead, disabled: 0x35, nothing: not in the lists.) */
+#define PX_LAYER_PLAYER 1
+#define PX_LAYER_ENEMY 2
+#define PX_LAYER_BIG 5
+static inline int px_layers_collide(int a, int b)
+{
+    return (a == PX_LAYER_BIG) == (b == PX_LAYER_BIG);
+}
 /* a manifold point on another character's capsule: block PX_CHAR_BLOCK, tri its index in px_chars (section 6 of the
  * shelf SPEC: a phantom, not a rigid body - velocity 0, priority 0) */
 #define PX_CHAR_BLOCK 0x7FFFFFFF
 /* the characters the next updates see (n of them; self: the updating character's own index, -1 none). The list is
  * read during px_update: keep it alive. DSR: an enemy's proxy sees the player where it stood after the last frame
  * (LIVE 2026-12-24) */
-void px_chars(const PxChar *c, int n, int self);
+void px_chars(const PxChar *c, int n, int self, int self_layer);
 
 /* a proxy standing at feet: no contacts, no slide, grounded; the player's shape */
 void px_init(PxProxy *p, const float feet[3]);

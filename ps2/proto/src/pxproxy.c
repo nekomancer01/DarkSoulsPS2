@@ -103,11 +103,11 @@ static int cast_fn(const ColTri *t, void *u)
 
 /* the other characters' capsules (px_chars) */
 static const PxChar *chars;
-static int nchars, self_char = -1;
+static int nchars, self_char = -1, self_layer = PX_LAYER_PLAYER;
 
-void px_chars(const PxChar *c, int n, int self)
+void px_chars(const PxChar *c, int n, int self, int layer)
 {
-    chars = c, nchars = n, self_char = self;
+    chars = c, nchars = n, self_char = self, self_layer = layer;
 }
 
 /* Havok's linear cast (hkpWorld::linearCast, the iterative cast per triangle) of the segment base + a..b up (a == b:
@@ -130,7 +130,7 @@ static void cast(Cast *k, const float base[3], float a, float b, float r, const 
      * and support spheres do not see them there); after the map's triangles at equal fractions */
     for (int i = 0; a != b && i < nchars; i++) {
         const PxChar *o = &chars[i];
-        if (i == self_char || o->r <= 0)
+        if (i == self_char || o->r <= 0 || !px_layers_collide(self_layer, o->layer))
             continue;
         const float s0[3] = {o->x, o->y + o->r, o->z}, s1[3] = {o->x, o->y + o->h - o->r, o->z};
         if (s0[0] + o->r < lo[0] || s0[0] - o->r > hi[0] || s0[2] + o->r < lo[2] || s0[2] - o->r > hi[2] ||

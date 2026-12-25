@@ -264,7 +264,12 @@ the last frame (LIVE). Hollow A's recorded proxy (walks, attacks, pressed on the
 it follow the reference model to under 0.1 mm per update. An omitted character (update-omission level not 0) takes
 DSR's cheaper update, ChrProxy+0x6D (READ `FUN_1402BC9B0`): no lift and no sweep, the move straight from the feet,
 grounded by Havok's `checkSupport` (the manifold's planes solved for 1/60 s from a downward velocity), and the solver's
-extra down static friction at 1 (a slide down a contact plane sticks while no faster than the push into it).
+extra down static friction at 1 (a slide down a contact plane sticks while no faster than the push into it). Which
+characters block which is Havok's collision filter (NS_FRPG::FrpgCollisionFilter, its per-layer rows read live): the
+player (layer 1) and the enemies (2) block each other, but an enemy with NpcParam useRagdoll (the big creatures: the
+Taurus Demon, the wandering demon, the armored tusk, the Hellkite, the giant crow) is on layer 5, which blocks only
+another 5, so the player and the other enemies walk through it (`pxproxy.h` `px_layers_collide`). The shape rule
+(radius and height from NpcParam) held for all 359 characters of 30 types surveyed at Firelink and the Burg.
 
 What took the most finding out, and is worth knowing:
 

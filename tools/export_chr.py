@@ -446,8 +446,10 @@ def turn_set(P, npc):
     mv = P["MoveParam"].get(npc["moveAnimId"])
     f = mv[1] if mv else {}
     t = npc["moveType"]
+    # last byte: the character's Havok collision layer (enemy.c chr_layer: 5 with NpcParam useRagdoll, the big
+    # creatures, else 2: FrpgCollisionFilter, LIVE)
     return (f.get("turnL", -1), f.get("trunR", -1), f.get("largeTurnL", -1), f.get("largeTurnR", -1), 606,
-            35.0 if t == 4 else 5.0, int(t == 4), int(npc.get("isMoveAnimWait", 0)), t, 0)
+            35.0 if t == 4 else 5.0, int(t == 4), int(npc.get("isMoveAnimWait", 0)), t, 5 if npc.get("useRagdoll") else 2)
 
 
 def npc_scaling(P, npc):
