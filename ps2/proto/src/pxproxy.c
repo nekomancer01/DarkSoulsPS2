@@ -192,10 +192,10 @@ static void near_build(const float lo[3], const float hi[3])
 }
 
 /* the candidate cache (lossless-collision): every cast of an update inside one box around the feet, gathered once
- * (col_cache_gather) and kept while the next updates' boxes stay inside it */
+ * (col_cache_gather) and kept, per character across frames (cc_pos), while its next updates' boxes stay inside it */
 #define PX_CC_NEED 0.1f   /* the update's box past the casts' reach */
 #define PX_CC_SLACK 0.3f  /* a new gather's box past that, so the next updates' boxes stay inside it */
-static void cache_prepare(const PxProxy *p, int x1f8, unsigned mask)
+static void cache_prepare(PxProxy *p, int x1f8, unsigned mask)
 {
     /* the casts' reach from the feet: integrate's capsule (from the lifted feet; the feet for +0x6D) widened by
      * keepContactTolerance + keepDistance, the lift's headroom sphere (+0x23C bit 0x20), the sweep's sphere down to its
@@ -209,11 +209,12 @@ static void cache_prepare(const PxProxy *p, int x1f8, unsigned mask)
     float lo[3] = {p->feet[0] - hw - nd, p->feet[1] - down - nd, p->feet[2] - hw - nd};
     float hi[3] = {p->feet[0] + hw + nd, p->feet[1] + up + nd, p->feet[2] + hw + nd};
     near_build(lo, hi);
-    if (!col_cache_covers(lo, hi, mask)) {
-        for (int i = 0; i < 3; i++)
-            lo[i] -= sl, hi[i] += sl;
-        col_cache_gather(lo, hi, mask);
-    }
+    /* the current gather (this character's last update, or the one before it), else this character's kept one */
+    if (col_cache_covers(lo, hi, mask) || (col_cache_select(p->cc_pos) && col_cache_covers(lo, hi, mask)))
+        return;
+    for (int i = 0; i < 3; i++)
+        lo[i] -= sl, hi[i] += sl;
+    p->cc_pos = col_cache_gather(lo, hi, mask);
 }
 
 /* Havok's linear cast (hkpWorld::linearCast, the iterative cast per triangle) of the segment base + a..b up (a = b = 0:

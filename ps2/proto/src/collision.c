@@ -100,6 +100,7 @@ typedef struct {
 } ColBlock;
 static ColBlock blk[COL_BLOCKS];
 void col_cache_drop(void);
+void col_cache_page(void);
 static int ray1(ColBlock *c, const float from[3], const float to[3], unsigned mask, ColHit *hit);
 static int floor2(const ColBlock *cb, float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
 static int ray2(ColBlock *cb, const float from[3], const float to[3], unsigned mask, ColHit *hit);
@@ -319,7 +320,7 @@ int col_pages(int b, float *tile)
 
 void col_page_set(int b, int i, const void *buf)
 {
-    col_cache_drop();
+    col_cache_page();
     if (b >= 0 && b < COL_BLOCKS && blk[b].pbuf && i >= 0 && (unsigned)i < blk[b].npg)
         blk[b].pbuf[i] = buf;
 }

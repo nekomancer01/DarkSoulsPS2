@@ -9,10 +9,12 @@
 #define CC_TRIS 160
 #define CC_FRAGS 32
 #define CC_BLKS 8
+#define CC_PAGES 16
 typedef struct { ColTri t; unsigned cells; unsigned short q[6]; unsigned short frag; } CTri;
 typedef struct { const Frag *f; unsigned top; int ix0, iz0, w; int t0, nt; float blo[3], bhi[3], fx0, fz0, flo[3]; } CFrag;
 typedef struct { ColBlock *c; int b, tx0, tz0, tw; int f0, nf; float inv; } CBlk;
-static struct ColCacheS {
+typedef struct { unsigned char b, in; unsigned short pg; } CPage;  /* a page of the window's fragments: in memory? */
+static struct ColCacheS {  /* the gather's work space */
     int valid;
     float lo[3], hi[3];
     unsigned mask;
@@ -20,12 +22,92 @@ static struct ColCacheS {
     int nb;
     CFrag fr[CC_FRAGS];
     int nf;
-    CTri tri[CC_TRIS];
+    CTri *tri;  /* (in the ring: the entry being gathered) */
     int nt;
+    CPage pg[CC_PAGES];
+    int np;
 } cc;
 
+/* Each gather is kept, packed, in a ring (the oldest overwritten first), and a character keeps its entry's position
+ * across frames (PxProxy cc_pos): its next updates read it while their boxes stay inside it. Lossless: col_cache_each(C)
+ * is exact for any gather box around C, whenever the gather ran, while the collision it read is unchanged: no load,
+ * unload or triangle switch since (cc_gen), and every page of its window's fragments in memory or not as it was then
+ * (a page's bytes are the same whenever it is in; the entry keeps decoded values and header pointers only). */
+#ifndef CC_RING
+#define CC_RING 65536u  /* bytes, a power of two (positions are absolute and wrap at 2^32). An entry is ~2-3 KB;
+                         * 32 KB thrashed in the Burg crowd (iso_ame_report3 burg_c: 13-15 gathers a frame, 64 KB 8.6) */
+#endif
+typedef struct { unsigned pos, gen, mask; float lo[3], hi[3]; unsigned short nb, nf, nt, size16, np, pad; } CEnt;
+#define CC_AL(n) (((n) + 15u) & ~15u)
+#define CE_TRI(e) ((CTri *)((unsigned char *)(e) + CC_AL(sizeof(CEnt))))
+#define CE_FR(e) ((CFrag *)((unsigned char *)CE_TRI(e) + CC_AL((e)->nt * sizeof(CTri))))
+#define CE_BLK(e) ((CBlk *)((unsigned char *)CE_FR(e) + CC_AL((e)->nf * sizeof(CFrag))))
+#define CE_PG(e) ((CPage *)((unsigned char *)CE_BLK(e) + CC_AL((e)->nb * sizeof(CBlk))))
+#define CC_MAXSZ (CC_AL(sizeof(CEnt)) + CC_AL(CC_TRIS * sizeof(CTri)) + CC_AL(CC_FRAGS * sizeof(CFrag)) + \
+                  CC_AL(CC_BLKS * sizeof(CBlk)) + CC_AL(CC_PAGES * sizeof(CPage)))
+static unsigned char cc_ring[CC_RING] __attribute__((aligned(16)));
+_Static_assert(CC_RING >= CC_MAXSZ && !(CC_RING & (CC_RING - 1)), "CC_RING: a power of two, past the largest entry");
+static unsigned cc_head;    /* absolute position of the next entry */
+static const CEnt *cc_cur;  /* the entry col_cache_covers / col_cache_each read (NULL: none) */
+unsigned col_cache_gathers, col_cache_lost, col_cache_bytes; /* (diagnostics: gathers; kept entries found
+                                                                 * expired; bytes kept) */
+
 unsigned col_gen = 1;  /* bumped on every collision change (the proxy's support cache keys on it) */
-void col_cache_drop(void) { cc.valid = 0, col_gen++; }
+static unsigned cc_gen = 1;  /* bumped on loads, unloads, triangle switches: every kept entry expires */
+void col_cache_drop(void) { cc.valid = 0, cc_cur = NULL, col_gen++, cc_gen++; }
+/* a page in or out: the current entry is checked again (col_cache_select), kept entries check their own pages */
+void col_cache_page(void) { cc_cur = NULL, col_gen++; }
+
+/* the next entry's place: room for the largest entry from cc_head on (the ring's tail skipped if short; the skip is
+ * counted, so older entries expire a little sooner); the gather writes its triangles there */
+static CEnt *cc_reserve(void)
+{
+    unsigned off = cc_head & (CC_RING - 1);
+    if (off + CC_MAXSZ > CC_RING)
+        cc_head += CC_RING - off, off = 0;
+    CEnt *e = (CEnt *)(cc_ring + off);
+    cc.tri = CE_TRI(e);
+    return e;
+}
+/* the gathered entry made whole (its fragments and blocks after its triangles) and current: its position + 1 */
+static unsigned cc_commit(CEnt *e)
+{
+    e->pos = cc_head, e->gen = cc_gen, e->mask = cc.mask;
+    for (int k = 0; k < 3; k++)
+        e->lo[k] = cc.lo[k], e->hi[k] = cc.hi[k];
+    e->nb = (unsigned short)cc.nb, e->nf = (unsigned short)cc.nf, e->nt = (unsigned short)cc.nt;
+    e->np = (unsigned short)cc.np;
+    const unsigned size = CC_AL(sizeof(CEnt)) + CC_AL(cc.nt * sizeof(CTri)) + CC_AL(cc.nf * sizeof(CFrag)) +
+                          CC_AL(cc.nb * sizeof(CBlk)) + CC_AL(cc.np * sizeof(CPage));
+    e->size16 = (unsigned short)(size >> 4);
+    memcpy(CE_FR(e), cc.fr, cc.nf * sizeof(CFrag));
+    memcpy(CE_BLK(e), cc.blk, cc.nb * sizeof(CBlk));
+    memcpy(CE_PG(e), cc.pg, cc.np * sizeof(CPage));
+    cc_head += size, col_cache_bytes += size;
+    cc_cur = e;
+    return e->pos + 1;
+}
+
+/* make the entry at position + 1 h current: 1 if it is still in the ring and the collision has not changed since */
+int col_cache_select(unsigned h)
+{
+    if (!h-- || (h & 15))
+        return 0;
+    const CEnt *e = (const CEnt *)(cc_ring + (h & (CC_RING - 1)));
+    if (cc_head - h > CC_RING || e->pos != h || e->gen != cc_gen) {  /* (overwritten: a later entry reached its bytes;
+                                                                       * or a load, unload or triangle switch since) */
+        col_cache_lost++;
+        return 0;
+    }
+    const CPage *pg = CE_PG(e);
+    for (int i = 0; i < e->np; i++)
+        if (!blk[pg[i].b].pbuf[pg[i].pg] != !pg[i].in) {  /* (a page of its window in or out since) */
+            col_cache_lost++;
+            return 0;
+        }
+    cc_cur = e;
+    return 1;
+}
 
 /* top-cell range of box [lo, hi] in block c (each_tri2's): 0 if empty */
 static inline int top_range(const ColBlock *c, const float lo[3], const float hi[3], int *tx0, int *tz0, int *tx1, int *tz1)
@@ -58,15 +140,21 @@ static inline unsigned rect_bits(int x0, int z0, int x1, int z1, int ox, int oz,
 }
 
 static int gather1(const float lo[3], const float hi[3], unsigned mask);
-int col_cache_gather(const float lo[3], const float hi[3], unsigned mask)
+unsigned col_cache_gather(const float lo[3], const float hi[3], unsigned mask)
 {
-    return gather1(lo, hi, mask);
+    col_cache_gathers++;
+    cc_cur = NULL;
+    CEnt *e = cc_reserve();
+    if (gather1(lo, hi, mask))
+        return cc_commit(e);
+    cc_head += CC_AL(sizeof(CEnt)) + CC_AL(cc.nt * sizeof(CTri));  /* (the bytes written: what they held is gone) */
+    return 0;
 }
 static int gather1(const float lo[3], const float hi[3], unsigned mask)
 {
     static short slot[256];
     static unsigned short sgen[256], gen;
-    cc.valid = 0, cc.nb = cc.nf = cc.nt = 0;
+    cc.valid = 0, cc.nb = cc.nf = cc.nt = cc.np = 0;
     for (int b = 0; b < COL_BLOCKS; b++) {
         ColBlock *c = &blk[b];
         if (!box_hits(c, lo, hi))
@@ -102,8 +190,21 @@ static int gather1(const float lo[3], const float hi[3], unsigned mask)
                         continue;
                     }
                     c->fstamp[fi] = fcur;
-                    if (!FRAG_IN(c, fi) || !fbox_hits(c, f, lo, hi))
+                    if (!fbox_hits(c, f, lo, hi))
                         continue;  /* (fstamp set: its other top cells skip it too) */
+                    if (c->pbuf) {  /* (the page's state, in or out, is part of what this gather read) */
+                        int k = 0;
+                        while (k < cc.np && !(cc.pg[k].b == b && cc.pg[k].pg == c->fpg[fi]))
+                            k++;
+                        if (k == cc.np) {
+                            if (cc.np == CC_PAGES)
+                                goto fail;
+                            cc.pg[cc.np].b = (unsigned char)b, cc.pg[cc.np].pg = c->fpg[fi];
+                            cc.pg[cc.np++].in = c->pbuf[c->fpg[fi]] != NULL;
+                        }
+                    }
+                    if (!FRAG_IN(c, fi))
+                        continue;
                     if (cc.nf == CC_FRAGS)
                         goto fail;
                     CFrag *cf = &cc.fr[cc.nf++];
@@ -199,14 +300,60 @@ fail:
 /* 1 if box [lo, hi] lies inside the cache's box (same mask) */
 int col_cache_covers(const float lo[3], const float hi[3], unsigned mask)
 {
-    return cc.valid && mask == cc.mask && lo[0] >= cc.lo[0] && lo[1] >= cc.lo[1] && lo[2] >= cc.lo[2] &&
-           hi[0] <= cc.hi[0] && hi[1] <= cc.hi[1] && hi[2] <= cc.hi[2];
+    const CEnt *e = cc_cur;
+    return e && mask == e->mask && lo[0] >= e->lo[0] && lo[1] >= e->lo[1] && lo[2] >= e->lo[2] && hi[0] <= e->hi[0] &&
+           hi[1] <= e->hi[1] && hi[2] <= e->hi[2];
 }
 
 static int each1(const float lo[3], const float hi[3], unsigned mask, ColTriFn fn, void *u);
 #define FN(t, u) fn((t), (u))
+#ifdef CC_VERIFY
+#include <stdio.h>
+/* (test build: every cached visit compared with the map walk's, as sets of triangles with their decoded values) */
+#define CCV_MAX 512
+typedef struct { int n; ColTri t[CCV_MAX]; } CcvSet;
+static int ccv_add(const ColTri *t, void *u)
+{
+    CcvSet *v = u;
+    if (v->n < CCV_MAX)
+        v->t[v->n] = *t;
+    v->n++;
+    return 0;
+}
+static int ccv_cmp(const void *a, const void *b)
+{
+    const ColTri *x = a, *y = b;
+    return x->block != y->block ? (x->block < y->block ? -1 : 1) : x->tri != y->tri ? (x->tri < y->tri ? -1 : 1) : 0;
+}
+static int ccv_same(const ColTri *x, const ColTri *y)
+{
+    return x->block == y->block && x->tri == y->tri && x->hit_filter == y->hit_filter && x->material == y->material &&
+           !memcmp(x->a, y->a, sizeof x->a) && !memcmp(x->b, y->b, sizeof x->b) && !memcmp(x->c, y->c, sizeof x->c);
+}
+unsigned ccv_checked, ccv_bad;
+#endif
 int col_cache_each(const float lo[3], const float hi[3], unsigned mask, ColTriFn fn, void *u)
 {
+#ifdef CC_VERIFY
+    if (col_cache_covers(lo, hi, mask)) {
+        static CcvSet w, c;
+        w.n = c.n = 0;
+        col_each_tri(lo, hi, mask, ccv_add, &w);
+        each1(lo, hi, mask, ccv_add, &c);
+        int ok = w.n == c.n && w.n <= CCV_MAX;
+        if (ok) {
+            qsort(w.t, w.n, sizeof w.t[0], ccv_cmp), qsort(c.t, c.n, sizeof c.t[0], ccv_cmp);
+            for (int i = 0; i < w.n && ok; i++)
+                ok = ccv_same(&w.t[i], &c.t[i]);
+        }
+        ccv_checked++;
+        if (!ok && ccv_bad++ < 20)
+            printf("TEST error: colcache: cached visit differs from the map walk (%d vs %d triangles) box %.3f %.3f %.3f "
+                   "- %.3f %.3f %.3f\n", c.n, w.n, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
+        if (ccv_checked % 50000 == 0)
+            printf("colcache: verify %u cached visits, %u differ, %u gathers\n", ccv_checked, ccv_bad, col_cache_gathers);
+    }
+#endif
     return each1(lo, hi, mask, fn, u);
 }
 static int each1(const float lo[3], const float hi[3], unsigned mask, ColTriFn fn, void *u)
@@ -214,8 +361,12 @@ static int each1(const float lo[3], const float hi[3], unsigned mask, ColTriFn f
     if (!col_cache_covers(lo, hi, mask)) {
         return -1;
     }
-    for (int ib = 0; ib < cc.nb; ib++) {
-        const CBlk *cb = &cc.blk[ib];
+    const CEnt *e = cc_cur;
+    const CBlk *eb = CE_BLK(e);
+    const CFrag *ef = CE_FR(e);
+    const CTri *et = CE_TRI(e);
+    for (int ib = 0; ib < e->nb; ib++) {
+        const CBlk *cb = &eb[ib];
         ColBlock *c = cb->c;
         int tx0, tz0, tx1, tz1;
         if (!box_hits(c, lo, hi) || !top_range(c, lo, hi, &tx0, &tz0, &tx1, &tz1))
@@ -226,7 +377,7 @@ static int each1(const float lo[3], const float hi[3], unsigned mask, ColTriFn f
         for (int k = 0; k < 3; k++)
             ul[k] = (lo[k] - h->origin[k]) * cb->inv, uh[k] = (hi[k] - h->origin[k]) * cb->inv;
         for (int i = cb->f0; i < cb->f0 + cb->nf; i++) {
-            const CFrag *cf = &cc.fr[i];
+            const CFrag *cf = &ef[i];
             if (!(cf->top & tm) || !cf->nt || lo[0] > cf->bhi[0] || hi[0] < cf->blo[0] || lo[1] > cf->bhi[1] ||
                 hi[1] < cf->blo[1] || lo[2] > cf->bhi[2] || hi[2] < cf->blo[2])
                 continue;
@@ -242,7 +393,7 @@ static int each1(const float lo[3], const float hi[3], unsigned mask, ColTriFn f
                 a = a < -2 ? -2 : a > 70000 ? 70000 : a, b = b < -2 ? -2 : b > 70000 ? 70000 : b;
                 qb.lo[k] = ifloor(a), qb.hi[k] = iceil(b);
             }
-            for (const CTri *ct = &cc.tri[cf->t0], *e = ct + cf->nt; ct < e; ct++) {
+            for (const CTri *ct = &et[cf->t0], *ce = ct + cf->nt; ct < ce; ct++) {
                 if (!(ct->cells & cm) || ct->q[3] < qb.lo[0] || ct->q[0] > qb.hi[0] || ct->q[5] < qb.lo[2] ||
                     ct->q[2] > qb.hi[2] || ct->q[4] < qb.lo[1] || ct->q[1] > qb.hi[1])
                     continue;

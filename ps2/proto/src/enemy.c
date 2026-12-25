@@ -1938,10 +1938,14 @@ static int move_prof(Enemy *e, float dx, float dz, int walking)
             for (int i = 0; i < 5; i++)
                 printf(" %s %.1f / %.2f / %.1f / %.1f", nm[i], mp_n[i] / 120.0f, mp_t[i] / 120.0f / 294912.0f,
                        mp_c[i] / 120.0f, mp_tiny[i] / 120.0f);
-            printf(" | ms proxy %.2f leash %.2f | px lifted %.1f ran %.1f still %.2f ms, 6D %.1f ran %.1f still %.2f ms\n",
+            static unsigned g0, l0, b0;
+            printf(" | ms proxy %.2f leash %.2f | px lifted %.1f ran %.1f still %.2f ms, 6D %.1f ran %.1f still %.2f ms"
+                   " | cache gathers %.2f expired %.2f bytes %.0f\n",
                    mp_sub[0] / 120.0f / 294912.0f, mp_sub[1] / 120.0f / 294912.0f, mp_px[0][0] / 120.0f,
                    mp_px[0][1] / 120.0f, mp_px[0][2] / 120.0f / 294912.0f, mp_px[1][0] / 120.0f, mp_px[1][1] / 120.0f,
-                   mp_px[1][2] / 120.0f / 294912.0f);
+                   mp_px[1][2] / 120.0f / 294912.0f, (col_cache_gathers - g0) / 120.0f, (col_cache_lost - l0) / 120.0f,
+                   col_cache_gathers > g0 ? (col_cache_bytes - b0) / (float)(col_cache_gathers - g0) : 0.0f);
+            g0 = col_cache_gathers, l0 = col_cache_lost, b0 = col_cache_bytes;
             memset(mp_px, 0, sizeof mp_px);
             memset(mp_sub, 0, sizeof mp_sub);
             memset(mp_n, 0, sizeof mp_n), memset(mp_t, 0, sizeof mp_t), memset(mp_c, 0, sizeof mp_c);

@@ -52,6 +52,7 @@ typedef struct {
     float sup_feet[3], sup_r;
     unsigned sup_mask, sup_gen; /* (sup_gen 0: none; collision.c col_gen starts at 1) */
     unsigned char sup_val;
+    unsigned cc_pos;        /* this character's candidate cache entry (collision.c col_cache_select; 0: none) */
 } PxProxy;
 
 /* another character's proxy capsule for the casts (px_chars): feet, radius r, height h (axis r .. h - r) */
