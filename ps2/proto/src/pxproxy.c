@@ -66,6 +66,9 @@ typedef struct {
     int nhit;
     int ntry;  /* start points offered (over PX_STARTS_MAX: the cache's visit order would matter, walk the map) */
 } Cast;
+/* the one cast buffer (large: not on the stack): no cast's results are read after the next cast of another function
+ * begins (integrate, the lift, the support test, the sweep and the anti-tunnel cast never nest) */
+static Cast cast_buf;
 
 #define PX_MEMO_MAX 32
 static PxSegTri memo[PX_MEMO_MAX];
@@ -456,23 +459,23 @@ static int check_support(const PxProxy *p)
 /* hkpCharacterProxy::integrate (FUN_140A78ED0 / FUN_140A7A210) from *pos with velocity *vel over dt */
 static void integrate(PxProxy *p, float pos[3], float vel[3], float dt, unsigned mask)
 {
-    static Cast k;  /* (large: not on the stack) */
+    Cast *const k = &cast_buf;  /* (large: not on the stack) */
     float rem = dt, vel0[3];
     cpy3(vel0, vel);
     for (int it = 0; rem > PX_EPS && it < PX_MAX_CAST_IT; it++) {
         /* the initial cast along the last displacement: start points within keepContactTolerance + keepDistance */
-        cast(&k, pos, PX_AXIS_A, PX_AXIS_B, PX_R, p->disp, PX_KEEP_TOL + PX_KEEP, PX_CAST_MAX_EXTRA, 1, mask);
+        cast(k, pos, PX_AXIS_A, PX_AXIS_B, PX_R, p->disp, PX_KEEP_TOL + PX_KEEP, PX_CAST_MAX_EXTRA, 1, mask);
         PxContact hit0;
-        if (k.nhit) {
-            hit0 = k.hits[0].c;
-            hit0.d = -k.hits[0].f * dot3(hit0.n, p->disp);  /* (FUN_140A7D3C0: the fraction as a distance) */
+        if (k->nhit) {
+            hit0 = k->hits[0].c;
+            hit0.d = -k->hits[0].f * dot3(hit0.n, p->disp);  /* (FUN_140A7D3C0: the fraction as a distance) */
         }
         TR("    it %d: rem %.5f vel0 (%.3f %.3f %.3f) disp (%.4f %.4f %.4f) starts %d hits %d\n", it, rem, vel0[0],
-           vel0[1], vel0[2], p->disp[0], p->disp[1], p->disp[2], k.nstart, k.nhit);
-        for (int j = 0; j < k.nstart; j++)
-            TR("      start [%+.2f %+.2f %+.2f d%+.3f t%d]\n", k.starts[j].n[0], k.starts[j].n[1], k.starts[j].n[2],
-               k.starts[j].d, k.starts[j].tri);
-        update_manifold(p, &k, k.nhit ? &hit0 : NULL);
+           vel0[1], vel0[2], p->disp[0], p->disp[1], p->disp[2], k->nstart, k->nhit);
+        for (int j = 0; j < k->nstart; j++)
+            TR("      start [%+.2f %+.2f %+.2f d%+.3f t%d]\n", k->starts[j].n[0], k->starts[j].n[1], k->starts[j].n[2],
+               k->starts[j].d, k->starts[j].tri);
+        update_manifold(p, k, k->nhit ? &hit0 : NULL);
         PxPlane pl[PX_MAX_PLANES];
         int np = constraints(p, pl, dt - rem);
         for (int j = 0; j < p->nman; j++)
@@ -488,15 +491,15 @@ static void integrate(PxProxy *p, float pos[3], float vel[3], float dt, unsigned
         if (fabsf(D[0]) > 0.001f || fabsf(D[1]) > 0.001f || fabsf(D[2]) > 0.001f) {
             /* the cast move (FUN_140A7C650): to the first new surface along D, backed off by keepDistance; the time
              * used scales with the distance covered */
-            cast(&k, pos, PX_AXIS_A, PX_AXIS_B, PX_R, D, PX_KEEP_TOL + PX_KEEP, PX_CAST_MAX_EXTRA, 0, mask);
+            cast(k, pos, PX_AXIS_A, PX_AXIS_B, PX_R, D, PX_KEEP_TOL + PX_KEEP, PX_CAST_MAX_EXTRA, 0, mask);
             int found = 0;
-            for (int i = 0; i < k.nhit && !found; i++) {
-                PxContact c = k.hits[i].c;
+            for (int i = 0; i < k->nhit && !found; i++) {
+                PxContact c = k->hits[i].c;
                 float nd = dot3(c.n, D);
-                c.d = -k.hits[i].f * nd;
+                c.d = -k->hits[i].f * nd;
                 if (find_surface(p, &c) < 0) {
                     man_add(p, &c);
-                    float f = k.hits[i].f;
+                    float f = k->hits[i].f;
                     float ff = nd < 0 ? f - PX_KEEP / -nd : f;
                     ff = ff < 0 ? 0 : ff > 1 ? 1 : ff;
                     pos[0] += ff * D[0], pos[1] += ff * D[1], pos[2] += ff * D[2];
@@ -535,12 +538,12 @@ static void set_material(PxProxy *p, unsigned char m)
 /* the lift (FUN_1402BD420): a sphere cast up the headroom from the lifted feet; a hit lowers the lift (to 0 at most) */
 static float lift_of(const PxProxy *p, const float feet[3], float ls, unsigned mask)
 {
-    static Cast k;
+    Cast *const k = &cast_buf;
     const float base[3] = {feet[0], feet[1] + ls, feet[2]}, d[3] = {0, PX_HEADROOM, 0};
-    cast(&k, base, 0, 0, PX_LIFT_R, d, PX_EPS, PX_EPS, 0, mask);
-    if (!k.nhit)
+    cast(k, base, 0, 0, PX_LIFT_R, d, PX_EPS, PX_EPS, 0, mask);
+    if (!k->nhit)
         return ls;
-    float l = ls - PX_HEADROOM * (1 - k.hits[0].f);
+    float l = ls - PX_HEADROOM * (1 - k->hits[0].f);
     return l > 0 ? l : 0;
 }
 
@@ -548,30 +551,30 @@ static float lift_of(const PxProxy *p, const float feet[3], float ls, unsigned m
  * (the player's 0.32) */
 static int supported(const PxProxy *p, const float feet[3], unsigned mask)
 {
-    static Cast k;
+    Cast *const k = &cast_buf;
     const float base[3] = {feet[0], feet[1] + 0.01f, feet[2]}, d[3] = {0, -0.8f * p->r, 0};
-    cast(&k, base, 0, 0, 0.1f, d, PX_EPS, PX_EPS, 0, mask);
-    return k.nhit > 0;
+    cast(k, base, 0, 0, 0.1f, d, PX_EPS, PX_EPS, 0, mask);
+    return k->nhit > 0;
 }
 
 /* the ground sweep (FUN_1402BCB00) from the proxy after integrate: returns the feet offset (+0xC4) */
 static float sweep(PxProxy *p, const float pos[3], float l, int x1f8, float gm, unsigned st, unsigned mask)
 {
-    static Cast k;
+    Cast *const k = &cast_buf;
     p->gn[0] = 0, p->gn[1] = 1, p->gn[2] = 0;
     float reach = PX_SWEEP_D * (x1f8 ? 2 : 1);
     /* +0x1F3: the sphere starts at the capsule's centre (ChrProxy+0x40's vtable +0x50, FUN_140879390: (A + B) / 2) */
     const float s0 = p->f1f3 ? 0.5f * (PX_AXIS_A + PX_AXIS_B) : PX_SWEEP_START + PX_SWEEP_R;
     const float base[3] = {pos[0], pos[1] + s0, pos[2]};
     const float d[3] = {0, -(s0 + l + reach + PX_SWEEP_R), 0};
-    cast(&k, base, 0, 0, PX_SWEEP_R, d, PX_EPS, PX_EPS, 0, mask);
-    for (int i = 0; i < k.nhit && i < 3; i++)
-        TR("    sweep hit f %.9f t%d m%d n (%.3f %.3f %.3f)\n", k.hits[i].f, k.hits[i].c.tri, k.hits[i].material,
-           k.hits[i].c.n[0], k.hits[i].c.n[1], k.hits[i].c.n[2]);
+    cast(k, base, 0, 0, PX_SWEEP_R, d, PX_EPS, PX_EPS, 0, mask);
+    for (int i = 0; i < k->nhit && i < 3; i++)
+        TR("    sweep hit f %.9f t%d m%d n (%.3f %.3f %.3f)\n", k->hits[i].f, k->hits[i].c.tri, k->hits[i].material,
+           k->hits[i].c.n[0], k->hits[i].c.n[1], k->hits[i].c.n[2]);
     p->grounded = 0, p->gtri = p->gblock = -1;
     float off = -l;
-    if (k.nhit) {
-        const PxHit *h = &k.hits[0];
+    if (k->nhit) {
+        const PxHit *h = &k->hits[0];
         float ln = sqrtf(dot3(h->c.n, h->c.n));
         p->gn[0] = h->c.n[0] / ln, p->gn[1] = h->c.n[1] / ln, p->gn[2] = h->c.n[2] / ln;
         float centre_y = base[1] + h->f * d[1], hh = pos[1] - centre_y + PX_SWEEP_R;
@@ -703,11 +706,11 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
     /* the anti-tunnel cast (FUN_1402BC870): a capsule r 0.2 along the integrate's move; a hit cuts it there */
     float dm[3] = {pos[0] - pre[0], pos[1] - pre[1], pos[2] - pre[2]};
     if (p->dyn && dot3(dm, dm) > 0) {  /* (with +0x23C bit 0x20) */
-        static Cast k;
-        cast(&k, pre, PX_AXIS_A, PX_AXIS_B, 0.2f, dm, PX_EPS, PX_EPS, 0, mask);
-        if (k.nhit && k.hits[0].f >= 0 && k.hits[0].f <= 1)
-            pos[0] = pre[0] + k.hits[0].f * dm[0], pos[1] = pre[1] + k.hits[0].f * dm[1],
-            pos[2] = pre[2] + k.hits[0].f * dm[2];
+        Cast *const k = &cast_buf;
+        cast(k, pre, PX_AXIS_A, PX_AXIS_B, 0.2f, dm, PX_EPS, PX_EPS, 0, mask);
+        if (k->nhit && k->hits[0].f >= 0 && k->hits[0].f <= 1)
+            pos[0] = pre[0] + k->hits[0].f * dm[0], pos[1] = pre[1] + k->hits[0].f * dm[1],
+            pos[2] = pre[2] + k->hits[0].f * dm[2];
     }
     /* (deliberately from the static lift ls, +0xE4, not the headroom-lowered one: as the reference model checked
      * against DSR's recorded proxy) */
