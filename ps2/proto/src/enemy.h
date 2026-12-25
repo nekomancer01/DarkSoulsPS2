@@ -98,6 +98,7 @@ extern int enemy_ai_all_off;
  * frame's, enemy-29) */
 #include "pxproxy.h"
 int enemy_px_chars(PxChar *out, int max);
+int enemy_px_bodies(const PxBody **out);  /* the big creatures' ragdoll bodies the proxies see (px_bodies) */
 
 /* combat_throw_hook: start the enemy side of a player backstab / riposte (ThrowParam), see enemy.c */
 #include "combat.h"

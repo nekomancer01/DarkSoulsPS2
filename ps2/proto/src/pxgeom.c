@@ -88,6 +88,14 @@ static void seg_seg(const float *p1, const float *q1, const float *p2, const flo
     lerp3(p1, d1, s, x), lerp3(p2, d2, t, y);
 }
 
+float px_seg_seg_dist(const float p1[3], const float q1[3], const float p2[3], const float q2[3])
+{
+    float x[3], y[3], d[3];
+    seg_seg(p1, q1, p2, q2, x, y);
+    sub3(x, y, d);
+    return sqrtf(dot3(d, d));
+}
+
 float px_seg_tri(const float p[3], const float q[3], const float a[3], const float b[3], const float c[3], float x[3],
                  float y[3])
 {

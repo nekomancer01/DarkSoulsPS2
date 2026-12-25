@@ -314,6 +314,12 @@ static PxProxy enemy_px[MAX_ENEMIES];  /* each character's proxy (~0.5 KB) */
 static PxChar px_list[MAX_ENEMIES + 1];
 static V3 px_player_prev;
 static int px_player_ok;
+/* the big creatures' ragdoll bodies every proxy update sees (px_bodies, px_bones_build): posed as they stood at the
+ * end of the last frame, as the model matched DSR (enematk takes/px/bw3460) */
+#define PX_BONES_MAX 96
+static PxBody px_bones[2][PX_BONES_MAX];
+static int px_bones_who[2][PX_BONES_MAX], npx_bones[2], px_bones_cur;
+static void px_bones_build(V3 ppos, float dt);
 
 /* World bone matrices of posed enemies (mdl_world), kept while pose, pos and yaw stay the same, so the hurtbox tests,
  * the attack sweeps, the ragdoll start and the draw chain each pose once. A few enemies fight at once: WCACHE slots,
@@ -1990,6 +1996,8 @@ static int px_step(Enemy *e, float dt, int walking)
     n = n < 1 ? 1 : n > 4 ? 4 : n;
     unsigned t0 = lpass_now();
     px_chars(px_list, nenemies + px_player_ok, i, e->var->chr_layer);
+    px_bodies(px_bones[px_bones_cur], npx_bones[px_bones_cur]);
+    p->bones_gate = e->var->chr_layer != PX_LAYER_BIG;  /* (a big creature is in the list whenever it has bodies) */
     for (int k = 0; k < n; k++) {
         const float wk[3] = {w[0] / n, w[1] / n, w[2] / n};
         unsigned tk = lpass_now();
@@ -1997,6 +2005,7 @@ static int px_step(Enemy *e, float dt, int walking)
         mp_px[p->unlifted][p->ran ? 0 : 1]++, mp_px[p->unlifted][2] += lpass_now() - tk;
     }
     px_chars(NULL, 0, -1, 0);
+    px_bodies(NULL, 0);
     mp_sub[0] += lpass_now() - t0;
     if (guard) {
         unsigned t1 = lpass_now();
@@ -3140,6 +3149,7 @@ void enemy_update(Player *pl, float dt)
     for (int i = 0; i < na; i++)
         memcpy(act[i]->cc.pos, &act[i]->pos, 12);
     px_player_prev = pl->pos, px_player_ok = 1;  /* the next frame's enemies see the player here */
+    px_bones_build(pl->pos, dt);  /* ... and the next frame's proxies the big creatures' bodies as posed now */
     for (int i = 0; i < na; i++)
         wall_check(act[i]);
     if (test_active() && !(frame % 900)) {  /* every 30 s of frames: the check ran */
@@ -3457,6 +3467,64 @@ int enemy_kill_near(V3 p, float r)
  * height-wise blocks the player at the two radii + keepDistance (CHR_KEEP), the enemy unmoved. Live DSR (the damage
  * rig, AllNoMove hollow): a Longsword R1 from 1.1 m stopped at 0.85 m = 0.4 + 0.4 + 0.05 from the hollow; the port had
  * walked to 0.42 m and was pushed out after. AllNoMove off: the same (CHR_KEEP) */
+/* The big creatures' ragdoll bodies as they stand now, for the next frame's proxy updates: every useRagdoll character
+ * (chr_layer PX_LAYER_BIG) in the world and alive, each ragdoll capsule posed by the animation (its bodies are DSR's
+ * hit capsules: c3460's 21 equal DSR's live in radius and length). Its velocity is the move of the capsule's middle
+ * since the last build over the frame (Havok's hard keyframe; the angular part left out, as havok/model.py). A dead
+ * one's bodies leave (FUN_14037CE70: 0x35) */
+static void px_bones_build(V3 ppos, float dt)
+{
+    const int last = px_bones_cur, cur = px_bones_cur ^= 1;
+    int n = 0;
+    for (int i = 0; i < nenemies; i++) {
+        const Enemy *e = &enemies[i];
+        const ChrType *t = e->ct;
+        if (e->var->chr_layer != PX_LAYER_BIG || !t || !t->loaded || !t->drawable || !t->rag || !t->model || e->cc.dead ||
+            ev_off[i] || !e->pose || !e->posed || !dg_mask_shown(e->block, e->dg) ||
+            v3dist(e->pos, ppos) > ACTIVE_DIST + 10)
+            continue;
+        const float (*w)[12] = enemy_world(e, 1);
+        for (int k = 0; k < t->nrag && n < PX_BONES_MAX; k++) {
+            const M34 *bw = (const M34 *)w[t->rag[k].bone];
+            PxBody *b = &px_bones[cur][n];
+            m34_apply(bw, t->rag[k].a, b->a), m34_apply(bw, t->rag[k].b, b->b);
+            b->r = t->rag[k].radius, b->layer = PX_LAYER_BONES;
+            b->v[0] = b->v[1] = b->v[2] = 0;
+            const int who = i * RAG_MAX + k;
+            for (int j = 0; j < npx_bones[last] && dt > 0; j++)
+                if (px_bones_who[last][j] == who) {
+                    const PxBody *o = &px_bones[last][j];
+                    for (int c = 0; c < 3; c++)
+                        b->v[c] = ((b->a[c] + b->b[c]) - (o->a[c] + o->b[c])) * 0.5f / dt;
+                    break;
+                }
+            px_bones_who[cur][n++] = who;
+        }
+    }
+    if (test_active() && (n > 0) != (npx_bones[last] > 0))
+        printf("enemy: %d big-creature ragdoll bodies in the proxies' casts\n", n);
+#ifdef LAB
+    static int since;
+    since = n ? since + 1 : 0;
+    if (getenv("PX_BONES_DUMP") && since == 60) {  /* (debug: the bodies two seconds after they appear) */
+        for (int j = 0; j < n; j++) {
+            const Enemy *e = &enemies[px_bones_who[cur][j] / RAG_MAX];
+            const PxBody *b = &px_bones[cur][j];
+            printf("pxbone %d root %.3f %.3f %.3f yaw %.4f act %d a %.3f %.3f %.3f b %.3f %.3f %.3f r %.3f\n", j, e->pos.x,
+                   e->pos.y, e->pos.z, e->yaw, e->act, b->a[0], b->a[1], b->a[2], b->b[0], b->b[1], b->b[2], b->r);
+        }
+    }
+#endif
+    npx_bones[cur] = n;
+}
+
+/* the big creatures' bodies for the player's proxy (player_move.c): px_bodies' list, valid until the next frame */
+int enemy_px_bodies(const PxBody **out)
+{
+    *out = px_bones[px_bones_cur];
+    return npx_bones[px_bones_cur];
+}
+
 int enemy_px_chars(PxChar *out, int max)
 {
     int n = 0;

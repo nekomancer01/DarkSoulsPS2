@@ -110,6 +110,15 @@ void px_chars(const PxChar *c, int n, int self, int layer)
     chars = c, nchars = n, self_char = self, self_layer = layer;
 }
 
+/* the big creatures' ragdoll bodies (px_bodies) */
+static const PxBody *bodies;
+static int nbodies;
+
+void px_bodies(const PxBody *b, int n)
+{
+    bodies = b, nbodies = n;
+}
+
 /* Havok's linear cast (hkpWorld::linearCast, the iterative cast per triangle) of the segment base + a..b up (a == b:
  * a sphere) with radius r along d */
 static void cast(Cast *k, const float base[3], float a, float b, float r, const float d[3], float tol, float mx,
@@ -148,6 +157,31 @@ static void cast(Cast *k, const float base[3], float a, float b, float r, const 
                 k->hits[j] = k->hits[j - 1], j--;
             PxHit *h = &k->hits[j];
             h->f = hf, cpy3(h->c.n, hn), h->c.d = hg, h->c.tri = i, h->c.block = PX_CHAR_BLOCK, h->material = 0;
+        }
+    }
+    /* the big creatures' ragdoll bodies: keyframed rigid bodies, in the capsule casts only (LIVE, px_bodies); after
+     * the characters at equal fractions */
+    for (int i = 0; a != b && i < nbodies; i++) {
+        const PxBody *o = &bodies[i];
+        if (!px_layers_collide(self_layer, o->layer))
+            continue;
+        float bl[3], bh[3];
+        for (int j = 0; j < 3; j++)
+            bl[j] = (o->a[j] < o->b[j] ? o->a[j] : o->b[j]) - o->r, bh[j] = (o->a[j] > o->b[j] ? o->a[j] : o->b[j]) + o->r;
+        if (bh[0] < lo[0] || bl[0] > hi[0] || bh[1] < lo[1] || bl[1] > hi[1] || bh[2] < lo[2] || bl[2] > hi[2])
+            continue;
+        float sg, sn[3], hf, hn[3], hg;
+        int fl = px_cast_seg(k->p, k->q, k->d, k->r + o->r, o->a, o->b, k->tol, k->mx, &sg, sn, &hf, hn, &hg);
+        if ((fl & PX_CAST_START) && k->want_starts && k->nstart < PX_STARTS_MAX) {
+            PxContact *s = &k->starts[k->nstart++];
+            cpy3(s->n, sn), s->d = sg, s->tri = i, s->block = PX_BODY_BLOCK;
+        }
+        if ((fl & PX_CAST_HIT) && k->nhit < PX_HITS_MAX) {
+            int j = k->nhit++;
+            while (j > 0 && k->hits[j - 1].f > hf)
+                k->hits[j] = k->hits[j - 1], j--;
+            PxHit *h = &k->hits[j];
+            h->f = hf, cpy3(h->c.n, hn), h->c.d = hg, h->c.tri = i, h->c.block = PX_BODY_BLOCK, h->material = 0;
         }
     }
     if (a == b && k->nhit > 1) {
@@ -254,7 +288,7 @@ static void update_manifold(PxProxy *p, const Cast *k, const PxContact *hit)
 /* contact -> plane (FUN_140A7C040: distance less keepDistance; inside it: distance 0 and a recovery push along the
  * normal) and the steep-slope wall copies (FUN_140A7D250: a contact with 0.01 < n.up < maxSlopeCos also as a vertical
  * plane) */
-static int constraints(const PxProxy *p, PxPlane *pl)
+static int constraints(const PxProxy *p, PxPlane *pl, float travelled)
 {
     int n = 0;
     for (int i = 0; i < p->nman && n < PX_MAX_PLANES; i++) {
@@ -263,9 +297,16 @@ static int constraints(const PxProxy *p, PxPlane *pl)
         q->w = p->man[i].d - PX_KEEP;
         q->v[0] = q->v[1] = q->v[2] = 0;
         q->prio = p->man[i].block == PX_CHAR_BLOCK ? 0 : 2;  /* the fixed map; another character's phantom: 0 */
+        if (p->man[i].block == PX_BODY_BLOCK && p->man[i].tri >= 0 && p->man[i].tri < nbodies) {
+            /* a keyframed body (hkpCharacterProxy): its velocity, the plane moved by it over the time travelled */
+            const PxBody *o = &bodies[p->man[i].tri];
+            cpy3(q->v, o->v);
+            q->w -= dot3(q->n, o->v) * travelled;
+            q->prio = 1;
+        }
         if (q->w < -PX_EPS) {
             float s = PX_RECOVER * -q->w;
-            q->v[0] = q->n[0] * s, q->v[1] = q->n[1] * s, q->v[2] = q->n[2] * s;
+            q->v[0] += q->n[0] * s, q->v[1] += q->n[1] * s, q->v[2] += q->n[2] * s;
             q->w = 0;
         }
     }
@@ -290,7 +331,7 @@ static int check_support(const PxProxy *p)
 {
     PxPlane pl[PX_MAX_PLANES];
     unsigned char touched[PX_MAX_PLANES];
-    const int np = constraints(p, pl);
+    const int np = constraints(p, pl, 0);
     const float down[3] = {0, -1, 0};
     float D[3], vout[3], t;
     px_solve_touched(down, pl, np, 1 / 60.0f, 1 / 60.0f, PX_MAX_SV, D, vout, &t, touched);
@@ -323,7 +364,7 @@ static void integrate(PxProxy *p, float pos[3], float vel[3], float dt, unsigned
                k.starts[j].d, k.starts[j].tri);
         update_manifold(p, &k, k.nhit ? &hit0 : NULL);
         PxPlane pl[PX_MAX_PLANES];
-        int np = constraints(p, pl);
+        int np = constraints(p, pl, dt - rem);
         for (int j = 0; j < p->nman; j++)
             TR("      man [%+.2f %+.2f %+.2f d%+.3f t%d]\n", p->man[j].n[0], p->man[j].n[1], p->man[j].n[2],
                p->man[j].d, p->man[j].tri);
@@ -361,6 +402,17 @@ static void integrate(PxProxy *p, float pos[3], float vel[3], float dt, unsigned
         cpy3(p->disp, D);
         cpy3(vel, vout);
     }
+}
+
+/* the still test's query (FUN_1402B0D60): the proxy's capsule at its feet against the ragdoll bodies */
+static int bodies_overlap(const PxProxy *p)
+{
+    const float a[3] = {p->feet[0], p->feet[1] + PX_AXIS_A, p->feet[2]};
+    const float b[3] = {p->feet[0], p->feet[1] + PX_AXIS_B, p->feet[2]};
+    for (int i = 0; i < nbodies; i++)
+        if (bodies[i].layer == PX_LAYER_BONES && px_seg_seg_dist(a, b, bodies[i].a, bodies[i].b) < PX_R + bodies[i].r)
+            return 1;
+    return 0;
 }
 
 /* ---- DSR around Havok ---- */
@@ -499,9 +551,14 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
         v[1] = want[1] / dt + p->slide[1];
         v[2] = (-s * want[0] + c * want[2]) / dt + p->slide[2];
     }
-    /* a still, supported character skips the Havok step (FUN_1402BB150) */
+    /* a still, supported character skips the Havok step (FUN_1402BB150) - unless its capsule overlaps a big creature's
+     * ragdoll body (FUN_1402B0D60: Havok getClosestPoints with filter 0x34, layer 52, which meets 11 alone), tested
+     * while a big creature updates (bones_gate), every update for the player (+0x23C bit 0x20), every 10th (+0x100)
+     * for the others. Overlap = the capsules within each other (ASSUMED: the query's tolerance not read) */
     p->ran = 0;
-    if (dot3(v, v) <= PX_STILL2 && supported(p, p->feet, mask)) {
+    const int still_test = p->bones_gate && nbodies > 0 && (p->dyn || p->ticks % 10 == 0);
+    p->ticks++;
+    if (dot3(v, v) <= PX_STILL2 && supported(p, p->feet, mask) && !(still_test && bodies_overlap(p))) {
         if ((st & (PX_ST_1F4 | PX_ST_1F2)) || gm < 1.0f)
             p->grounded = 1;  /* (FUN_1402BB150 does the same for a skipped update) */
         return;

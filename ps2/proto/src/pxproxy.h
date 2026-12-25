@@ -44,6 +44,10 @@ typedef struct {
     float airtime;          /* +0x1B4: time since the last grounded update */
     float follow;           /* +0x1C0: the feet move this share of the update's result (FUN_1402BB460: a turn anim's
                              * share, else 1); the caller sets it before each update */
+    unsigned ticks;         /* +0x100: the updates so far (a still enemy tests its overlap every 10th, below) */
+    unsigned char bones_gate; /* FUN_1402BB150's still test may run: a big creature updates this frame ([0x141C77E50]
+                             * +0x1F2C, the OR of the updated characters' +0x23C bit 0x01) and this character is not
+                             * one (+0x23C bit 0x01 clear); the caller sets it */
 } PxProxy;
 
 /* another character's proxy capsule for the casts (px_chars): feet, radius r, height h (axis r .. h - r) */
@@ -59,9 +63,16 @@ typedef struct {
 #define PX_LAYER_PLAYER 1
 #define PX_LAYER_ENEMY 2
 #define PX_LAYER_BIG 5
+/* A big creature's ragdoll bodies (ChrCtrl+0x30's filter, FUN_14037CE70: ChrCtrl+0x130 = 11 with useRagdoll, 8
+ * without; LIVE over 217 characters, the Hellkite's 12 alone apart, which blocks the same characters): the player's
+ * and the enemies' proxies collide with them, the big ones' own (5) not; the normal ones' bodies (8) no proxy */
+#define PX_LAYER_BONES 11
 static inline int px_layers_collide(int a, int b)
 {
-    return (a == PX_LAYER_BIG) == (b == PX_LAYER_BIG);
+    /* the rows of the layers here (LIVE): 1 and 2 meet 1, 2, 11; 5 meets 5 */
+    const unsigned row = a == PX_LAYER_PLAYER || a == PX_LAYER_ENEMY ? 1u << 1 | 1u << 2 | 1u << 11
+                         : a == PX_LAYER_BIG ? 1u << 5 : a == PX_LAYER_BONES ? 1u << 1 | 1u << 2 : 0;
+    return b >= 0 && b < 32 && (row >> b & 1);
 }
 /* a manifold point on another character's capsule: block PX_CHAR_BLOCK, tri its index in px_chars (section 6 of the
  * shelf SPEC: a phantom, not a rigid body - velocity 0, priority 0) */
@@ -70,6 +81,19 @@ static inline int px_layers_collide(int a, int b)
  * read during px_update: keep it alive. DSR: an enemy's proxy sees the player where it stood after the last frame
  * (LIVE 2026-12-24) */
 void px_chars(const PxChar *c, int n, int self, int self_layer);
+/* a keyframed rigid body for the casts (px_bodies): a big creature's ragdoll capsule a..b (world), radius r, its
+ * velocity v (Havok's hard keyframe: toward this frame's pose over the step), layer PX_LAYER_BONES. In integrate's
+ * capsule casts only, not the sweep / lift / support spheres (LIVE 2026-12-25, enematk takes/px/bw3460: the player
+ * walked into the Burg's c3460, 101 manifold points on its layer-11 bodies; the model to 0.04 cm per update with them
+ * in the capsule casts only, 0.9 cm in the spheres too); a contact on one is a plane of priority 1 moving with v
+ * (hkpCharacterProxy: a keyframed body) */
+typedef struct {
+    float a[3], b[3], r, v[3];
+    int layer;
+} PxBody;
+#define PX_BODY_BLOCK 0x7FFFFFFE
+/* the bodies the next updates see (read during px_update: keep the list alive) */
+void px_bodies(const PxBody *b, int n);
 
 /* a proxy standing at feet: no contacts, no slide, grounded; the player's shape */
 void px_init(PxProxy *p, const float feet[3]);

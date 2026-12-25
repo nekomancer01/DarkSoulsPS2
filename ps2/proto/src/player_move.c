@@ -190,6 +190,10 @@ static void constrain_px(Player *p, V3 old)
      * At 30 Hz the frame's first update takes the last frame's, the second this frame's */
     static PxChar chars[64];  /* the enemies' capsules: in the proxy's casts, as DSR's (enemy_px_chars) */
     px_chars(chars, enemy_px_chars(chars, 64), -1, PX_LAYER_PLAYER);
+    const PxBody *bodies;
+    const int nb = enemy_px_bodies(&bodies);
+    px_bodies(bodies, nb);
+    pxp.bones_gate = nb > 0;  /* (the player: the still test every update while a big creature is near) */
     for (int k = 0; k < n; k++) {
         const float w[3] = {dx / n, dy / n, dz / n};
         const unsigned a0 = k == 0 ? a0_last : p->ctx_a0;
@@ -197,6 +201,7 @@ static void constrain_px(Player *p, V3 old)
         px_update(&pxp, w, 0, dt / n, 0, gm, (a0 & 0x1000u) ? PX_ST_1F2 : 0, COL_CHAR_PLAYER);
     }
     px_chars(NULL, 0, -1, 0);
+    px_bodies(NULL, 0);
     a0_last = p->ctx_a0, gm_last = gm_now;
     if (!pxp.grounded && world_hold(pxp.feet)) {  /* over a world block still loading (src/world.c): wait there */
         pxp = before;

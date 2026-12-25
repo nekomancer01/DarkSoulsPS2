@@ -268,7 +268,12 @@ extra down static friction at 1 (a slide down a contact plane sticks while no fa
 characters block which is Havok's collision filter (NS_FRPG::FrpgCollisionFilter, its per-layer rows read live): the
 player (layer 1) and the enemies (2) block each other, but an enemy with NpcParam useRagdoll (the big creatures: the
 Taurus Demon, the wandering demon, the armored tusk, the Hellkite, the giant crow) is on layer 5, which blocks only
-another 5, so the player and the other enemies walk through it (`pxproxy.h` `px_layers_collide`). The shape rule
+another 5, so the player and the other enemies walk through its capsule. What stops them instead is its ragdoll: its
+bodies (the same capsules its hit tests use) are keyframed rigid bodies on layer 11, which the player's and the
+enemies' rows meet (LIVE, walking into the Burg's c3460: 101 contacts on them). They are in integrate's capsule casts
+only, like the characters' capsules, and a contact on one is a plane of priority 1 moving with the body
+(`enemy.c` `px_bones_build`, `pxproxy.c` `px_bodies`). A still character that would skip its update runs it when its
+capsule overlaps such a body (the player every update, the others every 10th) while a big creature updates. The shape rule
 (radius and height from NpcParam) held for all 359 characters of 30 types surveyed at Firelink and the Burg. The same
 rows decide what map collision blocks a character. DSR puts each l* part on a layer by its MSB HitFilterID (READ
 `FUN_1403E1FB0`). Normal parts (0-8) and filter 22 block everyone. Filters 11 and 19 (the NPC-only walls, the h7500
