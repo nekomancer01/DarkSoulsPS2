@@ -194,7 +194,7 @@ static void constrain_px(Player *p, V3 old)
         const float w[3] = {dx / n, dy / n, dz / n};
         const unsigned a0 = k == 0 ? a0_last : p->ctx_a0;
         const float gm = k == 0 ? gm_last : gm_now;
-        px_update(&pxp, w, 0, dt / n, 0, gm, (a0 & 0x1000u) ? PX_ST_1F2 : 0, COL_SOLID);
+        px_update(&pxp, w, 0, dt / n, 0, gm, (a0 & 0x1000u) ? PX_ST_1F2 : 0, COL_CHAR_PLAYER);
     }
     px_chars(NULL, 0, -1, 0);
     a0_last = p->ctx_a0, gm_last = gm_now;

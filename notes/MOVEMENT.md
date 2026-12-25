@@ -269,7 +269,11 @@ characters block which is Havok's collision filter (NS_FRPG::FrpgCollisionFilter
 player (layer 1) and the enemies (2) block each other, but an enemy with NpcParam useRagdoll (the big creatures: the
 Taurus Demon, the wandering demon, the armored tusk, the Hellkite, the giant crow) is on layer 5, which blocks only
 another 5, so the player and the other enemies walk through it (`pxproxy.h` `px_layers_collide`). The shape rule
-(radius and height from NpcParam) held for all 359 characters of 30 types surveyed at Firelink and the Burg.
+(radius and height from NpcParam) held for all 359 characters of 30 types surveyed at Firelink and the Burg. The same
+rows decide what map collision blocks a character. DSR puts each l* part on a layer by its MSB HitFilterID (READ
+`FUN_1403E1FB0`). Normal parts (0-8) and filter 22 block everyone. Filters 11 and 19 (the NPC-only walls, the h7500
+models found in most areas) block the enemies but not the player. Water, kill planes, camera-only parts and every h*
+copy block no character (`collision.h` `COL_CHAR_PLAYER`, `COL_CHAR_ENEMY`).
 
 What took the most finding out, and is worth knowing:
 

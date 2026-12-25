@@ -1993,7 +1993,7 @@ static int px_step(Enemy *e, float dt, int walking)
     for (int k = 0; k < n; k++) {
         const float wk[3] = {w[0] / n, w[1] / n, w[2] / n};
         unsigned tk = lpass_now();
-        px_update(p, wk, 0, dt / n, 0, 1.0f, k == 0 ? st0 : st1, COL_SOLID);
+        px_update(p, wk, 0, dt / n, 0, 1.0f, k == 0 ? st0 : st1, COL_CHAR_ENEMY);
         mp_px[p->unlifted][p->ran ? 0 : 1]++, mp_px[p->unlifted][2] += lpass_now() - tk;
     }
     px_chars(NULL, 0, -1, 0);

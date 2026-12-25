@@ -16,6 +16,12 @@
  * 0.5 m above the upper level's floor) */
 #define COL_SIGHT (COL_SOLID | (1u << 10) | 0xFF000000u)
 #define COL_CAMERA (COL_SIGHT | (1u << 9))
+/* What blocks a character's proxy (px_update): FrpgCollisionFilter's rows for the player (layer 1) and the enemies (2,
+ * and the big ones' 5; read live 2026-12-24) against the map layers of FUN_1403E1FB0: l* of 0-8, 10, 24-31 (27 / 28)
+ * and of 22 (31) block every character; 11 and 19 (30: soulstruct's NPC-only walls, the h7500 models of most areas)
+ * block the enemies, not the player; 9, 12-18, 20, 21, 23 (29, 32, 34, 39) and every h* copy (26) block none */
+#define COL_CHAR_PLAYER (COL_SOLID | (1u << 10) | (1u << 22) | 0xFF000000u)
+#define COL_CHAR_ENEMY (COL_CHAR_PLAYER | (1u << 11) | (1u << 19))
 
 #define COL_WALKABLE_NY 0.7f /* normal.y at or above this is floor (about 45 degrees); below it is wall */
 
