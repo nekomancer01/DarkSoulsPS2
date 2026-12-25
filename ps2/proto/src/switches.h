@@ -198,10 +198,10 @@
  * characters, logic, collision (enemy.c, ai.c, lua0.c, lpass.h, collision.c, nav.c)
  * ACTIVE_MAX          | 16       | tune     | -                                             | game   | init  | enemy.c       | characters updated a frame
  * CHR_OMIT            | 1        | fallback | -DCHR_OMIT=0                                  | game   | #234  | omit.h enemy.c | update omission levels (DSR FUN_14036e8d0); 0 = every active character every frame (runtime: option set CHR_OMIT 0)
- * OMIT_FULL_N         | 6        | tune     | -                                             | game   | #234  | omit.h        | CHR_OMIT: in-view characters at level 0
- * OMIT_MID_N          | 10       | tune     | -                                             | game   | #234  | omit.h        | CHR_OMIT: in-view characters at level 2 or better
- * OMIT_NEAR_M         | 12 m     | tune     | -                                             | game   | #234  | omit.h        | CHR_OMIT: out of view within this = level 5, not 30
- * OMIT_DT_MAX         | 0.25 s   | tune     | -                                             | game   | #234  | omit.h        | CHR_OMIT: longest step one update takes
+ * OMIT_FULL_N         | 10       | tune     | -                                             | game   | #234  | omit.h        | CHR_OMIT: in-view characters at level 0
+ * OMIT_MID_N          | 20       | tune     | -                                             | game   | #234  | omit.h        | CHR_OMIT: in-view characters at level 2 or better
+ * OMIT_NEAR_M         | 40 m     | tune     | -                                             | game   | #234  | omit.h        | CHR_OMIT: out of view within this = level 5, not 30
+ * OMIT_DT_MAX         | 0.5 s    | tune     | -                                             | game   | #234  | omit.h        | CHR_OMIT: longest step one update takes
  * DRAW_MAX            | 16       | tune     | -                                             | game   | init  | enemy.c       | characters drawn a frame
  * ENEMY_TMP_GENTLE    | 1        | fallback | -DENEMY_TMP_GENTLE=0                          | game   | #257  | enemy.c       | model temporaries never clear drawn cells while the heap has room; 0 = the arena at any cost first
  * ENEMY_NEAR_PLACE    | 1        | fallback | -DENEMY_NEAR_PLACE=0                          | game   | #210  | enemy.c       | characters placed within 70 m, a few a frame; 0 = every placement of a block at once

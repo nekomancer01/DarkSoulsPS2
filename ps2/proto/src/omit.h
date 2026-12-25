@@ -9,9 +9,11 @@
  *    5   in view past the nearest OMIT_MID_N; out of view but within OMIT_NEAR_M of the camera, or marked through
  *        vtable +0x148 (ASSUMED here: AI caution / find)
  *   30   out of view and far
- * The level is the frames left out between two updates (update every level + 1 frames). The three numbers the exe
- * reads from its settings object (DAT_141c77e88 +0x2c, +0x30, +0x34) sit in Arxan-encrypted code (constructor
- * FUN_140374230): the values below are ASSUMED (TECH_DEBT enemy-24), sized to this port's ACTIVE_MAX / DRAW_MAX 16. */
+ * A character at level L updates once every L of DSR's 60 Hz frames, one proxy update over the time since its last
+ * (LIVE 2026-12-25, enematk omitprobe.py, the Burg: ChrProxy+0x100 stepped every frame at 0, every 2nd at 2, every
+ * 5th at 5; 3,158 updates of 22 characters). The three numbers the exe reads from its settings object ([0x141C77E88]
+ * +0x2c, +0x30, +0x34; set in Arxan-encrypted code, constructor FUN_140374230) read live the same day: 10, 20, 40 m
+ * (the probe's 22 characters: 10 at level 0). */
 #ifndef OMIT_H
 #define OMIT_H
 
@@ -21,17 +23,17 @@
 #define CHR_OMIT cv_CHR_OMIT  /* runtime switch, default 1 (src/cvar.h); 0 = every active character every frame */
 #endif
 #ifndef OMIT_FULL_N
-#define OMIT_FULL_N 6   /* in-view characters at level 0 (exe +0x2c) */
+#define OMIT_FULL_N 10  /* in-view characters at level 0 (exe +0x2c, LIVE) */
 #endif
 #ifndef OMIT_MID_N
-#define OMIT_MID_N 10   /* in-view characters at level 2 or better (exe +0x30) */
+#define OMIT_MID_N 20   /* in-view characters at level 2 or better (exe +0x30, LIVE) */
 #endif
 #ifndef OMIT_NEAR_M
-#define OMIT_NEAR_M 12.0f  /* out of view within this: level 5, not 30 (exe +0x34); also the near sphere for in view */
+#define OMIT_NEAR_M 40.0f  /* out of view within this: level 5, not 30 (exe +0x34, LIVE); also the near sphere for in view */
 #endif
 #ifndef OMIT_DT_MAX
-#define OMIT_DT_MAX 0.25f  /* longest step handed to one update: the rest of a level-30 wait is dropped (out of view,
-                            * far: its clock runs slow instead of one 1 s step through collision and falls) */
+#define OMIT_DT_MAX 0.5f   /* longest step handed to one update: level 30's period (30 / 60 s); more (a long frame)
+                            * is dropped: the character's clock runs slow rather than one long step through collision */
 #endif
 
 enum { OMIT_OFF = -1, OMIT_FULL = 0 };
@@ -40,6 +42,7 @@ typedef struct {
     signed char level;  /* this frame's level */
     unsigned char now;  /* moved to a better level: updates this frame */
     float dt;           /* time gathered since the last update */
+    float acc;          /* the schedule's clock: an update each time it passes level / 60 s (DSR's frames) */
 } Omit;
 
 /* what omit_rank needs to know about one active character this frame */
@@ -51,9 +54,10 @@ typedef struct {
 
 /* Levels for this frame's active characters (n of them; in[] is reordered) */
 void omit_rank(OmitIn *in, int n);
-/* Gathers dt; 1 when the character updates this frame, with the time to step in *run_dt. A character at level L
- * updates on the frames where (frame + phase) is a multiple of L + 1: phase (its slot index) spreads characters at
- * one level over different frames. */
+/* Gathers dt; 1 when the character updates this frame, with the time to step in *run_dt (all the time since its last
+ * update). A character at level L updates each time its schedule clock passes L / 60 s (DSR's L frames at 60 Hz: at
+ * 30 fps level 2 every frame, level 5 every 2 or 3 frames); phase (its slot index) offsets the clock at a reset so
+ * the characters of one level spread over frames. frame: unused (kept for the callers). */
 int omit_step(Omit *o, float dt, unsigned frame, unsigned phase, float *run_dt);
 /* A character that left the active set: its gathered time is dropped, the next update is at once */
 void omit_reset(Omit *o);

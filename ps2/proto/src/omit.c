@@ -38,11 +38,21 @@ void omit_rank(OmitIn *in, int n)
 
 int omit_step(Omit *o, float dt, unsigned frame, unsigned phase, float *run_dt)
 {
+    (void)frame;
     o->dt += dt;
     int lv = o->level < 0 ? 0 : o->level;
-    if (lv > 0 && !o->now && (frame + phase) % (unsigned)(lv + 1)) {
+    const float period = lv / 60.0f;
+    if (o->now)
+        o->acc = (phase % 4) * (1 / 120.0f);  /* (a fresh start: spread over frames) */
+    else
+        o->acc += dt;
+    if (lv > 0 && !o->now && o->acc + 1e-4f < period) {
         omit_skipped++;
         return 0;
+    }
+    if (lv > 0 && !o->now) {
+        o->acc -= period;  /* (the remainder carries: the average rate is DSR's) */
+        o->acc = o->acc > period ? 0 : o->acc;
     }
     *run_dt = o->dt > OMIT_DT_MAX && dt <= OMIT_DT_MAX ? OMIT_DT_MAX : o->dt;
     o->dt = 0, o->now = 0;
@@ -53,5 +63,5 @@ int omit_step(Omit *o, float dt, unsigned frame, unsigned phase, float *run_dt)
 
 void omit_reset(Omit *o)
 {
-    o->level = OMIT_OFF, o->now = 1, o->dt = 0;
+    o->level = OMIT_OFF, o->now = 1, o->dt = 0, o->acc = 0;
 }
