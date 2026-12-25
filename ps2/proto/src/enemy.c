@@ -152,8 +152,11 @@ typedef struct {
     unsigned char turn_wait;  /* +0x35 (isMoveAnimWait): a turn anim hands over to the plain turn 90 % through */
     unsigned char move_type;
     unsigned char chr_layer;  /* its proxy's Havok collision layer: 5 with NpcParam useRagdoll (the big creatures), else 2 */
+    unsigned char undulate;   /* NpcParam isUnduration: the body leans to the ground's slope (ChrProxy+0x1F6 0, px_step)
+                               * at most maxUndurationAng, this many degrees (30 for every such row); 0: no lean */
+    unsigned char pad_v[3];
 } ChrVar;
-_Static_assert(sizeof(ChrVar) == 344, "export_chr.py chr.bin variant record");
+_Static_assert(sizeof(ChrVar) == 348, "export_chr.py chr.bin variant record");
 typedef struct { int id; float length; unsigned first_win, nwin, first_root, nroot; int first_y; } ChrAnim;
 _Static_assert(sizeof(ChrAnim) == 28, "export_chr.py chr.bin anim record");
 typedef struct {
@@ -246,6 +249,7 @@ typedef struct {
     int act_loop;
     unsigned act_serial;
     unsigned test_act;  /* test scripts (chract): act_serial + 1 of the action a script started (it faces the player) */
+    float pitch;        /* the lean to the ground (an undulating character, px_step): about its right axis, nose up > 0 */
     V3 pos0;            /* last frame's spot and yaw (attack_sweeps: the 60 Hz test half way through a 30 Hz frame) */
     float yaw0;
     /* locomotion */
@@ -331,7 +335,7 @@ static struct {
     const Model *model;
     unsigned serial, used;
     V3 pos;
-    float yaw;
+    float yaw, pitch;
     float (*m)[12];  /* wc_small (models of <= MAX_BONES bones) or, for the WCACHE_BIG last slots, wc_big */
 } wcache[WCACHE + WCACHE_BIG];
 static float wc_small[WCACHE][MAX_BONES][12], wc_big[WCACHE_BIG][MDL_MAX_BONES][12];
@@ -369,6 +373,28 @@ static BoneLocal *big_pose[MAX_ENEMIES];  /* poses of slots placed with a type o
 #endif
 static unsigned big_cap[MAX_ENEMIES];
 
+/* An undulating character's lean (FUN_1402BB840: the proxy's matrix RotX(pitch) RotY(yaw) when +0x1F6 is 0): the n
+ * world matrices w turned by pitch about the right axis through `pivot` (its feet), the forward (sin yaw, 0, cos yaw)
+ * toward up */
+static void lean(float pitch, V3 pivot, float yaw, float (*w)[12], int n)
+{
+    if (pitch == 0)
+        return;
+    const float ax = -cosf(yaw), az = sinf(yaw), c = cosf(pitch), s = sinf(pitch), t = 1 - c;
+    const float R[3][3] = {{t * ax * ax + c, -s * az, t * ax * az}, {s * az, c, -s * ax}, {t * ax * az, s * ax, t * az * az + c}};
+    for (int b = 0; b < n; b++) {
+        float o[12];
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++)
+                o[i * 3 + j] = R[i][0] * w[b][j] + R[i][1] * w[b][3 + j] + R[i][2] * w[b][6 + j];
+        const float d[3] = {w[b][9] - pivot.x, w[b][10] - pivot.y, w[b][11] - pivot.z};
+        o[9] = pivot.x + R[0][0] * d[0] + R[0][1] * d[1] + R[0][2] * d[2];
+        o[10] = pivot.y + R[1][0] * d[0] + R[1][1] * d[1] + R[1][2] * d[2];
+        o[11] = pivot.z + R[2][0] * d[0] + R[2][1] * d[1] + R[2][2] * d[2];
+        memcpy(w[b], o, sizeof o);
+    }
+}
+
 /* e's world matrices for its current pose: from wcache, else built there when `build` (NULL when not) */
 static const float (*enemy_world(const Enemy *e, int build))[12]
 {
@@ -377,7 +403,7 @@ static const float (*enemy_world(const Enemy *e, int build))[12]
     for (int k = 0; k < WCACHE + WCACHE_BIG; k++) {
         if (wcache[k].e == e && wcache[k].model == m && wcache[k].serial == e->pose_serial &&
             wcache[k].pos.x == e->pos.x && wcache[k].pos.y == e->pos.y && wcache[k].pos.z == e->pos.z &&
-            wcache[k].yaw == e->yaw) {
+            wcache[k].yaw == e->yaw && wcache[k].pitch == e->pitch) {
             wcache[k].used = ++wcache_clock;
             return (const float (*)[12])wcache[k].m;
         }
@@ -388,8 +414,10 @@ static const float (*enemy_world(const Enemy *e, int build))[12]
         return NULL;
     wcache[lru].m = big ? wc_big[lru - WCACHE] : wc_small[lru];
     wcache[lru].e = e, wcache[lru].model = m, wcache[lru].serial = e->pose_serial;
-    wcache[lru].pos = e->pos, wcache[lru].yaw = e->yaw, wcache[lru].used = ++wcache_clock;
+    wcache[lru].pos = e->pos, wcache[lru].yaw = e->yaw, wcache[lru].pitch = e->pitch, wcache[lru].used = ++wcache_clock;
     mdl_world(m, e->pose, e->pos, e->yaw, wcache[lru].m);
+    if (!e->rag)
+        lean(e->pitch, e->pos, e->yaw, wcache[lru].m, mdl_bones(m));
     return (const float (*)[12])wcache[lru].m;
 }
 static int nenemies;
@@ -2003,6 +2031,19 @@ static int px_step(Enemy *e, float dt, int walking)
         unsigned tk = lpass_now();
         px_update(p, wk, 0, dt / n, 0, 1.0f, k == 0 ? st0 : st1, COL_CHAR_ENEMY);
         mp_px[p->unlifted][p->ran ? 0 : 1]++, mp_px[p->unlifted][2] += lpass_now() - tk;
+        if (e->var->undulate) {
+            /* the lean to the ground (ChrProxy+0x0, LIVE 2026-12-25: the Burg rat on a 17 deg slope, enematk
+             * takes/px/rat2, 586 of 600 updates to 1e-6 rad, all to 5e-5): a tenth of the way each update to the slope
+             * along its facing, from this update's ground normal (+0x190) and the yaw before the frame's turn */
+            const float nf = p->gn[0] * sinf(e->yaw) + p->gn[2] * cosf(e->yaw), mx = e->var->undulate * (PI / 180);
+            e->pitch += 0.1f * (-atan2f(nf, p->gn[1]) - e->pitch);
+            e->pitch = e->pitch > mx ? mx : e->pitch < -mx ? -mx : e->pitch;  /* (maxUndurationAng: ASSUMED on the lean,
+                                                                                * the take's targets past 30 deg not cut) */
+            static unsigned char lean_logged[MAX_ENEMIES];
+            if (test_active() && fabsf(e->pitch) > 0.1f && !lean_logged[i]++)
+                printf("enemy: %s entity %d leans %.1f deg (ground n.y %.3f)\n", e->ct->name, e->entity,
+                       e->pitch * (180 / PI), p->gn[1]);
+        }
     }
     px_chars(NULL, 0, -1, 0);
     px_bodies(NULL, 0);
@@ -2184,6 +2225,7 @@ static void attack_sweeps(Enemy *e)
                 float yaw = e->yaw0 + wrap(e->yaw - e->yaw0) * 0.5f;
                 mdl_bone_world(m, pose, p, yaw, w->bone_a, wa);
                 mdl_bone_world(m, pose, p, yaw, w->bone_b, wb);
+                lean(e->pitch, p, yaw, (float (*)[12])wa, 1), lean(e->pitch, p, yaw, (float (*)[12])wb, 1);
             } else {
                 const float (*world)[12] = enemy_world(e, 1);
                 memcpy(wa, world[w->bone_a], sizeof wa), memcpy(wb, world[w->bone_b], sizeof wb);
@@ -2303,6 +2345,7 @@ static int dead_ragdoll(Enemy *e, float dt)
         if (e->act >= 0 && e->act_slot >= 0 && e->act_t > dt) {
             mdl_sample(t->model, e->act_slot, e->act_t - dt, e->act_loop, tmp);
             mdl_world(t->model, tmp, e->pos, e->yaw, prev);
+            lean(e->pitch, e->pos, e->yaw, prev, nb);  /* (as world: no turn of its own in the start velocities) */
         } else
             memcpy(prev, world, sizeof prev);
         mdl_sample(t->model, -1, 0, 0, tmp);

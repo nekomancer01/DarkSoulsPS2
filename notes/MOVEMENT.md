@@ -273,7 +273,10 @@ bodies (the same capsules its hit tests use) are keyframed rigid bodies on layer
 enemies' rows meet (LIVE, walking into the Burg's c3460: 101 contacts on them). They are in integrate's capsule casts
 only, like the characters' capsules, and a contact on one is a plane of priority 1 moving with the body
 (`enemy.c` `px_bones_build`, `pxproxy.c` `px_bodies`). A still character that would skip its update runs it when its
-capsule overlaps such a body (the player every update, the others every 10th) while a big creature updates. The shape rule
+capsule overlaps such a body (the player every update, the others every 10th) while a big creature updates.
+Characters with NpcParam isUnduration (rats, dogs) lean to the ground: their pitch moves a tenth of the way each update
+to the slope along their facing, from the update's ground normal (LIVE, a rat on a 17 degree slope: to 5e-5 rad), and
+their model, hit capsules and attacks turn with it (`enemy.c` `lean`); the proxy's capsule stays upright. The shape rule
 (radius and height from NpcParam) held for all 359 characters of 30 types surveyed at Firelink and the Burg. The same
 rows decide what map collision blocks a character. DSR puts each l* part on a layer by its MSB HitFilterID (READ
 `FUN_1403E1FB0`). Normal parts (0-8) and filter 22 block everyone. Filters 11 and 19 (the NPC-only walls, the h7500

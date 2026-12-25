@@ -446,10 +446,12 @@ def turn_set(P, npc):
     mv = P["MoveParam"].get(npc["moveAnimId"])
     f = mv[1] if mv else {}
     t = npc["moveType"]
-    # last byte: the character's Havok collision layer (enemy.c chr_layer: 5 with NpcParam useRagdoll, the big
-    # creatures, else 2: FrpgCollisionFilter, LIVE)
+    # then the character's Havok collision layer (enemy.c chr_layer: 5 with NpcParam useRagdoll, the big creatures,
+    # else 2: FrpgCollisionFilter, LIVE) and with NpcParam isUnduration its maxUndurationAng (deg; enemy.c undulate: the
+    # body leans to the ground; 0: it does not)
     return (f.get("turnL", -1), f.get("trunR", -1), f.get("largeTurnL", -1), f.get("largeTurnR", -1), 606,
-            35.0 if t == 4 else 5.0, int(t == 4), int(npc.get("isMoveAnimWait", 0)), t, 5 if npc.get("useRagdoll") else 2)
+            35.0 if t == 4 else 5.0, int(t == 4), int(npc.get("isMoveAnimWait", 0)), t, 5 if npc.get("useRagdoll") else 2,
+            min(255, int(npc.get("maxUndurationAng", 0))) if npc.get("isUnduration") else 0, 0, 0, 0)
 
 
 def npc_scaling(P, npc):
@@ -716,7 +718,7 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
     append_vr_anims(os.path.join(out_dir, "model.bin"), anim_vr.Skeleton(names, parents, ref), anims)
-    HDR, VAR, WIN = 80, 344, 116
+    HDR, VAR, WIN = 80, 348, 116
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
     win_off = anim_off + 28 * len(info)
@@ -751,7 +753,7 @@ def main():
         v += struct.pack("<10fi", *prates, npc["partsDamageType"])
         # the turn-in-place controller (enemy.c turn_step): its anims, the angle it starts a turn anim past (deg), and
         # NpcParam moveType 4's flag +0x34 / isMoveAnimWait's +0x35
-        v += struct.pack("<5if4B", *turn_set(P, npc))
+        v += struct.pack("<5if8B", *turn_set(P, npc))
         assert len(v) == VAR, len(v)
         var_blob += v
     spine = next((i for i, n in enumerate(names) if "spine" in n.lower()), -1)
