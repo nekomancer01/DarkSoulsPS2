@@ -2024,6 +2024,11 @@ static int px_step(Enemy *e, float dt, int walking)
     const float old[3] = {p->feet[0], p->feet[1], p->feet[2]};
     int n = (int)(dt * 60.0f + 0.5f);
     n = n < 1 ? 1 : n > 4 ? 4 : n;
+    /* an omitted character's run (omit.c: the time since its last update) is ONE proxy update over all of it, as DSR
+     * (LIVE: the Firelink rat on +0x6D, enematk takes/px/rat: ChrProxy+0x100, the update count, steps every 5th frame
+     * and the carried velocity is gravity x 5/60); a full-rate character keeps DSR's 60 Hz updates */
+    if (CHR_OMIT && e->om.level > 0)
+        n = 1;
     unsigned t0 = lpass_now();
     px_chars(px_list, nenemies + px_player_ok, i, e->var->chr_layer);
     px_bodies(px_bones[px_bones_cur], npx_bones[px_bones_cur]);

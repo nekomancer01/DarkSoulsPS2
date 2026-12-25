@@ -188,8 +188,8 @@ static void constrain_px(Player *p, V3 old)
      * flags are applied: the last frame's (live DSR, two jumps: the bit on frames 85-90, the proxy's +0x1F2 on 86-91);
      * +0x1E4 is copied from ctx+0x448 in the same place, so it lags the same frame (the jump's air ramp and its end).
      * At 30 Hz the frame's first update takes the last frame's, the second this frame's */
-    static PxChar chars[64];  /* the enemies' capsules: in the proxy's casts, as DSR's (enemy_px_chars) */
-    px_chars(chars, enemy_px_chars(chars, 64), -1, PX_LAYER_PLAYER);
+    static PxChar chars[MAX_ENEMIES];  /* the enemies' capsules: in the proxy's casts, as DSR's (enemy_px_chars) */
+    px_chars(chars, enemy_px_chars(chars, MAX_ENEMIES), -1, PX_LAYER_PLAYER);
     const PxBody *bodies;
     const int nb = enemy_px_bodies(&bodies);
     px_bodies(bodies, nb);
