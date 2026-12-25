@@ -107,6 +107,7 @@ int col_cache_gather(const float lo[3], const float hi[3], unsigned mask);
 int col_cache_covers(const float lo[3], const float hi[3], unsigned mask);
 int col_cache_each(const float lo[3], const float hi[3], unsigned mask, ColTriFn fn, void *u);
 void col_cache_drop(void);
+extern unsigned col_gen;  /* changes whenever the collision does (load, unload, triangle switches, pages) */
 
 /* Player capsule (NpcParam hitRadius / hitHeight) and step limits used by the prototype */
 #define COL_PLAYER_R 0.4f

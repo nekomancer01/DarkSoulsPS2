@@ -549,12 +549,16 @@ static float lift_of(const PxProxy *p, const float feet[3], float ls, unsigned m
 
 /* the still character's support test (FUN_1402BD650): a sphere r 0.1 from feet + 0.01 down 0.8 x the capsule radius
  * (the player's 0.32) */
-static int supported(const PxProxy *p, const float feet[3], unsigned mask)
+static int supported(PxProxy *p, const float feet[3], unsigned mask)
 {
+    /* (a still character asks the same each update: the last answer while feet, radius, mask and map are the same) */
+    if (p->sup_gen == col_gen && p->sup_mask == mask && !memcmp(p->sup_feet, feet, 12) && !memcmp(&p->sup_r, &p->r, 4))
+        return p->sup_val;
     Cast *const k = &cast_buf;
     const float base[3] = {feet[0], feet[1] + 0.01f, feet[2]}, d[3] = {0, -0.8f * p->r, 0};
     cast(k, base, 0, 0, 0.1f, d, PX_EPS, PX_EPS, 0, mask);
-    return k->nhit > 0;
+    cpy3(p->sup_feet, feet), p->sup_r = p->r, p->sup_mask = mask, p->sup_gen = col_gen, p->sup_val = k->nhit > 0;
+    return p->sup_val;
 }
 
 /* the ground sweep (FUN_1402BCB00) from the proxy after integrate: returns the feet offset (+0xC4) */

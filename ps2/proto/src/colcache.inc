@@ -24,7 +24,8 @@ static struct ColCacheS {
     int nt;
 } cc;
 
-void col_cache_drop(void) { cc.valid = 0; }
+unsigned col_gen = 1;  /* bumped on every collision change (the proxy's support cache keys on it) */
+void col_cache_drop(void) { cc.valid = 0, col_gen++; }
 
 /* top-cell range of box [lo, hi] in block c (each_tri2's): 0 if empty */
 static inline int top_range(const ColBlock *c, const float lo[3], const float hi[3], int *tx0, int *tz0, int *tx1, int *tz1)

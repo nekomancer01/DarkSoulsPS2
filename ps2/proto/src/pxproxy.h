@@ -48,6 +48,10 @@ typedef struct {
     unsigned char bones_gate; /* FUN_1402BB150's still test may run: a big creature updates this frame ([0x141C77E50]
                              * +0x1F2C, the OR of the updated characters' +0x23C bit 0x01) and this character is not
                              * one (+0x23C bit 0x01 clear); the caller sets it */
+    /* the still test's support cast, cached: its result depends only on the feet, the radius, the mask and the map */
+    float sup_feet[3], sup_r;
+    unsigned sup_mask, sup_gen; /* (sup_gen 0: none; collision.c col_gen starts at 1) */
+    unsigned char sup_val;
 } PxProxy;
 
 /* another character's proxy capsule for the casts (px_chars): feet, radius r, height h (axis r .. h - r) */
