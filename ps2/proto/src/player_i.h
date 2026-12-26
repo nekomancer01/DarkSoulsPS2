@@ -45,6 +45,8 @@ void turn_toward(Player *p, float target, float dt);
 void face_snap(Player *p, float yaw);  /* the facing snaps to yaw; the drawn body follows (body_turn) */
 void body_turn(Player *p, float dt);
 int move_set(void);
+float load_class_pos(void);
+#define CTX_A0_MOVE_CANCEL 0x20  /* ctx+0xA0 bit 5: ChrActionFlag 11 / 78 or flag 11's TAE 300 ramp (FUN_14037b3e0) */  /* the position inside the equip load class, 0..1 (TAE 300 cancel ramps' input 1) */
 /* the locomotion loops (walk / run / dash) per movement set as a00's anims, which loco_clip plays from the weapon's
  * locomotion set (two-handing the Longsword: a10's), and a loop's gait (ESD f219: 1 walk, 2 run, 3 dash) */
 extern const int loco_anim[4][3];
@@ -100,6 +102,17 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n);
 int sel_hand(const Player *p, int sel);    /* the hand a weaponSel names (HAND_R / HAND_L) */
 const ItemWeapon *hand_weapon(int h);      /* a hand's active weapon (Fists when empty; NULL without WEPN) */
 int anim_key(int key);                     /* the anim with this key (set * 10000 + id, a00 bare), -1 none */
+/* The whiff (combat.c): an attack whose ChrActionFlag WHIFF_FLAG window closes with nothing hit goes on as its entry +
+ * WHIFF from the same time, WHIFF_LAG after the window's end; player_whiff swaps the playing action for that entry
+ * without a fade (player.c) */
+#define WHIFF_FLAG 42
+#define WHIFF 40
+#define WHIFF_LAG (2 / 60.0f)
+void player_whiff(Player *p, int anim);
+/* The run-up (player_esd.c): the halberds' running attack (a38 / a67 x3500, x4500) plays its run-up entry first, + 2
+ * out of a dash, + 1 out of a backstep, then itself; run_up_end starts the attack when the run-up has played */
+int run_up_for(const Player *p, int anim);
+void run_up_end(Player *p);
 int anim_for(const Player *p, int sel, int id);  /* c1_3(weaponSel, animId) -> anim, -1 not exported */
 int loco_set_id(const Player *p);          /* the locomotion set (weaponSel 2): 0 = a00, else a02 / a03 / a10-a16 */
 int anim_base(int a);                      /* the move an anim is a version of (ANIM_<move>) */
@@ -137,5 +150,11 @@ void bow_aim_frame(Player *p, int l1);      /* the aim mode: L1 toggles it (two-
 void player_torso_frame(Player *p, const AnimData *an, float t, float dt);
 void player_torso_pose(const Player *p, BoneLocal *pose);
 float player_draw_drop(void);
+/* the last drawn pose: its bones' model-space matrices into ms (as model_world at the origin, yaw 0: 0..8 the rotation,
+ * 9..11 the position), where it stood (x, y with the drop, z, the drawn yaw); returns the bone count (LAB_POSEDUMP) */
+int player_draw_bones(float (*ms)[12], float at[4]);
+/* the last drawn frame's fade (before the guard layer, the twist, the torso aim, the foot placement): its two poses in
+ * model space and the target's weight (1: no fade) */
+float player_draw_fade(float (*from)[12], float (*target)[12]);
 
 #endif

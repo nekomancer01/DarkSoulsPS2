@@ -32,7 +32,8 @@ def _loco(base):
 
 # (name, weaponSel, id or f(context) -> ids, loop, layout). Layout: model.bin's (export_model.py), two letters: the
 # anim's own set (a00 or the weapon's) and a locomotion set's version; F full 30 fps, C compact (15 fps, moving bones
-# only). Comments: where DSR plays it (ESD group / state, c0000.esd calls) and what the port's code does with it.
+# only), V the sets' VR encoding (tools/anim_vr.py: every track within its budget at the frames and half frames).
+# Comments: where DSR plays it (ESD group / state, c0000.esd calls) and what the port's code does with it.
 MOVES = [
     ("IDLE", 2, 0, True, "FF"),  # WalkAnim's standing loop; two-handed the locomotion set's own (a10 0)
     ("WALK", 2, 200, True, "FF"),
@@ -70,6 +71,15 @@ MOVES = [
     # Running (dash) attack, ESD group 1 state 59: c1_3(1, 3500); rolling attack, state 41: c1_3(1, 3900)
     ("R1_DASH", 1, 3500, False, "FC"),
     ("R1_ROLL", 1, 3900, False, "FC"),
+    # ... two-handed: their own states, group 1 state 60 c1_3(1, 4500) and state 103 c1_3(1, 4900) (weaponSel 1 as the
+    # one-handed ones; live DSR, the Longsword two-handed: a23 4500 out of a dash); R1 out of a backstep is state 59's
+    # running attack (live: 680 -> a23 3500). The roll's 3910 / backstep's 3920 / 3930 states 42-44 are not entered
+    ("R1_DASH_2H", 1, 4500, False, "FC"),
+    ("R1_ROLL_2H", 1, 4900, False, "FC"),
+    # ... the halberds' (a38 / a67) run-ups before their running attack (engine-played, src/player_esd.c run_up_for):
+    # x + 2 out of a dash, x + 1 out of a backstep (live DSR's anim pool)
+    ("RUN_UP", 1, 3502, False, "FC"), ("RUN_UP_B", 1, 3501, False, "FC"),
+    ("RUN_UP_2H", 1, 4502, False, "FC"), ("RUN_UP_2H_B", 1, 4501, False, "FC"),
     # Plunging attack: ESD group 0 state 15 (fall loop) + R1 -> state 19 / 20 (c1_3(1, 3800) fall, 3801 impact)
     ("PLUNGE", 1, 3800, False, "FC"),
     ("PLUNGE_LAND", 1, 3801, False, "FC"),
@@ -143,12 +153,12 @@ MOVES = [
     ("R2_2H_3", -1, 4310, False, "CC"), ("JUMP_ATK_2H", -1, 4600, False, "CC"),
     # Lock-on: rolls back / left / right (group 1 states 33 / 35 / 34 via f110(1 / 2 / 3)) of every movement set, the
     # other sets' forward rolls and steps, and the strafe loops (MoveParam row 0 walkB/L/R, dashB/L/R)
-    ("ROLL_B", 2, 701, False, "CC"), ("ROLL_L", 2, 702, False, "CC"), ("ROLL_R", 2, 703, False, "CC"),
-    ("ROLL_M_F", 2, 710, False, "CC"), ("ROLL_M_B", 2, 711, False, "CC"), ("ROLL_M_L", 2, 712, False, "CC"),
-    ("ROLL_M_R", 2, 713, False, "CC"), ("ROLL_H_F", 2, 720, False, "CC"), ("ROLL_H_B", 2, 721, False, "CC"),
-    ("ROLL_H_L", 2, 722, False, "CC"), ("ROLL_H_R", 2, 723, False, "CC"), ("ROLL_O_F", 2, 730, False, "CC"),
-    ("ROLL_O_B", 2, 731, False, "CC"), ("ROLL_O_L", 2, 732, False, "CC"), ("ROLL_O_R", 2, 733, False, "CC"),
-    ("STEP_M", 2, 690, False, "CC"), ("STEP_H", 2, 695, False, "CC"), ("STEP_O", 2, 696, False, "CC"),
+    ("ROLL_B", 2, 701, False, "VC"), ("ROLL_L", 2, 702, False, "VC"), ("ROLL_R", 2, 703, False, "VC"),
+    ("ROLL_M_F", 2, 710, False, "VC"), ("ROLL_M_B", 2, 711, False, "VC"), ("ROLL_M_L", 2, 712, False, "VC"),
+    ("ROLL_M_R", 2, 713, False, "VC"), ("ROLL_H_F", 2, 720, False, "VC"), ("ROLL_H_B", 2, 721, False, "VC"),
+    ("ROLL_H_L", 2, 722, False, "VC"), ("ROLL_H_R", 2, 723, False, "VC"), ("ROLL_O_F", 2, 730, False, "VC"),
+    ("ROLL_O_B", 2, 731, False, "VC"), ("ROLL_O_L", 2, 732, False, "VC"), ("ROLL_O_R", 2, 733, False, "VC"),
+    ("STEP_M", 2, 690, False, "VC"), ("STEP_H", 2, 695, False, "VC"), ("STEP_O", 2, 696, False, "VC"),
     ("WALK_B", 2, 201, True, "CC"), ("WALK_L", 2, 202, True, "CC"), ("WALK_R", 2, 203, True, "CC"),
     ("RUN_B", 2, 501, True, "CC"), ("RUN_L", 2, 502, True, "CC"), ("RUN_R", 2, 503, True, "CC"),
     ("RIPOSTE", 1, 3201, False, "CC"),
@@ -264,6 +274,14 @@ MOVES = [
     ("AMMO_SWAP_R", 2, 95, False, "CC"),
     ("AMMO_SWAP_L", 2, 96, False, "CC"),
 ]
+# The whiffs: an attack whose TAE ChrActionFlag 42 window closes with nothing hit goes on as its entry + 40 from the
+# same time (src/combat.c whiff; live DSR: the Club's R1 a33 3000 -> 3040 at 0.80 s on every swing that met nothing,
+# 3000 kept on every hit of a hollow; the axe's R2, the halberd's R1 / R2 the same). The ESD never names them: they
+# exist in the sets that have the flag (163 of the 168 entries carrying it), resolved like their attacks
+WHIFF = 40
+WHIFF_OF = ("R1_1", "R1_2", "R1_3", "R1_DASH", "R1_ROLL", "R1_DASH_2H", "R1_ROLL_2H", "R2_1", "R2_2", "R2_3", "JUMP_ATK", "R1_2H_1", "R1_2H_2",
+            "R1_2H_3", "R2_2H_1", "R2_2H_2", "R2_2H_3", "JUMP_ATK_2H")
+MOVES += [(n + "_W", sel, v + WHIFF, loop, layout) for n, sel, v, loop, layout in list(MOVES) if n in WHIFF_OF]
 
 
 class Inventory:
@@ -314,16 +332,23 @@ class Inventory:
         e = self.tae.get(s, {}).get(x)
         if e is None or depth > 8:
             return None
-        if self.hkx(s, x) is not None:
-            return (s, x)
         kind, off = struct.unpack_from("<2I", self.raw[s], e["file"])
         if kind == 1:  # a reference: the entry is another set's (its events too)
             ref = struct.unpack_from("<i", self.raw[s], off + 4)[0]
         else:  # its own events and, with the ImportsHKX flag (0x100), another entry's clip (a56 3000 plays a28_3000)
             _, flag, ref = struct.unpack_from("<iIi", self.raw[s], off)
             if not flag & 0x100 or ref < 0:
-                return None
-        return self._clip(ref // 10000, ref % 10000, depth + 1)
+                ref = None
+        # The import wins over a clip of the entry's own name (8 entries have both, all a102's, the axe's R2s and their
+        # whiffs: live DSR's a102 3340 is a30_3040's clip to 0.0 cm where a102_3340 is 14-60 cm off; the R2s' two
+        # clips give the same pose). A plain reference with a clip of its own name plays its own (as before)
+        if kind != 1 and ref is not None:
+            r = self._clip(ref // 10000, ref % 10000, depth + 1)
+            if r is not None:  # (an import that resolves to nothing: the entry's own clip, as before)
+                return r
+        if self.hkx(s, x) is not None:
+            return (s, x)
+        return None if ref is None else self._clip(ref // 10000, ref % 10000, depth + 1)
 
     def has(self, s, x):
         return self.clip(s, x) is not None
@@ -397,7 +422,8 @@ def ids(m, ctx):
 def _entry(inv, mi, s, x, enum):
     name, _, _, loop, layout = MOVES[mi]
     return {"name": name, "move": mi, "enum": enum, "key": key(s, x),  # (the key tells the versions apart)
-            "set": s, "aid": x, "clip": inv.clip(s, x), "loop": loop, "full": layout[0] == "F"}
+            "set": s, "aid": x, "clip": inv.clip(s, x), "loop": loop, "full": layout[0] == "F",
+            "vr": layout[0] == "V"}
 
 
 def exports(inv, P, hands=None, parts=None):
@@ -422,7 +448,7 @@ def exports(inv, P, hands=None, parts=None):
             seen.add(key(0, x))
         else:
             base.append({"name": name, "move": mi, "enum": True, "key": -1, "set": -1, "aid": -1, "clip": None,
-                         "loop": loop, "full": False})
+                         "loop": loop, "full": False, "vr": False})
     sets, needs, extra = {}, {}, []
     for wid, w in all_weapons(P):
         got, by_hand = set(), {"R": set(), "L": set()}
@@ -452,10 +478,12 @@ def exports(inv, P, hands=None, parts=None):
         if hands is not None:
             hands[wid] = (sorted(by_hand["R"]), sorted(by_hand["L"]))
     base += sorted(extra, key=lambda e: e["key"])
-    # (a clip stored for several entries is stored full when any of them wants it full)
+    # (a clip stored for several entries is stored full when any of them wants it full, else VR when any wants that)
     full = {e["clip"] for e in base if e["full"]}
+    vr = {e["clip"] for e in base if e["vr"]} - full
     for e in base:
         e["full"] = e["clip"] is not None and e["clip"] in full
+        e["vr"] = e["clip"] is not None and e["clip"] in vr
     return base, {s: [lst[k] for k in sorted(lst)] for s, lst in sorted(sets.items())}, needs
 
 

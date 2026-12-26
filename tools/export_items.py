@@ -185,7 +185,8 @@ def build(game):
                                 f["behaviorVariationId"] & 0xFFFF, f["weaponCategory"] & 0xFF, flags,
                                 max(-128, min(127, f["bowDistRate"])), f["guardmotionCategory"] & 0xFF,
                                 f["equipModelId"] & 0xFFFF, max(0, f["durabilityMax"]) & 0xFFFF,
-                                f["isDurabilityDivergence"] & 0xFF, 0))
+                                f["isDurabilityDivergence"] & 0xFF,
+                                max(0, min(255, round(f["weaponWeightRate"] * 100)))))
     # the HUD's quick slots need each equipped item's icon while itemx.bin is not loaded: (id, icon) of every row
     icon_tab = sorted((r[0], r[5] & 0xFFFF) for r in rows if 0 <= r[5] < 0xFFFF)
     items = chunkfile.pack(b"ITEM", [

@@ -168,6 +168,13 @@ typedef struct Player {
         float ya;       /* an action's: the facing its anim began at (its root motion's frame) */
     } lb[8];            /* (LB_MAX, player_i.h) */
     int nlb;
+    struct {            /* the clips an action replaced (player.c start_anim), as they were on its start frame, and
+                         * the standing clip's state: they fade out under it in the drawn pose (player_draw.c) */
+        struct LocoClip lb[8];
+        int n, stand_stop, stop_anim;
+        unsigned serial;  /* the action's anim_serial */
+        float stand_t, idle_t;
+    } lb_left;
     int lb_act;         /* the action anim playing last frame (ANIM_*), -1 none: it fades out under what follows */
     float lb_act_t;
     int loco_cut;       /* the run came out of a large turn: no blend-out, a dead stop (player.c) */
@@ -183,6 +190,9 @@ typedef struct Player {
     float fade_t;          /* that anim's time when it was replaced */
     int fade_stop;         /* an ESD stop (c1_3 -1) ended the action this frame: fade_anim holds it for a start now */
     int sync_b;            /* c1_12's second clip (an anims index) played with the action, synced to it; -1 none */
+    int chain_next;        /* the attack its run-up leads into (anims index + 1; 0 none) and its hand: the halberds'
+                            * running attack (player_esd.c run_up_for) */
+    int chain_hand;
     float sync_w, sync_rate; /* its weight (f272), and the action's time rate that ends both at their blended length */
     int stand_stop;        /* the standing clip came from a stop: drawn as a00 804, then the idle (player_draw.c
                             * STOP_STAND) */

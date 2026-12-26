@@ -278,6 +278,13 @@ void start_anim(Player *p, PlayerState st, int anim, int stamina_cost)
     else if (!p->fade_stop)
         p->fade_anim = -1;
     p->fade_stop = 0;
+    if (!IS_QTURN(anim) && p->nlb) {  /* the action replaces the locomotion's clips (drawn fading out under it) */
+        memcpy(p->lb_left.lb, p->lb, sizeof p->lb_left.lb);
+        p->lb_left.n = p->nlb, p->lb_left.serial = p->anim_serial + 1;
+        p->lb_left.stand_stop = p->stand_stop, p->lb_left.stop_anim = p->stop_anim;
+        p->lb_left.stand_t = p->stand_t, p->lb_left.idle_t = p->idle_t;
+        p->nlb = 0;
+    }
     p->state = st;
     p->anim = anim;
     p->t = 0;
@@ -288,8 +295,7 @@ void start_anim(Player *p, PlayerState st, int anim, int stamina_cost)
                      * the frame after a landing; it had run on from boot, its head turned anywhere) */
     p->pose_blend = anims[anim].blend >= 0 ? anims[anim].blend : POSE_BLEND_NONE;
     p->sync_b = -1, p->sync_w = 0, p->sync_rate = 1;
-    if (!IS_QTURN(anim))  /* the action replaces the locomotion's clips */
-        p->nlb = 0;
+    p->chain_next = 0;  /* (a new action ends a run-up's pending attack) */
     p->loco_pending = 0;
     p->loco_cut = 0;
     p->turning = 0; /* (an action cuts a large turn short; the turn sets it again after starting its anim) */
@@ -337,7 +343,8 @@ void lock_turn(Player *p, float want)
 
 /* Root-motion reduction (TAE 236, FUN_140343660 / FUN_14037c250): delta *= 1 - clamp(v * (1 - mobility), 0, 1);
  * mobility = PlayerIns vtable+0x5A0 FUN_140360bf0 = FUN_1402e1c20(equip weight / max load): < 0.5 -> 0.9,
- * 0.5 -> 0.75, <= 1 -> 0.85, > 1 -> 0.6. Warrior: 21.4 / 52 (max load 40 + END: FUN_140362340 not decoded) */
+ * 0.5 -> 0.75, <= 1 -> 0.85, > 1 -> 0.6. Warrior: 21.4 / 52 (max load FUN_140362340 = FUN_1402e19b0, 1.0 x END + 40
+ * (0x141A2B354 / 0x141A2B264, read live), x the rings' factor FUN_140403d80, not modelled) */
 #define MOBILITY 0.9f
 
 /* Value of a TAE ramp (Grad) of this type at t, or `none` outside every window */
@@ -356,6 +363,22 @@ int playing_anim(const Player *p)
 {
     return p->state == ST_ATTACK || p->state == ST_ROLL || p->state == ST_JUMP || p->state == ST_LAND ||
            p->state == ST_FALL || p->state == ST_DEAD;
+}
+
+/* The whiff's swap (combat.c): the playing action goes on as anim from the same time, its pose unbroken (no fade: the
+ * two clips agree there), its TAE (cancels, the longer recovery) from now on */
+void player_whiff(Player *p, int anim)
+{
+    printf("player: whiff %d -> %d at %.3f\n", anims[p->anim].key, anims[anim].key, p->t);
+    snd_anim_carry(SND_OWNER_PLAYER, anims[p->anim].key, anims[anim].key);  /* (the same swing goes on: no cue again) */
+    p->anim = anim;
+    p->pose_blend = 0;
+    /* its behaviour events before now were the attack's, paid once (live DSR: one stamina drop per whiffed swing,
+     * weapons/live matrix: the Hand Axe's R2 50, not 50 + 50) */
+    p->stamina_paid = 0;
+    for (int w = 0; w < anims[anim].nwin && w < 64; w++)
+        if (anims[anim].win[w].start <= p->t)
+            p->stamina_paid |= 1ull << w;
 }
 
 /* For combat.c: the TAE id of the attack animation playing, or -1 */
@@ -851,6 +874,11 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             p->hitstop -= dt;
         else
             p->t += dt * p->sync_rate;  /* (c1_12's synced pair: the first clip's time at its share of their length) */
+        if (p->chain_next && p->t >= anims[p->anim].length) {
+            run_up_end(p);  /* (the run-up played out: its attack from its start) */
+            root_at(p->anim, p->t, &f0, &s0);  /* (the root motion goes on from the attack's own start) */
+            t_prev = p->t;  /* (the facing and the turn window read the attack from its start, not the run-up's time) */
+        }
         stamina_due_tick(p);
         root_at(p->anim, p->t, &f1, &s1);
         /* the root's rotation turns the facing (the large / quick turns 620 / 640); its translation is in the anim's
@@ -913,7 +941,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
          * moved by its clip: the locomotion takes it over next frame (lb_act, fading out), as after an action the ESD
          * ends, not on this frame as well (two moves in one frame) */
         if (p->state == ST_LAND && !p->turning &&
-            (p->t >= anims[p->anim].length || (moving && in_window(p->anim, FLAG_MOVE_CANCEL, p->t))))
+            (p->t >= anims[p->anim].length || (moving && (p->ctx_a0 & CTX_A0_MOVE_CANCEL))))
             p->state = ST_IDLE, land_ended = 1;
     }
 
@@ -1104,10 +1132,15 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                 }
                 if (guard_up(p))  /* (under the guard the stop is dead: live DSR lk_guard_run_90, no 807 step) */
                     stop = -1;
+                /* an action fading out (not the dash stop's): standing after it is the idle from its start, not a00
+                 * 804 (live DSR's drawn skeleton after a dagger R1 / R2 and a bow shot: the hands stay within 0.8 cm of
+                 * the action's last pose for 1 s; 804 swung them 12 cm) */
+                const int after_action = m->kind == 2 && m->anim != dash_stop_anim(p);
                 lb_push(p, 0, stop >= 0 && model_anim(anims[stop].id) >= 0 ? stop : -1, 0, 1);
                 if (p->stop_anim >= 0)
                     p->lb[p->nlb - 1].born = 0;
-                else if (walk)  /* a walk's stop brings in the idle from its start, not a00 804 (live DSR's pool) */
+                else if (walk || after_action)  /* a walk's stop brings in the idle from its start, not a00 804 (live
+                                                 * DSR's pool) */
                     p->stop_anim = STOP_IDLE, p->idle_t = 0;
             }
             p->state = ST_IDLE;

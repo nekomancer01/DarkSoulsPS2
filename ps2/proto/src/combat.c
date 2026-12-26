@@ -755,6 +755,7 @@ int combat_hit_active;
 int combat_player_frame(Player *p, int anim, float t, float dt)
 {
     static int play = 0, last_anim = -1;
+    static unsigned last_serial;
     static float last_t;
     /* hurtbox: Warrior capsule (COL_PLAYER_R / H; NpcParam row of the player not decoded) */
     player_chr.pos[0] = p->pos.x, player_chr.pos[1] = p->pos.y, player_chr.pos[2] = p->pos.z;
@@ -800,9 +801,18 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     int hits = 0;
     combat_hit_active = 0;
     static unsigned long long fired;  /* the playing anim's BulletBehavior windows launched (bit = window index) */
-    if (anim != last_anim || t < last_t)
-        play++, fired = 0;  /* (a new play of an anim: its windows hit again) */
-    last_anim = anim, last_t = t;
+    const float prev_t = anim == last_anim ? last_t : -1;
+    /* a new play of an anim (start_anim's count; a whiff's swap to the +40 entry is the same play, its bullets launched
+     * and windows spent): its windows hit and launch again */
+    if (p->anim_serial != last_serial || t < last_t) {
+        play++, fired = 0;
+    } else if (anim != last_anim && anim >= 0 && anim < anim_count) {
+        fired = 0;  /* (the whiff's swap: the +40 entry's bullet events before now were the attack's, launched) */
+        for (int w = 0; w < anim_tab[anim].nwin && w < 64; w++)
+            if (anim_tab[anim].win[w].start <= last_t)
+                fired |= 1ull << w;
+    }
+    last_anim = anim, last_t = t, last_serial = p->anim_serial;
     /* the weapon the attack is made with: the playing anim's hand (its weaponSel) and the weapon it held as the anim
      * started (anim_set_hand), its model's dummies on that hand's weapon bone, the hand's attack rating and poise
      * damage */
@@ -859,6 +869,26 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
             if (n && ar->hit_stop > p->hitstop)  /* AtkParam hitStopTime: the swing stops for a moment on contact */
                 p->hitstop = ar->hit_stop;
         }
+    }
+    /* the whiff: an attack whose ChrActionFlag 42 window closes with nothing hit goes on as its entry + 40 from the same
+     * time, a longer recovery (live DSR, skel/hammerhit.py: the Club's R1 a33 3000 -> 3040 at 0.80 s on every swing
+     * that met nothing, 3000 kept on every hit of a hollow and ended at 2.20 s against 3040's 2.70 s; the axe's R2,
+     * the halberd's R1 / R2 the same). DSR swaps 0-2 frames after the window's end (7 takes): WHIFF_LAG, ASSUMED. Its
+     * pose goes on unbroken (the two clips agree there: the drawn skeleton within 0.2 cm across the swap) */
+    static unsigned act_serial;
+    static int act_hit;
+    if (p->anim_serial != act_serial)
+        act_serial = p->anim_serial, act_hit = 0;
+    if (hits)
+        act_hit = 1;
+    for (int w = 0; an && !act_hit && anim == p->anim && prev_t >= 0 && w < an->nwin; w++) {
+        const float at = an->win[w].end + WHIFF_LAG;
+        if (an->win[w].type != WHIFF_FLAG || prev_t >= at || t < at)
+            continue;
+        const int x = anim_key(an->key + WHIFF);
+        if (x >= 0 && anim_tab[x].id >= 0 && model_anim(anim_tab[x].id) >= 0)
+            player_whiff(p, x);
+        break;
     }
     /* the BulletBehaviors (export_player.py BULLET_J - judge, BULLET_D - its dummy poly at the same start): once, at the
      * window's start, the judge's BehaviorParam_PC row (refType 1) names the Bullet row it launches from that dummy
