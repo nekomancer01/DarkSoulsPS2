@@ -16,6 +16,8 @@ BLOCK	make	empty	config	tools	-	init	Makefile:23	World block (src/world.c, tools
 BUILD	make	unset	config	tools	-	init	Makefile	-
 BUMP_BAKE	make	1	flag	gfx	0	#165	recipe.toml	BUMP_BAKE (default 1): normal-map relief baked into the diffuse texels at export (tools/export_normal.py bake_rgba); bump.bin stays empty and src/bump.c reserves no relief VRAM pool / CLUT area. 0: th
 CHR_BONES	make	255	tune	scene	-	#107	recipe.toml	CHR_BONES: skeleton bones kept per character (TECH_DEBT char-7). 255 (default): every skeleton whole, drawn through per-batch bone windows (model.c); CHR_BONES=61 folds bigger skeletons to 61 bones at export
+CHR_LOD0_M	make	0	tune	scene	-	#411	recipe.toml	CHR_LOD0_M: camera distance (m) up to which enemies draw their FLVER LOD0 (0: never drawn, not exported; TECH_DEBT enemy-15)
+CHR_LOD1_M	make	25	tune	scene	-	#411	recipe.toml	CHR_LOD1_M: camera distance (m) up to which enemies draw their FLVER LOD1, LOD2 beyond (DSR: LodBank lv12_BorderDist, the Burg's types 25; TECH_DEBT enemy-15)
 COL_TILES	make	1	flag	world	0	#157	Makefile:317	COL_TILES (the cube-grid plan's step 1, default 1): world blocks read their collision.bin's index with the lite set and its 16 m tiles (tools/export_collision.py COL_TILE) by distance into the structu
 DEFS	make	unset	config	tools	-	init	Makefile	-
 DISC_CACHE	make	1	flag	io	0	#144	Makefile:105	-

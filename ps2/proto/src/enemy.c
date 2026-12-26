@@ -109,7 +109,7 @@ int enemy_no_move;  /* test scripts (nomove 1): DSR's ChrDbg AllNoMove - the pla
 static const float enemy_gov_pose_m[4] = {ANIM_LOD_DIST, 10.0f, 6.0f, 3.0f};
 #define TEAM_NEUTRAL 2      /* NpcParam teamType of the bonfire dummy, NPCs and Frampt */
 
-/* chr.bin v14 (tools/export_chr.py) */
+/* chr.bin v17 (tools/export_chr.py) */
 typedef struct {
     char magic[4];
     unsigned version, anims, windows, variants, anim_off, win_off, root_off, var_off, hide_bits;
@@ -118,8 +118,9 @@ typedef struct {
     unsigned rag_off, rag_n;     /* ragdoll bodies (RagBody, src/ragdoll.h) */
     float rag_reach, rag_top;    /* their bind-pose bounds around the root */
     unsigned lock_off, lock_n;   /* the lock-on points (ChrLock) */
+    float lod_m[2];     /* camera distance up to which FLVER LOD0 / LOD1 are drawn, LOD2 beyond (enemy_draw) */
 } ChrHdr;
-_Static_assert(sizeof(ChrHdr) == 72, "export_chr.py chr.bin header");
+_Static_assert(sizeof(ChrHdr) == 80, "export_chr.py chr.bin header");
 /* a lock-on point: the model's dummy poly 220-227 (DSR's candidates, one per point: FUN_140810180), in a bone's
  * space */
 typedef struct { short bone, id; float p[3]; } ChrLock;
@@ -473,8 +474,7 @@ static void unload_model(ChrType *t)
     if (!t->model)
         return;
     t->loaded = 0;
-    if (!tex_holder(t)) {
-        mdl_free_textures(t->model);
+    if (!tex_holder(t)) {  /* (its kept texture set goes with its last model: mdl_free) */
         char m[6] = {0};
         snd_chr_unload(memcpy(m, t->name, 5));  /* its sound bank (src/sound.c) */
     }
@@ -489,7 +489,10 @@ static void unload_model(ChrType *t)
 
 
 /* A type's model from its built model (mdl_load_begin + mdl_load_step on mb: size bytes in a buffer of alloc from
- * the arena or the heap, freed here): textures uploaded (or a loaded twin's), compact copy, sound bank */
+ * the arena or the heap, freed here): its textures kept in RAM (or a loaded twin's set), compact copy, sound bank.
+ * The textures go into VRAM only while drawn (model.c mdl_tex_keep): a type no longer waits for room in GSO_CHR's
+ * row to load (before, a type whose textures did not fit was refused and tried again 2 s later, not placed meanwhile:
+ * 54-106 refusals on the Burg wall route) */
 static int model_from(ChrType *t, GSGLOBAL *gs, Model *m, void *mb, unsigned size, unsigned alloc, int in_arena)
 {
 #define FREE_MB() (in_arena ? arena_put(mb, alloc) : free(mb))
@@ -499,21 +502,16 @@ static int model_from(ChrType *t, GSGLOBAL *gs, Model *m, void *mb, unsigned siz
         return 0;
     }
     const ChrType *twin = tex_holder(t);  /* the same character from another world block's packs: same textures */
-    HM_TAG("enemy %.5s", t->name);  /* HEAPMAP: its textures in the VRAM census (render.c) */
-    int up = twin ? 0 : mdl_upload(m, gs, GSO_CHR);
-    HM_TAG0();
     if (twin) {
-        mdl_share_textures(m, twin->model);
-    } else if (up < 0) {
-        printf("enemy: %s: textures do not fit in VRAM (free %d)\n", t->name, r_vram_avail(gs));
+        mdl_tex_keep_share(m, twin->model);
+    } else if (!mdl_tex_keep(m, gs, t->name)) {
+        printf("enemy: %.5s: no RAM to keep its textures, RAM free %uK\n", t->name, enemy_ram_free() >> 10);
         mdl_free(m), FREE_MB();
         return 0;
     }
     t->drawable = ((const unsigned *)mb)[3] > 0;  /* model.bin header: tris */
     if (!mdl_compact(m, size) && !(mapstream_heap_release(size / 2) && mdl_compact(m, size))) {
         printf("enemy: %.5s: no RAM to keep the model, RAM free %uK\n", t->name, enemy_ram_free() >> 10);
-        if (!twin)
-            mdl_free_textures(m);
         mdl_free(m), FREE_MB();
         return 0;
     }
@@ -679,7 +677,7 @@ static int chr_same(const ChrType *t, const void *cb, unsigned size)
 static int type_head(ChrType *t, void *cb, unsigned csize, unsigned hash)
 {
     const ChrHdr *h = cb;
-    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 16 || h->bones > MDL_MAX_BONES ||
+    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 17 || h->bones > MDL_MAX_BONES ||
         !h->variants || h->var_off + h->variants * sizeof(ChrVar) > csize || h->lock_n > COMBAT_LOCK_PTS ||
         h->lock_off + h->lock_n * sizeof(ChrLock) > csize) {
         printf("enemy: %.8s: bad chr.bin\n", t->name);
@@ -2951,9 +2949,14 @@ void enemy_update(Player *pl, float dt)
     LG_END(sep, LG_MOVE);
     for (int i = 0; i < na; i++)
         wall_check(act[i]);
-    if (test_active() && !(frame % 900))  /* every 30 s of frames: the check ran */
+    if (test_active() && !(frame % 900)) {  /* every 30 s of frames: the check ran */
         printf("enemy: wall check: %u segments, %u through walls, %u off the navmesh in the run\n", enemy_wall_checks,
                enemy_through_walls, enemy_off_mesh);
+        const MdlTexStats *ts = &mdl_tex_stats;
+        printf("enemy: chr tex: %d sets (%u KB RAM), %d in VRAM (%u KB); %u placed (%u KB, most %u KB a frame), %u "
+               "reclaimed, %u untextured set-frames\n", ts->sets, ts->ram_kb, ts->resident, ts->vram_kb, ts->uploads,
+               ts->upload_kb, ts->max_frame_kb, ts->evictions, ts->misses);
+    }
 }
 
 void enemy_draw(void)
@@ -2993,6 +2996,22 @@ void enemy_draw(void)
                 }
         lim = c[DRAW_MAX - 1];
     }
+    /* the drawn types' kept textures into VRAM nearest first (model.c mdl_tex_want: when GSO_CHR's row runs short,
+     * the farthest draw untextured) */
+    mdl_tex_frame();
+    {
+        short ord[MAX_ENEMIES];
+        int no = 0;
+        for (int i = 0; i < nenemies; i++)
+            if (d3[i] >= 0 && d3[i] <= lim) {
+                int k = no++;
+                for (; k > 0 && d3[ord[k - 1]] > d3[i]; k--)
+                    ord[k] = ord[k - 1];
+                ord[k] = (short)i;
+            }
+        for (int k = 0; k < no; k++)
+            mdl_tex_want(enemies[ord[k]].ct->model);
+    }
     for (int i = 0; i < nenemies; i++) {
         Enemy *e = &enemies[i];
         V3 d = v3sub(e->pos, eye);
@@ -3001,7 +3020,12 @@ void enemy_draw(void)
         unsigned show = e->var->show_bits;
         if (e->ev)  /* 2004[26] display mask */
             show = (show | e->ev->disp_on) & ~e->ev->disp_off;
-        mdl_hide(e->ct->model, e->ct->h->hide_bits & ~show);  /* #NN# meshes of other variants */
+        /* the FLVER LOD for the camera distance (DSR's LodBank border distances; export_chr.py writes the levels the
+         * distances reach) */
+        const float *lm = e->ct->h->lod_m;
+        unsigned lod = d3[i] < lm[0] * lm[0] ? MDL_LOD(0) : d3[i] < lm[1] * lm[1] ? MDL_LOD(1) : MDL_LOD(2);
+        /* #NN# meshes of other variants, the other levels */
+        mdl_hide(e->ct->model, (e->ct->h->hide_bits & ~show) | (MDL_LOD_ALL & ~lod));
         /* fade into the fog over the last DRAW_FADE m instead of popping at DRAW_DIST (render-distance; ASSUMED) */
         float fd = (DRAW_DIST - sqrtf(d.x * d.x + d.z * d.z)) / DRAW_FADE;
         vu1_skin_fade(fd < 1 ? 255 * fd : 255);

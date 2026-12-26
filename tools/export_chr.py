@@ -5,7 +5,11 @@ attack hit capsules). Packed by tools/pack.py into data/c####.pak.
 Variants: every MSB enemy part of this model in the map (tools/area.py enemy_parts) gives an (NpcParam, ThinkParam)
 pair; each keeps its own HP, defence, turn rate, capsule, model masks and think values (perception, distances, the
 GetExcelParam table the AI scripts read).
-Model: the chrbnd FLVER at one LOD. Textures from the chrbnd tpf, the external chr/c####.chrtpfbdt (chrtpfbhd in the
+Model: the chrbnd FLVER's LOD face sets drawn within the switch distances [lod0 m] / [lod1 m] (DSR swaps them by
+camera distance: NpcParam.defaultLodParamId -> LodBank lv01_BorderDist / lv12_BorderDist; enemy.c picks per draw).
+LOD k's triangle groups get flag bit LOD_SHIFT + k and enemy.c hides the levels it does not draw (mdl_hide); a mesh
+whose face set is the same at every exported level is written once, without a level bit. Levels no distance reaches
+are not exported (lod0 m 0: LOD0 never drawn). Textures from the chrbnd tpf, the external chr/c####.chrtpfbdt (chrtpfbhd in the
 chrbnd) and NpcParam.normalChangeTexChrId's chrbnd; at most TEX_MAX px (VRAM: every type stays resident).
 Meshes named "#NN#..." are equipment variants shown only when a variant's NpcParam modelDispMaskNN is set: such a
 mesh's triangle group gets flag bit 8 + NN, and enemy.c hides the bits its variant does not show (mdl_hide). Meshes
@@ -21,11 +25,11 @@ they leave to Common_Battle_Activate), plus the NpcParam.animIdOffset versions (
 for variants that use them.
 
 chr.bin (little-endian):
-  header  "DSRC", u32 version 16, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
+  header  "DSRC", u32 version 17, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
           u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone: it and its descendants
           are the guard pose layer; -1 none; parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
-          the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks
-                                                                                                           (72 B)
+          the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks,
+          f32 lod_m[2] (camera distance up to which LOD0 / LOD1 are drawn, LOD2 beyond: [lod0 m] [lod1 m]) (80 B)
   variant i32 npc, think, hp, logic, battle, anim_offset; u32 show_bits;
           f32 radius, height, turn deg/s, def_phys, poise (superArmorDurability),
           f32 eye_dist, eye_ang_x, eye_ang_y, ear_dist, ear_cut, near, mid, far, out, sight_forget, sound_forget (s),
@@ -61,7 +65,7 @@ chr.bin (little-endian):
   height  f32 root y at 30 fps from the anim start, one per root sample of the anims that have one
   lock    the lock-on points: the FLVER's dummy polys 220-227 (LockTgtManImp's candidates, one per dummy), i16 skeleton
           bone, i16 dummy id, f32 pos[3] in the bone's space                                               (16 B)
-Usage: export_chr.py <game dir> <chr id e.g. c2900> <map id> <out dir> [lod 0/1/2] [tex max px] [max bones]"""
+Usage: export_chr.py <game dir> <chr id e.g. c2900> <map id> <out dir> [lod0 m] [lod1 m] [tex max px] [max bones]"""
 import math, os, struct, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -90,7 +94,8 @@ SCRIPT_ANIM = [(3000, 3999), (700, 799), (6000, 6999), (9900, 9999)]
 # 42 the attack's core: a hit while it is open takes FUN_1402d9660's x1.125, as the player's (live, TECH_DEBT enemy-28)
 FLAGS = (5, 7, 8, 11, 12, 23, 24, 27, 42, 79, 86)
 EVENT_MSG = 10000  # window type of a TAE 231 event message: 10000 + its id (enemy.c W_EVENT_MSG)
-LODS = {0: 0x0, 1: 0x1000000, 2: 0x2000000}
+LODS = {0: 0x0, 1: 0x1000000, 2: 0x2000000}  # FLVER face set flags
+LOD_SHIFT = 24  # group flag bit of LOD k: 1 << (24 + k) (model.h MDL_LOD; bits 8-23 the #NN# masks, 28-31 spec k)
 PALETTE = 61  # bones one VU1 window holds (vu1.c palette room); above it the unused bones are folded
 MAX_SKELETON = 255  # u8 bone ids (model.bin vertices, compact anims): the highest [max bones]
 MAX_ANIMS = 64  # model.c table
@@ -486,9 +491,11 @@ def status_of(P, a):
 
 def main():
     game, cid, map_id, out_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-    lod = LODS[int(sys.argv[5]) if len(sys.argv) > 5 else 1]
-    tex_max = int(sys.argv[6]) if len(sys.argv) > 6 else 128
-    max_bones = max(PALETTE, min(MAX_SKELETON, int(sys.argv[7]) if len(sys.argv) > 7 else PALETTE))
+    lod_m = (float(sys.argv[5]) if len(sys.argv) > 5 else 0.0, float(sys.argv[6]) if len(sys.argv) > 6 else 25.0)
+    # the levels some distance draws: LOD0 within lod_m[0], LOD1 from there to lod_m[1], LOD2 beyond
+    levels = [k for k, on in ((0, lod_m[0] > 0), (1, lod_m[1] > lod_m[0]), (2, True)) if on]
+    tex_max = int(sys.argv[7]) if len(sys.argv) > 7 else 128
+    max_bones = max(PALETTE, min(MAX_SKELETON, int(sys.argv[8]) if len(sys.argv) > 8 else PALETTE))
     chr_dir = os.path.join(game, "chr")
     P = souls.game_params(game)
     msb = souls.read(f"{game}/map/MapStudio/{map_id}.msb")
@@ -530,13 +537,20 @@ def main():
                 if nn not in shown_nn or nn > 15:
                     continue
                 bits = 1 << (8 + nn)
-            fs = [f for f in m["facesets"] if f[0] == lod] or [f for f in m["facesets"] if not f[0] & 0x80000000]
-            if not fs:
+            # each level's face set (a mesh without one: its first plain face set), the levels sharing one face set
+            # merged; one shared by every level is drawn at all distances (no level bit)
+            plain = [f for f in m["facesets"] if not f[0] & 0x80000000]
+            if not plain:
                 continue
+            by_fs = {}
+            for k in levels:
+                f = next((f for f in m["facesets"] if f[0] == LODS[k]), plain[0])
+                by_fs.setdefault(id(f), [f, 0])[1] |= 1 << (LOD_SHIFT + k)
             d = tex.get(m["diffuse"])
             col = (souls.dds_average(d) if d else None) or (160, 150, 130)
-            mb.add(F, bw, m, fs[0], mb.texture(m["diffuse"], d), col, bits=bits,
-                   spec=tex.get(m["diffuse"] + "_s"))  # metal / specular per vertex (export_model.spec_terms)
+            for f, lb in by_fs.values():
+                mb.add(F, bw, m, f, mb.texture(m["diffuse"], d), col, bits=bits | (lb if len(by_fs) > 1 else 0),
+                       spec=tex.get(m["diffuse"] + "_s"))  # metal / specular per vertex (export_model.spec_terms)
             shown += 1
         return mb, shown
     mb, shown = build(sk_index)
@@ -680,7 +694,7 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
     append_vr_anims(os.path.join(out_dir, "model.bin"), anim_vr.Skeleton(names, parents, ref), anims)
-    HDR, VAR, WIN = 72, 316, 116
+    HDR, VAR, WIN = 80, 316, 116
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
     win_off = anim_off + 28 * len(info)
@@ -727,9 +741,9 @@ def main():
         print(f"{cid}: {len(locks)} lock points, the first 8 kept (enemy.c COMBAT_LOCK_PTS)")
         locks = locks[:8]
     lock_off = rag_off + len(rag_blob) + 4 * len(roots_y)
-    hdr = struct.pack("<4s9Ii3I2f2I", b"DSRC", 16, len(info), len(windows), len(variants), anim_off, win_off, root_off,
+    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 17, len(info), len(windows), len(variants), anim_off, win_off, root_off,
                       var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top, lock_off,
-                      len(locks))
+                      len(locks), *lod_m)
     assert len(hdr) == HDR
     body = var_blob + b"".join(struct.pack("<if4Ii", *i) for i in info)
     body += b"".join(struct.pack("<4hi5f6ffi3ffi2i4f2f", t, ba, bb, lvl, arow, s, e, dmg, rad, poise, *pa, *pb, rate,

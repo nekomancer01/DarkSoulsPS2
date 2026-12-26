@@ -225,23 +225,22 @@ void *vu1_skin_seg_batch(void *at, const void *hdr, const void *pkt, int pkt_byt
 void *vu1_skin_seg_end(void *at, u32 entry);
 int vu1_skin_can_call(int textured);
 void vu1_skin_call(const void *seg, unsigned last_cbp);
-#define VU1_SKIN_TRIS VU1L_SKIN_TRIS  /* vu1skin2.vsm: input double buffer + two output slots next to a 40-bone palette window */
-/* One skinned batch (<= VU1_SKIN_TRIS triangles, unindexed): 16-byte aligned streams per vertex: pa/pb s16x4
- * (bone-local position * 4096, palette offset 4 * bone), nrm s16x4 (normal in bone A space * 4096, weight of A * 4096),
- * st f32x2 normalized (textured) or colour u8x4 (t == NULL). tint: added to the light (0x80 = 1.0 when textured). */
-void vu1_skin_add(GSTEXTURE *t, int cull, int tris, const float *tint, const void *pa, const void *pb,
-                  const void *nrm, const void *st_or_col, int spec_k, const void *ms);
-/* Prebuilt skin batches (renderer plan PR 8): vu1_skin_packet writes the VIF packet of one batch into buf (16-byte
- * aligned, zeroed, NULL = size only): the stream unpacks of vu1_skin_add, each stream behind its own code qword. It
- * returns the size in bytes and the streams' places (pa, pb, nrm, ms or NULL, st_or_col) for the caller to fill.
- * vu1_skin_add_pkt then sends the per-frame header and the packet as one DMA reference instead of 4-6; batches the
- * clip program splits (> 12 triangles near the camera) still go stream by stream. */
-int vu1_skin_packet(void *buf, int tris, int textured, int ms, void *streams[5]);
-/* st: what the packet's / streams' last stream holds (1 st, 0 colour; vu1_skin_packet's `textured`), apart from t: the
- * VIF unpacks follow the data, never the texture. A texture without st draws flat (t ignored); st without a texture
- * (texture missing: VRAM full / not uploaded) draws unlit grey from the st packet. */
-void vu1_skin_add_pkt(GSTEXTURE *t, int st, int cull, int tris, const float *tint, const void *pa, const void *pb,
-                      const void *nrm, const void *st_or_col, int spec_k, const void *ms, const void *pkt, int pkt_bytes);
+#define VU1_SKIN_TRIS VU1L_SKIN_TRIS    /* triangles of one indexed skin batch (vu1skin2.vsm's input buffer) */
+#define VU1_SKIN_VERTS VU1L_SKIN_VERTS  /* its vertices, each once (a triangle qword's u8 holds 4 x vertex number) */
+/* Prebuilt skin batches (renderer plan PR 8; indexed since 2026-12-22): vu1_skin_packet writes the VIF packet of one
+ * batch of `tris` triangles over `verts` vertices into buf (16-byte aligned, zeroed, NULL = size only), each stream
+ * behind its own code qword, and returns its size in bytes and the streams' places for the caller to fill:
+ * per vertex pa, pb (s16x4: bone-local position * 4096, palette offset 4 * bone), nrm (s16x4: normal in bone A space
+ * * 4096, weight of A * 4096), ms (u8x4 (0, 0, m, f) x 255, or NULL without ms), st (f32x2 normalized, textured) or
+ * colour (u8x4); then per triangle u8 x3 {4 a, 4 b, 4 c}, 4 x its corners' vertex numbers (streams[5]). */
+int vu1_skin_packet(void *buf, int tris, int verts, int textured, int ms, void *streams[6]);
+/* One skinned batch: the per-batch header and the batch's packet (vu1_skin_packet) as one DMA reference. st: what the
+ * packet's last vertex stream holds (1 st, 0 colour; vu1_skin_packet's `textured`), apart from t: the VIF unpacks
+ * follow the data, never the texture. A texture without st draws flat (t ignored); st without a texture (texture
+ * missing: VRAM full / not uploaded) draws unlit grey from the st packet. ms: the packet has an ms stream and the
+ * batch metal / specular (the TexSpec entry). tint: added to the light (0x80 = 1.0 when textured). */
+void vu1_skin_add_pkt(GSTEXTURE *t, int st, int cull, int tris, const float *tint, int spec_k, int ms,
+                      const void *pkt, int pkt_bytes);
 /* Specular (textured batches; visuals-fog-light's spec, TECH_DEBT vu1-6): spec_k = Blinn exponent 2^k (1..5), ms =
  * u8x4 per vertex (0, 0, metal m, f = s m + 0.04 s^2 (1 - m)) x 255, or NULL for a batch without metal / specular
  * (it then runs the plain textured program, which costs 131 instead of ~200 VU1 cycles per triangle). Per draw, before

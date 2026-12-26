@@ -162,6 +162,14 @@ u32 r_vram_tex(GSGLOBAL *g, int w, int h, int psm, GsOwner o)
     return addr;
 }
 
+int r_vram_blocks(int w, int h, int psm)
+{
+    static unsigned short fp[4096];
+    if ((w + 15) / 16 * ((h + 15) / 16) > (int)(sizeof fp / sizeof *fp))
+        return 0;
+    return psm == GS_PSM_CT16 || psm == GS_PSM_CT32 ? footprint(w, h, psm, 1, fp) : footprint(w, h, psm, tex_tbw(w, psm), fp);
+}
+
 u32 r_vram_clut(GSGLOBAL *g, int clut_psm, GsOwner o)
 {
     unsigned short fp[4];

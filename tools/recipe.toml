@@ -55,6 +55,12 @@ export = ["BUMP_BAKE", "MAP_CHUNKS"]
 # CHR_BONES: skeleton bones kept per character (TECH_DEBT char-7). 255: every skeleton whole, drawn through per-batch
 # bone windows (model.c); 61 folds bigger skeletons to 61 bones at export (the Makefile sizes MDL_MAX_BONES from it)
 CHR_BONES = "255"
+# CHR_LOD0_M / CHR_LOD1_M: camera distance (m) up to which enemies draw their FLVER LOD0 / LOD1, LOD2 beyond (DSR swaps
+# by distance too: LodBank lv01_BorderDist / lv12_BorderDist per NpcParam.defaultLodParamId, the Burg's types 10 / 25,
+# the default row 25 / 50). LOD0 0 = never drawn, not exported. Levels no distance reaches are not exported; both
+# levels drawn stay in RAM (export_chr.py, enemy.c)
+CHR_LOD0_M = "0"
+CHR_LOD1_M = "25"
 # BUMP_BAKE: normal-map relief baked into the diffuse texels at export (tools/export_normal.py bake_rgba); 0 = the
 # runtime CLUT relief pass (needs a re-export of the maps: the switch is not in the export stamps). Exported to every tool.
 BUMP_BAKE = "1"
@@ -185,18 +191,9 @@ env = "STREAM=1 SPAWN_K=0 EPS=0.000112 EPS_FAR=0.000446"
 map = "m11_00_00_00"
 env = "STREAM=1 SPAWN_K=0 EPS=0.000112 EPS_FAR=0.000446"
 
-# Per enemy type (export_chr.py): FLVER LOD (default 1; LOD2 for all but the two most common melee types: EE RAM, skin
-# streams) and texture height cap in px (default 64; width stays >= 128 for PSMT8: every type's textures stay in VRAM next
-# to the map's). ASSUMED: tuned on Firelink's types (TECH_DEBT build-6); new types take the defaults.
-[chr.lod]
-c1201 = "2"
-c2510 = "2"
-c2550 = "2"
-c2750 = "2"
-c2910 = "2"
-c3510 = "2"
-c5330 = "2"
-
+# Per enemy type (export_chr.py): texture height cap in px (default 64; width stays >= 128 for PSMT8: every type's
+# textures stay in VRAM next to the map's). ASSUMED: tuned on Firelink's types (TECH_DEBT build-6); new types take the
+# default. (The FLVER LOD is by distance for every type: CHR_LOD0_M / CHR_LOD1_M above.)
 [chr.tex]
 c2540 = "128"
 c2900 = "128"
@@ -423,7 +420,7 @@ args = ["{GAME}", "{A}/objects.bin", "{MAP}"]
 out = ["{A}/objects.bin"]
 side = ["{A}/objects.bin.static", "{A}/objects.bin.anim"]
 tools = ["chunkfile.py", "export_objects.py", "material.py", "resample.py", "export_model.py", "souls.py", "export_chr.py", "emevd.py",
-         "havok_anim.py", "horizon.py", "native/meshopt/simplifier.cpp"]
+         "havok_anim.py", "horizon.py", "native/meshopt/simplifier.cpp", "vu1layout.py", "vu1/layout.py"]
 make = { deps = ["$(AREA_SIG)"] }
 
 # The map bake's static point lights (export_effects.static_lights), rewritten only when they change. The export runs
@@ -559,11 +556,11 @@ name = "{CHR}"
 scope = "chr"
 tool = "export_chr.py"
 queue = 12
-args = ["{GAME}", "{CHR}", "{MAP}", "{A}/{CHR}", "{LOD}", "{TEX}", "{CHR_BONES}"]
+args = ["{GAME}", "{CHR}", "{MAP}", "{A}/{CHR}", "{CHR_LOD0_M}", "{CHR_LOD1_M}", "{TEX}", "{CHR_BONES}"]
 out = ["{A}/{CHR}/chr.bin"]
 side = ["{A}/{CHR}/model.bin"]
 tools = ["export_chr.py", "anim_vr.py", "resample.py", "export_model.py", "havok_anim.py", "havok_ragdoll.py", "lua50.py", "souls.py"]
-make = { deps = ["$(AREA_SIG)", "$(A)/.chr_bones"] }
+make = { deps = ["$(AREA_SIG)", "$(A)/.chr_knobs"] }
 
 [[step]]
 name = "{CHR} pack"
