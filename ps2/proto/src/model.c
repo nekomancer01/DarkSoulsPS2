@@ -594,7 +594,7 @@ static Model *load_begin(const void *blob, const Model *tex)
     int sk = skin_alloc(m);
     HM_TAG0();
     if (!sk)
-        return free(m->anims), free(m->apg), free(m), NULL;
+        return free(m->anims), free(m->apg), free(m->vref), free(m), NULL;
     return m;
 }
 

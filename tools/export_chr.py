@@ -587,6 +587,9 @@ def main():
         first = sorted(k for k in anibnd if k.endswith(".hkx") and k.lower() != "skeleton.hkx")
         if first:
             ids.insert(0, (first[0][:3], int(first[0][4:8]), 0))
+    if len(ids) > MAX_ANIMS:  # (said, not silent: an anim the AI asks for may be among them)
+        print(f"  c{chr_num:04d}: {len(ids)} anims over the {MAX_ANIMS} of model.c's table, left out: "
+              f"{[i[2] for i in ids[MAX_ANIMS:]]}")
     ids = ids[:MAX_ANIMS]
     tae_name = next((k for k in anibnd if k.endswith(".tae")), None)
     tae = souls.tae(anibnd[tae_name]) if tae_name else {}
