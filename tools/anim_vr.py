@@ -18,7 +18,13 @@ Clip entry (src/model.c mdl_sample_clip; also a model.bin anim entry): u32 id, u
   statics 8 B  u8 bone, u8 kind | shift << 4, s16 v[3]  (rotation xyz vs bind, w rebuilt; translation / (4096 >> shift);
                kind 3: a reference rotation, absolute, smallest three: v = the other three components / 32767 in
                order, the high nibble the index of the dropped one, rebuilt >= 0)
-  data         per track from a byte boundary: keys x comps x bits, LSB first
+  data         per track from a byte boundary, in blocks of CHORD (8) keys (nb = ceil((keys - 1) / 8); none for a
+               one-key track): u24 offsets, one per group of 8 blocks after the first and a last one, the total
+               (the bit position of the group's residuals / their end, from the residuals' start); then bits,
+               LSB first: the keys at the block ends (keys 0, 8, 16, ..., keys - 1; x comps, at the track's bits),
+               u5 widths (block x comp), the residuals (per block, per comp, its keys inside the block at its
+               width, + 1 << (width - 1)): a key inside a block is (the chord between its end keys, rounded half
+               away from zero, + the residual) & the track's mask
 Bones / channels not listed hold the bind pose (the sampler starts from it). Reproducible: ranges are rounded with a
 guard against values a few ulps off an integer: hosts whose libm rounds differently would otherwise pick other
 ranges."""
@@ -33,6 +39,7 @@ TWIST = [("LUpArmTwist", "L_UpperArm"), ("RUpArmTwist", "R_UpperArm"), ("L_ForeT
 LEVER = ("R_Weapon", "L_Weapon", "L_Shield")
 STATIC_K = 0.25
 LEVER_M = 2.0  # the weapon / shield lever on the bones that hold one (long weapons reach ~2 m)
+CHORD = 8  # keys per block of the track data (8: the residuals' bits barely grow, the lookup stays short)
 GUARD = 1e-6  # (in quantisation units: a range a few ulps off an integer rounds the same on every host)
 
 
@@ -212,9 +219,10 @@ def _track(x, sc, nf, errf, tol, xh=None):
     return s, b, lo, span, ki, kv, k, met
 
 
-def _pack(vals, bits):
+def _pack(fields):
+    """[(value, bits)] -> bytes, LSB first"""
     acc, n, out = 0, 0, bytearray()
-    for v in vals:
+    for v, bits in fields:
         acc |= int(v) << n
         n += bits
         while n >= 8:
@@ -224,6 +232,69 @@ def _pack(vals, bits):
     if n:
         out.append(acc & 255)
     return bytes(out)
+
+
+def _pred(k0, k1, i, n):
+    """key i of a block of n between its end keys k0, k1: the chord, rounded half away from zero (model.c vr_pred)"""
+    d = (k1 - k0) * i
+    return k0 + ((2 * d + n) // (2 * n) if d >= 0 else -((-2 * d + n) // (2 * n)))
+
+
+def _chord(ki, bits):
+    """a track's key ints [keys, comps] -> its data (layout: the module docstring): blocks of CHORD keys, the keys at
+    the block ends at the track's bits, the keys inside each block as the residual from the chord between them, at
+    the fewest bits that block needs per component"""
+    ki = np.asarray(ki).reshape(len(ki), -1)
+    nk, nc = ki.shape
+    nb = (nk - 1 + CHORD - 1) // CHORD
+    ends = [min(b * CHORD, nk - 1) for b in range(nb + 1)]
+    mask, half = (1 << bits) - 1, 1 << (bits - 1)
+    head = [(ki[a, c], bits) for a in ends for c in range(nc)]
+    widths, res, offs, at = [], [], [], 0
+    for b in range(nb):
+        if b and b % 8 == 0:
+            offs.append(at)
+        a0, a1 = ends[b], ends[b + 1]
+        for c in range(nc):
+            k0, k1 = int(ki[a0, c]), int(ki[a1, c])
+            r = [((int(ki[j, c]) - _pred(k0, k1, j - a0, a1 - a0) + half) & mask) - half for j in range(a0 + 1, a1)]
+            lo, hi, w = min(r, default=0), max(r, default=0), 0
+            while lo < -(1 << w >> 1) or hi > (1 << w >> 1) - (w > 0):  # (w: [-2^(w-1), 2^(w-1) - 1]; 0: all 0)
+                w += 1
+            widths.append((w, 5))
+            res += [(v + (1 << (w - 1)), w) for v in r] if w else []
+            at += (a1 - a0 - 1) * w
+    if nb:
+        offs.append(at)
+    return b"".join(struct.pack("<I", o)[:3] for o in offs) + _pack(head + widths + res)
+
+
+def _unchord(data, nk, nc, bits):
+    """_chord's inverse, as model.c's vr_sample reads it -> key ints [keys, comps] (the tests' reference)"""
+    nb = (nk - 1 + CHORD - 1) // CHORD
+    ng = (nb + 7) // 8
+    bs = int.from_bytes(data[3 * ng:], "little")
+
+    def rd(pos, n):
+        return (bs >> pos) & ((1 << n) - 1)
+
+    na, mask = nb + 1, (1 << bits) - 1
+    ends = [min(b * CHORD, nk - 1) for b in range(na)]
+    wbase = na * nc * bits
+    pos = wbase + nb * nc * 5
+    out = np.zeros((nk, nc), int)
+    for a in range(na):
+        for c in range(nc):
+            out[ends[a], c] = rd((a * nc + c) * bits, bits)
+    for b in range(nb):
+        a0, a1 = ends[b], ends[b + 1]
+        for c in range(nc):
+            w = rd(wbase + (b * nc + c) * 5, 5)
+            for j in range(a0 + 1, a1):
+                r = rd(pos, w) - (1 << (w - 1)) if w else 0
+                pos += w
+                out[j, c] = (_pred(int(out[a0, c]), int(out[a1, c]), j - a0, a1 - a0) + r) & mask
+    return out
 
 
 def _twist_fits(q, qh, dq, sk, b, nf, FA, tq, tol):
@@ -276,7 +347,7 @@ def encode(aid, baked, sk, eps_mm=2.5, half=None, report=None):
             sib = dq[:, sk.sib[b]]
             s, bits, lo, span, ki, kv, k, met = _twist_fits.last
             tracks.append(struct.pack("<4B3h3H", b, 2, s, bits, lo[0], sk.sib[b], 0, span[0], 0, 0))
-            data.append(_pack(ki.reshape(-1), bits))
+            data.append(_chord(ki, bits))
             dq[:, b] = _twist(kv, k, FA, sib)
         else:  # (a twist bone whose motion is not a pure twist about x on its sibling: a rotation track)
             rel = qmul(np.broadcast_to(qconj(sk.ref_q[b]), qb.shape), qb)
@@ -307,7 +378,7 @@ def encode(aid, baked, sk, eps_mm=2.5, half=None, report=None):
             if ref3:
                 statics.append(struct.pack("<BB3h", b, 3 | ref3[0] << 4, *ref3[1]))
             tracks.append(struct.pack("<4B3h3H", b, kind, s, bits, *lo, *span))
-            data.append(_pack(ki.reshape(-1), bits))
+            data.append(_chord(ki, bits))
             dq[:, b] = _rot(kv, k, FA, base)
             if not met and report is not None:
                 report.append((b, 0))
@@ -323,7 +394,7 @@ def encode(aid, baked, sk, eps_mm=2.5, half=None, report=None):
                 tb, sc, nf, lambda kv, k: np.linalg.norm(_lin(kv, k, FA) - tt, axis=1), ttol,
                 th[:, b] if th is not None else None)
             tracks.append(struct.pack("<4B3h3H", b, 1 | sh << 4, s, bits, *lo, *span))
-            data.append(_pack(ki.reshape(-1), bits))
+            data.append(_chord(ki, bits))
             if not met and report is not None:
                 report.append((b, 1))
     if len(tracks) > 65535 or len(statics) > 65535 or sk.B > 256 or nf > 65535:

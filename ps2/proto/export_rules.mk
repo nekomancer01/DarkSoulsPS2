@@ -163,7 +163,7 @@ $(AREA_DATA)/common.pak: $(G)/enemyCommon.esd.bin $(A)/ai_common.lua0 $(TS)/pack
 	python3 -I ../../tools/pack.py $(AREA_DATA)/common.pak esd.bin=$(G)/enemyCommon.esd.bin ai.lua0=$(A)/ai_common.lua0
 
 # c#### (chr): tools/export_chr.py
-$(A)/c%/chr.bin: $(TS)/export_chr.py.sum $(TS)/resample.py.sum $(TS)/export_model.py.sum $(TS)/havok_anim.py.sum $(TS)/havok_ragdoll.py.sum $(TS)/lua50.py.sum $(TS)/souls.py.sum $(AREA_SIG) $(A)/.chr_bones
+$(A)/c%/chr.bin: $(TS)/export_chr.py.sum $(TS)/anim_vr.py.sum $(TS)/resample.py.sum $(TS)/export_model.py.sum $(TS)/havok_anim.py.sum $(TS)/havok_ragdoll.py.sum $(TS)/lua50.py.sum $(TS)/souls.py.sum $(AREA_SIG) $(A)/.chr_bones
 	@mkdir -p $(@D)
 	$(PY) -I ../../tools/stepcache.py $(BUILD) 'c$*' $(A)/c$*/chr.bin $(A)/c$*/model.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_chr.py "$(GAME)" c$* $(MAP) $(A)/c$* $(or $(LOD_c$*),1) $(or $(TEX_c$*),64) $(CHR_BONES)
 $(A)/c%/model.bin: $(A)/c%/chr.bin
@@ -234,9 +234,9 @@ $(G)/world_manifest.md: $(G)/world_manifest.json
 	@test -f $@ || { echo "$@ missing: re-export world_manifest.json"; rm -f $<; exit 1; }
 
 # world budget (world): tools/world_budget.py
-$(G)/world_budget.json: $(A)/map.bin.cells.json $(foreach d,$(PVS_WITH),$(d)/map.bin.cells.json) $(D)/world.pak $(A)/maptab.bin $(foreach d,$(PVS_WITH),$(d)/maptab.bin) src/world_i.h src/wplan.c src/residency.h $(TS)/chunkfile.py.sum $(TS)/world_budget.py.sum $(TS)/residency.py.sum
+$(G)/world_budget.json: $(A)/map.bin.cells.json $(foreach d,$(PVS_WITH),$(d)/map.bin.cells.json) $(D)/world.pak $(A)/maptab.bin $(foreach d,$(PVS_WITH),$(d)/maptab.bin) src/world_i.h src/wplan.c src/residency.h $(A)/fx.bin $(A)/objects.bin $(A)/events.bin $(A)/ai_map.lua0 $(foreach d,$(PVS_WITH),$(d)/fx.bin $(d)/objects.bin $(d)/events.bin $(d)/ai_map.lua0) $(TS)/chunkfile.py.sum $(TS)/world_budget.py.sum $(TS)/residency.py.sum
 	@mkdir -p $(@D)
-	MAP='$(MAP)' $(PY) -I ../../tools/stepcache.py $(BUILD) 'world budget' $(G)/world_budget.json :: $^ ::  :: MAP BUMP_BAKE MAP_CHUNKS :: ../../tools/world_budget.py $(G)/world_budget.json $(PVS_PEERS) $(WORLD_BUDGET_ARGS)
+	MAP='$(MAP)' $(PY) -I ../../tools/stepcache.py $(BUILD) 'world budget' $(G)/world_budget.json :: $^ :: $(foreach d,$(PVS_PEERS),$(d)/maptex.bin) :: MAP BUMP_BAKE MAP_CHUNKS :: ../../tools/world_budget.py $(G)/world_budget.json $(PVS_PEERS) $(WORLD_BUDGET_ARGS)
 
 # coverage scan (world): tools/scan/scan.py
 $(BUILD)/scan/files.json: src/lua0.c src/player_esd.c src/enemy.c src/esd_env_move.c ../../tools/scan/known.tsv $(patsubst ../../tools/%,$(TS)/%.sum,$(wildcard ../../tools/scan/*.py)) $(TS)/souls.py.sum $(TS)/emevd.py.sum $(TS)/esd.py.sum $(TS)/ffx.py.sum $(TS)/havok_anim.py.sum $(TS)/havok_collision.py.sum $(TS)/havok_ragdoll.py.sum $(TS)/lua50.py.sum $(TS)/fev.py.sum $(TS)/fsb4.py.sum $(TS)/material.py.sum $(TS)/mapgather.py.sum $(TS)/export_emevd.py.sum $(TS)/export_effects.py.sum

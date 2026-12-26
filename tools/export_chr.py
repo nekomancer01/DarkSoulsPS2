@@ -15,8 +15,9 @@ children (their local transforms multiplied in per frame), keeping the hierarchy
 ragdoll body uses, then, above [max bones] (default 61 = one window; up to 255: u8 bone ids in model.bin vertices and
 compact anims), the ones carrying the least vertex weight. A model over 61 bones draws through per-batch bone windows
 (model.c, TECH_DEBT char-7); ps2/proto/Makefile CHR_BONES sets [max bones]: more bones cost RAM (anims, poses).
-Animations: the ESD essentials (ANIMS) + every anim id the variants' battle / logic scripts name as a constant
-(Lua chunks of script/<map>.luabnd), plus the NpcParam.animIdOffset versions (a01_ = 10000 + id, a02_ = 20000 + id)
+Animations: the ESD essentials (ANIMS) + every anim id the variants' battle / logic scripts can play (script_anims:
+the constants of their Lua chunks in script/<map>.luabnd, of the aiCommon functions they call, and of the default acts
+they leave to Common_Battle_Activate), plus the NpcParam.animIdOffset versions (a01_ = 10000 + id, a02_ = 20000 + id)
 for variants that use them.
 
 chr.bin (little-endian):
@@ -67,6 +68,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import souls
 import havok_anim as ha
 import havok_ragdoll
+import anim_vr
 import lua50
 import resample  # Image.resize with a fixed pass order (TECH_DEBT build-7)
 import export_model
@@ -92,6 +94,10 @@ LODS = {0: 0x0, 1: 0x1000000, 2: 0x2000000}
 PALETTE = 61  # bones one VU1 window holds (vu1.c palette room); above it the unused bones are folded
 MAX_SKELETON = 255  # u8 bone ids (model.bin vertices, compact anims): the highest [max bones]
 MAX_ANIMS = 64  # model.c table
+# enemy clips' VR error budget (mm at a bone's reach; the player's and the weapon sets' stay at export_model.VR_MM 2.5):
+# 10 mm costs a type's clips about 30 % less than 2.5 (c2540: 222 -> 154 KB before the chord blocks), the attack shapes
+# ride the hand / weapon bones within 1 cm of DSR's curve at the frames and half frames (TECH_DEBT enemy-15)
+ENEMY_VR_MM = 10.0
 # GetExcelParam index -> NpcThinkParam field (ai_define.lua AI_EXCEL_THINK_PARAM_TYPE__*); None = derived below
 EXCEL = [None, "maxBackhomeDist", "backhomeDist", "backhomeBattleDist", "nonBattleActLife", "BattleStartDist", None,
          "idAttackCannotMove", "battleGoalID", "BackHome_LookTargetTime", "BackHome_LookTargetDist",
@@ -143,22 +149,93 @@ def dummies(b):
     return out
 
 
-def script_anims(game, map_id, goal_ids):
-    """Anim ids named as numeric constants in the Lua chunks of these battle / logic goal ids (NNNNNN_battle.lua,
-    NNNNNN_logic.lua in the map's luabnd and aiCommon)"""
-    names = {f"{g:06d}_battle.lua" for g in goal_ids} | {f"{g:06d}_logic.lua" for g in goal_ids}
-    out = set()
+# aiCommon's shared AI functions (common_battle_func.lua: Common_Battle_Activate and its default acts defAct01..20, the
+# HumanCommon_* combos; common_func*.lua: the approach / step helpers)
+COMMON_LUA = ("common_battle_func.lua", "common_func.lua", "common_func2.lua", "common_logic_func.lua")
 
-    def walk(f):
-        for v in f.k:
+
+def _lname(f, r, pc):
+    """the name of the r-th local active at pc (Lua 5.0 debug info), or None"""
+    act = [l for l in f.locals if l[1] <= pc < l[2]]
+    return act[r][0] if r < len(act) else None
+
+
+def _protos(f):
+    yield f
+    for s in f.p:
+        yield from _protos(s)
+
+
+def _globals_defined(top):
+    """global name -> proto for the functions a chunk's main defines (CLOSURE rA n; SETGLOBAL rA name)"""
+    out, held = {}, {}
+    for f in _protos(top):
+        for ins in f.code:
+            op, a, b, c, bx, _ = lua50.decode(ins)
+            if lua50.OPS[op] == "CLOSURE":
+                held[a] = f.p[bx]
+            elif lua50.OPS[op] == "SETGLOBAL" and a in held:
+                out[f.k[bx]] = held.pop(a)
+    return out
+
+
+def _default_acts(top):
+    """Common_Battle_Activate's acts a battle script leaves to aiCommon's defaults: the act numbers it gives odds
+    (actPerArr[n] = v > 0) but no function of its own (actFuncArr[n] = REGIST_FUNC(...)): those run defActNN"""
+    odds, own = set(), set()
+    for f in _protos(top):
+        for pc, ins in enumerate(f.code):
+            op, a, b, c, bx, _ = lua50.decode(ins)
+            if lua50.OPS[op] != "SETTABLE" or b < lua50.MAXSTACK:
+                continue
+            key = f.k[b - lua50.MAXSTACK]
+            if not isinstance(key, float):
+                continue
+            name = _lname(f, a, pc)
+            if name == "actFuncArr":
+                own.add(int(key))
+            elif name == "actPerArr" and c >= lua50.MAXSTACK and isinstance(f.k[c - lua50.MAXSTACK], float) and \
+                    f.k[c - lua50.MAXSTACK] > 0:
+                odds.add(int(key))
+    return sorted(odds - own)
+
+
+def _anim_consts(f, common, out, seen):
+    """anim ids named as constants in f, its nested functions and the aiCommon functions it calls, transitively"""
+    for g in _protos(f):
+        for v in g.k:
             if isinstance(v, float) and v == int(v) and any(lo <= v <= hi for lo, hi in SCRIPT_ANIM):
                 out.add(int(v))
-        for s in f.p:
-            walk(s)
+        for ins in g.code:
+            op, a, b, c, bx, _ = lua50.decode(ins)
+            if lua50.OPS[op] == "GETGLOBAL" and f"{g.k[bx]}" in common and g.k[bx] not in seen:
+                seen.add(g.k[bx])
+                _anim_consts(common[g.k[bx]], common, out, seen)
+
+
+def script_anims(game, map_id, goal_ids):
+    """Anim ids the battle / logic goals of these ids can play (NNNNNN_battle.lua, NNNNNN_logic.lua in the map's
+    luabnd and aiCommon): the constants of their Lua chunks, of the aiCommon functions they call (Approach_Act,
+    HumanCommon_ActAfter_* ...) and of the default acts they leave to Common_Battle_Activate (defActNN: the hollows'
+    act 1 / 2 are defAct01's 3000 and defAct02's HumanCommon_Approach_and_ComboAtk 3000 -> 3001 -> 3002, their most
+    common attacks live, TECH_DEBT enemy-27)"""
+    names = {f"{g:06d}_battle.lua" for g in goal_ids} | {f"{g:06d}_logic.lua" for g in goal_ids}
+    chunks, common = [], {}
     for arc in (f"{game}/script/{map_id}.luabnd.dcx", f"{game}/script/aiCommon.luabnd.dcx"):
         for _, n, d in souls.bnd3(souls.read(arc)):
-            if souls.basename(n) in names and d[:5] == b"\x1bLuaP":
-                walk(lua50.load(d))
+            if d[:5] != b"\x1bLuaP":
+                continue
+            if souls.basename(n) in names:
+                chunks.append(lua50.load(d))
+            elif souls.basename(n) in COMMON_LUA:
+                common.update(_globals_defined(lua50.load(d)))
+    out = set()
+    for top in chunks:
+        seen = {"Common_Battle_Activate"}  # (it names every defActNN: the defaults the script uses come below)
+        _anim_consts(top, common, out, seen)
+        for n in _default_acts(top):
+            if f"defAct{n:02d}" in common:
+                _anim_consts(common[f"defAct{n:02d}"], common, out, seen)
     return out
 
 
@@ -294,6 +371,23 @@ def append_compact_anims(path, nbones, anims):
     struct.pack_into("<I", blob, 44, anim_off)
     open(path, "wb").write(blob)
     print(f"  compact anims: {len(blob) - anim_off} bytes for {len(anims)}")
+
+
+def append_vr_anims(path, sk, anims):
+    """Replace model.bin's (empty) anim section by VR clip entries at the end of the file (tools/anim_vr.py; model.c
+    reads them as it does the player's): every track within ENEMY_VR_MM at the frames and the half frames
+    DSR's 60 Hz sampler sees, at 30 fps where a track needs it. anims: [(id, poses per frame, poses at the half
+    frames)]. Before (TECH_DEBT enemy-15): the compact layout at 15 fps, the same bytes per frame for every moving
+    bone and fast swings off the spline between its keys"""
+    blob = bytearray(open(path, "rb").read())
+    blob += b"\0" * (-len(blob) % 16)
+    anim_off = len(blob)
+    for aid, baked, half in anims:
+        blob += anim_vr.encode(aid, baked, sk, ENEMY_VR_MM, half)
+    struct.pack_into("<I", blob, 16, len(anims))
+    struct.pack_into("<I", blob, 44, anim_off)
+    open(path, "wb").write(blob)
+    print(f"  VR anims: {len(blob) - anim_off} bytes for {len(anims)}")
 
 
 def event_anims(game, map_id, entities):
@@ -493,6 +587,9 @@ def main():
         first = sorted(k for k in anibnd if k.endswith(".hkx") and k.lower() != "skeleton.hkx")
         if first:
             ids.insert(0, (first[0][:3], int(first[0][4:8]), 0))
+    if len(ids) > MAX_ANIMS:  # (said, not silent: an anim the AI asks for may be among them)
+        print(f"  c{chr_num:04d}: {len(ids)} anims over the {MAX_ANIMS} of model.c's table, left out: "
+              f"{[i[2] for i in ids[MAX_ANIMS:]]}")
     ids = ids[:MAX_ANIMS]
     tae_name = next((k for k in anibnd if k.endswith(".tae")), None)
     tae = souls.tae(anibnd[tae_name]) if tae_name else {}
@@ -535,9 +632,12 @@ def main():
     for pre, aid, full in ids:
         key = f"{pre}_{aid:04d}.hkx"
         nf, fps, baked = bake(anibnd, pre, aid, ref_full)
+        # (the half frames: what DSR's 60 Hz sampler sees between two frames, the VR encoder's check: anim_vr.py)
+        half = bake(anibnd, pre, aid, ref_full, [f + 0.5 for f in range(nf - 1)])[2] if nf > 1 else None
         if fold:
             baked = [fold(pose) for pose in baked]
-        anims.append((full, baked))
+            half = half and [fold(pose) for pose in half]
+        anims.append((full, baked, half))
         root = souls.root_motion(anibnd[key])
         x0, _, z0, w0 = root[0] if root else (0, 0, 0, 0)
         first_root = len(roots)
@@ -579,7 +679,7 @@ def main():
 
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
-    append_compact_anims(os.path.join(out_dir, "model.bin"), len(names), anims)
+    append_vr_anims(os.path.join(out_dir, "model.bin"), anim_vr.Skeleton(names, parents, ref), anims)
     HDR, VAR, WIN = 72, 316, 116
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
