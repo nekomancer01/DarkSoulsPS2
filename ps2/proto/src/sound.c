@@ -1013,6 +1013,17 @@ static void cue_fire(const Bank *cb, const SCue *c, unsigned owner, int anim, co
     }
 }
 
+void snd_anim_carry(unsigned owner, int from, int to)
+{
+    const int oi = owner_index(owner);
+    if (!on || oi < 0 || owners[oi].owner != owner || owners[oi].anim != from)
+        return;
+    owners[oi].anim = to;
+    for (int v = 0; v < SND_VOICES; v++)
+        if (voices[v].on && voices[v].owner == owner && voices[v].slot >= 0 && voices[v].slot_anim == from)
+            voices[v].slot_anim = to;
+}
+
 void snd_anim(unsigned owner, int model, int anim, float t1, const float pos[3])
 {
     int oi = owner_index(owner);

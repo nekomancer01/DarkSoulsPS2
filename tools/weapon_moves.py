@@ -343,7 +343,9 @@ class Inventory:
         # whiffs: live DSR's a102 3340 is a30_3040's clip to 0.0 cm where a102_3340 is 14-60 cm off; the R2s' two
         # clips give the same pose). A plain reference with a clip of its own name plays its own (as before)
         if kind != 1 and ref is not None:
-            return self._clip(ref // 10000, ref % 10000, depth + 1)
+            r = self._clip(ref // 10000, ref % 10000, depth + 1)
+            if r is not None:  # (an import that resolves to nothing: the entry's own clip, as before)
+                return r
         if self.hkx(s, x) is not None:
             return (s, x)
         return None if ref is None else self._clip(ref // 10000, ref % 10000, depth + 1)

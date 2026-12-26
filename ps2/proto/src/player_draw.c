@@ -436,6 +436,8 @@ static void under_start(const Player *p, long last_key, int last_anim, float las
             if (c->kind != 0) {
                 u->anim = model_anim(anims[c->anim].id), u->t = c->t - (c->held ? 0 : dt),
                 u->loop = (unsigned char)(c->kind == 1 || anims[c->anim].loop), u->held = (unsigned char)c->held;
+                if (u->anim < 0)  /* (its set not in: the pose drawn, not what the slot held before) */
+                    memcpy(u->pose, cur, sizeof u->pose);
                 continue;
             }
             /* the standing clip (stand_pose's choice): a stop clip or the idle, its time held (live pool: a00 0 and
@@ -449,6 +451,8 @@ static void under_start(const Player *p, long last_key, int last_anim, float las
                 const float len = model_anim_length(sa);
                 u->anim = sa, u->t = p->lb_left.stand_t < len ? p->lb_left.stand_t : len, u->loop = 0, u->held = 1;
             }
+            if (u->anim < 0)
+                memcpy(u->pose, cur, sizeof u->pose);
         }
         return;
     }

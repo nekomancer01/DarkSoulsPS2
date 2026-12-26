@@ -755,6 +755,7 @@ int combat_hit_active;
 int combat_player_frame(Player *p, int anim, float t, float dt)
 {
     static int play = 0, last_anim = -1;
+    static unsigned last_serial;
     static float last_t;
     /* hurtbox: Warrior capsule (COL_PLAYER_R / H; NpcParam row of the player not decoded) */
     player_chr.pos[0] = p->pos.x, player_chr.pos[1] = p->pos.y, player_chr.pos[2] = p->pos.z;
@@ -801,9 +802,17 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     combat_hit_active = 0;
     static unsigned long long fired;  /* the playing anim's BulletBehavior windows launched (bit = window index) */
     const float prev_t = anim == last_anim ? last_t : -1;
-    if (anim != last_anim || t < last_t)
-        play++, fired = 0;  /* (a new play of an anim: its windows hit again) */
-    last_anim = anim, last_t = t;
+    /* a new play of an anim (start_anim's count; a whiff's swap to the +40 entry is the same play, its bullets launched
+     * and windows spent): its windows hit and launch again */
+    if (p->anim_serial != last_serial || t < last_t) {
+        play++, fired = 0;
+    } else if (anim != last_anim && anim >= 0 && anim < anim_count) {
+        fired = 0;  /* (the whiff's swap: the +40 entry's bullet events before now were the attack's, launched) */
+        for (int w = 0; w < anim_tab[anim].nwin && w < 64; w++)
+            if (anim_tab[anim].win[w].start <= last_t)
+                fired |= 1ull << w;
+    }
+    last_anim = anim, last_t = t, last_serial = p->anim_serial;
     /* the weapon the attack is made with: the playing anim's hand (its weaponSel) and the weapon it held as the anim
      * started (anim_set_hand), its model's dummies on that hand's weapon bone, the hand's attack rating and poise
      * damage */

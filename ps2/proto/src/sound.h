@@ -27,6 +27,9 @@ void snd_chr_unload(const char *model);
  * and t play (a new anim from its start, a looping one across the wrap). model 0 = the player (main.pak cues), else
  * the enemy model number (2250). pos = feet. */
 void snd_anim(unsigned owner, int model, int anim, float t, const float pos[3]);
+/* owner's anim `from` goes on as `to` from the same time (the player's whiff swap): no cue before now plays again and
+ * its slot sounds go on */
+void snd_anim_carry(unsigned owner, int from, int to);
 /* Play an event once: pos NULL = 2D (at the listener). Returns 0 if it does not exist or has no samples loaded. */
 int snd_play(int type, int id, const float pos[3], unsigned owner);
 /* Stop every sound of an owner (a character unloaded / dead) */

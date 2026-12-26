@@ -309,8 +309,10 @@ int run_up_for(const Player *p, int anim)
     const int x = anims[anim].key % 10000;
     if (x != 3500 && x != 4500)
         return -1;
-    /* (out of a backstep: the ESD has stopped it by now, p->anim still names it; a dash is locomotion) */
-    const int b = p->state != ST_MOVE && p->anim >= 0 ? anim_base(p->anim) : -1;
+    /* out of a backstep: still playing it, or the ESD stopped it this frame (fade_stop, the stopped one in fade_anim);
+     * not an action that ended before (p->anim keeps naming it); a dash is locomotion */
+    const int src = p->state == ST_ROLL ? p->anim : p->fade_stop ? p->fade_anim : -1;
+    const int b = src >= 0 ? anim_base(src) : -1;
     const int bstep = b == ANIM_BACKSTEP || (b >= ANIM_STEP_M && b <= ANIM_STEP_O);
     const int r = anim_key(anims[anim].key + (bstep ? 1 : 2));
     return r >= 0 && anims[r].id >= 0 && model_anim(anims[r].id) >= 0 ? r : -1;

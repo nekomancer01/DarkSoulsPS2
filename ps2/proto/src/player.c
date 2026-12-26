@@ -370,6 +370,7 @@ int playing_anim(const Player *p)
 void player_whiff(Player *p, int anim)
 {
     printf("player: whiff %d -> %d at %.3f\n", anims[p->anim].key, anims[anim].key, p->t);
+    snd_anim_carry(SND_OWNER_PLAYER, anims[p->anim].key, anims[anim].key);  /* (the same swing goes on: no cue again) */
     p->anim = anim;
     p->pose_blend = 0;
     /* its behaviour events before now were the attack's, paid once (live DSR: one stamina drop per whiffed swing,
@@ -876,6 +877,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         if (p->chain_next && p->t >= anims[p->anim].length) {
             run_up_end(p);  /* (the run-up played out: its attack from its start) */
             root_at(p->anim, p->t, &f0, &s0);  /* (the root motion goes on from the attack's own start) */
+            t_prev = p->t;  /* (the facing and the turn window read the attack from its start, not the run-up's time) */
         }
         stamina_due_tick(p);
         root_at(p->anim, p->t, &f1, &s1);

@@ -36,6 +36,7 @@ void snd_anim(unsigned owner, int model, int anim, float t, const float pos[3])
 {
     (void)owner, (void)model, (void)anim, (void)t, (void)pos, LAB_COUNT("snd_anim (sound from simulate)");
 }
+void snd_anim_carry(unsigned owner, int from, int to) { (void)owner, (void)from, (void)to; }
 /* map: the navmesh floor is the fallback where collision has none; the Lab has collision only (counted when asked) */
 int map_floor(float x, float z, float y, float *out_y) { (void)x, (void)z, (void)y, (void)out_y, LAB_READBACK("map_floor (navmesh floor fallback)"); return 0; }
 /* the area's spawn point, from its map.bin header as map.c reads it (the first two fields of map_i.h's Header) */
