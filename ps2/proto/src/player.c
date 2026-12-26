@@ -742,6 +742,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         /* airborne loop / fall death: no control; constrain() moves the body and detects the landing */
         p->t += dt;
         p->invincible = p->hitting = 0;
+        twist_step(p, 0, 1, dt);  /* no walk: the Master twist closes on 0 (WalkAnim_Twist off), as a walk's stop */
         if (p->state == ST_DEAD) {
             /* a death: the respawn point streams in while the death plays (Polaris 4.3 streaming source, world.h), so
              * the respawn's loading screen waits for less */

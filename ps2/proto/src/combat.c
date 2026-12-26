@@ -228,8 +228,13 @@ CombatChr *combat_lock_frame(const LockView *v, const CombatChr *cur, int cur_pt
     *cur_state = 0, *pt = 0;
     for (int i = 0; i < COMBAT_MAX_CHRS; i++) {
         CombatChr *c = chrs[i];
-        if (!c || c->team != TEAM_ENEMY || (!combat_lockable(c) && c != cur))
+        if (!c || c->team != TEAM_ENEMY)
             continue;
+        if (!combat_lockable(c) && c != cur) {  /* (out of range while it cannot be locked: the sight ray goes again
+                                                 * at once when it can, as on coming into range) */
+            memset(c->lock_in, 0, sizeof c->lock_in);
+            continue;
+        }
         /* (the posed points cost a skeleton: none for a character well out of reach) */
         const float fx = c->pos[0] - v->chest[0], fz = c->pos[2] - v->chest[2], far = v->range + c->lock_dist + 4;
         if (c != cur && fx * fx + fz * fz > far * far) {
