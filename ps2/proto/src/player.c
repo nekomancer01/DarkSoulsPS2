@@ -175,8 +175,16 @@ static int in_window_turn(int anim, int type, float t_prev)
  * Lock-On", ON by default; 0 here, as in the reference save (TECH_DEBT esd-17). Test scripts: "option autolock 1" */
 int player_lock_auto = 0;
 
+/* (aiming a bow there is no lock, and the locked locomotion's strafes and turns keep to the aim: a point far along the
+ * aim camera's yaw stands in for the target, ASSUMED: DSR's WalkAnim under the aim was not decoded) */
+#define AIM_POINT 100.0f
 int player_lock_target(const Player *p, float out[3])
 {
+    if (p->aim) {
+        out[0] = p->pos.x + sinf(p->aim_yaw) * AIM_POINT, out[1] = p->pos.y + COMBAT_LOCK_Y;
+        out[2] = p->pos.z + cosf(p->aim_yaw) * AIM_POINT;
+        return 1;
+    }
     const CombatChr *c = p->lock ? p->lock : p->lock_keep;
     if (!c)
         return 0;
@@ -262,6 +270,14 @@ float win_start(int anim, int type)
 
 void start_anim(Player *p, PlayerState st, int anim, int stamina_cost)
 {
+    /* the pose it fades from (combat.c's launch pose): the playing action, or the one an ESD stop ended this frame
+     * (a state's exit c1_3(-1) before the next state's entry c1_3: the bow's hold 5510 -> the shot 4000) */
+    const int acting = p->state == ST_ATTACK || p->state == ST_ROLL || p->state == ST_JUMP || p->state == ST_LAND;
+    if (acting && p->anim >= 0)
+        p->fade_anim = p->anim, p->fade_t = p->t;
+    else if (!p->fade_stop)
+        p->fade_anim = -1;
+    p->fade_stop = 0;
     p->state = st;
     p->anim = anim;
     p->t = 0;
@@ -419,6 +435,7 @@ static int roll_slot_locked(const Player *p)
 void player_update(Player *p, const Input *in, float cam_yaw, float dt)
 {
     p->twist_done = 0, p->look_t = 0, p->twist_was = p->twist_on, p->twist_on = 0;
+    p->fade_stop = 0;
     V3 old = p->pos;
     p->frame_dt = dt;
     p->dash_t = p->state == ST_MOVE && IS_DASH(p->loco) ? p->dash_t + dt : 0;  /* (WalkAnim's dash timer) */
@@ -467,6 +484,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             p->gait = 0, p->run_hold = 0;
     } else
         p->gait = tilt > RUN_ON;
+    if (p->aim && p->gait > 0)  /* aiming a bow: walk only (WalkAnim FUN_1403A5030) */
+        p->gait = 0, p->run_hold = 0;
     p->run_t = p->gait == 1 ? p->run_t + dt : 0;
     const float still_before = p->still_t;  /* (WalkAnim +0x1C0, as the large turn reads it on the push frame) */
     p->still_t = moving ? 0 : p->still_t + dt;
@@ -675,7 +694,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
      * ahead of the attacks below it */
     if ((p->hold_req == 3 && hand_motion(HAND_R) == 42) || (p->hold_req == 2 && hand_motion(HAND_L) == 42))
         p->hold_req = 0;
-    if (in->dpad & 2)
+    if ((in->dpad & 2) && !p->aim)  /* (aiming, up / down zoom the bow's camera: cam_input.c. ASSUMED: no item cycle) */
         chrstat_cycle_quick();
     if (in->dpad & 12) {
         int h = in->dpad & 8 ? HAND_R : HAND_L;
@@ -684,7 +703,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     }
     /* Square: item use, request slot 14 (group 1 state 0 tests f100(14) && f233() and branches on f231; TAE flag 30
      * "Item Key Input" opens slot 14). Slots 2 / 3 are the spell slots (flag 10 "Magic Key Input", f227 / f232). */
-    if (in->square && p->state != ST_FALL && p->state != ST_DEAD && !p->airborne)
+    if (in->square && !p->aim && p->state != ST_FALL && p->state != ST_DEAD && !p->airborne)
         p->trig[14] = 1;
     if (p->state != ST_FALL && p->state != ST_DEAD && !p->airborne) {
         static const unsigned char slots[] = {REQ_R2,    REQ_L1,     REQ_GUARD,  REQ_L2,    REQ_L_ATK,
@@ -711,6 +730,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         } else if (step_back)
             p->trig[REQ_BACKSTEP] = 1;
     }
+    bow_aim_frame(p, p->pad_held[REQ_L1] && !p->pad_prev[REQ_L1]);  /* the bow's aim mode (player_bow.c) */
     /* R1 next to an enemy's back (or a parried enemy's front) throws instead of attacking: the engine starts the
      * ThrowParam pair, outside the ESD (c0000.esd has no state for a23 3400 / 3201) */
     if (p->trig[REQ_R1] && combat_throw_hook && !esd_action(p) && p->state != ST_FALL && p->state != ST_DEAD &&
@@ -784,6 +804,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         }
     }
     /* parry: an AttackBehavior window of AttackType 64 "Parry" (export_player.py PARRY_AT; the shields' a48 5100) */
+    bow_events(p);  /* the ammo swap (player_bow.c; the shot is combat.c's BulletBehavior launch) */
     p->parrying = esd_action(p) && in_window(p->anim, PARRY_AT, p->t);
 
     int ticked = 0, land_ended = 0;
@@ -835,7 +856,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         /* the root's rotation turns the facing (the large / quick turns 620 / 640); its translation is in the anim's
          * own start frame, so it goes along the facing the anim started from (live DSR: 620 moves straight back from
          * where it began while it turns) */
-        if (!p->turning && (moving || p->lock || p->lock_keep) &&
+        if (!p->turning && (moving || p->lock || p->lock_keep || p->aim) &&
             !in_window_turn(p->anim, FLAG_DISABLE_TURNING, t_prev) && p->anim != event_anim && !(p->ctx_1dc & 3u) &&
             !IS_LOCK_TURN(p->anim)) {
             /* locked on, actions turn to the target outside TAE flag 7, the stick held or not (live DSR: the side
@@ -919,7 +940,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         float turn_d = stick_yaw - p->yaw;
         while (turn_d > 3.14159265f) turn_d -= 6.2831853f;
         while (turn_d < -3.14159265f) turn_d += 6.2831853f;
-        if (moving && p->esd_loco && p->state == ST_IDLE && !p->lock && !p->lock_keep && still_before > TURN_STILL &&
+        if (moving && p->esd_loco && p->state == ST_IDLE && !p->lock && !p->lock_keep && !p->aim &&
+            still_before > TURN_STILL &&
             fabsf(turn_d) > TURN_LARGE + 1e-3f) {
             /* from standing, the stick more than 135 deg away: the large turn a00 620 (TURN_LARGE), its first frame's
              * root motion now (DSR turns and moves from the frame the stick is pushed): the turn from the facing it
@@ -966,7 +988,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                 loco = STRAFE_ANIM(p, move_set(), p->gait == 1, p->strafe);
             }
             const int cls_last = p->strafe_cls;
-            p->strafe_cls = !dashing && (p->lock || p->lock_keep) ? p->strafe : -1;
+            p->strafe_cls = !dashing && (p->lock || p->lock_keep || p->aim) ? p->strafe : -1;
             p->twist_on = cls >= 0 && !dashing;
             twist_step(p, p->strafe_a, !p->twist_was, dt);
             const struct LocoClip *m = lb_main(p);

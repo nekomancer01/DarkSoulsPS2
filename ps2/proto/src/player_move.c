@@ -25,6 +25,8 @@
 #include "loading.h"
 #include "sound.h"
 #include "world.h"
+#include "bullet.h"
+#include "speffect.h"
 /* The frame's move goes through DSR's character proxy (pxproxy.c: the lift and its headroom cast, Havok's integrate
  * with its manifold, contact planes and simplex solver, the anti-tunnel cast, the ground sweep), one proxy update per
  * DSR frame (60 Hz: two per 30 Hz frame, the move split evenly). Fed DSR's own recorded proxy inputs, it gives a
@@ -98,6 +100,9 @@ void respawn(Player *p)
                             * blocks load under it this frame (world.c settle) */
         save_request();    /* DSR autosaves on death; the next save_tick writes the respawn spot, full HP, deaths + 1 */
         bonfire_death(p);  /* bloodstain with the souls / humanity held */
+        bullet_clear();    /* the map reloads: no bullet flies on, no effect stays on anyone (ASSUMED: death ends the
+                            * weapon specials' effects, effectEndurance -1 included) */
+        sp_clear(0);
     }
     p->deaths += died;  /* HUD: deaths so far (kill-plane respawns keep HP and do not count) */
     V3 at = p->pos;

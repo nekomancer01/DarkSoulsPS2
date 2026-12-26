@@ -106,6 +106,8 @@ static int pad_input(Input *in, unsigned short *prev)
     /* the d-pad as in DSR: left / right switch the hand's weapon, down cycles the quick items, up the spells */
     in->dpad = ((btn & PAD_UP) && !(*prev & PAD_UP) ? 1 : 0) | ((btn & PAD_DOWN) && !(*prev & PAD_DOWN) ? 2 : 0) |
                ((btn & PAD_LEFT) && !(*prev & PAD_LEFT) ? 4 : 0) | ((btn & PAD_RIGHT) && !(*prev & PAD_RIGHT) ? 8 : 0);
+    in->dpad_held = (btn & PAD_UP ? 1 : 0) | (btn & PAD_DOWN ? 2 : 0) | (btn & PAD_LEFT ? 4 : 0) |
+                    (btn & PAD_RIGHT ? 8 : 0);
     in->r1 = (btn & PAD_R1) && !(*prev & PAD_R1);
     in->circle = (btn & PAD_CIRCLE) != 0;
     in->r1_held = (btn & PAD_R1) != 0, in->r2_held = (btn & PAD_R2) != 0;

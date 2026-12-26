@@ -201,6 +201,13 @@ int chrstat_recalc(void)
                 w->guard_stab = r->x0;
             }
         }
+    /* the ammo slots: each one's attack (its correctType 0: the attack base) for a bow / crossbow shot (player_bow.c) */
+    for (int k = 0; k < 4; k++) {
+        const u32 id = equip_item(EQ_ARROW + k);
+        chrstat_weapon_ar(id, c.ammo_ar[k]);
+        const ItemRow *r = id ? item_row(id) : 0;
+        c.ammo_poise[k] = r ? (r->x4 & 0xFFFF) : 0;
+    }
     /* resistances (FUN_1402dddd0): poison graph 110 and toxic 111 at RES (PlayerGameData +0x88), bleed 112 at END
      * (+0x50), curse 113 at min(humanity, 99) (+0x84), each + the armour's resist (ASSUMED: plain sum) */
     c.resist[0] = (int)combat_graph(graph_110, s[ST_RES]), c.resist[1] = (int)combat_graph(graph_111, s[ST_RES]);

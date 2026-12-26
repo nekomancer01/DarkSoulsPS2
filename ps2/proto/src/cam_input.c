@@ -98,6 +98,7 @@ static struct {
     float lp[3];           /* last frame's lock point */
     float cx, cy;          /* this frame's right stick as read (-1..1, cy > 0 = down) */
     int r3;                /* R3 pressed this frame */
+    int zoom_in;           /* the d-pad's up / down held: the aim camera's zoom -1 in, +1 out, 0 neither */
     V3 s, e, c, cd;        /* S, E, the camera C and its shown position Cd */
     float por, yor;        /* the orbit's pitch / yaw */
     float yaw, pitch;      /* the view (D - C), handed to the next frame's cam_input */
@@ -137,9 +138,10 @@ void cam_input(const Player *pl, const Input *in, float *cam_yaw, float *cam_pit
 {
     (void)pl, (void)dt;
     cs.cx = in->cx, cs.cy = in->cy, cs.r3 = in->r3;
-    if (test_cam_held() || test_build_cam())
+    cs.zoom_in = (in->dpad_held & 1 ? -1 : 0) + (in->dpad_held & 2 ? 1 : 0);    if (test_cam_held() || test_build_cam())
         cs.held = 1, cs.ok = 0;
-    else if (cs.ok)  /* (the camera's last view: the player moves against it this frame) */
+    else if (cs.ok && !cam_aim_angles(cam_yaw, cam_pitch))  /* (the camera's last view, the aim camera's while it is
+                                                             * on: the player moves against it this frame) */
         *cam_yaw = cs.yaw, *cam_pitch = cs.pitch;
 }
 
@@ -299,6 +301,91 @@ static void cam_step(V3 pos, float facing, float dt, int col_ok, int snap)
 
 V3 cam_shown(void) { return cs.cd; }
 
+/* The bow's aim camera (DSR's ChrAimCam: update FUN_140231620, constructor FUN_140231400; ChrCam FUN_1402348E0 picks
+ * it while PlayerIns+0x2A6 bit 4 is set, the player's aim mode, player_bow.c). Entering, it takes the follow camera's
+ * yaw and pitch; leaving, the follow camera takes its own (followcam +0x148 / +0x14C). Each change blends the two
+ * cameras over 0.2 s (ChrCam +0x8C), here the eye, the look direction and the field of view. Its eye: the player's
+ * feet + 0.26 m along the camera's right + 1.53 m up - 0.6 m along its forward (FUN_140232180); the field of view
+ * 10 + 15 x zoom deg (+0x134 / +0x138; the zoom starts at 1, the d-pad up / down move it: aim_step); the right stick turns
+ * it at lerp(20, 100, s^2) deg/s per axis (s = the camera speed option / 10, 0.5 by default: 40), times the field of
+ * view / 25 deg; the pitch is clamped to +35 / -40 deg (+0xF0 / +0xF4; which is up is OPEN: here 35 down, 40 up, as
+ * the follow camera's -40 up). Not modelled: the eye's smoothing (+0xD0 / +0xE0), collision, the mouse branch. */
+#define AIM_BLEND 0.2f
+#define AIM_ZOOM_RATE 6.0f  /* per s: 0.1 per 60 Hz frame */
+#define AIM_ZOOM_MIN 0.3f
+#define AIM_RATE (40 * DEG)
+#define AIM_DOWN (35 * DEG)
+#define AIM_UP (-40 * DEG)
+#define FOLLOW_FOV (43 * DEG)
+static struct {
+    int on;
+    float w;            /* the blend: 0 the follow camera, 1 the aim camera (ChrCam state 2) */
+    float yaw, pitch;   /* pitch > 0 looks down */
+    float zoom;
+    V3 fwd;
+} aim;
+
+int cam_aim_angles(float *yaw, float *pitch)
+{
+    if (!aim.on)
+        return 0;
+    *yaw = aim.yaw, *pitch = aim.pitch;
+    return 1;
+}
+
+int cam_aim_view(float fwd[3])
+{
+    if (!aim.on || aim.w < 1)
+        return 0;
+    fwd[0] = aim.fwd.x, fwd[1] = aim.fwd.y, fwd[2] = aim.fwd.z;
+    return 1;
+}
+
+/* the aim mode switching and the aim camera's stick, before the follow camera's step (which then reads no stick) */
+static void aim_step(const Player *pl, float dt)
+{
+    if (pl->aim && !aim.on) {
+        aim.on = 1, aim.yaw = cs.yaw, aim.pitch = clampf(cs.pitch, AIM_UP, AIM_DOWN), aim.zoom = 1;
+    } else if (!pl->aim && aim.on) {
+        aim.on = 0;
+        const V3 d = v3add(cs.s, v3(0, CAM_PIVOT_Y, 0));
+        cs.yaw = cs.yor = aim.yaw, cs.pitch = cs.por = cs.pmem = aim.pitch;
+        cs.c = cs.cd = v3sub(d, v3scale(dir_of(aim.pitch, aim.yaw), CAM_DIST));
+        cs.e = v3sub(d, v3scale(dir_of(0, aim.yaw), 0.9f * CAM_DIST));
+    }
+    aim.w = clampf(aim.w + (aim.on ? dt : -dt) / AIM_BLEND, 0, 1);
+    if (!aim.on)
+        return;
+    float in[2];
+    cam_stick(cs.cx, cs.cy, in);
+    const float rate = AIM_RATE * (10 * DEG + 15 * DEG * aim.zoom) / (25 * DEG);
+    aim.yaw = wrapa(aim.yaw + rate * in[1] * dt);
+    aim.pitch = clampf(aim.pitch + rate * in[0] * dt, AIM_UP, AIM_DOWN);
+    cs.cx = cs.cy = 0;
+    /* the zoom (+0x13C): 0.1 per 60 Hz frame while the d-pad's up (in) / down (out) is held, within [0.3 (+0x140), 1]
+     * (live DSR, the Longbow: up held takes 1 -> 0.3 in 7 frames, down back; the field of view 10 + 15 x zoom deg) */
+    const float z0 = aim.zoom;
+    aim.zoom = clampf(aim.zoom + AIM_ZOOM_RATE * cs.zoom_in * dt, AIM_ZOOM_MIN, 1);
+    if (aim.zoom != z0 && test_active())
+        printf("camera: aim zoom %.2f (fov %.1f deg)\n", aim.zoom, 10 + 15 * aim.zoom);
+}
+
+/* the shown camera blended toward the aim camera by aim.w, and the field of view */
+static void aim_blend(const Player *pl, V3 *eye, V3 *target)
+{
+    if (aim.w <= 0) {
+        r_camera_fov(0);
+        return;
+    }
+    const V3 f = dir_of(aim.pitch, aim.yaw), right = v3(cosf(aim.yaw), 0, -sinf(aim.yaw));
+    const V3 ae = v3add(pl->pos, v3add(v3scale(right, 0.26f), v3sub(v3(0, 1.53f, 0), v3scale(f, 0.6f))));
+    const V3 ff = v3norm(v3sub(*target, *eye));
+    aim.fwd = f;
+    *eye = v3add(*eye, v3scale(v3sub(ae, *eye), aim.w));
+    *target = v3add(*eye, v3scale(v3norm(v3add(ff, v3scale(v3sub(f, ff), aim.w))), 4));
+    r_camera_fov(FOLLOW_FOV + (10 * DEG + 15 * DEG * aim.zoom - FOLLOW_FOV) * aim.w);
+}
+
 static int view_ok;
 static V3 view_eye, view_fwd;
 int cam_view(float eye[3], float fwd[3])
@@ -328,7 +415,9 @@ void cam_follow(const Player *pl, float cam_yaw, float cam_pitch, float dt, int 
         *cam_dist = want < *cam_dist ? want : *cam_dist + 4.0f * dt > want ? want : *cam_dist + 4.0f * dt;
         *eye = v3add(*target, v3scale(v3sub(*eye, *target), *cam_dist / d));
         cs.want = cs.r3_want = 0, cs.snap_req = 0;
+        r_camera_fov(0);
     } else {
+        aim_step(pl, dt);
         int snap = 0;
         if (!cs.ok) {
             if (cs.held) {  /* handed over from a test script's camera: a load's snap (the orbit level, the pitch
@@ -382,6 +471,7 @@ void cam_follow(const Player *pl, float cam_yaw, float cam_pitch, float dt, int 
         *cam_dist = cs.eye_d;
         *eye = v3add(*target, v3(-sinf(cs.yaw) * cosf(cs.pitch) * cs.eye_d, sinf(cs.pitch) * cs.eye_d,
                                  -cosf(cs.yaw) * cosf(cs.pitch) * cs.eye_d));
+        aim_blend(pl, eye, target);  /* the bow's aim camera, blended in or out */
     }
     {  /* the view the lock-on manager reads next frame: DSR's shown camera (a test script's: the eye as placed) */
         const V3 f = v3sub(*target, *eye);

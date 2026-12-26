@@ -14,7 +14,9 @@ Entries (each a chunk file, tools/chunkfile.py):
   l<set>    'WSET' the same for the moves of a weapon held in the left hand (the parry, the left attacks, the guards:
             a few anims of sets whose right-hand parts are whole movesets)
   v<var>    'WVAR' per behaviorVariationId: VROW v1 a VariationRows gamedata blob of combat.gd's layout, the
-            variation's BehaviorParam_PC rows and the AtkParam_Pc rows they name (stamina, hits: src/combat.c)
+            variation's BehaviorParam_PC rows and the AtkParam_Pc rows they name (stamina, hits: src/combat.c), the
+            Bullet rows its refType-1 rows name (a weapon special's shockwave / wave / burst and the bullets each
+            spawns: src/bullet.c) with their AtkParam_Pc rows
   index     'WIDX': HAND v1 {u32 weapon base row; u8 nr, nl; u8 right[11], left[11]} per weapon: the sets its moves
             land in held right (s<set>) and held left (l<set>); src/weapres.c loads a weapon's own hand's
 Textures: the largest mip with sides <= 256, widened to 128 for PSMT8 and squashed to at most 16 KB of pixels (a
@@ -79,9 +81,62 @@ def weapon_entry(game, model, common):
     part = f"WP_A_{model:04d}"
     if f"{part}.flver" not in files:
         return None
-    fb = files[f"{part}.flver"]
-    F = souls.flver(fb)
     tex = souls.tpf(files[f"{part}.tpf"]) if f"{part}.tpf" in files else {}
+    return mesh_entry(files[f"{part}.flver"], tex, common)
+
+
+SFX_MODEL = 10000  # the m<key> entry of an effect model sNNNNN (an arrow / bolt in flight): key = SFX_MODEL + NNNNN
+
+
+def sfx_model_entry(lib, mid, common):
+    """the m<SFX_MODEL + mid> chunk file of effect model s<mid> (the CommonEffects bundle's flver and its tpf), None
+    when there is none"""
+    fb = lib._flver.get(f"s{mid:05d}")
+    if fb is None:
+        return None
+    tex = {}
+    for m in souls.flver(fb)["meshes"]:
+        d = lib._tpf.get(m["diffuse"])
+        if d is not None:
+            tex.update(souls.tpf(d))
+    return mesh_entry(fb, tex, common)
+
+
+def bullet_models(lib, P, bullets):
+    """{Bullet row id: (model key, (sx, sy, sz), tracer)} for the rows whose sfxId_Bullet effect draws a model (FFX
+    action 61 ModelID: the arrow s01600, the bolt s01700) at its constant scale; tracer: its action 40 as (TrailMaxTime,
+    (Scale1Y, Scale2Y), [r, g, b, a] 0..0x80), or None. Alpha: ColorA x ColorModA x ColorModMult as it is (the arrow's
+    0.1: live DSR's streak is that faint; the weapon trail's TRAIL_GAIN is for its own tracer)"""
+    import ffx
+    def val(d, k, dflt=1.0):
+        import export_effects
+        f = export_effects._f(d, k)
+        if f is not None:
+            v = ffx.field_eval(f, 0.0)
+            return v[0] if isinstance(v, list) else v
+        v = d.get(k)
+        return v if isinstance(v, (int, float)) else dflt
+    out = {}
+    for b in bullets:
+        e = lib.effect(P["Bullet"][b][1]["sfxId_Bullet"])
+        model, tracer = None, None
+        for d in (e.datas.values() if e else ()):
+            if d.get("sub") == 61 and d.get("ModelID", -1) > 0 and not model:
+                model = (SFX_MODEL + d["ModelID"], tuple(round(val(d, k), 3) for k in ("ScaleX", "ScaleY", "ScaleZ")))
+            elif d.get("sub") == 40 and not tracer:
+                a = val(d, "ColorA") * val(d, "ColorModA") * val(d, "ColorModMult")
+                rgb = [min(0x80, round(0x80 * val(d, f"Color{c}") * val(d, f"ColorMod{c}"))) for c in "RGB"]
+                tracer = (round(float(val(d, "TrailMaxTime", 0.3)), 3),
+                          (round(val(d, "Scale1Y"), 3), round(val(d, "Scale2Y"), 3)), rgb + [min(0x80, round(0x80 * a))])
+        if model:
+            out[b] = model + (tracer,)
+    return out
+
+
+def mesh_entry(fb, tex, common):
+    """a WPNM chunk file from a flver and its textures: MODL its mesh (one bone, flipped as DS1 holds weapons), DUMY
+    its dummy polys"""
+    F = souls.flver(fb)
     mb = WeaponMesh({})
     bw = export_model.bind_world(F["bones"])
     for m in F["meshes"]:
@@ -149,17 +204,28 @@ def set_entry(inv, s, entries, sk, ref):
     return chunkfile.pack("WSET", [("ANIM", 1, anim), ("CLIP", 1, bytes(clips))]), len(weapon_moves.clips(entries)), unmet
 
 
-def variation_entry(P, v):
+def variation_entry(P, v, models=None):
     """the v<variation> chunk file: VROW v1 an VariationRows gamedata blob of combat.gd's layout (export_combat.py):
     the variation's BehaviorParam_PC rows and the AtkParam_Pc rows they name"""
     beh, atk = P["BehaviorParam_PC"], P["AtkParam_Pc"]
     rows = sorted(k for k in beh if 100000000 + v * 1000 <= k < 100000000 + v * 1000 + 1000)
     if not rows:
         return None
-    refs = sorted({beh[k][1]["refId"] for k in rows if beh[k][1]["refType"] == 0} & set(atk))
+    bl = P["Bullet"]
+    bullets = sorted({b for k in rows if beh[k][1]["refType"] == 1
+                      for b in export_combat.bullet_chain(bl, beh[k][1]["refId"])})
+    refs = sorted(({beh[k][1]["refId"] for k in rows if beh[k][1]["refType"] == 0} |
+                   {bl[b][1]["atkId_Bullet"] for b in bullets}) & set(atk))
     value = {"rows": [export_combat.behavior_value(beh, k) for k in rows], "nrows": len(rows),
              "atk": [export_combat.atk_value(atk, r) for r in refs] or [export_combat.atk_value(atk, None)],
-             "natk": len(refs)}
+             "natk": len(refs),
+             "bullets": [export_combat.bullet_value(bl, b, (models or {}).get(b)) for b in bullets] or
+                        [export_combat.bullet_empty()],
+             "nbullets": len(bullets)}
+    sp = P["SpEffectParam"]
+    sps = sorted({bl[b][1][f] for b in bullets for f in ("spEffectId0", "spEffectIDForShooter")} & set(sp))
+    value["sp"] = [export_combat.sp_value(sp, k) for k in sps] or [export_combat.sp_value(sp, None)]
+    value["nsp"] = len(sps)
     return chunkfile.pack("WVAR", [("VROW", 1, gamedata.blob("combat", export_combat.VARROWS, value))])
 
 
@@ -205,9 +271,24 @@ def main():
         sizes[name] = len(blob)
         print(f"{name}: {len(entries)} anims, {nclips} clips, {len(blob)} B" +
               (f" ({len(unmet)} tracks over budget: {unmet[:4]})" if unmet else ""))
-    variations = sorted({f["behaviorVariationId"] for _, f in weapon_moves.all_weapons(P)})
+    # (the ammo's too: a bow / crossbow shoots by its ammo's rows, FUN_140341670; weapres loads them with the bow)
+    variations = sorted({f["behaviorVariationId"] for _, f in weapon_moves.all_weapons(P)} |
+                        {f["behaviorVariationId"] for i, (_, f) in P["EquipParamWeapon"].items()
+                         if i % 1000 == 0 and f["weaponCategory"] in (13, 14)})
+    # the bullets' models (an arrow / bolt in flight: its sfxId_Bullet effect's model, src/bullet.c draws it)
+    import export_effects
+    lib = export_effects.Library(game, "m10_02_00_00")
+    beh, bl = P["BehaviorParam_PC"], P["Bullet"]
+    all_bullets = sorted({b for v in variations for k in beh if 100000000 + v * 1000 <= k < 100000000 + v * 1000 + 1000
+                          and beh[k][1]["refType"] == 1 for b in export_combat.bullet_chain(bl, beh[k][1]["refId"])})
+    bmodels = bullet_models(lib, P, all_bullets)
+    for key in sorted({m[0] for m in bmodels.values()}):
+        got = sfx_model_entry(lib, key - SFX_MODEL, common)
+        if got:
+            add(f"m{key:04d}", got[0])
+            print(f"s{key - SFX_MODEL:05d} (bullet model): {got[1]} tris, {len(got[0])} B")
     for v in variations:
-        blob = variation_entry(P, v)
+        blob = variation_entry(P, v, bmodels)
         if blob:
             add(f"v{v:05d}", blob)
     hand = b""
@@ -218,7 +299,16 @@ def main():
                  bytes(SET_MAX - len(l)))
     add("index", chunkfile.pack("WIDX", [("HAND", 1, hand)]))
     # (the budget before the pack: a failed check leaves no weapons.pak that a later make would take as up to date)
-    over = budget(P, hands, ent)
+    # a held bow / crossbow loads its two ammo slots' variations and their bullets' models too (src/weapres.c wanted)
+    ammo = {}
+    for i, (_, f) in P["EquipParamWeapon"].items():
+        if i % 1000 == 0 and f["weaponCategory"] in (13, 14):  # arrows (a bow's, 10), bolts (a crossbow's, 11)
+            v = f["behaviorVariationId"]
+            bs = {b for k in beh if 100000000 + v * 1000 <= k < 100000000 + v * 1000 + 1000
+                  and beh[k][1]["refType"] == 1 for b in export_combat.bullet_chain(bl, beh[k][1]["refId"])}
+            keys = {f"v{v:05d}"} | {f"m{bmodels[b][0]:04d}" for b in bs if b in bmodels}
+            ammo.setdefault(10 if f["weaponCategory"] == 13 else 11, []).append(keys)
+    over = budget(P, hands, ent, ammo)
     if not over:
         pack.main([out] + items, log=lambda s: None)
     elif os.path.exists(out):
@@ -245,16 +335,24 @@ def region_kb():
     return int(m.group(1))
 
 
-def budget(P, hands, ent):
+def budget(P, hands, ent, ammo=None):
     """The region must hold any loadout's held weapons (src/weapres.c never reads them into the heap: a held weapon
     waits for room): over every right x left pairing, the right weapon's held-right sets and the left one's held-left
-    sets (shared sets once) plus both models and variations, each entry in whole 4 KB pages. Over the region: the build
-    fails (1). The rest of the region is the d-pad swap's prefetch and an old weapon's anims still playing."""
+    sets (shared sets once) plus both models and variations, each entry in whole 4 KB pages; a held bow / crossbow also
+    its two ammo slots' variations and bullet models (ammo: {weapon category: [entry keys of one ammo]}), the heaviest
+    pair. Over the region: the build fails (1). The rest of the region is the d-pad swap's prefetch and an old weapon's
+    anims still playing."""
     pg = lambda n: (n + 4095) // 4096 * 4  # noqa: E731  (KB)
+    kb = lambda keys: sum(pg(ent[k]) for k in keys)  # noqa: E731
+    worst_ammo = {}
+    for cat, kinds in (ammo or {}).items():
+        ks = [k & set(ent) for k in kinds]
+        worst_ammo[cat] = max((ks[a] | ks[b] for a in range(len(ks)) for b in range(a, len(ks))), key=kb, default=set())
     def need(w, f, side):
         pre = "s" if side == "R" else "l"
         e = {f"{pre}{s:03d}" for s in hands.get(w, ([], []))[0 if side == "R" else 1]}
         e |= {f"m{f['equipModelId']:04d}", f"v{f['behaviorVariationId']:05d}"}
+        e |= worst_ammo.get(f["weaponCategory"], set())
         return {k for k in e if k in ent}
     ws = weapon_moves.all_weapons(P)
     R = [(w, need(w, f, "R")) for w, f in ws if f["rightHandEquipable"]]
@@ -262,9 +360,9 @@ def budget(P, hands, ent):
     worst, at = 0, None
     for rw, re_ in R:
         for lw, le in L:
-            kb = sum(pg(ent[k]) for k in re_ | le)
-            if kb > worst:
-                worst, at = kb, (rw, lw)
+            n = kb(re_ | le)
+            if n > worst:
+                worst, at = n, (rw, lw)
     room = region_kb()
     print(f"weapons budget: the heaviest loadout {at[0]} + {at[1]} needs {worst} KB of the {room} KB region "
           f"({room - worst} KB for the prefetch and the anims still playing)")

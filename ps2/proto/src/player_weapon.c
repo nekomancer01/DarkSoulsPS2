@@ -25,6 +25,73 @@ const ItemWeapon *hand_weapon(int h)
     return w ? w : item_weapon(ITEM_WEAPON | ITEM_FISTS);
 }
 
+/* ---- durability (DSR: the hand weapon's inventory entry +0x14, FUN_140749fb0; ESD f311) ---- */
+
+/* The weapon a weaponSel names (f311 / f312's argument: 1 right, 0 left, -1 the two-handed one) and its inventory
+ * entry: the first held entry of the equipped id (one per weapon, DSR's inventory as the port's). NULL: not held (an
+ * empty hand's Fists) */
+static InvItem *sel_entry(const Player *p, int sel, const ItemWeapon **w)
+{
+    if (sel != 1 && sel != 0 && sel != -1)
+        return *w = 0, (InvItem *)0;
+    const int h = sel_hand(p, sel), two = chr_hand_slot[h] & 1;
+    const u32 id = equip_item(h == HAND_R ? (two ? EQ_WEP_R2 : EQ_WEP_R1) : (two ? EQ_WEP_L2 : EQ_WEP_L1));
+    *w = id ? item_weapon(id) : 0;
+    for (int i = 0; id && i < prog.inv_count; i++)
+        if (prog.inv[i].id == id)
+            return &prog.inv[i];
+    return 0;
+}
+
+/* f311: the weapon's durability, -1 when it is 0 (live DSR: the Drake Sword at 0 swings the plain twin a58 4305, at 1
+ * its 4300; the value DSR returns at 0 was not read: INFERRED from that); a weapon not held answers its maximum */
+int weapon_f311(const Player *p, int sel)
+{
+    const ItemWeapon *w;
+    const InvItem *e = sel_entry(p, sel, &w);
+    if (!w)
+        return 0;
+    const int d = w->dur_max - (e ? e->wear : 0);
+    return d > 0 ? d : -1;
+}
+
+/* f312 (FUN_140358f90): the weapon's isDurabilityDivergence allows that weaponSel's special to spend durability */
+int weapon_f312(const Player *p, int sel)
+{
+    const ItemWeapon *w;
+    sel_entry(p, sel, &w);
+    switch (w ? w->dur_div : 0) {
+    case 1: return sel == 1;
+    case 2: return sel == 0;
+    case 3: return sel == -1;
+    case 4: return sel == 1 || sel == -1;
+    case 5: return sel == 1 || sel == 0;
+    case 6: return sel == 0 || sel == -1;
+    case 7: return sel == 1 || sel == 0 || sel == -1;
+    }
+    return 0;
+}
+
+/* A special's durability: the hand weapon's (h: HAND_R / HAND_L) now, and spending n of it (floored at 0: live DSR,
+ * the Drake Sword's 30 from 1 leaves 0). A weapon not in the inventory has its maximum and spends nothing */
+int weapon_durability(const Player *p, int h)
+{
+    const ItemWeapon *w;
+    const InvItem *e = sel_entry(p, h == HAND_L ? 0 : 1, &w);
+    return w ? w->dur_max - (e ? e->wear : 0) : 0;
+}
+
+void weapon_wear(const Player *p, int h, int n)
+{
+    const ItemWeapon *w;
+    InvItem *e = sel_entry(p, h == HAND_L ? 0 : 1, &w);
+    if (!w || !e || !n)
+        return;
+    const int wear = e->wear + n;  /* (n < 0: given back) */
+    e->wear = wear > w->dur_max ? w->dur_max : wear < 0 ? 0 : wear;
+    progress_touch();  /* (the autosave's change count) */
+}
+
 /* ---- the anim table (player_anims.h) ---- */
 
 #define ANIM_SETS_MAX 1536  /* entries for the loaded sets' anims (weapres.c loads at most a loadout's sets) */

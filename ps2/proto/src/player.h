@@ -17,6 +17,7 @@ typedef struct Input {
     int square;        /* Square pressed this frame: use the quick item */
     int triangle;      /* Triangle pressed this frame: two-hand toggle */
     int dpad;          /* d-pad presses this frame: 1 up, 2 down, 4 left, 8 right */
+    int dpad_held;     /* d-pad held this frame, the same bits (the bow's aim camera zooms while up / down is held) */
 } Input;
 
 /* ST_JUMP / ST_LAND play one animation like ST_ATTACK / ST_ROLL; ST_FALL = airborne loop; ST_DEAD = fall death */
@@ -111,6 +112,15 @@ typedef struct Player {
     float hitstop;         /* s the playing action anim stays frozen (AtkParam hitStopTime of a hit that landed) */
     int item_used;         /* ANIM_* + 1 of the item anim whose TAE 65 effect was applied, 0 none */
     float item_t;          /* its anim time then (a restart of the same anim re-arms it) */
+    unsigned char ammo_idx[2][2];  /* the active ammo slot (0 / 1) per hand (HAND_R / HAND_L) and kind (0 arrows,
+                                    * 1 bolts): DSR's equip +0x18 / +0x14 / +0x20 / +0x1C (player_bow.c) */
+    unsigned ev_serial, ev_done;   /* player_bow.c: the anim play (anim_serial) whose events in ev_done (window bits)
+                                    * have fired */
+    int aim;                       /* the bow's aim mode (PlayerIns+0x2A6 bit 4, player_bow.c bow_aim_frame) */
+    float aim_yaw;                 /* the aim camera's yaw while aiming (cam_input.c), the facing it keeps */
+    int ovl_ev_anim;               /* ... and the upper-body layer's: its anim and time last frame, events fired */
+    float ovl_ev_t;
+    unsigned ovl_ev_done;
     int strafe;            /* locked locomotion direction: 0 forward, 1 back, 2 left, 3 right */
     int strafe_cls;        /* last frame's locked direction class (WalkAnim +0x13C), -1 none (standing, not locked) */
     float strafe_a;        /* the move's angle from its class's clip direction (WalkAnim_Twist's A, rad): turns the
@@ -119,6 +129,8 @@ typedef struct Player {
                             * on 0 otherwise, TWIST_RATE per 60 Hz frame; every root motion turns by it */
     float look_t;          /* locked on: the target's heading from the facing, handed to the head and spine (TurnAnim
                             * +0x68's T: player_draw); 0 otherwise (free movement zeroes it every frame) */
+    float torso[2];        /* the vertical torso aim (TAE 232): Spine's and Spine1's tilt now, rad, > 0 up
+                            * (player_draw.c player_torso_frame / player_torso_pose) */
     float twist_to;        /* the target handed to twist_step last frame */
     int twist_on, twist_was; /* moving locked on (an A for the joint) this frame / last frame */
     int twist_done;        /* stepped this frame (player_update clears it: one step a frame) */
@@ -167,6 +179,9 @@ typedef struct Player {
     float frame_dt;     /* last update's dt, for animation blending in player_draw */
     unsigned anim_serial;  /* start_anim's count: a restart of the same anim is a new play for the pose */
     float pose_blend;      /* the playing anim's pose fade-in, s (TAE event 16, else the ESD's blend argument) */
+    int fade_anim;         /* the action anim it replaced (still drawn under it during pose_blend), -1 none */
+    float fade_t;          /* that anim's time when it was replaced */
+    int fade_stop;         /* an ESD stop (c1_3 -1) ended the action this frame: fade_anim holds it for a start now */
     int sync_b;            /* c1_12's second clip (an anims index) played with the action, synced to it; -1 none */
     float sync_w, sync_rate; /* its weight (f272), and the action's time rate that ends both at their blended length */
     int stand_stop;        /* the standing clip came from a stop: drawn as a00 804, then the idle (player_draw.c
@@ -214,6 +229,10 @@ void cam_snap(void);
 /* Last frame's camera as the lock-on manager measures from it: the shown eye and the unit look direction; 0 before
  * the first camera */
 int cam_view(float eye[3], float fwd[3]);
+/* The bow's aim camera (cam_input.c): its yaw / pitch (pitch > 0 looks down) while the aim mode is on, 0 when off */
+int cam_aim_angles(float *yaw, float *pitch);
+/* ... and its unit look direction once it is fully in (DSR's ChrCam state 2: the shot flies along it), else 0 */
+int cam_aim_view(float fwd[3]);
 /* The floor's LockCamParam row (player.c): v = lock range (m), camera distance (m), pivot height (m), the free pitch's
  * lower limit (deg), the lock pitch shift ratio, the vertical field of view (deg); returns the row id (0 also before
  * any floor), -1 without the game data */

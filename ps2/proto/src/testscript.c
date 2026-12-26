@@ -34,7 +34,7 @@
 volatile TestMailbox test_mb __attribute__((aligned(64))) = {.magic = 0x4D545354, .version = 2};
 int test_god;
 
-enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_BEHIND, C_FRONT, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
+enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_BEHIND, C_FRONT, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
        C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE, C_AI,
        C_CHRWARP, C_CHRDROP, C_CHRKILL };
 
@@ -117,7 +117,8 @@ static int parse(Prog *p, char *text)
         {"status", C_STATUS, 4},  /* status <0 poison .. 3 curse> <buildup> <hp per tick> <hp % at once> */  /* one R3 press: lock-on toggle */
         {"behind", C_BEHIND, 1},  /* behind <m>: the player that far behind the nearest living enemy, same facing */
         {"front", C_FRONT, 1},  /* front <m>: the player that far in front of the nearest living enemy, facing it */
-        {"hit", C_HIT, 2},  /* hit <physical attack> <stamina damage>: a parryable enemy hit from 1 m in front */   {"wait", C_WAIT, 1},   {"frames", C_FRAMES, 1},
+        {"hit", C_HIT, 2},  /* hit <physical attack> <stamina damage>: a parryable enemy hit from 1 m in front */
+        {"hitlv", C_HITLV, 3},  /* hitlv <physical attack> <stamina damage> <AtkParam dmgLevel>: the same at that level */   {"wait", C_WAIT, 1},   {"frames", C_FRAMES, 1},
         {"ai", C_AI, 1},  /* ai 0: every character's logic off (enemy_ai_all_off, DSR's ChrDbg AllNoUpdateAI) */
         {"approach", C_APPROACH, 3}, {"freeze", C_FREEZE, 1}, {"pitch", C_PITCH, 1}, {"stats", C_STATS, 0}, {"shot", C_SHOT, 0},
         {"log", C_LOG, 0}, {"loop", C_LOOP, 0}, {"end", C_END, 0},
@@ -131,6 +132,7 @@ static int parse(Prog *p, char *text)
         /* game state (save.c save_test_cmd): event flags, souls, items, stats, equipment, checks, save / load */
         {"flag", C_GAME, 0}, {"flags", C_GAME, 0}, {"souls", C_GAME, 0}, {"item", C_GAME, 0}, {"check", C_GAME, 0},
         {"save", C_GAME, 0}, {"load", C_GAME, 0}, {"wipe", C_GAME, 0}, {"stat", C_GAME, 0}, {"equip", C_GAME, 0},
+        {"dur", C_GAME, 0},  /* dur ID n: the held weapon id at durability n (save.c) */
         /* EMEVD runtime (event.c event_test_cmd): action, expect flag / obj / hit / treasure / x / y / z, warp, trace */
         {"ev", C_EV, 0},
         /* world items (pickup.c pickup_test_cmd): drop NPC X Y Z, expect drops / dialog / shines N, summary */
@@ -532,7 +534,7 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_LOCK: in->r3 = 1; break;
         case C_SQUARE: in->square = 1; break;
         case C_TRIANGLE: in->triangle = 1; break;
-        case C_DPAD: in->dpad = (int)c->a[0]; break;
+        case C_DPAD: in->dpad = in->dpad_held = (int)c->a[0]; break;
         case C_STATUS: status_test_add((int)c->a[0], (int)c->a[1], c->a[2], 1.0f, 10.0f, c->a[3]); break;                  /* one frame press */
         case C_L2: in->l2_held = 1; break;
         case C_BEHIND:
@@ -550,9 +552,12 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             }
             break;
         }
-        case C_HIT: {
+        case C_HIT:
+        case C_HITLV: {
             static int win = 0x7F000000;
-            CombatAttack atk = {.team = TEAM_ENEMY, .phys = c->a[0], .atk_phys_rate = 1, .damage_level = 1,
+            CombatAttack atk = {.team = TEAM_ENEMY, .phys = c->a[0], .atk_phys_rate = 1,
+                                .damage_level = c->op == C_HITLV ? (int)c->a[2] : 1,
+                                .poise_dmg = c->op == C_HITLV ? 1000.0f : 0.0f,  /* (hitlv: through any poise) */
                                 .window = win++, .stam_dmg = c->a[1], .parryable = 1, .knock = 0.7f};
             atk.src_pos[0] = pl->pos.x + sinf(pl->yaw), atk.src_pos[1] = pl->pos.y, atk.src_pos[2] = pl->pos.z + cosf(pl->yaw);
             combat_apply(combat_player(), &atk);
@@ -726,6 +731,7 @@ int test_input(Input *in, Player *pl, float *cam_yaw, float *cam_pitch, float dt
     *in = p->held;
     in->r1 = mv.r1, in->r1_held = mv.r1_held;
     in->r2_held |= mv.r2_held, in->l2_held |= mv.l2_held, in->r3 |= mv.r3, in->square |= mv.square, in->dpad |= mv.dpad, in->triangle |= mv.triangle;  /* one-frame presses (r2 / l2 commands) */
+    in->dpad_held |= mv.dpad_held;
     if (mv.my)  /* approach drives the stick itself */
         in->mx = mv.mx, in->my = mv.my, in->raw_x = mv.raw_x, in->raw_y = mv.raw_y;
     if (p->cam_on)

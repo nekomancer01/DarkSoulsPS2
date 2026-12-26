@@ -109,6 +109,10 @@ int anim_hand(const Player *p, int sel);   /* the hand an anim requested with th
 int anim_stamina(int a, int hand);         /* its stamina cost from its behaviour windows and the hand's variation */
 int throw_able(const Player *p);
 void anim_set_hand(Player *p, int hand);
+int weapon_f311(const Player *p, int sel);  /* the weaponSel's weapon's durability, -1 at 0 (ESD f311) */
+int weapon_f312(const Player *p, int sel);  /* its special spends durability in that hand (f312) */
+int weapon_durability(const Player *p, int h);     /* hand h's weapon's durability (its maximum when not held) */
+void weapon_wear(const Player *p, int h, int n);   /* spend n of it (floored at 0; n < 0 gives it back) */
 int weapon_too_heavy(const Player *p);     /* STR below the checked weapon's properStrength (vt+0x550) */
 int esd_anim_for(const Player *p, int sel, int id);  /* anim_for with the c1_134 override (FUN_140325f70) */  /* anim_hand + the weapon's variation / model as the anim starts */         /* the right weapon can backstab / riposte (its rows have the throw's) */
 int hand_motion(int h);                    /* wepmotionCategory of a hand's weapon */
@@ -117,5 +121,21 @@ int hand_guard_motion(int h);              /* guardmotionCategory (f278) */
  * categories' attacks (wepmotionCategory), a50 and up the special attacks (spAtkcategory) */
 #define LOCO_SET(s) ((s) > 0 && (s) < 20)
 #define ATTACK_SET(s) ((s) >= 20)
+/* player_bow.c: bows and crossbows (the ammo, the shot) */
+int bow_no_ammo(const Player *p, int sel);  /* ESD f245(sel): the hand's bow / crossbow has no usable ammo */
+int bow_turning(const Player *p);           /* ESD f259 / f260: a turn in place (TurnAnim) playing */
+void bow_events(Player *p);                 /* the playing anims' TAE ammo swap events, once per play */
+int bow_hand(int h);                        /* the hand holds a bow / crossbow */
+int bow_ammo_slot(const Player *p, int h);  /* the equip slot (EQ_ARROW ..) it shoots from, -1 not a bow */
+int bow_shot_variation(const Player *p, int h);  /* its usable ammo's behaviorVariationId, -1 none */
+void bow_shot_taken(const Player *p, int h);     /* one of that ammo used up */
+void bow_aim_frame(Player *p, int l1);      /* the aim mode: L1 toggles it (two-handed bow), the facing */
+
+/* player_draw.c: the vertical torso aim (TAE 232) - player_torso_frame eases p->torso toward the playing action anim's
+ * aim at t (once a frame, before anything poses the body), player_torso_pose turns a pose's Spine / Spine1 by it;
+ * player_draw_drop: the drawn body's foot placement offset last frame (m, added to pos.y; 0 before any draw) */
+void player_torso_frame(Player *p, const AnimData *an, float t, float dt);
+void player_torso_pose(const Player *p, BoneLocal *pose);
+float player_draw_drop(void);
 
 #endif

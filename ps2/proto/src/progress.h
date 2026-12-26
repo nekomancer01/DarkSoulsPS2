@@ -29,7 +29,7 @@ enum { ST_VIT, ST_ATT, ST_END, ST_STR, ST_DEX, ST_RES, ST_INT, ST_FAI, ST_COUNT 
 typedef struct {
     u32 id;      /* ITEM_* | param row */
     u16 num;     /* stack count */
-    u16 dur;     /* durability (weapons / armour), 0 = not tracked yet */
+    u16 wear;    /* durability spent (weapons / armour): durabilityMax - wear is DSR's entry +0x14; 0 = as new */
 } InvItem;
 
 /* Saved as is (save.c, SAVE_VERSION): append fields at the end only, and bump the version for any other change */

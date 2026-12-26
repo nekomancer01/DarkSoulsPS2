@@ -145,6 +145,31 @@ See PORTING.md "ESD runtime" and TECH_DEBT esd-1..7.
   enemy placements and types, effect tables, object types and map AI load with that block (its lite set) at turn-on
   and are let go at its turn-off, instead of every block's at boot.
 
+## Weapon specials, bullets, durability, bows (2026-12-12, ek/arts / ek/bows2)
+
+Facts behind src/bullet.c, src/speffect.c, src/player_bow.c and the durability rules (TECH_DEBT weapons-2, bows-1).
+Most were read by agents in the bullet module (0x14041xxxx-0x14042xxxx, clean .text; RTTI BulletIns, BulletManImpl,
+BulletEmitter, BulletWaitState / BulletFlyState / BulletExplosionState).
+
+| Value | Where | How found | Confidence |
+|---|---|---|---|
+| TAE 2 BulletBehavior handler: the BehaviorParam_PC row from the hand's variation (a bow / crossbow: its ammo's) + the event's judge; skips the spawn for the player when the row's mp != 0 and vt+0x3D0 (the weapon's durability) < 1; after the spawn takes one ammo (thunk_FUN_1424E7EC1) | `FUN_140341670`; row id `FUN_1403597C0` = (variation + 100000) x 1000 + judge | decompile | high |
+| f311(sel) = the weaponSel's weapon's inventory entry +0x14 (durability) as a float; f312(sel) = EquipParamWeapon isDurabilityDivergence (+0xFF) allows the sel: 1 right, 2 left, 3 two-handed, 4 right / two-handed, 5 right / left, 6 left / two-handed, 7 any | PlayerIns vt+0x3D8 = `FUN_140358f40` (via `FUN_140359170`, `FUN_140749fb0`); f312 = `FUN_140358f90` | decompile + live (Drake Sword at 0: the x305 twin) | high |
+| Inventory entry: 0x1C B {category, id, count, handle, ?, durability +0x14, ?}; equip slot -> entry index at inventory +0x24 + 4 x slot (inventory = PlayerIns [0xAF] + 0x280); entries at +0x150 / +0x158, first-array count +0x140 | `FUN_140749fb0`, `FUN_14031d1a0` | decompile + live read | high |
+| The hold request (manipulator +0x1C8, f104) is written only by the Triangle toggle (1 -> 3, else -> 1), `FUN_1403912a0` (1 after an equipment change) and a clear: no input asks for style 2 | `FUN_140391230`, `FUN_1403912a0` (caller `FUN_140356840`), `FUN_140391100` | decompile + live | high |
+| BulletManImpl global; 128 BulletIns of 0x360 B at man+0x00, active list head man+0x08 (next at +0x348), free list +0x10; BulletIns pos +0x10, orientation +0x20, velocity +0x30, state +0x88 (1 Wait, 2 Fly, 3 Explosion, 4 dying), spawn row +0x94, owner handle +0x9C, distance +0x1F0, life left +0x1F4, flags +0x2D0 (bit 0 alive, bit 7 child spawned), per-state row ids +0x2E0 / +0x308 / +0x330 | `DAT_141c7a488` (set in `FUN_14027b080`); ctor `FUN_140429440`, update `FUN_140429940` | decompile + live (bowdir.py) | high |
+| Each state takes a row along the HitBulletID chain (`FUN_140424620`, `FUN_140428750` returns row +0x68); at life end the Explosion slot's row is launched as a new bullet (`FUN_140427380` with code -1) and the bullet dies | `FUN_140426d30` | decompile | high |
+| launchConditionType (row +0x99) of the ending bullet: 0 always, 254 life end only, 255 on a hit only, 1 / 2 hit codes 0x14-0x15 / 0x14-0x17 (meaning not found); once only, at the hit point (hit +0xD0) or its position, with its orientation | `FUN_140427380`, `FUN_140425710` | decompile | high (codes: unknown) |
+| FollowType (+0x9A bits 0-2): 0 starts in Fly; 1 / 2 start in Wait on the owner (2 snapped each frame, `FUN_140424c50`; 1 eased to a fanned offset, `FUN_1404210b0`); 4 slides on walls. EmittePosType (+0x9A bits 3-5): 0 the dummy poly's matrix (`FUN_140324860`), 2 the same + (0, 1.0, 0) and the parent's heading made level | `FUN_1404241d0`, `FUN_1404246a0`, `FUN_140421760` / `FUN_140421810` | decompile | high |
+| Shot i of a volley: yaw (shootAngle + i x shootAngleInterval), pitch (shootAngleXZ + i x shootAngleXInterval) on the base matrix; spEffectIDForShooter once a volley; radius hitRadius -> hitRadiusMax over spreadTime | `FUN_140421810`, `FUN_140422a70`, `FUN_140428aa0` | disassembly | high |
+| attachEffectType (+0x9B bits 4-5) 1: each frame pushes other owners' bullets out of the radius (impulse 50, -0.5 up) | `FUN_14042a060` / `FUN_14042a9c0` | decompile | high |
+| SpEffect HasState(s): the active list's row +0x156 (stateInfo) == s; stateInfo 102 turns an enemy's run into a walk (EnemyCtrl's move request -> WalkAnim vfunc +0x28: gait 1 -> 0) | `FUN_140404580`; `FUN_140321b50` (only caller `FUN_14037fb90`, EnemyCtrl vt+0xC8) | decompile | high |
+| ChrData2 +0x308 hold style, +0x30C / +0x310 the left / right active weapon slot, +0x324.. LH1 RH1 LH2 RH2 arrow1 bolt1 arrow2 bolt2 | live (Triangle tap 1 -> 3) | live | high |
+| The aim mode: PlayerIns+0x2A6 bit 4, toggled by L1 with a two-handed bow | live (bowlive.py) | live | high |
+| TAE 232 AllowVerticalTorsoAim: its 4 bytes go to ArrowTurnAnim (PlayerCtrl+0x310) +0x1B8..0x1BB; with x the aim's pitch (> 0 up), x = min(x, byte 0), x = max(x, -byte 1) (each when >= 0), then 0 if -byte 3 < x < byte 2; the group +0x1A0's +0x10 = -x (0 outside a window) | `FUN_14039bea0` (stores), `FUN_14039bd40` (clamps), `FUN_14039bd10` (reset) | decompile; live: +0x10 = -(the camera's pitch) to 0.03 deg, the Longbow held drawn (bytes 60 60 0 0) | high |
+| The vertical group (+0x1A0, 2 joints: Spine cap 20 deg 0x1412C1F8C, Spine1 cap 70 deg 0x141330200, rate 0.1 each, axis -X of the model, +0x70 = 1): the total handed out greedily in order, each joint's share at +0x20 | `FUN_140440260`; setup in the ArrowTurnAnim ctor (bone names "Spine" / "Spine1"); `FUN_1404425d0` (the joint's turn multiplied into its local rotation) | decompile; live: shares -20 / -13.17 for a total of -33.17 | high |
+| TAE 232 bytes in c0000's sets: bows a44 60 60 0 0, crossbows a46 50 50 0 0, most melee attack sets 30 35 18 35 (also 30 15 18 15, 30 10 18 10, 30 20 18 20, 30 30 18 30), a00 6200-6613 and 7540-7550 20-50 | TAE dump | data | high |
+
 ## Still unknown
 - Slot priority inside the anim player (ChrCtrl vt+0x38) when both ESD groups play anims; what f0 sees then (esd-9).
 - Which NpcParam row PlayerIns+0x7E0 points at (PlayerIns ctor is in the obfuscated .text). It no longer matters for
@@ -152,7 +177,7 @@ See PORTING.md "ESD runtime" and TECH_DEBT esd-1..7.
 - Where ctx+0x9C (regen %) and ctx+0x98 (turn override) are reset each frame (assumed 100 / −1).
 - The anims behind the other ESD stamina costs (3150/3200/4150/4200/5150/5200, 7031/7033, 7504) and what each roll
   movement set (ChrCtrl+0x210 → 700/710/720/730/735/740 families) corresponds to in equip-load terms.
-- Pad slot → button mapping beyond rolls/backstep/jump/R1/R2; f284/f285/f300/c1_109 meanings; f311/f312 details.
+- Pad slot → button mapping beyond rolls/backstep/jump/R1/R2; f284/f285/f300/c1_109 meanings.
 - WalkAnim_Twist debug labels ("Turn Gain", "UpperBody Rotation Rate", "Forward Limit Angle"...) have no code refs
   (debug draw is in the obfuscated .text), so its +0x208..+0x218 fields (0.35, 60, 5, 60, 5) are unnamed.
 

@@ -11,8 +11,9 @@
 #ifndef PANO_ZOOM
 #define PANO_ZOOM 1.0f  /* tools/pano.py capture builds only (-DPANO_ZOOM=2.0f): narrower view, more texels per degree */
 #endif
-#define FOCAL_Y (568.4f * PANO_ZOOM)
-#define FOCAL_X (609.0f * R_SCREEN_W / 640.0f * PANO_ZOOM)
+extern float r_zoom;  /* r_camera_fov: the focal lengths scale (1 at 43 deg; camera.c) */
+#define FOCAL_Y (568.4f * PANO_ZOOM * r_zoom)
+#define FOCAL_X (609.0f * R_SCREEN_W / 640.0f * PANO_ZOOM * r_zoom)
 #define FOCAL FOCAL_X  /* guard-band tests use the larger one, which is the stricter limit on both axes */
 #define ZMAX 65535.0f  /* 16-bit Z (PSMZ16S, matching the CT16 colour buffer); larger = nearer, tested GEQUAL */
 #define GUARD R_GUARD

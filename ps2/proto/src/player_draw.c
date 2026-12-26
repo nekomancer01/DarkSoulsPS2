@@ -231,6 +231,82 @@ static void twist_pose(const Player *p, BoneLocal *pose, float yaw)
     }
 }
 
+/* ---- TAE 232 AllowVerticalTorsoAim (DSR's ArrowTurnAnim, PlayerCtrl+0x310): over the event's window the torso tilts
+ * toward the aim's pitch x (> 0 up; FUN_14039BD40): x <= byte 0 (the up limit) and >= -byte 1 (the down limit), each
+ * when >= 0, then 0 inside (-byte 3, byte 2); outside a window the target is 0. FUN_140440260 hands the total out
+ * greedily, Spine up to 20 deg, then Spine1 up to 70 (0x1412C1F8C / 0x141330200), each closing on its share at 0.1 a
+ * 60 Hz frame, a turn about the model's lateral axis multiplied into the bone's own (FUN_1404425D0). The pitch
+ * (PadManipulator+0x20) was not read: live DSR, the Longbow held drawn (TAE 232 bytes 60 60 0 0), stores the camera's
+ * pitch to 0.03 deg (+33.2 / -35.1 / -1.0 deg); locked on, the arrow flies the line to the lock point and the torso
+ * leans to the same pitch (+16.4 for a line of +16.3). The bows allow +-60, the crossbows +-50; most melee attacks
+ * 30 up / 35 down with a dead zone of (-35, 18): they tilt up only, for a target 18-30 deg above */
+#define TORSO_SPINE (20.0f * PI / 180.0f)
+#define TORSO_SPINE1 (70.0f * PI / 180.0f)
+#define TORSO_EYE 1.4f  /* the height the lock line leaves from (the bow's dummy 2 at a level aim, a44 4000: 1.39 m) */
+
+static float torso_pitch(const Player *p)
+{
+    float fwd[3], eye[3], at[3], yaw, pitch;
+    if (p->aim && cam_aim_angles(&yaw, &pitch))  /* (pitch > 0 looks down) */
+        return -pitch;
+    if (p->lock && combat_lock_point((const CombatChr *)p->lock, p->lock_pt, at)) {
+        const float dx = at[0] - p->pos.x, dz = at[2] - p->pos.z;
+        return atan2f(at[1] - (p->pos.y + TORSO_EYE), sqrtf(dx * dx + dz * dz));
+    }
+    return cam_view(eye, fwd) ? asinf(clampf(fwd[1], -1, 1)) : 0;
+}
+
+void player_torso_frame(Player *p, const AnimData *an, float t, float dt)
+{
+    float x = 0;
+    for (int w = 0; an && w < an->nwin; w++) {
+        const Window *tw = &an->win[w];
+        if (tw->type != TORSO_AIM || t < tw->start || t >= tw->end)
+            continue;
+        const float d = PI / 180.0f;
+        const int up = (signed char)(an->torso & 0xFF), down = (signed char)(an->torso >> 8 & 0xFF);
+        const int dz_up = (signed char)(an->torso >> 16 & 0xFF), dz_down = (signed char)(an->torso >> 24 & 0xFF);
+        x = torso_pitch(p);
+        if (up >= 0 && x > up * d)
+            x = up * d;
+        if (down >= 0 && x < -down * d)
+            x = -down * d;
+        if (x < dz_up * d && x > -dz_down * d)
+            x = 0;
+        break;
+    }
+    const float s0 = copysignf(fminf(fabsf(x), TORSO_SPINE), x);
+    const float s1 = copysignf(fminf(fabsf(x) - fabsf(s0), TORSO_SPINE1), x);
+    const float g = fik_gain(0.1f, dt);
+    p->torso[0] += (s0 - p->torso[0]) * g;
+    p->torso[1] += (s1 - p->torso[1]) * g;
+}
+
+void player_torso_pose(const Player *p, BoneLocal *pose)
+{
+    if (!player_data || (fabsf(p->torso[0]) < 1e-5f && fabsf(p->torso[1]) < 1e-5f))
+        return;
+    const int bone[2] = {player_data->twist_bones[5], player_data->twist_bones[4]};  /* Spine, Spine1 */
+    for (int k = 0; k < 2; k++)
+        if (bone[k] < 0 || bone[k] >= SK_BONES || bone[k] >= MAX_BONES || sk_parent[bone[k]] < 0)
+            return;
+    static float w[MAX_BONES][12];
+    model_world(pose, v3(0, 0, 0), 0, w);
+    /* the model's +X at yaw 0 (placement turns it by pi): a turn about it by +a raises what is in front (-Z). Spine's
+     * turn about it leaves the axis the same for the bones below */
+    const float lat[3] = {-1, 0, 0};
+    for (int k = 0; k < 2; k++) {
+        float ax[3], q[4];
+        to_local(w[(int)sk_parent[bone[k]]], lat, ax);
+        norm3(ax);
+        q_axis(ax, p->torso[k], q);
+        q_mul(q, pose[bone[k]].q, pose[bone[k]].q);
+    }
+}
+
+static float draw_drop;  /* the drawn body's foot placement offset last frame (player_draw_drop) */
+float player_draw_drop(void) { return draw_drop; }
+
 /* the drawn pose's feet on the ground under them: adjusts pose, returns the body's drop (added to pos.y to draw) */
 static float foot_ik(const Player *p, BoneLocal *pose, float yaw)
 {
@@ -483,7 +559,9 @@ void player_draw(const Player *p)
     memcpy(drawn, cur, sizeof drawn);
     const float yaw = player_body_yaw(p) + p->twist;  /* (the Master twist: the whole body about its feet) */
     twist_pose(p, drawn, yaw);
+    player_torso_pose(p, drawn);
     const float drop = foot_ik(p, drawn, yaw);
+    draw_drop = drop;
     const V3 at = v3(p->pos.x, p->pos.y + drop, p->pos.z);
     static float world[MAX_BONES][12];  /* the drawn pose's bones in world space: the weapons hang on two of them */
     model_world(drawn, at, yaw, world);

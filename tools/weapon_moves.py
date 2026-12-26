@@ -239,6 +239,30 @@ MOVES = [
     ("HEAVY_PARRY", 0, 5130, False, "FC"),
     ("GUARD_HEAVY", 2, G1(130), False, "CC"),
     ("GUARD_MOVE_HEAVY", 2, G1(136), False, "CC"),
+    # A weapon special's plain twin: a weapon whose isDurabilityDivergence allows the hand (ESD f312) swings it, the
+    # same clip without the BulletBehavior, while its durability is 0 (f311 < 0; live DSR: the Drake Sword at
+    # durability 0 plays a58 4305, at 1 its 4300 with the shockwave): group 1 states 92 / 91 / 93 (3305 / 3306 /
+    # 3315, the R2 chain), 118 (4305 two-handed; the left hand's state 57 plays L_ATK_2)
+    ("R2_PLAIN_1", 1, 3305, False, "CC"),
+    ("R2_PLAIN_2", 1, 3306, False, "CC"),
+    ("R2_PLAIN_3", 1, 3315, False, "CC"),
+    ("R2_2H_PLAIN", -1, 4305, False, "CC"),
+    # Bows and crossbows (c0000.esd group 1; shelf fidelity/bows SPEC.md). A bow shoots two-handed: state 65 draws
+    # (c1_3(-1, 5500)), 66 holds (5510, looped while R1 is held), 67 shoots (R1_2H_1 4000: its BulletBehavior from body
+    # dummy 2, L_Weapon); a crossbow raises 5500 / 5501 / 5502 (two-handed / left / right), holds 5510-5512, reloads
+    # 5520-5522 after the shot (3000 / 5000 / 4000); no usable ammo: ITEM_NONE (a00 7510); the ammo swap is the
+    # upper-body a00 95 / 96 (c1_4(2, ..), states 183 / 184: TAE 33 SwitchWeapon slot 3 / 2)
+    ("BOW_DRAW", -1, 5500, False, "CC"),
+    ("BOW_HOLD", -1, 5510, True, "CC"),
+    ("BOW_RELOAD", -1, 5520, False, "CC"),
+    ("XBOW_RAISE_L", 0, 5501, False, "CC"),
+    ("XBOW_HOLD_L", 0, 5511, True, "CC"),
+    ("XBOW_RELOAD_L", 0, 5521, False, "CC"),
+    ("XBOW_RAISE_R", 1, 5502, False, "CC"),
+    ("XBOW_HOLD_R", 1, 5512, True, "CC"),
+    ("XBOW_RELOAD_R", 1, 5522, False, "CC"),
+    ("AMMO_SWAP_R", 2, 95, False, "CC"),
+    ("AMMO_SWAP_L", 2, 96, False, "CC"),
 ]
 
 

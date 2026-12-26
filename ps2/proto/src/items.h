@@ -57,6 +57,11 @@ typedef struct {
     s8 bow_dist;                             /* bowDistRate (-1 non-bows) */
     u8 guard_motion;                         /* guardmotionCategory (ESD f278) */
     u16 model;                               /* equipModelId: the WP_A_<model> part */
+    u16 dur_max;                             /* durabilityMax */
+    u8 dur_div;                              /* isDurabilityDivergence: the hands whose special R2 spends durability
+                                              * (ESD f312: 1 right, 2 left, 3 two-handed, 4 right / two-handed, 5
+                                              * right / left, 6 left / two-handed, 7 any; 0 none) */
+    u8 pad;
 } ItemWeapon;
 #define ITEM_FISTS 900000  /* EquipParamWeapon "Fists": the weapon DSR gives an empty hand */
 #define WF_DRAGONSLAYER 1  /* isDragonSlayer: greatbows / great arrows (an ammo fits a bow when the two match) */

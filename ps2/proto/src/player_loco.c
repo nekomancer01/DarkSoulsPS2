@@ -62,7 +62,8 @@ void turn_toward(Player *p, float target, float dt)
 {
     /* (locked on, TurnAnim turns at TURN_OTHER walking too: live DSR lk_lockmove_walk90, R3 mid-walk swings the facing
      * to the target at 12 deg a frame) */
-    float d = wrap(target - p->yaw), step = (p->gait == 0 && !p->lock && !p->lock_keep ? TURN_WALK : TURN_OTHER) * dt;
+    float d = wrap(target - p->yaw),
+          step = (p->gait == 0 && !p->lock && !p->lock_keep && !p->aim ? TURN_WALK : TURN_OTHER) * dt;
     p->yaw = wrap(p->yaw + (d > step ? step : d < -step ? -step : d));
 }
 
