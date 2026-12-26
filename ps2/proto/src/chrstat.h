@@ -11,7 +11,7 @@ enum { EL_PHYS, EL_MAG, EL_FIRE, EL_THUN, EL_COUNT };    /* damage elements, Atk
 enum { ATK_NONE = 0, ATK_SLASH = 1, ATK_BLOW = 2, ATK_THRUST = 3 };  /* AtkParam.atkAttribute (typed physical) */
 enum { HAND_R, HAND_L };
 
-typedef struct { unsigned id; float ar[EL_COUNT], ar2h[EL_COUNT], poise_dmg, guard_cut[EL_COUNT]; int types, guard_stab, guard_level, str_req; }
+typedef struct { unsigned id; float ar[EL_COUNT], ar2h[EL_COUNT], poise_dmg, guard_cut[EL_COUNT]; int types, guard_stab, guard_level, str_req, luck; }
     ChrWep;
 typedef struct { unsigned id; int anim, heal, hum, souls, consume; } ChrQuick;
 
@@ -35,6 +35,7 @@ typedef struct {
     int item_anim, item_heal, item_hum, item_souls, item_consume;
     /* both slots of each hand and all five quick slots, so the d-pad can switch without itemx.bin (recalc) */
     ChrWep wep[2][2];
+    int hum_at;                   /* the humanity the isLuckCorrect weapons' ratings were computed at (chrstat_humanity) */
     float ammo_ar[4][EL_COUNT];   /* the ammo slots' (EQ_ARROW, EQ_BOLT, EQ_ARROW2, EQ_BOLT2) attack base, for the shot */
     float ammo_poise[4];          /* their saWeaponDamage */
     ChrQuick quick[5];            /* poison, toxic, bleed, curse: stat graph (FUN_1402dddd0) + armour */         /* guardLevel (0-4): the guard row of the reaction table (ESD f237) */
@@ -58,5 +59,8 @@ const float *chrstat_graph(int id);
 /* Attack rating of a weapon item (id with its reinforcement level) for the current stats, per element; 0 if unknown
  * or itemx.bin is not loaded */
 int chrstat_weapon_ar(unsigned id, float ar[EL_COUNT]);
+/* humanity changed since the ratings (a death, a kill, an item, kindling): the isLuckCorrect weapons' ratings follow it
+ * (each frame; the full recalc needs itemx.bin, which only boot and the menus hold) */
+void chrstat_humanity(void);
 
 #endif

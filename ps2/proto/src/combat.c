@@ -643,11 +643,16 @@ int combat_cast(const float pa[3], const float pb[3], int has_prev, const float 
         c->hit_first = body;
         /* FUN_1402d9660 p10 = the hit object's byte +0x1B4, which FUN_1403c7520 copies into the hit's record: set
          * while the attack's ChrActionFlag 42 window is open (combat.c's player loop: core_on). p12 = the part's
-         * NpcParam rate with partsDamageType (FUN_14034b250, called only for a part), else -1: x1.125 */
+         * NpcParam rate with partsDamageType (FUN_14034b250, called only for a part), else -1: x1.125 in the core. The
+         * part's rate outside the core: by the sum's formula, not measured live (the live hits on parts were in it) */
         CombatAttack ca = *atk;
-        const float pr = atk->core && c->part_rate ? c->part_rate(c, body) : -1;
-        ca.core_rate = pr >= 0 ? pr : 1.125f;
-        c->part_factor = atk->core ? ca.core_rate : 1;
+        /* (FUN_1402d9660: x p12 when p12 >= 0, whether p10 is set or not; x1.125 by p10 only when p12 < 0) */
+        const float pr = c->part_rate ? c->part_rate(c, body) : -1;
+        if (pr >= 0)
+            ca.core = 1, ca.core_rate = pr;
+        else
+            ca.core_rate = 1.125f;
+        c->part_factor = ca.core ? ca.core_rate : 1;
         combat_apply(c, &ca);
         hits++;
     }
@@ -890,6 +895,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     static int play = 0, last_anim = -1;
     static unsigned last_serial;
     static float last_t;
+    chrstat_humanity();  /* (humanity moved since the ratings: the chaos weapons follow it) */
     /* hurtbox: Warrior capsule (COL_PLAYER_R / H; NpcParam row of the player not decoded) */
     player_chr.pos[0] = p->pos.x, player_chr.pos[1] = p->pos.y, player_chr.pos[2] = p->pos.z;
     player_chr.yaw = p->yaw;
@@ -960,7 +966,14 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         const Window *aw = &an->win[w];
         /* (1e-4 s: the anim clock's float sum lands a hair under a start on the frame grid - the Scimitar R1's 28 / 60
          * s - and DSR's event test opened that frame; player_esd.c FLAG_EPS) */
-        if (aw->type > ATK_J || aw->type <= ATK_J - JUDGE_MAX || t + 1e-4f < aw->start || t + 1e-4f >= aw->end)
+        if (aw->type > ATK_J || aw->type <= ATK_J - JUDGE_MAX)
+            continue;
+        /* (a 30 Hz frame's first 60 Hz frame, half way, is tested too when it falls in the window, the window ended by
+         * now or not: a two-frame window 40-42 / 60 has its 41 / 60 test) */
+        const float tm = prev_t >= 0 && t - prev_t > 1.5f / 60 ? (prev_t + t) * 0.5f : -1;
+        const int now_in = t + 1e-4f >= aw->start && t + 1e-4f < aw->end;
+        const int mid_in = tm >= 0 && tm + 1e-4f >= aw->start && tm + 1e-4f < aw->end;
+        if (!now_in && !mid_in)
             continue;
         const AtkRow *ar = variation_atk(p->anim_var, ATK_J - aw->type);
         if (!ar)
@@ -990,9 +1003,10 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
          * on frame 2). A 30 Hz frame tests its two 60 Hz frames, the first at the pose half way */
         float subs[2];
         int nsub = 0;
-        if (prev_t >= 0 && t - prev_t > 1.5f / 60 && (prev_t + t) * 0.5f + 1e-4f >= aw->start)
-            subs[nsub++] = (prev_t + t) * 0.5f;
-        subs[nsub++] = t;
+        if (mid_in)
+            subs[nsub++] = tm;
+        if (now_in)
+            subs[nsub++] = t;
         float ends[2][4][2][3];  /* [last / now][shape][a / b] */
         int have[2] = {0, 0};
         float tl = nsub == 2 ? prev_t : prev_t;
@@ -1007,7 +1021,8 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
             have[1] = 0;
             for (int h = 0; h < ar->nhit && h < 4; h++)
                 have[1] |= hit_ends(ar, h, model, bone, ends[1][h][0], ends[1][h][1]) << h;
-            const int k = (int)floorf((ts - aw->start) * 60.0f + 1e-3f);
+            int k = (int)floorf((ts - aw->start) * 60.0f + 1e-3f);
+            k = k < 0 ? 0 : k;  /* (a time a hair under the start, inside the 1e-4 s the window opens by: its frame 0) */
 #ifdef LAB
             if (getenv("LAB_BODIES"))
                 printf("window %.4f-%.4f anim %d frame %d t %.4f player %.3f %.3f %.3f yaw %.4f\n", aw->start, aw->end, clip, k, ts, p->pos.x, p->pos.y, p->pos.z, p->yaw);

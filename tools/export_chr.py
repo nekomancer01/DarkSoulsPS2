@@ -346,6 +346,7 @@ def npc_scaling(P, npc):
     hollow (NpcParam 254000, SpEffect 7002) hit the player with 110 x 1.125 = 123.75). The HP and defence rates are
     the same rows' (ASSUMED: unmeasured above x1)"""
     S = P["SpEffectParam"]
+    f32 = lambda x: struct.unpack("<f", struct.pack("<f", x))[0]  # noqa: E731  (the exe's float products)
     hp, dfn, atk = 1.0, [1.0] * 4, [1.0] * 4
     for k in range(8):
         sid = npc.get(f"spEffectID{k}", 0)
@@ -356,7 +357,7 @@ def npc_scaling(P, npc):
             assert not r.get(f"{el}AttackPower") and not r.get(f"{el}Diffence"), f"SpEffect {sid}: additive power"
             atk[e] *= r[f"{el}AttackPowerRate"]
             dfn[e] *= r[f"{el}DiffenceRate"]
-        hp *= r["maxHpRate"]
+        hp = f32(hp * r["maxHpRate"])
     return hp, dfn, atk
 
 
@@ -593,7 +594,7 @@ def main():
         show = sum(1 << (8 + k) for k in range(16) if npc.get(f"modelDispMask{k}", 0))
         hide_bits |= show
         hp_rate, def_rate, atk_rate = npc_scaling(P, npc)
-        v = struct.pack("<6iI5f11f4i2fi", npc_id, tid, int(npc["hp"] * hp_rate), t["logicId"], t["battleGoalID"],
+        v = struct.pack("<6iI5f11f4i2fi", npc_id, tid, int(struct.unpack("<f", struct.pack("<f", npc["hp"] * hp_rate))[0]), t["logicId"], t["battleGoalID"],
                         npc["animIdOffset"], show, npc["hitRadius"], npc["hitHeight"], npc["turnVellocity"],
                         npc["def_phys"] * def_rate[0],
                         npc["superArmorDurability"], t["eye_dist"], t["eye_angX"], t["eye_angY"], t["ear_dist"],

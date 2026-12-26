@@ -214,6 +214,7 @@ int chrstat_recalc(void)
             if (r) {
                 w->poise_dmg = r->x4 & 0xFFFF, w->types = (r->x4 >> 16) & 0xFF, w->guard_level = (r->x4 >> 24) & 0xF;
                 w->str_req = r->st[8];  /* properStrength (the heavy-weapon anims: player_weapon.c weapon_too_heavy) */
+                w->luck = r->x4 >> 28 & 1;
                 for (int e = 0; e < EL_COUNT; e++)
                     w->guard_cut[e] = r->st[12 + e];
                 w->guard_stab = r->x0;
@@ -247,9 +248,25 @@ int chrstat_recalc(void)
         }
     }
     c.valid = 1;
+    c.hum_at = prog.humanity;
     chr_stats = c;
     chrstat_select();
     return 1;
+}
+
+void chrstat_humanity(void)
+{
+    ChrStats *c = &chr_stats;
+    if (!c->valid || prog.humanity == c->hum_at)
+        return;
+    /* every element of their rating carries humanity_factor once (chrstat_weapon_ar): the ratio moves it exactly */
+    const float k = humanity_factor(prog.humanity) / humanity_factor(c->hum_at);
+    for (int h = 0; h < 2; h++)
+        for (int s = 0; s < 2; s++)
+            for (int e = 0; c->wep[h][s].luck && e < EL_COUNT; e++)
+                c->wep[h][s].ar[e] *= k, c->wep[h][s].ar2h[e] *= k;
+    c->hum_at = prog.humanity;
+    chrstat_select();
 }
 
 static void *boot_alloc(unsigned n) { return memalign(64, n); }
