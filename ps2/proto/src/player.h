@@ -89,13 +89,33 @@ typedef struct Player {
     float fwd_flick;       /* time since the stick went from the dead zone to forward (f212, kick / jump attack) */
     float prev_tilt;
     /* a backstab / riposte in progress (ThrowParam, combat_throw_hook): its target, damage time and motion value */
-    void *lock;            /* lock-on target (CombatChr), NULL none */
+    void *lock;            /* lock-on target (CombatChr), NULL none (DSR's lock byte, PlayerIns+0x1A0) */
+    void *lock_keep;       /* the target the locomotion still strafes on the frame after the lock dropped */
+    int lock_rel;          /* R3 let the lock go this frame: it drops at the next */
+    void *lock_soft;       /* not locked: last frame's best target (R3 takes it while it stays in range) */
+    void *lock_next;       /* the right stick's switch: the lock moves to it next frame */
+    int lock_pt, lock_keep_pt, lock_soft_pt, lock_next_pt;  /* which of the target's lock points (dummy 220-227) */
+    float lock_range;      /* LockCamParam chrLockRangeMaxRadius of the floor's row, blended 0.1 a frame (+0x152C) */
+    float lock_cool;       /* the switch's cooldown (LockTgtManImp +0x1440) */
+    float lock_dead_t;     /* the locked target's time since it died or fell past 0.5 m (DSR keeps it 0.8 s) */
     int hold_style, hold_req;  /* ESD f207 (1 one-handed, 3 the right weapon two-handed) / f104 request (0 none) */
     int switch_req;        /* ESD f109 this frame: 1 right weapon switch, 2 left (states 217 / 218) */
     float hitstop;         /* s the playing action anim stays frozen (AtkParam hitStopTime of a hit that landed) */
     int item_used;         /* ANIM_* + 1 of the item anim whose TAE 65 effect was applied, 0 none */
     float item_t;          /* its anim time then (a restart of the same anim re-arms it) */
     int strafe;            /* locked locomotion direction: 0 forward, 1 back, 2 left, 3 right */
+    int strafe_cls;        /* last frame's locked direction class (WalkAnim +0x13C), -1 none (standing, not locked) */
+    float strafe_a;        /* the move's angle from its class's clip direction (WalkAnim_Twist's A, rad): turns the
+                            * clip's motion onto the stick and the legs (player_draw) */
+    float twist;           /* the Master SpinJoint's angle (WalkAnim_Twist): closes on strafe_a while moving locked on,
+                            * on 0 otherwise, TWIST_RATE per 60 Hz frame; every root motion turns by it */
+    float look_t;          /* locked on: the target's heading from the facing, handed to the head and spine (TurnAnim
+                            * +0x68's T: player_draw); 0 otherwise (free movement zeroes it every frame) */
+    float twist_to;        /* the target handed to twist_step last frame */
+    int twist_on, twist_was; /* moving locked on (an A for the joint) this frame / last frame */
+    int twist_done;        /* stepped this frame (player_update clears it: one step a frame) */
+    float lock_ref;        /* locked on, standing: the facing the standing turn is measured from (TurnAnim +0x70) */
+    int lock_ref_on;       /* lock_ref set (TurnAnim +0x38) */
     void *throw_cc;
     float throw_hit_t, throw_corr;
     int throw_anim, throw_done;
@@ -110,6 +130,7 @@ typedef struct Player {
     /* Circle's stick memory (player.c roll_memory): the stick of the last frames (tilt, world heading, age in s),
      * the backstep armed at the press (stick centred), a step already fired this press, the roll's heading */
     float stick_mem_tilt[6], stick_mem_yaw[6], stick_mem_age[6];
+    float stick_mem_x[6], stick_mem_y[6];  /* the stick's own axes (lateral, forward) per frame: the locked roll's */
     int step_armed, step_fired, roll_yaw_set;
     float roll_yaw;
     /* the locomotion's clips as DSR's anim blender keeps them (player_loco.c lb_*): the standing clip, the loops, an
@@ -120,6 +141,7 @@ typedef struct Player {
         short anim;
         unsigned char out, fresh, born;  /* fading out; its fade started this frame (no fade yet); the clip itself
                                           * started this frame (no time yet) */
+        unsigned char held; /* an action the ESD left: its time stays, its last frame's root motion goes on */
         float t, e, blend, w0, w;  /* clip time, fade time, fade length, weight at the fade's start, weight now */
         float ya;       /* an action's: the facing its anim began at (its root motion's frame) */
     } lb[8];            /* (LB_MAX, player_i.h) */
@@ -139,6 +161,8 @@ typedef struct Player {
     float sync_w, sync_rate; /* its weight (f272), and the action's time rate that ends both at their blended length */
     int stand_stop;        /* the standing clip came from a stop: drawn as a00 804, then the idle (player_draw.c
                             * STOP_STAND) */
+    int stop_anim;         /* that stop's own clip (ANIM_STOP_B / L / R, a run strafe's), -1: a00 804 (a run's), -2: the
+                            * idle (a walk's) */
     float stand_t;         /* s since that standing clip came in */
     unsigned stand_serial; /* player_stand's count: the drawn pose starts afresh (no fade from the old spot) */
     float dash_t;          /* s in the dash loop (WalkAnim's dash timer: the jump, the dash quick turn) */
@@ -157,19 +181,35 @@ typedef struct Player {
 } Player;
 
 void player_init(Player *p);
-/* lock-on target position (feet), 0 when not locked */
+/* the lock-on target's lock point (its dummy poly on the posed model; DSR's facing and camera track it), 0 when not
+ * locked */
 int player_lock_target(const Player *p, float out[3]);
-/* The camera's yaw and pitch from this frame's right stick and the lock-on target (src/cam_input.c: the frame's input
- * phase, and the Lab's script runner) */
+/* The camera's view for this frame's move, and this frame's right stick and R3 for the camera's update after it
+ * (src/cam_input.c: the frame's input phase, and the Lab's script runner) */
 void cam_input(const Player *p, const Input *in, float *cam_yaw, float *cam_pitch, float dt);
 /* The yaw the body is drawn (and the weapon placed) at: the facing plus the turn lag (Player.yaw_lag) */
 float player_body_yaw(const Player *p);
 int player_move_set(void);                  /* MoveParam row of the load class: 0 / 5 / 10 / 15 */
 int player_regen_pct(const Player *p);      /* TAE 225 regen percent in force now (DSR ctx+0x9C) */
-/* The orbit camera behind the player (frame.c's simulate phase): the follow height (*cam_y) and wall pull-in
- * (*cam_dist) carried between frames, the eye and target out, then r_camera */
+/* DSR's follow camera after the player's move (frame.c's simulate phase; cam_input.c): the eye and target out, then
+ * r_camera. *cam_y = the smoothed player height, *cam_dist = the eye's distance from the target. A test script's camera
+ * (cam / tape ... cam) is placed as given instead */
 void cam_follow(const Player *p, float cam_yaw, float cam_pitch, float dt, int col_ok, float *cam_y, float *cam_dist,
                 V3 *eye, V3 *target);
+/* The camera's position as DSR's would show it (before the eye drawn is pulled in front of a wall for the near plane):
+ * the Lab's LAB_CAM rows */
+V3 cam_shown(void);
+/* The next frame's camera snaps behind the player (player_stand: spawns, respawns) */
+void cam_snap(void);
+/* Last frame's camera as the lock-on manager measures from it: the shown eye and the unit look direction; 0 before
+ * the first camera */
+int cam_view(float eye[3], float fwd[3]);
+/* The floor's LockCamParam row (player.c): v = lock range (m), camera distance (m), pivot height (m), the free pitch's
+ * lower limit (deg), the lock pitch shift ratio, the vertical field of view (deg); returns the row id (0 also before
+ * any floor), -1 without the game data */
+int player_lockcam(float v[6]);
+/* DSR's auto lock-on option (player.c): a lost target hands the lock to the best other one */
+extern int player_lock_auto;
 /* cam_yaw: camera heading, so stick input is camera-relative */
 void player_update(Player *p, const Input *in, float cam_yaw, float dt);
 void player_draw(const Player *p);
@@ -193,7 +233,8 @@ int player_event_anim_id(const Player *p);  /* the event anim playing (its a00 i
 /* Time of TAE 231 EzState message `msg` (the event Lua's OnCheckEzStateMessage) in anim `id`, -1 if it has none */
 float player_anim_message(int id, int msg);
 
-/* The pads' dead zones (cam_input.c): input_axis for one axis (the right stick), input_move for the left stick's
+/* The pads' dead zones (cam_input.c): input_axis for one axis (main.c's idle check; the right stick is read raw and
+ * scaled by the camera as DSR's), input_move for the left stick's
  * move vector from its raw x / y. main.c's pad read, the test scripts' stick and approach and the Lab's replay
  * all pass the left stick through input_move, so a script or a recorded trace plays like a real pad */
 float input_axis(float v);

@@ -20,10 +20,11 @@ Animations: the ESD essentials (ANIMS) + every anim id the variants' battle / lo
 for variants that use them.
 
 chr.bin (little-endian):
-  header  "DSRC", u32 version 13, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
+  header  "DSRC", u32 version 14, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
           u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone: it and its descendants
           are the guard pose layer; -1 none; parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
-          the bodies: horizontal distance from the root axis and height, radius included)                    (64 B)
+          the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks
+                                                                                                           (72 B)
   variant i32 npc, think, hp, logic, battle, anim_offset; u32 show_bits;
           f32 radius, height, turn deg/s, def_phys, poise (superArmorDurability),
           f32 eye_dist, eye_ang_x, eye_ang_y, ear_dist, ear_cut, near, mid, far, out, sight_forget, sound_forget (s),
@@ -31,7 +32,8 @@ chr.bin (little-endian):
           i32 team_type, f32 excel[24] (AI_EXCEL_THINK_PARAM_TYPE__*),
           f32 def_mag, def_fire, def_thunder (NpcParam), f32 def_slash, def_blow, def_thrust (NpcParam % adjustments of
           def_phys against typed attacks), f32 nose_dist, ear_ang_x, ear_ang_y (deg), i32 skip_arrival_visible_check
-          (NpcThinkParam nose_dist, ear_angX, ear_angY, skipArrivalVisibleCheck)                          (256 B)
+          (NpcThinkParam nose_dist, ear_angX, ear_angY, skipArrivalVisibleCheck), f32 weight (NpcParam, kg),
+          f32 lock_dist (NpcParam lockDist, m: the lock-on's extra radius), i32 pad[2]                    (272 B)
   anim    i32 id, f32 length s, u32 first window, u32 windows, u32 first root sample, u32 root samples,
           i32 first root height (-1 none: only anims with an IGNORE_GRAVITY window that move up or down)    (28 B)
   window  i16 type (ChrActionFlag id, -1 = attack hit, 10000 + id = TAE 231 event message), i16 bone A, i16 bone B, i16 damage level (AtkParam
@@ -52,6 +54,8 @@ chr.bin (little-endian):
           f32 axis_child[3], axis_parent[3] (the joint's twist axis in each body's frame),
           f32 cone (max angle between the two twist axes, rad), twist_min, twist_max (rad)                 (148 B)
   height  f32 root y at 30 fps from the anim start, one per root sample of the anims that have one
+  lock    the lock-on points: the FLVER's dummy polys 220-227 (LockTgtManImp's candidates, one per dummy), i16 skeleton
+          bone, i16 dummy id, f32 pos[3] in the bone's space                                               (16 B)
 Usage: export_chr.py <game dir> <chr id e.g. c2900> <map id> <out dir> [lod 0/1/2] [tex max px] [max bones]"""
 import math, os, struct, sys
 
@@ -419,11 +423,13 @@ def main():
     for r, pos, parent, attach in dummies(fb):
         dmy_by_ref.setdefault(r, (pos, parent, attach))
 
-    def dmy_local(ref_id):
-        """Dummy poly -> (skeleton bone, position in that bone's space)"""
-        if ref_id not in dmy_by_ref:
+    def dmy_local(ref_id, by_ref=None):
+        """Dummy poly -> (skeleton bone, position in that bone's space); by_ref: another table than the first of an
+        id's"""
+        by_ref = by_ref or dmy_by_ref
+        if ref_id not in by_ref:
             return 0, (0.0, 0.0, 0.0)
-        pos, parent, attach = dmy_by_ref[ref_id]
+        pos, parent, attach = by_ref[ref_id]
         world = pos
         if 0 <= parent < len(bw):
             t, q = bw[parent]
@@ -546,7 +552,7 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
     append_compact_anims(os.path.join(out_dir, "model.bin"), len(names), anims)
-    HDR, VAR, WIN = 64, 272, 116
+    HDR, VAR, WIN = 72, 272, 116
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
     win_off = anim_off + 28 * len(info)
@@ -568,13 +574,25 @@ def main():
         v += struct.pack("<24f", *think_values(t, npc))
         v += struct.pack("<9fi", npc["def_mag"], npc["def_fire"], npc["def_thunder"], npc["def_slash"], npc["def_blow"],
                          npc["def_thrust"], t["nose_dist"], t["ear_angX"], t["ear_angY"], t["skipArrivalVisibleCheck"])
-        v += struct.pack("<f3i", npc["weight"], 0, 0, 0)  # NpcParam weight (kg): the capsule push share (enemy.c)
+        # NpcParam weight (kg): the capsule push share (enemy.c); lockDist (m): the lock-on's extra radius (combat.c)
+        v += struct.pack("<2f2i", npc["weight"], npc["lockDist"], 0, 0)
         assert len(v) == VAR, len(v)
         var_blob += v
     spine = next((i for i, n in enumerate(names) if "spine" in n.lower()), -1)
     assert all(p < i for i, p in enumerate(parents)), f"{cid}: a parent after its child (enemy.c guard layer)"
-    hdr = struct.pack("<4s9Ii3I2f", b"DSRC", 13, len(info), len(windows), len(variants), anim_off, win_off, root_off,
-                      var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top)
+    # the lock-on points (FUN_140810180: one per dummy poly 220-227 the model has, every one of a repeated id; 228 is
+    # the camera's push-out sphere, not a point), after the root heights
+    locks = []
+    for r, pos, parent, attach in sorted((d for d in dummies(fb) if 220 <= d[0] <= 227), key=lambda d: d[0]):
+        dmy_by_ref_one = {r: (pos, parent, attach)}
+        locks.append((*dmy_local(r, dmy_by_ref_one), r))
+    if len(locks) > 8:
+        print(f"{cid}: {len(locks)} lock points, the first 8 kept (enemy.c COMBAT_LOCK_PTS)")
+        locks = locks[:8]
+    lock_off = rag_off + len(rag_blob) + 4 * len(roots_y)
+    hdr = struct.pack("<4s9Ii3I2f2I", b"DSRC", 14, len(info), len(windows), len(variants), anim_off, win_off, root_off,
+                      var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top, lock_off,
+                      len(locks))
     assert len(hdr) == HDR
     body = var_blob + b"".join(struct.pack("<if4Ii", *i) for i in info)
     body += b"".join(struct.pack("<4hi5f6ffi3ffi2i4f2f", t, ba, bb, lvl, arow, s, e, dmg, rad, poise, *pa, *pb, rate,
@@ -584,6 +602,8 @@ def main():
     body += b"".join(struct.pack("<3f", *r) for r in roots)
     body += rag_blob
     body += b"".join(struct.pack("<f", y) for y in roots_y)  # root heights: at rag_off + rag bodies * 148
+    body += b"".join(struct.pack("<2h3f", bone, r, *pos) for bone, pos, r in locks)
+    assert HDR + len(body) == lock_off + 16 * len(locks)
     with open(os.path.join(out_dir, "chr.bin"), "wb") as f:
         f.write(hdr + body)
     print(f"{cid}: {len(variants)} variants {[(n, t) for n, t, _, _ in variants]}, {shown} meshes, {len(mb.tris)} tris, "

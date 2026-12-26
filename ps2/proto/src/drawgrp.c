@@ -27,8 +27,12 @@ typedef struct {
     const unsigned char *chunk_ent;  /* per chunk: 1 + index into ent, 0 none */
     unsigned n_ents, gen;
     unsigned char ent_off[256];  /* per switched entity: hidden (from the list below at generation gen) */
+    const short (*lcam)[2];    /* CLCM: per collision mask, the part's LockCamParamID 1 / 2 (NULL: none in this file) */
 } Dg;
 static Dg dg[DG_INST];
+/* the LockCamParamIDs of the collision part under the player (dg_player; kept while there is no floor, forgotten when
+ * the boot area's dg.bin is set up) */
+static int floor_lc[2] = {-1, -1};
 
 /* DG_SHARED (default on; make DEFS=-DDG_SHARED=0 = each block follows its own floor, the old rule): DSR compares every
  * loaded map's pieces with the DrawGroups of the one collision part under the player, whichever map it is in. The maps
@@ -87,6 +91,8 @@ int dg_block_init(int k, const void *blob, unsigned size, unsigned chunks, unsig
     memset(d, 0, sizeof *d);
     d->cur = -1;
     shown_gen++;
+    if (k == 0)
+        floor_lc[0] = floor_lc[1] = -1;
     ChunkFile f;
     unsigned np, nc, ncd, ntd, nch, nen, nce;
     char name[24];
@@ -101,6 +107,8 @@ int dg_block_init(int k, const void *blob, unsigned size, unsigned chunks, unsig
     d->chars = chunk_get(&f, ID('C', 'H', 'R', 'S'), 1, &nch);
     d->ent = chunk_get(&f, ID('E', 'N', 'T', 'S'), 1, &nen);
     d->chunk_ent = chunk_get(&f, ID('C', 'H', 'E', 'N'), 1, &nce);
+    unsigned nlc;
+    d->lcam = chunk_opt(&f, ID('C', 'L', 'C', 'M'), 1, &nlc);
     if (!h || !d->piece || !d->coll || !d->chunk_dg || !d->tri_dg || !d->chars || !d->ent || !d->chunk_ent ||
         np != 16 * h->pieces || nc != 16 * h->colls || ncd != h->chunks || ntd != h->tris || nch != sizeof(DgChar) * h->chars ||
         nen != 4 * h->ents || nce != h->chunks || h->chunks < chunks || h->tris != col_tris || h->pieces > 256) {
@@ -111,6 +119,8 @@ int dg_block_init(int k, const void *blob, unsigned size, unsigned chunks, unsig
         d->cur = -1;
         return 0;
     }
+    if (d->lcam && nlc != 4 * h->colls)
+        d->lcam = NULL;
     d->n_chars = h->chars;
     d->n_pieces = h->pieces;
     d->n_chunks = h->chunks;
@@ -194,7 +204,10 @@ void dg_floor(int k, int tri)
     }
     if (d->tri_dg[tri] == d->cur)
         return;
+    const int same = d->cur >= 0 && !memcmp(d->coll[d->cur], c, sizeof cs);  /* (another part's LockCamParam only) */
     d->cur = d->tri_dg[tri];
+    if (same)
+        return;
     printf("drawgrp: %d: groups %08x %08x %08x %08x\n", k, c[0], c[1], c[2], c[3]);  /* tests compare builds by it */
     dg_apply(d, c);
 }
@@ -369,6 +382,8 @@ int dg_same_map(int j, int k)
 }
 
 
+void dg_floor_lockcam(int ids[2]) { ids[0] = floor_lc[0], ids[1] = floor_lc[1]; }
+
 int dg_player(V3 feet, ColHit *hit)
 {
     ColHit h;
@@ -425,6 +440,11 @@ int dg_player(V3 feet, ColHit *hit)
             }
         }
         dg_floor(k, h.tri);  /* the shown draw groups follow the same collision part (TECH_DEBT area-5) */
+        const Dg *d = &dg[k];
+        if (d->n_chunks && (unsigned)h.tri < d->n_tris) {  /* and the camera's and the lock-on's LockCamParam row */
+            floor_lc[0] = d->lcam ? d->lcam[d->tri_dg[h.tri]][0] : -1;
+            floor_lc[1] = d->lcam ? d->lcam[d->tri_dg[h.tri]][1] : -1;
+        }
     }
     /* a block outside the area group of the floor's block (drawgrp.c DG_SHARED; every block without one) takes its
      * draw groups from its own collision under the player: at a seam both blocks' collisions overlap (DSR's

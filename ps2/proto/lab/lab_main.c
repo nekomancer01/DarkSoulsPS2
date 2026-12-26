@@ -327,11 +327,27 @@ static void run_script(unsigned max_frames, int states)
             LAB_COUNT("pad (no menu open: no effect)");
         test_input(&in, &pl, &yaw, &pitch, dt, 0);
         cam_input(&pl, &in, &yaw, &pitch, dt);
+        {   /* LAB_CAM=1: the camera's yaw / pitch each frame (comparing the port's own camera with a recording's) */
+            static int cam = -1;
+            if (cam < 0)
+                cam = getenv("LAB_CAM") && *getenv("LAB_CAM") == '1';
+            if (cam)
+                printf("camrow %u %.4f %.4f\n", frame, yaw, pitch);
+        }
         test_mb.shot_ack = test_mb.shot_seq;  /* shots: nothing to capture, the host answers at once */
         if (!test_frozen()) {
             unsigned f = frame;
             step();
             frame = f;
+            if (getenv("LAB_CAM") && *getenv("LAB_CAM") == '1') {  /* (the camera this frame's follow placed) */
+                const V3 c = cam_shown();
+                printf("cameye %u %.4f %.4f %.4f\n", frame, c.x, c.y, c.z);
+                float lp[3];
+                if (pl.lock && player_lock_target(&pl, lp))  /* the lock target's lock point (DSR's lock byte) */
+                    printf("locktgt %u %.3f %.3f %.3f\n", frame, lp[0], lp[1], lp[2]);
+                float lc[6];
+                printf("lockcam %u row %d range %.3f\n", frame, player_lockcam(lc), pl.lock_range);
+            }
         } else {
             world_step(), lab_dg_step();  /* (frame.c: the world phase runs on frozen frames too) */
         }

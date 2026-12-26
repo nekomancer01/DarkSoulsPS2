@@ -58,6 +58,9 @@ unsigned dg_state_hash(void);
  * the blocks outside the floor's group follow their own floor). Returns the map instance of the floor (-1: no floor,
  * or one in no instance) and its hit in *hit (map_set_floor: the fog follows the same part). */
 int dg_player(V3 feet, ColHit *hit);
+/* The LockCamParamID 1 / 2 of the collision part dg_player last found under the player (MSB; -1 none, and without
+ * dg.bin's CLCM): the follow camera's and the lock-on's row (cam_input.c, player.c) */
+void dg_floor_lockcam(int ids[2]);
 /* instances k and j are blocks of one map (world.c world_map; no world: the one map) */
 int dg_same_map(int j, int k);
 

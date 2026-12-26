@@ -60,7 +60,9 @@ float loop_len(int anim) { return (anims[anim].nroot - 1) / 30.0f; }
 
 void turn_toward(Player *p, float target, float dt)
 {
-    float d = wrap(target - p->yaw), step = (p->gait == 0 ? TURN_WALK : TURN_OTHER) * dt;
+    /* (locked on, TurnAnim turns at TURN_OTHER walking too: live DSR lk_lockmove_walk90, R3 mid-walk swings the facing
+     * to the target at 12 deg a frame) */
+    float d = wrap(target - p->yaw), step = (p->gait == 0 && !p->lock && !p->lock_keep ? TURN_WALK : TURN_OTHER) * dt;
     p->yaw = wrap(p->yaw + (d > step ? step : d < -step ? -step : d));
 }
 
@@ -125,6 +127,38 @@ const int loco_anim_2h[4][3] = {{ANIM_WALK_2H, ANIM_RUN_2H, ANIM_DASH_2H},
                                        {ANIM_WALK_M_2H, ANIM_RUN_M_2H, ANIM_DASH_M_2H},
                                        {ANIM_WALK_H_2H, ANIM_RUN_H_2H, ANIM_DASH_H},
                                        {ANIM_WALK_H_2H, ANIM_WALK_H_2H, ANIM_WALK_H_2H}};
+
+/* locked on, the directional loops per movement set (MoveParam rows 0 / 5 / 10 / 15 walkF / B / L / R and
+ * dashF / B / L / R; the overloaded row walks only) */
+const int strafe_anim[4][2][4] = {
+    {{ANIM_WALK, ANIM_WALK_B, ANIM_WALK_L, ANIM_WALK_R}, {ANIM_RUN, ANIM_RUN_B, ANIM_RUN_L, ANIM_RUN_R}},
+    {{ANIM_WALK_M, ANIM_WALK_M_B, ANIM_WALK_M_L, ANIM_WALK_M_R},
+     {ANIM_RUN_M, ANIM_RUN_M_B, ANIM_RUN_M_L, ANIM_RUN_M_R}},
+    {{ANIM_WALK_H, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R},
+     {ANIM_RUN_H, ANIM_RUN_H_B, ANIM_RUN_H_L, ANIM_RUN_H_R}},
+    {{ANIM_WALK_H, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R},
+     {ANIM_WALK_H, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R}}};
+
+/* two-handed, a10's own (live DSR lk_2h_walk_90 / lk_2h_run_90: 100203 / 100503; forward the two-handed loops) */
+const int strafe_anim_2h[4][2][4] = {
+    {{ANIM_WALK_2H, ANIM_WALK_2H_B, ANIM_WALK_2H_L, ANIM_WALK_2H_R},
+     {ANIM_RUN_2H, ANIM_RUN_2H_B, ANIM_RUN_2H_L, ANIM_RUN_2H_R}},
+    {{ANIM_WALK_M_2H, ANIM_WALK_M_2H_B, ANIM_WALK_M_2H_L, ANIM_WALK_M_2H_R},
+     {ANIM_RUN_M_2H, ANIM_RUN_M_2H_B, ANIM_RUN_M_2H_L, ANIM_RUN_M_2H_R}},
+    {{ANIM_WALK_H_2H, ANIM_WALK_H_2H_B, ANIM_WALK_H_2H_L, ANIM_WALK_H_2H_R},
+     {ANIM_RUN_H_2H, ANIM_RUN_H_2H_B, ANIM_RUN_H_2H_L, ANIM_RUN_H_2H_R}},
+    {{ANIM_WALK_H_2H, ANIM_WALK_H_2H_B, ANIM_WALK_H_2H_L, ANIM_WALK_H_2H_R},
+     {ANIM_WALK_H_2H, ANIM_WALK_H_2H_B, ANIM_WALK_H_2H_L, ANIM_WALK_H_2H_R}}};
+
+int is_side_strafe(int a)
+{
+    for (int s = 0; s < 3; s++)
+        for (int g = 0; g < 2; g++)
+            if (a == strafe_anim[s][g][2] || a == strafe_anim[s][g][3] || a == strafe_anim_2h[s][g][2] ||
+                a == strafe_anim_2h[s][g][3])
+                return 1;
+    return 0;
+}
 
 int loco_gait(int a)
 {
@@ -192,8 +226,8 @@ void lb_push(Player *p, int kind, int anim, float t, int now)
 {
     const float blend = lb_blend_of(kind, anim);
     struct LocoClip *m = lb_main(p);
-    if (kind == 0)  /* a stop's standing clip: a00 804 for the pose (player_draw STOP_STAND) */
-        p->stand_stop = 1, p->stand_t = 0;
+    if (kind == 0)  /* a stop's standing clip: a00 804 for the pose (player_draw STOP_STAND), or a run strafe's own */
+        p->stand_stop = 1, p->stand_t = 0, p->stop_anim = anim;
     if (!m && p->nlb == 0) {  /* standing at full weight: it becomes a clip, fading out */
         p->lb[0] = (struct LocoClip){.kind = 0, .anim = -1, .w = 1};
         p->nlb = 1;
@@ -224,6 +258,10 @@ void lb_step(Player *p, float dt, float *dx, float *dz, int act)
         steps = 1;
     const float sub = dt / steps;
     *dx = *dz = 0;
+    /* (a held action moves on only under a moving loop: into standing DSR stops dead, live cv_crow_125_jump) */
+    int looping = 0;
+    for (int i = 0; i < p->nlb; i++)
+        looping |= p->lb[i].kind == 1 && !p->lb[i].out;
     for (int s = 0; s < steps; s++) {
         float sx = 0, sz = 0, wsum = 0;
         for (int i = 0; i < p->nlb; i++) {
@@ -240,20 +278,36 @@ void lb_step(Player *p, float dt, float *dx, float *dz, int act)
                     loop_step(c->anim, c->t, sub, &f, &d);
                 else if (c->kind == 3)  /* (the guard's lowering: weight, no motion) */
                     f = d = 0;
+                else if (c->kind == 0 && c->anim >= 0) {  /* a run strafe's stop clip: its root motion, facing frame */
+                    float f0, s0, f1, s1;
+                    root_at(c->anim, c->t, &f0, &s0), root_at(c->anim, c->t + sub, &f1, &s1);
+                    f = f1 - f0, d = s1 - s0;
+                }
+                else if (c->kind == 2 && c->held) {  /* (DSR's pool: the action's time stays where the ESD left it
+                                                      * while it fades, the motion going on at its last frame's) */
+                    if (looping) {
+                        float f0, s0, f1, s1;
+                        root_at(c->anim, c->t - sub, &f0, &s0), root_at(c->anim, c->t, &f1, &s1);
+                        f = f1 - f0, d = s1 - s0;
+                    }
+                }
                 else if (c->kind == 2) {
                     float f0, s0, f1, s1;
                     root_at(c->anim, c->t, &f0, &s0), root_at(c->anim, c->t + sub, &f1, &s1);
                     f = f1 - f0, d = s1 - s0;
                 }
-                c->t += sub;
+                if (!(c->kind == 2 && c->held))
+                    c->t += sub;
             }
             const float u = c->blend > 0 ? c->e / c->blend : 1;
             c->w = c->out ? c->w0 * (1 - smooth01(u)) : smooth01(u);
-            if (c->kind == 1 && p->strafe < 2)
+            if (c->kind == 1 && !IS_SIDE_STRAFE(c->anim))
                 d = 0;
             if (act && c->out)  /* (under an ESD action the fading clips move nothing: pool byte +0x7C 0, live) */
                 continue;
-            const float y = c->kind == 2 ? c->ya : p->yaw, sy = sinf(y), cy = cosf(y);
+            /* (every clip's motion turns by the Master twist: locked on, a loop moves along the stick) */
+            const float y = (c->kind == 2 ? c->ya : p->yaw) + p->twist, sy = sinf(y),
+                        cy = cosf(y);
             sx += c->w * (sy * f + cy * d), sz += c->w * (cy * f - sy * d), wsum += c->w;
         }
         wsum = wsum > LB_WMIN ? wsum : LB_WMIN;
@@ -264,7 +318,8 @@ void lb_step(Player *p, float dt, float *dx, float *dz, int act)
             if (!(p->lb[i].out && !p->lb[i].fresh && p->lb[i].e >= p->lb[i].blend))
                 p->lb[n++] = p->lb[i];
         p->nlb = n;
-        if (n == 1 && p->lb[0].kind == 0 && !p->lb[0].out && p->lb[0].e >= p->lb[0].blend)
+        if (n == 1 && p->lb[0].kind == 0 && !p->lb[0].out && p->lb[0].e >= p->lb[0].blend &&
+            (p->lb[0].anim < 0 || p->lb[0].t >= loop_len(p->lb[0].anim)))  /* (a stop clip: its motion to its end) */
             p->nlb = 0;
     }
 }

@@ -83,6 +83,7 @@ int enemy_entity_msg(int entity, int msg);  /* EMEVD 4[08] */
 int enemy_entity_warp(int entity, const float pos[3], float yaw);  /* EMEVD 2004[41] on a character */  /* s, 0 = not placed / the anim is not in its chr.bin */
 int enemy_entity_kill(int entity, int award);
 int enemy_kill_near(V3 p, float r);  /* test hook: enemies within r die (ragdoll tests) */
+int enemy_warp_near(const float at[3], const float to[3], int set_yaw, float yaw, int fall);  /* chrwarp / chrdrop */
 /* A hit of hp from the player (test scripts: "ev chr ID damage HP"); 1 if it has such a character */
 int enemy_entity_damage(int entity, int hp);
 /* ev_chr.c: its record for that entity was created (placed characters read it from then on) */
@@ -90,6 +91,9 @@ struct EvChr;
 void enemy_entity_bind(int entity, struct EvChr *c);
 /* Totals for the HUD: enemies updated / drawn this frame */
 extern int enemy_active, enemy_drawn;
+/* test scripts' "ai 0": every character's logic off, as DSR's debug flag ChrDbg AllNoUpdateAI (they stand where they
+ * are, their ESD still runs): a still lock-on target for the comparison takes */
+extern int enemy_ai_all_off;
 
 /* combat_throw_hook: start the enemy side of a player backstab / riposte (ThrowParam), see enemy.c */
 #include "combat.h"

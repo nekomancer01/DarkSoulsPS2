@@ -83,11 +83,6 @@ static void pad_setup(void)
     pad_ok = 1;
 }
 
-static float axis(unsigned char v)
-{
-    return input_axis((v - 128) / 127.0f);
-}
-
 /* Returns 1 if the pad produced any input this frame */
 static int pad_input(Input *in, unsigned short *prev)
 {
@@ -105,8 +100,8 @@ static int pad_input(Input *in, unsigned short *prev)
     unsigned short btn = 0xFFFF ^ st.btns;
     in->raw_x = fmaxf(-1, (st.ljoy_h - 128) / 127.0f), in->raw_y = fminf(1, -(st.ljoy_v - 128) / 127.0f);
     input_move(in->raw_x, in->raw_y, &in->mx, &in->my);
-    in->cx = axis(st.rjoy_h);
-    in->cy = axis(st.rjoy_v);
+    in->cx = fmaxf(-1, (st.rjoy_h - 128) / 127.0f);  /* (as read: the camera's own dead zone, cam_input.c) */
+    in->cy = fmaxf(-1, (st.rjoy_v - 128) / 127.0f);
     /* the d-pad as in DSR: left / right switch the hand's weapon, down cycles the quick items, up the spells */
     in->dpad = ((btn & PAD_UP) && !(*prev & PAD_UP) ? 1 : 0) | ((btn & PAD_DOWN) && !(*prev & PAD_DOWN) ? 2 : 0) |
                ((btn & PAD_LEFT) && !(*prev & PAD_LEFT) ? 4 : 0) | ((btn & PAD_RIGHT) && !(*prev & PAD_RIGHT) ? 8 : 0);
@@ -120,7 +115,7 @@ static int pad_input(Input *in, unsigned short *prev)
     if ((btn & PAD_CROSS) && !(*prev & PAD_CROSS))
         event_action();  /* DSR's action button (ObjActs, treasures, fog walls: src/event.c) */
     *prev = btn;
-    return btn || in->mx || in->my || in->cx || in->cy;
+    return btn || in->mx || in->my || input_axis(in->cx) || input_axis(in->cy);
 }
 
 /* F9: Z-only clear at the start of the map chain (PATH2, no gsKit queue / DMA wait): the sky dome covers every pixel,
