@@ -209,6 +209,8 @@ void combat_unregister(CombatChr *c)
     for (int i = 0; i < COMBAT_MAX_CHRS; i++)
         if (chrs[i] == c)
             chrs[i] = 0;
+    sp_clear(c);  /* (its effects and bullets name it: none outlives it) */
+    bullet_forget(c);
 }
 
 /* FUN_1402d9660: per element the defence curve FUN_1402d9890 of (attack, defence) times the element's rates, floored
@@ -920,7 +922,10 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         if (aiming)
             yaw = atan2f(view[0], view[2]), pitch = asinf(view[1] > 1 ? 1 : view[1] < -1 ? -1 : view[1]);
         const int locked = !aiming && p->lock && combat_lock_point((const CombatChr *)p->lock, p->lock_pt, aim);
-        if (bullet_launch(&o, id, pos, yaw, pitch, locked ? aim : 0) && bow)
+        const int got = bullet_launch(&o, id, pos, yaw, pitch, locked ? aim : 0);
+        if (!got && mp > 0)
+            weapon_wear(p, hand, -mp);  /* (no bullet left, the pool full: the durability spent at the event back) */
+        if (got && bow)
             bow_shot_taken(p, hand);
     }
     bullet_update(dt);

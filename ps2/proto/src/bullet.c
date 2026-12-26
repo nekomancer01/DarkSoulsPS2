@@ -31,7 +31,7 @@ enum { END_LIFE, END_CHR, END_MAP };
 
 typedef struct {
     unsigned mask;            /* combat slots hit (combat_sweep_list) */
-    float when[32];           /* bullet time each was hit (dmgHitRecordLifeTime lets it be hit again after) */
+    float when[32];           /* clock_s when each was hit (dmgHitRecordLifeTime lets it be hit again after) */
     int users;
 } HitList;
 
@@ -50,6 +50,7 @@ typedef struct {
 } Bullet;
 
 static Bullet pool[BULLET_MAX];
+static float clock_s;  /* bullet time for the hit lists (a chain's bullets share a list: one clock, not each one's age) */
 static HitList lists[LISTS];
 BulletStats bullet_stats;
 
@@ -150,8 +151,11 @@ static int launches(int cond, int why)
 
 static void end(Bullet *b, int why)
 {
-    if (b->o.ammo && why == END_MAP && b->row.child <= 0 && (b->row.life < 0 || b->age < b->row.life)) {
+    if (b->o.ammo && why == END_MAP && b->row.child <= 0 && b->row.life >= 0 && b->age < b->row.life) {
         b->stuck = 1;  /* an arrow / bolt stays in the map (ASSUMED: for the rest of its life) */
+        if (b->list >= 0 && lists[b->list].users > 0)  /* (it hits nothing more: its hit list goes) */
+            lists[b->list].users--;
+        b->list = -1;
         bullet_stats.ended++, bullet_stats.last_reason = why;
         memcpy(bullet_stats.last_pos, b->pos, 12);
         if (test_active())
@@ -253,7 +257,8 @@ static void step(Bullet *b, float dt)
     b->fall -= (in_range ? r->grav_in : r->grav_out) * dt;
     float prev[3], to[3];
     memcpy(prev, b->pos, 12);
-    if ((r->follow == 1 || r->follow == 2) && b->o.pos) {
+    const int riding = (r->follow == 1 || r->follow == 2) && b->o.pos;
+    if (riding) {
         /* FollowType 1 / 2 (Wait state): on the shooter, 2 snapped to its root each frame (READ: FUN_140424c50; the
          * root anchor INFERRED; the Stone Greatsword's ring); 1's eased fan offset is not modelled (no weapon uses it) */
         for (int k = 0; k < 3; k++)
@@ -267,7 +272,9 @@ static void step(Bullet *b, float dt)
     const float rad = r->r1 > r->r0 && r->spread > 0 ? r->r0 + (r->r1 - r->r0) * fminf(1, b->age / r->spread) : r->r0;
     /* the map: the segment flown (its centre line); not for the rows that pass through it */
     ColHit h;
-    if (!r->pen_map && col_ray(prev, to, COL_SOLID, &h)) {
+    /* (not a bullet riding its shooter: its path is the shooter's, from the dummy poly down to the feet on the floor
+     * on its first frame, then along the floor) */
+    if (!r->pen_map && !riding && col_ray(prev, to, COL_SOLID, &h)) {
         /* it stops just off the surface (the normal faces the ray's start): a bullet it launches from there does not
          * meet the same face at once (col_ray is two-sided; a shot leaving the face would end where it starts) */
         for (int k = 0; k < 3; k++)
@@ -291,7 +298,7 @@ static void step(Bullet *b, float dt)
     HitList *L = &lists[b->list];
     if (r->rehit > 0)
         for (int i = 0; i < 32; i++)
-            if ((L->mask >> i & 1) && b->age - L->when[i] >= r->rehit)
+            if ((L->mask >> i & 1) && clock_s - L->when[i] >= r->rehit)
                 L->mask &= ~(1u << i);
     CombatAttack atk;
     unsigned got = 0;
@@ -300,12 +307,12 @@ static void step(Bullet *b, float dt)
             touch(b, prev, b->pos, rad, &got);
         for (int i = 0; i < 32; i++)
             if (got >> i & 1)
-                L->when[i] = b->age;
+                L->when[i] = clock_s;
     } else {
         const int n = combat_sweep_list(prev, b->pos, rad, &atk, &L->mask, &got);
         for (int i = 0; i < 32; i++)
             if (got >> i & 1) {
-                L->when[i] = b->age;
+                L->when[i] = clock_s;
                 if (r->sp > 0)  /* spEffectId0 with the damage */
                     sp_apply(combat_chr(i), b->o.variation, r->sp, SP_ENEMY);
             }
@@ -323,6 +330,7 @@ void bullet_update(float dt)
 {
     if (dt <= 0)
         return;
+    clock_s += dt;
     /* (a bullet launched by an end this frame first moves next frame: it starts where its launcher ended) */
     int n = 0, idx[BULLET_MAX];
     for (int i = 0; i < BULLET_MAX; i++)
@@ -347,6 +355,13 @@ int bullet_uses_variation(int variation)
         if (pool[i].live && pool[i].o.variation == variation)
             return 1;
     return 0;
+}
+
+void bullet_forget(const CombatChr *c)
+{
+    for (int i = 0; c && i < BULLET_MAX; i++)
+        if (pool[i].live && pool[i].o.src == c)
+            drop(&pool[i]);
 }
 
 void bullet_clear(void)

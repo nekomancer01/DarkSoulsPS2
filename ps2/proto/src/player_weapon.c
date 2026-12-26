@@ -85,10 +85,11 @@ void weapon_wear(const Player *p, int h, int n)
 {
     const ItemWeapon *w;
     InvItem *e = sel_entry(p, h == HAND_L ? 0 : 1, &w);
-    if (!w || !e || n <= 0)
+    if (!w || !e || !n)
         return;
-    const int wear = e->wear + n;
-    e->wear = wear > w->dur_max ? w->dur_max : wear;
+    const int wear = e->wear + n;  /* (n < 0: given back) */
+    e->wear = wear > w->dur_max ? w->dur_max : wear < 0 ? 0 : wear;
+    progress_touch();  /* (the autosave's change count) */
 }
 
 /* ---- the anim table (player_anims.h) ---- */

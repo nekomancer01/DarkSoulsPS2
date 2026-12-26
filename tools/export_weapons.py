@@ -299,7 +299,16 @@ def main():
                  bytes(SET_MAX - len(l)))
     add("index", chunkfile.pack("WIDX", [("HAND", 1, hand)]))
     # (the budget before the pack: a failed check leaves no weapons.pak that a later make would take as up to date)
-    over = budget(P, hands, ent)
+    # a held bow / crossbow loads its two ammo slots' variations and their bullets' models too (src/weapres.c wanted)
+    ammo = {}
+    for i, (_, f) in P["EquipParamWeapon"].items():
+        if i % 1000 == 0 and f["weaponCategory"] in (13, 14):  # arrows (a bow's, 10), bolts (a crossbow's, 11)
+            v = f["behaviorVariationId"]
+            bs = {b for k in beh if 100000000 + v * 1000 <= k < 100000000 + v * 1000 + 1000
+                  and beh[k][1]["refType"] == 1 for b in export_combat.bullet_chain(bl, beh[k][1]["refId"])}
+            keys = {f"v{v:05d}"} | {f"m{bmodels[b][0]:04d}" for b in bs if b in bmodels}
+            ammo.setdefault(10 if f["weaponCategory"] == 13 else 11, []).append(keys)
+    over = budget(P, hands, ent, ammo)
     if not over:
         pack.main([out] + items, log=lambda s: None)
     elif os.path.exists(out):
@@ -326,16 +335,24 @@ def region_kb():
     return int(m.group(1))
 
 
-def budget(P, hands, ent):
+def budget(P, hands, ent, ammo=None):
     """The region must hold any loadout's held weapons (src/weapres.c never reads them into the heap: a held weapon
     waits for room): over every right x left pairing, the right weapon's held-right sets and the left one's held-left
-    sets (shared sets once) plus both models and variations, each entry in whole 4 KB pages. Over the region: the build
-    fails (1). The rest of the region is the d-pad swap's prefetch and an old weapon's anims still playing."""
+    sets (shared sets once) plus both models and variations, each entry in whole 4 KB pages; a held bow / crossbow also
+    its two ammo slots' variations and bullet models (ammo: {weapon category: [entry keys of one ammo]}), the heaviest
+    pair. Over the region: the build fails (1). The rest of the region is the d-pad swap's prefetch and an old weapon's
+    anims still playing."""
     pg = lambda n: (n + 4095) // 4096 * 4  # noqa: E731  (KB)
+    kb = lambda keys: sum(pg(ent[k]) for k in keys)  # noqa: E731
+    worst_ammo = {}
+    for cat, kinds in (ammo or {}).items():
+        ks = [k & set(ent) for k in kinds]
+        worst_ammo[cat] = max((ks[a] | ks[b] for a in range(len(ks)) for b in range(a, len(ks))), key=kb, default=set())
     def need(w, f, side):
         pre = "s" if side == "R" else "l"
         e = {f"{pre}{s:03d}" for s in hands.get(w, ([], []))[0 if side == "R" else 1]}
         e |= {f"m{f['equipModelId']:04d}", f"v{f['behaviorVariationId']:05d}"}
+        e |= worst_ammo.get(f["weaponCategory"], set())
         return {k for k in e if k in ent}
     ws = weapon_moves.all_weapons(P)
     R = [(w, need(w, f, "R")) for w, f in ws if f["rightHandEquipable"]]
@@ -343,9 +360,9 @@ def budget(P, hands, ent):
     worst, at = 0, None
     for rw, re_ in R:
         for lw, le in L:
-            kb = sum(pg(ent[k]) for k in re_ | le)
-            if kb > worst:
-                worst, at = kb, (rw, lw)
+            n = kb(re_ | le)
+            if n > worst:
+                worst, at = n, (rw, lw)
     room = region_kb()
     print(f"weapons budget: the heaviest loadout {at[0]} + {at[1]} needs {worst} KB of the {room} KB region "
           f"({room - worst} KB for the prefetch and the anims still playing)")

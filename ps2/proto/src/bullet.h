@@ -33,6 +33,7 @@ void bullet_update(float dt);  /* flight, hits, ends and the bullets they launch
 int bullet_live(void);         /* bullets in flight (tests) */
 int bullet_uses_variation(int variation);  /* a live bullet flies by this variation's rows (weapres keeps it) */
 void bullet_clear(void);       /* all gone (area change, respawn) */
+void bullet_forget(const CombatChr *c);  /* c is going (combat_unregister): its bullets go with it */
 
 /* Tests / HUD: the latest launch and end */
 typedef struct { int launched, ended, hits, last_id; float last_pos[3]; int last_reason; } BulletStats;
