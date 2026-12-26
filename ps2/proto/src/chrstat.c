@@ -182,11 +182,12 @@ int chrstat_recalc(void)
     /* both weapon slots of each hand (the active one is picked by chrstat_select) */
     for (int h = 0; h < 2; h++)
         for (int k = 0; k < 2; k++) {
-            u32 id = equip_item(h == HAND_R ? (k ? EQ_WEP_R2 : EQ_WEP_R1) : (k ? EQ_WEP_L2 : EQ_WEP_L1));
+            const u32 eq = equip_item(h == HAND_R ? (k ? EQ_WEP_R2 : EQ_WEP_R1) : (k ? EQ_WEP_L2 : EQ_WEP_L1));
+            const u32 id = eq ? eq : ITEM_WEAPON | ITEM_FISTS;  /* (an empty hand fights with Fists, as in DSR) */
             ChrWep *w = &c.wep[h][k];
-            w->id = id;
+            w->id = eq;
             chrstat_weapon_ar(id, w->ar);
-            /* two-handed: STR x 1.5 (ASSUMED: DS1's rule, capped at 99; the exe's adjustment was not found) */
+            /* two-handed: STR x 1.5 (FUN_1402db170: STR x 0x141A2B5D0 = 1.5; ASSUMED the cap at 99) */
             int str = prog.stats[ST_STR];
             prog.stats[ST_STR] = str * 3 / 2 > 99 ? 99 : str * 3 / 2;
             chrstat_weapon_ar(id, w->ar2h);
@@ -194,6 +195,7 @@ int chrstat_recalc(void)
             const ItemRow *r = id ? item_row(id) : 0;
             if (r) {
                 w->poise_dmg = r->x4 & 0xFFFF, w->types = (r->x4 >> 16) & 0xFF, w->guard_level = (r->x4 >> 24) & 0xF;
+                w->str_req = r->st[8];  /* properStrength (the heavy-weapon anims: player_weapon.c weapon_too_heavy) */
                 for (int e = 0; e < EL_COUNT; e++)
                     w->guard_cut[e] = r->st[12 + e];
                 w->guard_stab = r->x0;

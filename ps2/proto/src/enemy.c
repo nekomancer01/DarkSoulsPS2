@@ -2675,7 +2675,7 @@ int enemy_throw_try(const float pos[3], float yaw, ThrowStart *out)
                     continue;
                 e->thrown = 1, e->parried_t = 0;
                 start_action(e, r->def_anim, 0, 0.1f, 0);
-                *out = (ThrowStart){&e->cc, r->atk_anim, r->hit_t, (float)r->corr, atan2f(-dx, -dz)};
+                *out = (ThrowStart){&e->cc, r->atk_anim, atan2f(-dx, -dz)};
                 printf("enemy: %s %s by the player (row def %d, anims %d / %d)\n", e->ct->name,
                        r->type == 0 ? "backstabbed" : "riposted", r->def_chr, r->atk_anim, r->def_anim);
                 return 1;

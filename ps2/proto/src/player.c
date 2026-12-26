@@ -38,6 +38,7 @@
 #include "sound.h"
 #include "world.h"
 #include "player_i.h"
+#include "weapres.h"
 #include "drawgrp.h"
 
 /* Action costs come from the ESD itself: c1_1001(n) = AddStamina (FUN_14038dae0 case 0x3E9), rolls -30, backstep
@@ -255,9 +256,9 @@ float win_start(int anim, int type)
  * ASSUMED (the old crossfade's) */
 #define POSE_BLEND_NONE 0.15f
 
-/* The action's stamina leaves when its first AttackBehavior / PCBehavior event fires (the exporter's STAMINA_AT
- * window), as in DSR (live trace: a23 3000's 20 at 0.534 s, its event at 0.533 s; TECH_DEBT esd-3); an action cut
- * before that event never pays. Anims with a cost but no such window pay at the start. */
+/* The action's stamina leaves at each AttackBehavior / PCBehavior event as it fires, that event's row (live trace: a23
+ * 3000's 20 at 0.534 s, its event at 0.533 s; a two-event attack pays twice: Ghost Blade R2 a120 3300 15 + 15, live
+ * DSR 2026-12-11; TECH_DEBT esd-3); an action cut before an event never pays it (stamina_due_tick) */
 
 void start_anim(Player *p, PlayerState st, int anim, int stamina_cost)
 {
@@ -277,11 +278,8 @@ void start_anim(Player *p, PlayerState st, int anim, int stamina_cost)
     p->loco_cut = 0;
     p->turning = 0; /* (an action cuts a large turn short; the turn sets it again after starting its anim) */
     p->anim_src = 2;  /* the engine, unless the ESD's command marks it (player_esd_cmd) */
-    p->stamina_due = 0;
-    if (stamina_cost > 0 && win_start(anim, STAMINA_AT) > 0)
-        p->stamina_due = stamina_cost;
-    else
-        set_stamina(p, p->stamina - stamina_cost);
+    anim_set_hand(p, HAND_R);  /* (the ESD's c1_3 sets the requested hand after this) */
+    p->stamina_due = stamina_cost > 0, p->stamina_paid = 0;
 }
 
 /* Locked on, standing (TurnAnim FUN_14039FCC0's standing path): the reference facing is taken on the first standing
@@ -296,7 +294,8 @@ void lock_turn(Player *p, float want)
     if (ad < LOCK_TURN_MIN)
         return;
     /* (the side by the clips' own rotation: the one that turns the way the target is) */
-    const int small[2] = {ANIM_LOCK_TURN_L, ANIM_LOCK_TURN_R}, large[2] = {ANIM_LOCK_TURN_LL, ANIM_LOCK_TURN_LR};
+    const int small[2] = {loco_clip(p, ANIM_LOCK_TURN_L), loco_clip(p, ANIM_LOCK_TURN_R)},
+              large[2] = {loco_clip(p, ANIM_LOCK_TURN_LL), loco_clip(p, ANIM_LOCK_TURN_LR)};
     const int *set = ad < LOCK_TURN_LARGE ? small : large;
     int a = set[0];
     if (model_anim(anims[set[0]].id) < 0 || model_anim(anims[set[1]].id) < 0)
@@ -346,7 +345,7 @@ int playing_anim(const Player *p)
 /* For combat.c: the TAE id of the attack animation playing, or -1 */
 int player_attack_anim(const Player *p)
 {
-    return p->state == ST_ATTACK ? anims[p->anim].id : -1;
+    return p->state == ST_ATTACK ? p->anim : -1;
 }
 
 int esd_action(const Player *p) { return p->state == ST_ATTACK || p->state == ST_ROLL || p->state == ST_JUMP; }
@@ -358,8 +357,8 @@ int esd_action(const Player *p) { return p->state == ST_ATTACK || p->state == ST
 static int guard_up(const Player *p)
 {
     /* (and the lowering's first frame: the pool's byte goes back to 1 a frame after the release, live) */
-    return p->ovl_anim >= 0 && ((p->ovl_anim != ANIM_GUARD_END && p->ovl_anim != ANIM_GUARD_MOVE_END) ||
-                                p->ovl_t < HALF_DSR_FRAME);
+    const int o = anim_base(p->ovl_anim);
+    return p->ovl_anim >= 0 && ((o != ANIM_GUARD_END && o != ANIM_GUARD_MOVE_END) || p->ovl_t < HALF_DSR_FRAME);
 }
 
 /* c1_12's second clip (the landings: 1755 with 1760 by the equip load). DSR's f272 (FUN_1403607B0) is the load
@@ -604,21 +603,62 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         }
     }
     memset(p->trig, 0, sizeof p->trig);
+    /* R1 with a catalyst / talisman / flame in the right hand (two-handing the left one: that one) casts: slot 2, not
+     * 0 / 7 (FUN_140396860: byte +0x86 from the right weapon's cast flags, not a bow / crossbow); no spells yet, so
+     * group 1 state 132 plays the failed cast c1_3(3, 6299 + f249 x 100) (live DSR: a right catalyst's R1 is a00
+     * 6399, no stamina). INFERRED: the cast button is R1 (FUN_1401a4140, encrypted) */
+    const ItemWeapon *rw = hand_weapon(p->hold_style == 2 ? HAND_L : HAND_R);
+    const int cast_r = rw && (rw->flags & WF_CAST) && rw->category != 10 && rw->category != 11;
     /* R1 also counts in the air: group 0's fall loop (state 15) turns it into the plunging attack (19 / 20) */
-    if (p->state != ST_DEAD && in->r1)
+    if (p->state != ST_DEAD && in->r1 && !cast_r)
         p->trig[REQ_R1] = 1;
-    /* held buttons (FUN_140396860: R1 -> 0 / 7, R2 -> 5, L1 -> 1 / 21, L2 -> 19) and their hold time (manipulator
+    /* held buttons (FUN_140396860: R1 -> 0 / 7, R2 -> 5, L1 / L2 below) and their hold time (manipulator
      * +0xF0[slot]); a press is held now and not last frame. R1's press stays the r1 edge above. */
     memcpy(p->pad_prev, p->pad_held, sizeof p->pad_held);
     memset(p->pad_held, 0, sizeof p->pad_held);
-    if (in->r1_held || in->r1)
+    if ((in->r1_held || in->r1) && !cast_r)
         p->pad_held[REQ_R1] = 1;
+    if ((in->r1_held || in->r1) && cast_r)
+        p->pad_held[REQ_CAST_R] = 1;
     if (in->r2_held)
         p->pad_held[REQ_R2] = 1;
-    if (in->l1_held)
-        p->pad_held[REQ_L1] = p->pad_held[REQ_GUARD] = 1;
-    if (in->l2_held)
-        p->pad_held[REQ_L2] = 1;
+    {
+        /* L1 / L2 by the left weapon W (two-handing: the held one; an empty hand: Fists), FUN_140396860: with a cast
+         * flag (not two-handing the right weapon) L1 casts (slot 3, no spells yet) and sets nothing else; L1 guards
+         * (1 + 21) when W can guard or the player two-hands, and is the left attack's 51 unless W can guard (two-handing
+         * a weapon without enableGuard sets both: 51 is cleared only by W's guard flag, the two-handed guard comes
+         * from FUN_140326300, hold style 2 / 3); L2 parries (20) when W can parry, else 52; 19 (state 55: the left-hand attack) = 51 || 52. INFERRED: the cast button is L1 (the
+         * manipulator's cast test FUN_1401A42A0 is in the encrypted pad range) */
+        const ItemWeapon *w = hand_weapon(p->hold_style == 3 ? HAND_R : HAND_L);
+        const int f = w ? w->flags : 0, two = p->hold_style == 2 || p->hold_style == 3;
+        const int cast = (f & WF_CAST) && p->hold_style != 3 && in->l1_held;
+        if (cast) {
+            p->pad_held[REQ_CAST_L] = 1;
+        } else {
+            const int guard_w = (f & WF_GUARD) && in->l1_held, parry = (f & WF_PARRY) && in->l2_held;
+            p->pad_held[REQ_L1] = p->pad_held[REQ_GUARD] = (unsigned char)(two && in->l1_held) || guard_w;
+            p->pad_held[REQ_L1_ATK] = !guard_w && in->l1_held;
+            p->pad_held[REQ_L2] = parry;
+            p->pad_held[REQ_L2_ATK] = !parry && in->l2_held;
+            p->pad_held[REQ_L_ATK] = p->pad_held[REQ_L1_ATK] || p->pad_held[REQ_L2_ATK];
+        }
+    }
+    /* the casting hand, ctx+0x1DC bit 9 (f249; the failed cast 6299 + 100 x it): while no cast plays (bit 8 clear, or
+     * bit 19), a right cast request sets it, a left one clears it (FUN_140378d00, each frame; its +0x1A3 / +0xBB /
+     * +0xBC request-buffer conditions are not modelled) */
+    if (!(p->ctx_1dc >> 8 & 1) || (p->ctx_1dc & 0x80000)) {
+        if (p->pad_held[REQ_CAST_R])
+            p->ctx_1dc |= 1u << 9;
+        else if (p->pad_held[REQ_CAST_L])
+            p->ctx_1dc &= ~(1u << 9);
+    }
+    if (!weapres_held_ready()) {  /* a held weapon's anims / rows still load (weapres.c): no weapon input yet */
+        static const unsigned char wslots[] = {REQ_R1, REQ_R1_STEP, REQ_R2, REQ_L1, REQ_GUARD, REQ_L2, REQ_L_ATK,
+                                               REQ_L1_ATK, REQ_L2_ATK, REQ_CAST_L, REQ_CAST_R};
+        for (unsigned i = 0; i < sizeof wslots; i++)
+            p->pad_held[wslots[i]] = 0;
+        p->trig[REQ_R1] = 0;
+    }
     for (int i = 0; i < REQ_SLOTS; i++)
         p->hold_time[i] = p->pad_held[i] ? (p->pad_prev[i] ? p->hold_time[i] + dt : 0) : -1;
     /* d-pad (DSR): down cycles the quick items (the HUD slot keeps its fixed icon, hud-3), up the attuned spells
@@ -629,6 +669,11 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     if (in->triangle)
         p->hold_req = p->hold_style == 3 ? 1 : 3;
     if (p->hold_req == p->hold_style)
+        p->hold_req = 0;
+    /* fists (motion 42) are not two-handed: c0000 group 1's hold change branch answers f104 3 with f225(1) == 42 (2 with
+     * f225(0) == 42) by state 0, the hold style unchanged; a request left standing would take that branch every frame,
+     * ahead of the attacks below it */
+    if ((p->hold_req == 3 && hand_motion(HAND_R) == 42) || (p->hold_req == 2 && hand_motion(HAND_L) == 42))
         p->hold_req = 0;
     if (in->dpad & 2)
         chrstat_cycle_quick();
@@ -642,7 +687,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     if (in->square && p->state != ST_FALL && p->state != ST_DEAD && !p->airborne)
         p->trig[14] = 1;
     if (p->state != ST_FALL && p->state != ST_DEAD && !p->airborne) {
-        static const unsigned char slots[] = {REQ_R2, REQ_L1, REQ_GUARD, REQ_L2};
+        static const unsigned char slots[] = {REQ_R2,    REQ_L1,     REQ_GUARD,  REQ_L2,    REQ_L_ATK,
+                                              REQ_L1_ATK, REQ_L2_ATK, REQ_CAST_R, REQ_CAST_L};
         for (unsigned i = 0; i < sizeof slots; i++)
             if (p->pad_held[slots[i]] && !p->pad_prev[slots[i]])
                 p->trig[slots[i]] = 1;
@@ -671,11 +717,11 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         !p->airborne) {
         ThrowStart ts;
         float pos[3] = {p->pos.x, p->pos.y, p->pos.z};
-        int a = combat_throw_hook(pos, p->yaw, &ts) ? anim_for(1, ts.atk_anim) : -1;
+        int a = throw_able(p) && combat_throw_hook(pos, p->yaw, &ts) ? anim_for(p, 1, ts.atk_anim) : -1;
         if (a >= 0) {
             p->yaw = ts.yaw;
             start_anim(p, ST_ATTACK, a, 0);
-            p->throw_cc = ts.cc, p->throw_hit_t = ts.hit_t, p->throw_corr = ts.corr, p->throw_anim = a;
+            p->throw_cc = ts.cc, p->throw_anim = a;
             p->throw_done = 0;
             p->trig[REQ_R1] = 0, p->latch[REQ_R1] = 0;
         }
@@ -692,17 +738,24 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             p->ovl_anim = -1;
     }
     p->guarding = p->ovl_anim >= 0 && p->motion_mode == 11 && !esd_action(p);
-    /* throw in progress: the thrower is invincible (ASSUMED, TAE flags 67 / 68 of the anim are not read) and the
-     * damage lands at its ThrowAttackBehavior time: AR x atkPhysCorrection / 100, through i-frames and guards */
+    /* throw in progress: the thrower is invincible (ASSUMED, TAE flags 67 / 68 of the anim are not read) and each
+     * of its ThrowAttackBehavior windows deals its damage at its start: AR x that judge's atkPhysCorrection / 100,
+     * through i-frames and guards (the axes' and greatswords' backstabs have two: judges 500 and 501) */
     if (p->throw_cc && (p->state != ST_ATTACK || p->anim != p->throw_anim))
-        p->throw_cc = 0;
-    if (p->throw_cc && !p->throw_done && p->t >= p->throw_hit_t) {
+        p->throw_cc = 0, p->throw_anim = -1;
+    for (int w = 0; p->throw_cc && w < anims[p->throw_anim].nwin && w < 64; w++) {
+        const Window *tw = &anims[p->throw_anim].win[w];
+        if (tw->type > THROW_J || tw->type <= THROW_J - JUDGE_MAX || p->t < tw->start || (p->throw_done >> w & 1))
+            continue;
+        p->throw_done |= 1ull << w;
+        const int corr = combat_hand_phys_corr(HAND_R, THROW_J - tw->type);
+        if (corr < 0)
+            continue;
         static int win = 0x7E000000;
-        CombatAttack atk = {.team = TEAM_PLAYER, .phys = combat_player_ar(), .atk_phys_rate = p->throw_corr / 100,
+        CombatAttack atk = {.team = TEAM_PLAYER, .phys = combat_player_ar(), .atk_phys_rate = corr / 100.0f,
                             .window = win++, .is_throw = 1};
         atk.src_pos[0] = p->pos.x, atk.src_pos[1] = p->pos.y, atk.src_pos[2] = p->pos.z;
         combat_apply((CombatChr *)p->throw_cc, &atk);
-        p->throw_done = 1;
     }
     /* item use: the item anim's TAE 65 ConsumeCurrentGoods window applies the quick item once per play of the anim
      * (Estus: a charge for goods 201's heal; drinking again restarts 7586, so a restart re-arms it). Not while an
@@ -730,8 +783,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                    prog.estus);
         }
     }
-    /* parry: the Parry AttackBehavior window of the parry anim (export_player.py records AttackBehaviors as type -1) */
-    p->parrying = esd_action(p) && p->anim == ANIM_PARRY && in_window(p->anim, -1, p->t);
+    /* parry: an AttackBehavior window of AttackType 64 "Parry" (export_player.py PARRY_AT; the shields' a48 5100) */
+    p->parrying = esd_action(p) && in_window(p->anim, PARRY_AT, p->t);
 
     int ticked = 0, land_ended = 0;
     if (respawn_src && p->hp >= 0) {  /* hp restored without a respawn (test god, regen) */
@@ -758,9 +811,9 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
              * death in the air), 6170 (98, lethal landing), 6173 (100, died on a short landing) */
             /* a death on the ground (enemy hit, hurt): the ESD's death anim, once it ends with the player on the floor
              * (ASSUMED: DSR fades to the load after YOU DIED, TECH_DEBT a4-4) */
-            int ended = p->t >= anims[p->anim].length;
-            if (ended && (p->anim == ANIM_FALL_DEATH_LAND || p->anim == ANIM_ESD_FALL_IMPACT_END ||
-                          p->anim == ANIM_ESD_LAND_DEATH_END || (p->hp < 0 && !p->airborne && !anims[p->anim].loop))) {
+            int ended = p->t >= anims[p->anim].length, base = anim_base(p->anim);
+            if (ended && (base == ANIM_FALL_DEATH_LAND || base == ANIM_ESD_FALL_IMPACT_END ||
+                          base == ANIM_ESD_LAND_DEATH_END || (p->hp < 0 && !p->airborne && !anims[p->anim].loop))) {
                 respawn(p);
                 old = p->pos;  /* constrain() below resolves from the spawn, not the death site */
             }
@@ -802,7 +855,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                     ya = p->yaw - ry0 + p->twist;
         float df = (f1 - f0) * keep, ds = (s1 - s0) * keep, sy = sinf(ya), cy = cosf(ya);
         p->yaw = wrap(p->yaw + ry1 - ry0);
-        if (p->nlb && (p->anim == ANIM_DASH_STOP || p->anim == ANIM_DASH_STOP_M || IS_QTURN(p->anim))) {
+        if (p->nlb && (anim_base(p->anim) == ANIM_DASH_STOP || anim_base(p->anim) == ANIM_DASH_STOP_M ||
+                       IS_QTURN(p->anim))) {
             /* the loops still fading under 511 (the dash stop) or 640 (the quick turn): the clips' mean (under 640,
              * an ESD action, without the fading loops: lb_step's act, as DSR's pool excludes them) */
             float dx, dz;
@@ -813,13 +867,13 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             p->pos.x += sy * df + cy * ds, p->pos.z += cy * df - sy * ds;
         }
         if (p->turning) {  /* the large turn (a00 620): the stick is not read until its move cancel or its end */
-            const float cut = win_start(ANIM_TURN, FLAG_MOVE_CANCEL);
+            const float cut = win_start(p->anim, FLAG_MOVE_CANCEL);
             if (moving && cut >= 0 && p->t > cut + HALF_DSR_FRAME) {
                 /* the rest snaps (the drawn body follows at the turn rate); the walk or the run at full speed by the
                  * stick (live DSR fc_walk_180: the walk loop at its own speed from the cut), a dead stop when the
                  * stick is let go (loco_cut) */
                 face_snap(p, stick_yaw);
-                const int run = loco_set(p)[move_set()][p->gait == 1 ? 1 : 0];
+                const int run = LOCO_ANIM(p, move_set(), p->gait == 1 ? 1 : 0);
                 /* (its time from the next frame: this frame moves by 620's root motion alone, live DSR 1.07 m/s) */
                 p->lb[0] = (struct LocoClip){.kind = 1, .anim = (short)run, .born = 1, .t = 0, .e = 1, .blend = 1,
                                              .w = 1};
@@ -842,9 +896,13 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             p->state = ST_IDLE, land_ended = 1;
     }
 
-    /* an event anim has no ESD state to end it: it ends with its TAE (a loop plays until another one replaces it) */
+    /* an event anim has no ESD state to end it: it ends with its TAE (a loop plays until another one replaces it); nor
+     * has a throw (the engine plays it: combat_throw_hook): it ends with its clip. (It ran on for ever: the next R1
+     * was lost) */
     if (player_event_anim_playing(p) && p->t >= anims[p->anim].length && !anims[p->anim].loop)
         p->state = ST_IDLE;
+    if (p->throw_cc && p->state == ST_ATTACK && p->anim == p->throw_anim && p->t >= anims[p->anim].length)
+        p->state = ST_IDLE, p->throw_cc = 0, p->throw_anim = -1;
     if (!player_event_anim_playing(p))
         event_anim = -1;
     int quick_set = 0;  /* a quick turn asked for this frame: the next ESD step's f211 / f253 */
@@ -866,17 +924,18 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             /* from standing, the stick more than 135 deg away: the large turn a00 620 (TURN_LARGE), its first frame's
              * root motion now (DSR turns and moves from the frame the stick is pushed): the turn from the facing it
              * starts at, always the same way (620's root yaw) whichever side the stick is on */
-            start_anim(p, ST_LAND, ANIM_TURN, 0);
+            const int turn = loco_clip(p, ANIM_TURN);
+            start_anim(p, ST_LAND, turn, 0);
             p->turning = 1;
             float f1, s1;
-            root_at(ANIM_TURN, dt, &f1, &s1);
+            root_at(turn, dt, &f1, &s1);
             p->pos.x += sinf(p->yaw) * f1 + cosf(p->yaw) * s1, p->pos.z += cosf(p->yaw) * f1 - sinf(p->yaw) * s1;
-            p->yaw = wrap(p->yaw + root_yaw_at(ANIM_TURN, dt)), p->t = dt;
-            p->loco = loco_set(p)[move_set()][1], p->loco_t = 0;
+            p->yaw = wrap(p->yaw + root_yaw_at(turn, dt)), p->t = dt;
+            p->loco = LOCO_ANIM(p, move_set(), 1), p->loco_t = 0;
             if (!ticked)
                 stamina_tick(p, -1, 0, dt);
         } else if (moving && p->esd_loco) {
-            int loco = loco_set(p)[move_set()][dashing ? 2 : p->gait == 1 ? 1 : 0];
+            int loco = LOCO_ANIM(p, move_set(), dashing ? 2 : p->gait == 1 ? 1 : 0);
             /* locked on (not dashing): face the target and strafe with the movement set's MoveParam walk / dash
              * F / B / L / R (strafe_anim) */
             float tp[3], face = stick_yaw;
@@ -890,7 +949,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                 /* (WalkAnim plays the dash only in the forward class: locked on, Circle held with the stick to the
                  * side runs the strafe on, live DSR lk_dash_90: a00 503 after the roll, Circle still held) */
                 if (dashing && cls != 0)
-                    dashing = 0, loco = loco_set(p)[move_set()][p->gait == 1 ? 1 : 0];
+                    dashing = 0, loco = LOCO_ANIM(p, move_set(), p->gait == 1 ? 1 : 0);
             }
             if (!dashing && cls >= 0) {
                 face = atan2f(tp[0] - p->pos.x, tp[2] - p->pos.z);
@@ -904,7 +963,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                 static const float class_dir[4] = {0, PI, -PI / 2, PI / 2};
                 p->strafe_a = wrap(wrap(stick_yaw - p->yaw) - class_dir[p->strafe]);
                 /* (two-handed: a10's, the forward class its loops: live DSR lk_2h_walk_0 / _90 walk a10 200 / 203) */
-                loco = strafe_set(p)[move_set()][p->gait == 1][p->strafe];
+                loco = STRAFE_ANIM(p, move_set(), p->gait == 1, p->strafe);
             }
             const int cls_last = p->strafe_cls;
             p->strafe_cls = !dashing && (p->lock || p->lock_keep) ? p->strafe : -1;
@@ -978,7 +1037,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             p->pos.x += dx, p->pos.z += dz;
             if (!ticked)
                 stamina_tick(p, p->loco, fmodf(p->loco_t, loop_len(p->loco)), dt);
-        } else if (p->state == ST_MOVE && IS_DASH(p->loco) && model_anim(anims[dash_stop_anim()].id) >= 0) {
+        } else if (p->state == ST_MOVE && IS_DASH(p->loco) && model_anim(anims[dash_stop_anim(p)].id) >= 0) {
             /* the stick centred mid-dash: DSR's dash stop a00 511 (regen held by its TAE 225 window, its own root
              * motion, a move cancel from 0.267 s), played as the landings are (engine-driven, ESD actions replace it).
              * Letting go of Circle while still moving just runs on (live DSR trace; TECH_DEBT gameplay-14). 511 is a
@@ -986,7 +1045,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
              * frame) */
             twist_step(p, 0, 1, dt);
             struct LocoClip keep[LB_MAX];
-            const int nkeep = p->nlb, stop = dash_stop_anim();
+            const int nkeep = p->nlb, stop = dash_stop_anim(p);
             memcpy(keep, p->lb, sizeof keep);
             start_anim(p, ST_LAND, stop, 0);
             memcpy(p->lb, keep, sizeof keep), p->nlb = nkeep;
@@ -1012,14 +1071,13 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                 /* (a run strafe's: its own stop clip, 804 + the class, with root motion, its time from this frame as
                  * the dash stop's: live DSR, a00 807 at 1/60 on the release frame) */
                 int stop = -1, walk = 0;  /* (every movement set's run strafes: the medium set's the same way, live) */
+                const int ma = m->kind == 1 ? anim_base(m->anim) : -1, mset = anims[m->anim].key / 10000;
                 for (int s = 0; s < 3 && m->kind == 1; s++) {
-                    walk |= m->anim == loco_anim[s][0] || m->anim == loco_anim_2h[s][0];
-                    for (int c = 0; c < 4; c++) {  /* (two-handed: a10's 805-807) */
-                        walk |= m->anim == strafe_anim[s][0][c] || m->anim == strafe_anim_2h[s][0][c];
-                        if (c && m->anim == strafe_anim[s][1][c])
-                            stop = ANIM_STOP_B + c - 1;
-                        if (c && m->anim == strafe_anim_2h[s][1][c])
-                            stop = ANIM_STOP_2H_B + c - 1;
+                    walk |= ma == loco_anim[s][0];
+                    for (int c = 0; c < 4; c++) {  /* (from the strafe's own set: two-handed, a10's 805-807) */
+                        walk |= ma == strafe_anim[s][0][c];
+                        if (c && ma == strafe_anim[s][1][c])
+                            stop = loco_clip_in(LOCO_SET(mset) ? mset : 0, ANIM_STOP_B + c - 1);
                     }
                 }
                 if (guard_up(p))  /* (under the guard the stop is dead: live DSR lk_guard_run_90, no 807 step) */
@@ -1065,6 +1123,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     if (p->on_map)
         constrain(p, old);
     esd_step(p, in, dt);
+    weapres_update(p);  /* the weapons the equipment holds now: loads, drops, the held ones' textures (weapres.c) */
     if (quick_set)
         p->quick_turn = quick_set;
 }

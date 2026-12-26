@@ -19,6 +19,8 @@ static unsigned char *core;   /* items.bin */
 static const Goods *goods;
 static const Ammo *ammo;
 static int ngoods, nammo;
+static const ItemWeapon *wepn;  /* items.bin WEPN (optional): per base weapon row, sorted */
+static int nwepn;
 static unsigned desc_off, icons_off, icons_size;
 static unsigned char *icon_head; /* icons.bin's first bytes: its header and id table (icon_ids points into it) */
 static const u16 *icon_ids;   /* icons.bin's IDS chunk */
@@ -66,6 +68,9 @@ int items_init(void)
         goods = chunk_get(&f, CHUNK_ID('G', 'O', 'O', 'D'), 1, &n1);
         ammo = chunk_get(&f, CHUNK_ID('A', 'M', 'M', 'O'), 1, &n2);
         icon_map = chunk_get(&f, CHUNK_ID('I', 'C', 'M', 'P'), 1, &n3);
+        unsigned n4 = 0;
+        wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 1, &n4);  /* (older items.bin: none) */
+        nwepn = wepn ? n4 / sizeof(ItemWeapon) : 0;
     }
     if (!core || !goods || !ammo || !icon_map) {
         printf("items: items.bin missing or bad\n");
@@ -119,6 +124,24 @@ static const Goods *find_goods(u32 row)
         if (goods[m].row == row)
             return &goods[m];
         if (goods[m].row < row)
+            lo = m + 1;
+        else
+            hi = m - 1;
+    }
+    return 0;
+}
+
+const ItemWeapon *item_weapon(u32 id)
+{
+    if (ITEM_CAT(id) != ITEM_WEAPON || !nwepn)
+        return 0;
+    u32 row = ITEM_ROW(id) - ITEM_ROW(id) % 1000;  /* the base row: infusions and upgrades share it */
+    int lo = 0, hi = nwepn - 1;
+    while (lo <= hi) {
+        int m = (lo + hi) / 2;
+        if (wepn[m].row == row)
+            return &wepn[m];
+        if (wepn[m].row < row)
             lo = m + 1;
         else
             hi = m - 1;

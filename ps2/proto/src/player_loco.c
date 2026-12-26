@@ -118,15 +118,12 @@ int move_set(void)
 }
 
 /* The locomotion loops of each movement set (MoveParam walkF / dashF / superDash of rows 0 / 5 / 10; row 15 has no
- * run or dash: it walks the heavy walk) and the gait of a loop (ESD f219: 1 walk, 2 run, 3 dash) */
+ * run or dash: it walks the heavy walk) and the gait of a loop (ESD f219: 1 walk, 2 run, 3 dash). As a00's anims:
+ * DSR plays the ids from the weapon's locomotion set (FUN_140325f70 weaponSel 2: two-handing the Longsword, a10; live
+ * DSR, the two-handed run is key 100500 and lk_2h_walk_90 / lk_2h_run_90 play 100203 / 100503), LOCO_ANIM /
+ * STRAFE_ANIM / loco_clip; where that set has no such id, a00's (a10 has no heavy dash 770 in the port) */
 const int loco_anim[4][3] = {{ANIM_WALK, ANIM_RUN, ANIM_DASH}, {ANIM_WALK_M, ANIM_RUN_M, ANIM_DASH_M},
                                     {ANIM_WALK_H, ANIM_RUN_H, ANIM_DASH_H}, {ANIM_WALK_H, ANIM_WALK_H, ANIM_WALK_H}};
-
-/* two-handing plays the a10 set (export_player.py WALK_2H ..; a10 has no heavy dash: a00's 770) */
-const int loco_anim_2h[4][3] = {{ANIM_WALK_2H, ANIM_RUN_2H, ANIM_DASH_2H},
-                                       {ANIM_WALK_M_2H, ANIM_RUN_M_2H, ANIM_DASH_M_2H},
-                                       {ANIM_WALK_H_2H, ANIM_RUN_H_2H, ANIM_DASH_H},
-                                       {ANIM_WALK_H_2H, ANIM_WALK_H_2H, ANIM_WALK_H_2H}};
 
 /* locked on, the directional loops per movement set (MoveParam rows 0 / 5 / 10 / 15 walkF / B / L / R and
  * dashF / B / L / R; the overloaded row walks only) */
@@ -139,40 +136,30 @@ const int strafe_anim[4][2][4] = {
     {{ANIM_WALK_H, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R},
      {ANIM_WALK_H, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R}}};
 
-/* two-handed, a10's own (live DSR lk_2h_walk_90 / lk_2h_run_90: 100203 / 100503; forward the two-handed loops) */
-const int strafe_anim_2h[4][2][4] = {
-    {{ANIM_WALK_2H, ANIM_WALK_2H_B, ANIM_WALK_2H_L, ANIM_WALK_2H_R},
-     {ANIM_RUN_2H, ANIM_RUN_2H_B, ANIM_RUN_2H_L, ANIM_RUN_2H_R}},
-    {{ANIM_WALK_M_2H, ANIM_WALK_M_2H_B, ANIM_WALK_M_2H_L, ANIM_WALK_M_2H_R},
-     {ANIM_RUN_M_2H, ANIM_RUN_M_2H_B, ANIM_RUN_M_2H_L, ANIM_RUN_M_2H_R}},
-    {{ANIM_WALK_H_2H, ANIM_WALK_H_2H_B, ANIM_WALK_H_2H_L, ANIM_WALK_H_2H_R},
-     {ANIM_RUN_H_2H, ANIM_RUN_H_2H_B, ANIM_RUN_H_2H_L, ANIM_RUN_H_2H_R}},
-    {{ANIM_WALK_H_2H, ANIM_WALK_H_2H_B, ANIM_WALK_H_2H_L, ANIM_WALK_H_2H_R},
-     {ANIM_WALK_H_2H, ANIM_WALK_H_2H_B, ANIM_WALK_H_2H_L, ANIM_WALK_H_2H_R}}};
-
 int is_side_strafe(int a)
 {
+    a = anim_base(a);
     for (int s = 0; s < 3; s++)
         for (int g = 0; g < 2; g++)
-            if (a == strafe_anim[s][g][2] || a == strafe_anim[s][g][3] || a == strafe_anim_2h[s][g][2] ||
-                a == strafe_anim_2h[s][g][3])
+            if (a == strafe_anim[s][g][2] || a == strafe_anim[s][g][3])
                 return 1;
     return 0;
 }
 
 int loco_gait(int a)
 {
+    a = anim_base(a);
     for (int s = 0; s < 3; s++)
         for (int g = 0; g < 3; g++)
-            if (loco_anim[s][g] == a || loco_anim_2h[s][g] == a)
+            if (loco_anim[s][g] == a)
                 return g + 1;
     return 1;  /* (not a loop of the sets: the lock-on strafes walk / run B / L / R, which f219 counts as walking) */
 }
 
 /* The dash stop by movement set: the light set's a00 511, the medium and heavy sets' 761 (live DSR's anim pool: the
  * dashes 760 and 770 both fade into it, there is no 771; it holds regen to 1.333 s against 511's 1.0, its move cancel
- * from 0.8 s). The overloaded set does not dash */
-int dash_stop_anim(void) { return move_set() >= 1 ? ANIM_DASH_STOP_M : ANIM_DASH_STOP; }
+ * from 0.8 s), from the locomotion set. The overloaded set does not dash */
+int dash_stop_anim(const Player *p) { return loco_clip(p, move_set() >= 1 ? ANIM_DASH_STOP_M : ANIM_DASH_STOP); }
 
 int player_move_set(void)
 {

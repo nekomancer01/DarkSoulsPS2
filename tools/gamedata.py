@@ -148,15 +148,21 @@ def header(name, structs, record, defines=(), doc=""):
     return text.replace(f"#define {guard}\n", f"#define {guard}\n#define {name.upper()}_LAYOUT 0x{lid:08x}u\n", 1), lid
 
 
-def write(out, name, record, value):
-    """Write the blob for exporter `name` (its module's HEADER() gives the layout id)"""
+def blob(name, record, value):
+    """The blob of a record of exporter `name`'s header (its module's HEADER() gives the layout id): its main record
+    or another record type of the same header (a weapon set's AnimSet, export_weapons.py)"""
     mod = _module(name)
     _, lid = mod.HEADER()
     w = Writer()
     o = w.place(record)
     assert o == HDR
     w.put(record, value, o)
-    data = w.finish(lid)
+    return w.finish(lid)
+
+
+def write(out, name, record, value):
+    """Write the blob for exporter `name` (its module's HEADER() gives the layout id)"""
+    data = blob(name, record, value)
     os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
     with open(out, "wb") as f:
         f.write(data)

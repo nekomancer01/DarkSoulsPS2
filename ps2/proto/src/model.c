@@ -42,7 +42,8 @@ typedef struct {
  * MAX_ANIMS): a fixed 64 dropped every player anim past the 64th at load (they drew in the bind pose) */
 typedef struct MdlAnim {
     int id, frames, fps, nrot, ntra, stride;
-    const PackedBone *data;  /* full anims: frames * bones; compact: the base pose */
+    int vr;  /* the VR layout (tools/anim_vr.py): data -> its body */
+    const PackedBone *data;  /* full anims: frames * bones; compact: the base pose; VR: the body */
     const unsigned char *rot, *tra;
     const unsigned char *fdata;
     unsigned a_off, a_len;  /* the anim's bytes in the model.bin (mdl_compact copies them) */
@@ -61,6 +62,7 @@ struct Model {
      * hdr->anims entries (heap, with apg) */
     MdlAnim *anims;
     int nanims;
+    BoneLocal *vref;  /* VR anims: the bind pose as floats, unit quaternions (NULL: unpacked per sample) */
     GSTEXTURE tex[MAX_TEX];
     int ntex;
     /* the textures drawn with: tex, or a larger array (mdl_tex_capacity: breakable texture sets, objects.c) owned when
@@ -507,6 +509,48 @@ static int skin_step(Model *m, unsigned budget)
 }
 
 static Model *load_begin(const void *blob, const Model *tex);
+static void unpack(const PackedBone *b, BoneLocal *o);
+
+/* One anim entry of a model.bin's anim section (or of a clip list, mdl_clips_add): fills a, returns the next entry.
+ * Full: u32 id, frames, frames x bones PackedBone; compact (frames bit 31): u8 fps, rotated, translated, pad, their
+ * bone ids, base pose, frames; VR (frames bit 30, tools/anim_vr.py): u32 bytes, the body */
+static const unsigned char *anim_parse(MdlAnim *a, const unsigned char *p, unsigned bones)
+{
+    const unsigned *h = (const unsigned *)p;
+    a->id = h[0];
+    a->fps = 30, a->vr = 0, a->rot = a->tra = a->fdata = NULL, a->nrot = a->ntra = a->stride = 0;
+    if (h[1] & 0x40000000) {
+        a->frames = h[1] & 0x3FFFFFFF, a->vr = 1;
+        a->data = (const PackedBone *)(p + 12);
+        return p + 12 + h[2];
+    }
+    a->frames = h[1] & 0x7FFFFFFF;
+    if (!(h[1] & 0x80000000)) {
+        a->data = (const PackedBone *)(p + 8);
+        return p + 8 + a->frames * bones * sizeof(PackedBone);
+    }
+    a->fps = p[8], a->nrot = p[9], a->ntra = p[10];
+    a->rot = p + 12, a->tra = p + 12 + a->nrot;
+    p += 12 + ((a->nrot + a->ntra + 3) & ~3);
+    a->data = (const PackedBone *)p;
+    p += bones * sizeof(PackedBone);
+    a->fdata = p;
+    a->stride = (a->nrot * 8 + a->ntra * 6 + 3) & ~3;
+    return p + a->frames * a->stride;
+}
+
+/* The bind pose as unit float quaternions, once a model samples VR anims (a failed allocation leaves it NULL: the
+ * sampler unpacks the bind pose each time instead) */
+static void vref_make(Model *m)
+{
+    if (m->vref || !(m->vref = malloc(m->hdr->bones * sizeof *m->vref)))
+        return;
+    for (unsigned b = 0; b < m->hdr->bones; b++) {
+        unpack(&m->ref[b], &m->vref[b]);
+        float *q = m->vref[b].q, l = 1.0f / sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+        q[0] *= l, q[1] *= l, q[2] *= l, q[3] *= l;
+    }
+}
 
 Model *mdl_load_begin(const void *blob)
 {
@@ -540,28 +584,12 @@ static Model *load_begin(const void *blob, const Model *tex)
         m->te = tex->te, m->nte = tex->nte;
     const unsigned char *p = m->bin + hdr->anim_off;
     for (m->nanims = 0; m->nanims < (int)hdr->anims; m->nanims++) {
-        const unsigned *h = (const unsigned *)p;
         typeof(m->anims[0]) *a = &m->anims[m->nanims];
         a->a_off = (unsigned)(p - m->bin);
-        a->id = h[0];
-        a->frames = h[1] & 0x7FFFFFFF;
-        a->fps = 30;
-        if (!(h[1] & 0x80000000)) {
-            a->data = (const PackedBone *)(p + 8);
-            p += 8 + a->frames * hdr->bones * sizeof(PackedBone);
-            a->a_len = (unsigned)(p - m->bin) - a->a_off;
-            continue;
-        }
-        /* u8 fps, rotated, translated, pad; u8 bone ids (padded to 4); base pose; frames */
-        a->fps = p[8], a->nrot = p[9], a->ntra = p[10];
-        a->rot = p + 12, a->tra = p + 12 + a->nrot;
-        p += 12 + ((a->nrot + a->ntra + 3) & ~3);
-        a->data = (const PackedBone *)p;
-        p += hdr->bones * sizeof(PackedBone);
-        a->fdata = p;
-        a->stride = (a->nrot * 8 + a->ntra * 6 + 3) & ~3;
-        p += a->frames * a->stride;
+        p = anim_parse(a, p, hdr->bones);
         a->a_len = (unsigned)(p - m->bin) - a->a_off;
+        if (a->vr)
+            vref_make(m);
     }
     int sk = skin_alloc(m);
     HM_TAG0();
@@ -799,7 +827,7 @@ void mdl_free(Model *m)
     free(m->te_own);
     if (m->tex_own)
         free(m->texv);
-    free(m->anims), free(m->apg);
+    free(m->anims), free(m->apg), free(m->vref);
     free(m);
 }
 
@@ -834,7 +862,7 @@ void mdl_share_textures(Model *dst, const Model *src)
 
 int mdl_anim(const Model *m, int id)
 {
-    for (int i = 0; i < m->nanims; i++)
+    for (int i = 0; id >= 0 && i < m->nanims; i++)  /* (removed clips carry id -1: mdl_clips_remove) */
         if (m->anims[i].id == id)
             return i;
     return -1;
@@ -842,7 +870,190 @@ int mdl_anim(const Model *m, int id)
 
 int mdl_anim_id(const Model *m, int anim) { return m->anims[anim].id; }
 
-float mdl_anim_length(const Model *m, int anim) { return (m->anims[anim].frames - 1) / (float)m->anims[anim].fps; }
+int mdl_clips_add(Model *m, const void *clips, unsigned bytes, int *first)
+{
+    const unsigned char *p = clips, *end = p + bytes;
+    int n = 0;
+    MdlAnim tmp;
+    while (p + 12 <= end && ((const unsigned *)p)[1])  /* (a clip list ends at its bytes or at a zero frame word) */
+        p = anim_parse(&tmp, p, m->hdr->bones), n++;
+    *first = -1;
+    if (!n)
+        return 0;
+    /* a run of n dead entries (a removed clip list's), else room at the end */
+    int at = -1;
+    for (int i = 0, run = 0; i < m->nanims && at < 0; i++) {
+        run = m->anims[i].id == -1 && !m->anims[i].frames ? run + 1 : 0;
+        if (run == n)
+            at = i - n + 1;
+    }
+    if (at < 0) {
+        MdlAnim *na = realloc(m->anims, (m->nanims + n) * sizeof *na);
+        if (!na)
+            return 0;
+        m->anims = na, at = m->nanims, m->nanims += n;
+    }
+    p = clips;
+    for (int i = 0; i < n; i++) {
+        MdlAnim *a = &m->anims[at + i];
+        memset(a, 0, sizeof *a);
+        p = anim_parse(a, p, m->hdr->bones);
+        if (a->vr)
+            vref_make(m);
+    }
+    *first = at;
+    return n;
+}
+
+void mdl_clips_rebase(Model *m, int first, int n, long delta)
+{
+    for (int i = first; i >= 0 && i < first + n && i < m->nanims; i++) {
+        MdlAnim *a = &m->anims[i];
+        a->data = (const PackedBone *)((const unsigned char *)a->data + delta);
+        if (a->rot)
+            a->rot += delta, a->tra += delta, a->fdata += delta;
+    }
+}
+
+void mdl_clips_remove(Model *m, int first, int n)
+{
+    for (int i = first; i >= 0 && i < first + n && i < m->nanims; i++)
+        memset(&m->anims[i], 0, sizeof m->anims[i]), m->anims[i].id = -1;
+}
+
+/* ---- VR anims (tools/anim_vr.py): random access, every track inside its error budget ---- */
+typedef struct { unsigned id; unsigned short frames; unsigned char fps, pad; unsigned short tracks, statics; } VrHead;
+typedef struct { unsigned char bone, kind, step, bits; short lo[3]; unsigned short span[3]; } VrTrack;
+typedef struct { unsigned char bone, kind; short v[3]; } VrStatic;
+
+/* bits at bit position pos (LSB first); the encoder pads every clip by 3 bytes, so the 3-byte read stays inside */
+static inline unsigned vr_bits(const unsigned char *p, unsigned pos, unsigned bits)
+{
+    const unsigned char *b = p + (pos >> 3);
+    unsigned v = b[0] | b[1] << 8 | b[2] << 16;
+    return (v >> (pos & 7)) & ((1u << bits) - 1);
+}
+
+static inline void vr_qmul(const float *a, const float *b, float *o, int norm)
+{
+    float x = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+    float y = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+    float z = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+    float w = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+    float l = norm ? 1.0f / sqrtf(x * x + y * y + z * z + w * w) : 1.0f;
+    o[0] = x * l, o[1] = y * l, o[2] = z * l, o[3] = w * l;
+}
+
+/* a bone's bind rotation as a unit quaternion (the model's vref, else unpacked and normalised) */
+static inline void vr_ref(const Model *m, int bone, float *q)
+{
+    if (m->vref) {
+        memcpy(q, m->vref[bone].q, 16);
+        return;
+    }
+    float l = 0;
+    for (int c = 0; c < 4; c++)
+        q[c] = m->ref[bone].q[c] / 32767.0f, l += q[c] * q[c];
+    l = 1.0f / sqrtf(l);
+    for (int c = 0; c < 4; c++)
+        q[c] *= l;
+}
+
+/* scale of a track / static: rotation / 32767 (kinds 0 and 3), translation / (4096 >> shift) m, twist / 8192 rad */
+static inline float vr_scale(int kind)
+{
+    const int k = kind & 15, sh = kind >> 4;
+    return k == 0 || k == 3 ? 1.0f / 32767 : k == 1 ? (float)(1 << sh) / 4096 : 1.0f / 8192;
+}
+
+/* the clip at float frame f over out (the bind pose already there): statics, then the tracks in bone order */
+static void vr_sample(const Model *m, const unsigned char *clip, float f, BoneLocal *out)
+{
+    const VrHead *h = (const VrHead *)clip;
+    const VrTrack *tr = (const VrTrack *)(clip + sizeof(VrHead));
+    const VrStatic *st = (const VrStatic *)(tr + h->tracks);
+    const unsigned char *data = (const unsigned char *)(st + h->statics);
+    const int nf = h->frames;
+    for (int i = 0; i < h->statics; i++) {
+        const VrStatic *s = &st[i];
+        const float sc = vr_scale(s->kind), v[3] = {s->v[0] * sc, s->v[1] * sc, s->v[2] * sc};
+        if ((s->kind & 15) == 0) {
+            float w = 1 - v[0] * v[0] - v[1] * v[1] - v[2] * v[2], r[4] = {v[0], v[1], v[2], w > 0 ? sqrtf(w) : 0}, b[4];
+            vr_ref(m, s->bone, b);
+            vr_qmul(b, r, out[s->bone].q, 1);
+        } else if ((s->kind & 15) == 3) {  /* a kind 3 track's reference: absolute, smallest three (dropped: kind >> 4) */
+            const int drop = s->kind >> 4;
+            float w = 1 - v[0] * v[0] - v[1] * v[1] - v[2] * v[2], *q = out[s->bone].q, l = 0;
+            for (int c = 0, k = 0; c < 4; c++)
+                q[c] = c == drop ? (w > 0 ? sqrtf(w) : 0) : v[k++];
+            for (int c = 0; c < 4; c++)
+                l += q[c] * q[c];
+            l = 1.0f / sqrtf(l);
+            for (int c = 0; c < 4; c++)
+                q[c] *= l;
+        } else
+            out[s->bone].t[0] = v[0], out[s->bone].t[1] = v[1], out[s->bone].t[2] = v[2];
+    }
+    unsigned pos = 0;
+    for (int i = 0; i < h->tracks; i++) {
+        const VrTrack *t = &tr[i];
+        const int s = t->step, kind = t->kind & 15, nc = kind == 2 ? 1 : 3, bits = t->bits;
+        int nk, j;
+        float a = 0;
+        if (!s) {  /* half steps: keys at 0, 0.5, 1, ... (tracks 30 fps keys cannot follow between frames) */
+            nk = 2 * nf - 1, j = (int)(f * 2);
+            j = j > nk - 2 ? nk - 2 : j, j = j < 0 ? 0 : j;  /* (a one-key track: 0) */
+            a = f * 2 - j;
+        } else {
+            nk = (nf - 1 + s - 1) / s + 1, j = (int)(f / s);
+            j = j > nk - 2 ? nk - 2 : j, j = j < 0 ? 0 : j;  /* (a one-key track: 0) */
+            if (nk > 1) {
+                const int f0 = j * s, f1 = (j + 1) * s < nf - 1 ? (j + 1) * s : nf - 1;
+                a = (f - f0) / (float)(f1 - f0);
+            }
+        }
+        a = a < 0 ? 0 : a > 1 ? 1 : a;
+        const unsigned char *p = data + (pos >> 3);
+        const float sc = vr_scale(t->kind), inv = sc / ((1u << bits) - 1);
+        float v[3], v1[3];
+        for (int c = 0; c < nc; c++) {
+            const float k0 = vr_bits(p, (j * nc + c) * bits, bits);
+            const float k1 = nk > 1 ? vr_bits(p, ((j + 1) * nc + c) * bits, bits) : k0;
+            const float sp = inv * t->span[c], lo = t->lo[c] * sc;
+            v[c] = lo + k0 * sp, v1[c] = lo + k1 * sp;
+        }
+        pos += ((nk * nc * bits + 7) >> 3) << 3;
+        if (kind == 1) {
+            for (int c = 0; c < 3; c++)
+                out[t->bone].t[c] = v[c] + (v1[c] - v[c]) * a;
+        } else if (kind == 0 || kind == 3) {  /* both keys rebuilt (w >= 0), nlerped the short way, then on the bind
+                                                * rotation (kind 3: on the reference its static put in out) */
+            float w0 = 1 - v[0] * v[0] - v[1] * v[1] - v[2] * v[2], w1 = 1 - v1[0] * v1[0] - v1[1] * v1[1] - v1[2] * v1[2];
+            float q0[4] = {v[0], v[1], v[2], w0 > 0 ? sqrtf(w0) : 0}, q1[4] = {v1[0], v1[1], v1[2], w1 > 0 ? sqrtf(w1) : 0};
+            float d = q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3], s1 = d < 0 ? -a : a, r[4], b[4];
+            float l = 0;
+            for (int c = 0; c < 4; c++)
+                r[c] = q0[c] * (1 - a) + q1[c] * s1, l += r[c] * r[c];
+            l = 1.0f / sqrtf(l);
+            for (int c = 0; c < 4; c++)
+                r[c] *= l;
+            if (kind == 0)
+                vr_ref(m, t->bone, b);
+            else
+                memcpy(b, out[t->bone].q, 16);
+            vr_qmul(b, r, out[t->bone].q, 0);
+        } else {  /* twist: an angle about x on the sibling bone's rotation (decoded before it: the encoder's order) */
+            const float hh = (v[0] + (v1[0] - v[0]) * a) * 0.5f, r[4] = {sinf(hh), 0, 0, cosf(hh)};
+            vr_qmul(out[t->lo[1]].q, r, out[t->bone].q, 1);
+        }
+    }
+}
+
+/* (a removed clip, mdl_clips_remove: 0) */
+float mdl_anim_length(const Model *m, int anim)
+{
+    return m->anims[anim].fps ? (m->anims[anim].frames - 1) / (float)m->anims[anim].fps : 0;
+}
 
 static void unpack(const PackedBone *b, BoneLocal *o)
 {
@@ -889,19 +1100,28 @@ void mdl_blend(const Model *m, const BoneLocal *a, const BoneLocal *b, float k, 
 void mdl_sample(const Model *m, int anim, float t, int loop, BoneLocal *out)
 {
     BoneLocal fa[m->hdr->bones], fb[m->hdr->bones];  /* VLA: <= 14 KB of stack at MDL_MAX_BONES */
-    if (anim < 0 || anim >= m->nanims) {
+    if (anim < 0 || anim >= m->nanims || m->anims[anim].frames <= 0) {  /* (frames 0: a removed clip) */
         for (unsigned i = 0; i < m->hdr->bones; i++)
             unpack(&m->ref[i], &out[i]);
         return;
     }
     int n = m->anims[anim].frames;
     float f = t * m->anims[anim].fps;
-    if (loop)
+    if (loop && n > 1)
         f = fmodf(f, (float)(n - 1));
     if (f < 0)
         f = 0;
     if (f > n - 1)
         f = n - 1;
+    if (m->anims[anim].vr) {  /* the bind pose, then the clip's statics and tracks */
+        if (m->vref)
+            memcpy(out, m->vref, m->hdr->bones * sizeof *out);
+        else
+            for (unsigned i = 0; i < m->hdr->bones; i++)
+                unpack(&m->ref[i], &out[i]);
+        vr_sample(m, (const unsigned char *)m->anims[anim].data, f, out);
+        return;
+    }
     int i0 = (int)f, i1 = i0 + 1 < n ? i0 + 1 : i0;
     float k = f - i0;
     if (m->anims[anim].rot) {  /* compact: base pose, then the moving bones of both frames */
@@ -1139,3 +1359,6 @@ void model_world(const BoneLocal *pose, V3 pos, float yaw, float (*world)[12]) {
 
 void mdl_hide(Model *m, unsigned bits) { m->hide = bits & ~1u & ~0xF0000000u; }  /* bit 0 cull, 28-31 spec k */
 void model_helmet(int on) { mdl_hide(pm, on ? MDL_HIDE_UNDER_HELM : MDL_HIDE_HELMET); }
+int model_clips_add(const void *clips, unsigned bytes, int *first) { return mdl_clips_add(pm, clips, bytes, first); }
+void model_clips_remove(int first, int n) { mdl_clips_remove(pm, first, n); }
+void model_clips_rebase(int first, int n, long delta) { mdl_clips_rebase(pm, first, n, delta); }

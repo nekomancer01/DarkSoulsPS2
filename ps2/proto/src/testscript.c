@@ -34,7 +34,7 @@
 volatile TestMailbox test_mb __attribute__((aligned(64))) = {.magic = 0x4D545354, .version = 2};
 int test_god;
 
-enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_BEHIND, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
+enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_BEHIND, C_FRONT, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
        C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE, C_AI,
        C_CHRWARP, C_CHRDROP, C_CHRKILL };
 
@@ -116,6 +116,7 @@ static int parse(Prog *p, char *text)
         {"dpad", C_DPAD, 1},  /* dpad <1 up, 2 down, 4 left, 8 right>: one press */  /* one Square press: use the quick item */
         {"status", C_STATUS, 4},  /* status <0 poison .. 3 curse> <buildup> <hp per tick> <hp % at once> */  /* one R3 press: lock-on toggle */
         {"behind", C_BEHIND, 1},  /* behind <m>: the player that far behind the nearest living enemy, same facing */
+        {"front", C_FRONT, 1},  /* front <m>: the player that far in front of the nearest living enemy, facing it */
         {"hit", C_HIT, 2},  /* hit <physical attack> <stamina damage>: a parryable enemy hit from 1 m in front */   {"wait", C_WAIT, 1},   {"frames", C_FRAMES, 1},
         {"ai", C_AI, 1},  /* ai 0: every character's logic off (enemy_ai_all_off, DSR's ChrDbg AllNoUpdateAI) */
         {"approach", C_APPROACH, 3}, {"freeze", C_FREEZE, 1}, {"pitch", C_PITCH, 1}, {"stats", C_STATS, 0}, {"shot", C_SHOT, 0},
@@ -534,15 +535,18 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_DPAD: in->dpad = (int)c->a[0]; break;
         case C_STATUS: status_test_add((int)c->a[0], (int)c->a[1], c->a[2], 1.0f, 10.0f, c->a[3]); break;                  /* one frame press */
         case C_L2: in->l2_held = 1; break;
-        case C_BEHIND: {
+        case C_BEHIND:
+        case C_FRONT: {
             float by = 0, pp[3] = {pl->pos.x, pl->pos.y, pl->pos.z};
             V3 bp;
+            const float d = c->op == C_FRONT ? -c->a[0] : c->a[0];
             if (enemy_nearest_live(pp, &bp, &by)) {
-                pl->pos = v3(bp.x - sinf(by) * c->a[0], bp.y, bp.z - cosf(by) * c->a[0]);
-                pl->yaw = by;
-                printf("TEST behind enemy at %.1f %.1f %.1f yaw %.2f\n", bp.x, bp.y, bp.z, by);
+                pl->pos = v3(bp.x - sinf(by) * d, bp.y, bp.z - cosf(by) * d);
+                pl->yaw = c->op == C_FRONT ? by + 3.14159265f : by;
+                printf("TEST %s enemy at %.1f %.1f %.1f yaw %.2f\n", c->op == C_FRONT ? "front of" : "behind", bp.x,
+                       bp.y, bp.z, by);
             } else {
-                printf("TEST error behind: no placed living enemy\n");
+                printf("TEST error %s: no placed living enemy\n", c->op == C_FRONT ? "front" : "behind");
             }
             break;
         }

@@ -92,16 +92,25 @@ int mapstream_owns(const void *p) { (void)p; return 1; }  /* (so callers free th
 int mapstream_in_items(const void *p) { (void)p; return 0; }
 int mapstream_ready(void) { return 1; }
 void mem_release(void *p) { free(p); }
-/* paged animation reads (model.c): synchronous here */
-static int last_res;
+/* paged animation reads (model.c), weapon entries (weapres.c), world blocks: synchronous here; each request its own
+ * ticket and result (callers poll a later frame, after other reads: one shared result answered a weapon read with a
+ * world block's size) */
+#define LAB_TICKETS 64
+static int last_res, req_res[LAB_TICKETS + 1], req_next;
 int pack_req_read(Pack *p, unsigned offset, void *dst, unsigned bytes)
 {
     extern int lab_pack_read(Pack *p, unsigned offset, void *dst, unsigned bytes);
     last_res = lab_pack_read(p, offset, dst, bytes);
-    return 1;
+    req_next = req_next % LAB_TICKETS + 1;
+    req_res[req_next] = last_res;
+    return req_next;
 }
 int pack_req_read_first(Pack *p, unsigned offset, void *dst, unsigned bytes) { return pack_req_read(p, offset, dst, bytes); }
-int pack_req_done(int t, int *result) { (void)t, *result = last_res; return 1; }
+int pack_req_done(int t, int *result)
+{
+    *result = t >= 1 && t <= LAB_TICKETS ? req_res[t] : last_res;
+    return 1;
+}
 void pack_req_cancel(int t) { (void)t; }
 /* every read here completes at once, so nothing is ever in flight: gone now, as pack.c answers a request not yet sent */
 int pack_req_cancel_async(int t) { (void)t; return 1; }

@@ -26,6 +26,7 @@
 #include "sound.h"
 #include "world.h"
 #include "player_i.h"
+#include "weapres.h"
 
 /* The drawn pose is DSR's pose blend: Havok's weight-normalised mix of the anim pool's controls, with the same
  * weights the root motion uses. While the locomotion's clips are in play (p->lb: the standing
@@ -36,8 +37,9 @@
 /* STOP_STAND: the standing clip a run's stop (or a run's swing) brings in is a00 804, not the idle: DSR's control pool
  * (live, a long stop 2026-12-04) shows 804 from time 0 at the release, holding its last frame at 1.33 s, then the
  * idle a00 0 coming in from time 0 over its 0.30 s blend. 804 settles the arms (the shield hand moves 0.36 m); it has
- * no root motion (the stops match DSR to 1 mm without it) */
-#define STOP_STAND 804
+ * no root motion (the stops match DSR to 1 mm without it). Both from the locomotion set (two-handed: a10 804 / a10 0) */
+#define STOP_STAND(p) model_anim(anims[loco_clip(p, ANIM_STOP_STAND)].id)
+#define IDLE_ANIM(p) model_anim(anims[loco_clip(p, ANIM_IDLE)].id)
 
 static void stand_pose(const Player *p, BoneLocal *out)
 {
@@ -45,15 +47,15 @@ static void stand_pose(const Player *p, BoneLocal *out)
     /* (a walk's stop brings in the idle, not 804: live DSR's pool, cv_walkturn_90 and lk_walk_90) */
     const int a = !p->stand_stop || p->stop_anim == STOP_IDLE ? -1
                   : p->stop_anim >= 0                        ? model_anim(anims[p->stop_anim].id)
-                                                             : model_anim(STOP_STAND);
+                                                             : STOP_STAND(p);
     if (a < 0) {
-        model_sample(model_anim(0), p->idle_t, 1, out);
+        model_sample(IDLE_ANIM(p), p->idle_t, 1, out);
         return;
     }
     const float len = model_anim_length(a);
     model_sample(a, p->stand_t < len ? p->stand_t : len, 0, out);
     if (p->stand_t > len) {
-        model_sample(model_anim(0), p->stand_t - len, 1, idle);
+        model_sample(IDLE_ANIM(p), p->stand_t - len, 1, idle);
         model_blend(out, idle, smooth01((p->stand_t - len) / IDLE_BLEND), out);
     }
 }
@@ -347,6 +349,32 @@ static float foot_ik(const Player *p, BoneLocal *pose, float yaw)
 #undef FIK_GAIN
 }
 
+/* The bone a hand's weapon is drawn on: R_Weapon / L_Weapon. Two-handed (hold style 3), the right weapon in both hands
+ * and the left one not drawn (ASSUMED: DSR moves it to the back; the attach point was not read); a bow held so is in
+ * the left hand (weaponCategory 10: live DSR / the bows work, the Longbow upright in L_Weapon while drawing); hold
+ * style 2 mirrors it. -1: not drawn */
+static int weapon_bone(const Player *p, int hand)
+{
+    const int two = p->hold_style == 3 ? HAND_R : p->hold_style == 2 ? HAND_L : -1;
+    if (two >= 0 && hand != two)
+        return -1;
+    const ItemWeapon *w = hand_weapon(hand);
+    if (two >= 0 && w && w->category == 10)
+        return SK_L_WEAPON;
+    return hand == HAND_L ? SK_L_WEAPON : SK_R_WEAPON;
+}
+
+/* Each hand's weapon model (weapres.c: the equipment's, once loaded) on its hand's bone of the drawn pose */
+static void draw_weapons(const Player *p, float (*world)[12], V3 at, int tint)
+{
+    for (int h = HAND_R; h <= HAND_L; h++) {
+        Model *wm = weapres_mesh(weapres_hand_model(h));
+        const int bone = weapon_bone(p, h);
+        if (wm && bone >= 0)
+            mdl_draw_world(wm, (const float (*)[12])&world[bone], at, tint);
+    }
+}
+
 void player_draw(const Player *p)
 {
     static BoneLocal cur[MAX_BONES], from[MAX_BONES], target[MAX_BONES];
@@ -370,7 +398,7 @@ void player_draw(const Player *p)
         anim = model_anim(anims[p->anim].id), t = p->t, loop = anims[p->anim].loop;
         key = (long)(p->anim_serial & 0xFFFFF) * 1024 + p->anim;
         break;
-    default: anim = model_anim(0), t = p->idle_t, loop = 1, key = -1;
+    default: anim = IDLE_ANIM(p), t = p->idle_t, loop = 1, key = -1;
     }
     {  /* the playing anim's TAE sound events (footsteps, swings, armor, voice: src/sound.c) */
         int skey = p->state == ST_MOVE ? anims[p->loco].key : p->state == ST_IDLE ? 0 : anims[p->anim].key;
@@ -417,6 +445,8 @@ void player_draw(const Player *p)
     }
     last_anim = key >= 0 ? anim : -1, last_t = t, last_loop = loop;
     fade += fade_len > 0 ? p->frame_dt / fade_len : 1;
+    if (fade < 1 && from_anim >= 0 && model_anim_length(from_anim) <= 0)
+        from_anim = -1;  /* (its set was unloaded: the last pose sampled stays) */
     if (fade < 1 && from_anim >= 0)
         from_t += p->frame_dt, model_sample(from_anim, from_t, from_loop, from);
     if (fade < 1)
@@ -434,6 +464,8 @@ void player_draw(const Player *p)
             upper[i] = i == SK_SPINE || (sk_parent[i] >= 0 && upper[(int)sk_parent[i]]);
         upper_ok = 1;
     }
+    if (ovl_last >= 0 && (ovl_last >= ANIM_COUNT || anims[ovl_last].id < 0))
+        ovl_last = -1, ovl_w = 0;  /* (its set was unloaded during the fade-out) */
     if (p->ovl_anim >= 0)
         ovl_last = p->ovl_anim;
     ovl_w += (p->ovl_anim >= 0 ? 1 : -1) * p->frame_dt / 0.1f;
@@ -453,13 +485,17 @@ void player_draw(const Player *p)
     twist_pose(p, drawn, yaw);
     const float drop = foot_ik(p, drawn, yaw);
     const V3 at = v3(p->pos.x, p->pos.y + drop, p->pos.z);
+    static float world[MAX_BONES][12];  /* the drawn pose's bones in world space: the weapons hang on two of them */
+    model_world(drawn, at, yaw, world);
     /* the player's shadow (shadow.c): the silhouette, drawn from the sun into its target first; else a blob */
     if (shadow_sil_begin(p->pos)) {
         model_draw(drawn, at, yaw, 0);
+        draw_weapons(p, world, at, 0);
         shadow_sil_end();
     } else
         shadow_add(p->pos, COL_PLAYER_R, 1);
     /* the body at its drawn yaw: DSR turns Upper_Root and Lower_Root (the children of Master that carry the whole body)
      * by the lag, the same as turning the model about its feet while Master stays over them */
     model_draw(drawn, at, yaw, p->invincible);
+    draw_weapons(p, world, at, p->invincible);
 }

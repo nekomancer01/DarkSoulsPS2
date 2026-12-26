@@ -110,7 +110,7 @@ void combat_update(float dt);
 
 /* The player's throws (backstab / riposte, ThrowParam): enemy.c finds a target and starts its side; the player
  * plays atk_anim (right weapon motion) and deals AR x corr / 100 to cc at hit_t */
-typedef struct { CombatChr *cc; int atk_anim; float hit_t, corr, yaw; } ThrowStart;
+typedef struct { CombatChr *cc; int atk_anim; float yaw; } ThrowStart;  /* (the damage: the atk anim's, player.c) */
 extern int (*combat_throw_hook)(const float pos[3], float yaw, ThrowStart *out);
 
 /* Lock-on (player.c; combat.c has DSR's rules). The view the manager measures from: the player's chest and facing,
@@ -146,11 +146,19 @@ void combat_dummy_place(const float pos[3], float yaw);
 typedef struct { int damage, atk_param; float atk, def; int hp_after, level; } CombatLast;
 extern CombatLast combat_last;
 
-/* Formulas (exe; see combat.c): CalcCorrectGraph row lookup, player max HP (VIT), Longsword attack rating (STR/DEX),
- * defence-reduced damage, player fall damage as a fraction of max HP (0 under 5 m, 1 = lethal from 20 m) */
+/* Formulas (exe; see combat.c): CalcCorrectGraph row lookup, player max HP (VIT), the right weapon's attack rating
+ * (STR / DEX; the class start weapon's before the first chrstat recalc), defence-reduced damage, player fall damage
+ * as a fraction of max HP (0 under 5 m, 1 = lethal from 20 m) */
 float combat_graph(const float *row15, float x);
 int combat_player_hp_max(void);
 float combat_player_ar(void);
+/* A BehaviorParam_PC row's stamina and refId / refType: the variation's row of the judge (its weapons.pak entry,
+ * resident while an equipment slot holds such a weapon: weapres.c), or for variation < 0 the judge's common row
+ * (combat.gd); 0 / -1 when there is none (not loaded yet) */
+int combat_behavior_stamina(int variation, int judge);
+int combat_behavior_ref(int variation, int judge, int *ref_type);
+/* atkPhysCorrection of the AtkParam_Pc row a judge names for the weapon in a hand, -1 none (the throws) */
+int combat_hand_phys_corr(int hand, int judge);
 float combat_damage_f(float atk, float def);
 float combat_fall_rate(float h);
 
@@ -158,7 +166,7 @@ float combat_fall_rate(float h);
  * weapon's AtkParam hit capsules (dummy polys 100-110-120 on R_Weapon) during the TAE attack windows of anim_id at
  * time t. Returns the number of hits this frame. */
 struct Player;
-int combat_player_frame(struct Player *p, int anim_id, float t, float dt);
+int combat_player_frame(struct Player *p, int anim, float t, float dt);  /* anim: player_attack_anim */
 CombatChr *combat_player(void);
 extern float combat_hit_a[3], combat_hit_b[3];  /* the blade capsule this frame (debug drawing) */
 extern int combat_hit_active;

@@ -58,6 +58,14 @@ void mdl_light_at(const float *p);
 int mdl_anim(const Model *m, int id);
 /* The Havok/TAE id of baked animation `anim` (sound cues, src/sound.c) */
 int mdl_anim_id(const Model *m, int anim);
+/* Clips kept outside the model's blob (the weapon sets weapres.c loads): a list of anim entries (model.bin's anim
+ * entry layouts: full, compact or VR) added to the model's anim table for mdl_anim / mdl_sample (the list stays where it
+ * is while added); *first = the first one's index (-1 none); returns how many. Removed ones leave dead entries (id -1)
+ * a later list of the same length reuses */
+int mdl_clips_add(Model *m, const void *clips, unsigned bytes, int *first);
+void mdl_clips_remove(Model *m, int first, int n);
+/* the clip list moved by delta bytes (weapres.c compacting its region): the entries follow it */
+void mdl_clips_rebase(Model *m, int first, int n, long delta);
 float mdl_anim_length(const Model *m, int anim);
 /* Local pose of an animation at time t (seconds, 30 fps samples, nlerp between frames); anim -1 = reference pose */
 void mdl_sample(const Model *m, int anim, float t, int loop, BoneLocal *out);
@@ -92,5 +100,8 @@ void model_draw(const BoneLocal *pose, V3 pos, float yaw, int tint);
 void model_world(const BoneLocal *pose, V3 pos, float yaw, float (*world)[12]);
 /* Helm on (DSR hide rule for the head under it) or off (head, face and hair shown) */
 void model_helmet(int on);
+int model_clips_add(const void *clips, unsigned bytes, int *first);  /* mdl_clips_add on the player model */
+void model_clips_remove(int first, int n);
+void model_clips_rebase(int first, int n, long delta);
 
 #endif
