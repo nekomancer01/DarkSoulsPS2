@@ -1938,10 +1938,14 @@ static int move_prof(Enemy *e, float dx, float dz, int walking)
             for (int i = 0; i < 5; i++)
                 printf(" %s %.1f / %.2f / %.1f / %.1f", nm[i], mp_n[i] / 120.0f, mp_t[i] / 120.0f / 294912.0f,
                        mp_c[i] / 120.0f, mp_tiny[i] / 120.0f);
-            printf(" | ms proxy %.2f leash %.2f | px lifted %.1f ran %.1f still %.2f ms, 6D %.1f ran %.1f still %.2f ms\n",
+            static unsigned g0, l0, b0;
+            printf(" | ms proxy %.2f leash %.2f | px lifted %.1f ran %.1f still %.2f ms, 6D %.1f ran %.1f still %.2f ms"
+                   " | cache gathers %.2f expired %.2f bytes %.0f\n",
                    mp_sub[0] / 120.0f / 294912.0f, mp_sub[1] / 120.0f / 294912.0f, mp_px[0][0] / 120.0f,
                    mp_px[0][1] / 120.0f, mp_px[0][2] / 120.0f / 294912.0f, mp_px[1][0] / 120.0f, mp_px[1][1] / 120.0f,
-                   mp_px[1][2] / 120.0f / 294912.0f);
+                   mp_px[1][2] / 120.0f / 294912.0f, (col_cache_gathers - g0) / 120.0f, (col_cache_lost - l0) / 120.0f,
+                   col_cache_gathers > g0 ? (col_cache_bytes - b0) / (float)(col_cache_gathers - g0) : 0.0f);
+            g0 = col_cache_gathers, l0 = col_cache_lost, b0 = col_cache_bytes;
             memset(mp_px, 0, sizeof mp_px);
             memset(mp_sub, 0, sizeof mp_sub);
             memset(mp_n, 0, sizeof mp_n), memset(mp_t, 0, sizeof mp_t), memset(mp_c, 0, sizeof mp_c);
@@ -2022,8 +2026,19 @@ static int px_step(Enemy *e, float dt, int walking)
     if (guard)
         before = *p;
     const float old[3] = {p->feet[0], p->feet[1], p->feet[2]};
-    int n = (int)(dt * 60.0f + 0.5f);
-    n = n < 1 ? 1 : n > 4 ? 4 : n;
+    int n60 = (int)(dt * 60.0f + 0.5f);
+    n60 = n60 < 1 ? 1 : n60 > 4 ? 4 : n60;
+    /* CONCESSION (enemy-29, Evan 2026-12-25): a full-rate character takes 30 Hz updates, one a frame at 30 fps, each over two of DSR's
+     * 60 Hz updates (the displacement summed, dt 1/30, the +0x1F2 state of either). DSR runs 60 Hz updates. */
+    int n = (n60 + 1) / 2, merged = n < n60;
+    /* an omitted character's run (omit.c: the time since its last update) is ONE proxy update over all of it, as DSR
+     * (LIVE: the Firelink rat on +0x6D, enematk takes/px/rat: ChrProxy+0x100, the update count, steps every 5th frame
+     * and the carried velocity is gravity x 5/60) */
+    if (CHR_OMIT && e->om.level > 0)
+        n = 1, merged = 0;
+    /* the lean's step per update: DSR's tenth per 60 Hz update, compounded over a merged update's share */
+    const float lean_k = merged ? 1.0f - powf(0.9f, (float)n60 / n) : 0.1f;
+    p->share = merged ? (float)n60 / n : 1.0f;  /* (its slide and air decays likewise: pxproxy.c per_update) */
     unsigned t0 = lpass_now();
     px_chars(px_list, nenemies + px_player_ok, i, e->var->chr_layer);
     px_bodies(px_bones[px_bones_cur], npx_bones[px_bones_cur]);
@@ -2031,14 +2046,14 @@ static int px_step(Enemy *e, float dt, int walking)
     for (int k = 0; k < n; k++) {
         const float wk[3] = {w[0] / n, w[1] / n, w[2] / n};
         unsigned tk = lpass_now();
-        px_update(p, wk, 0, dt / n, 0, 1.0f, k == 0 ? st0 : st1, COL_CHAR_ENEMY);
+        px_update(p, wk, 0, dt / n, 0, 1.0f, k == 0 ? (merged ? st0 | st1 : st0) : st1, COL_CHAR_ENEMY);
         mp_px[p->unlifted][p->ran ? 0 : 1]++, mp_px[p->unlifted][2] += lpass_now() - tk;
         if (e->var->undulate) {
             /* the lean to the ground (ChrProxy+0x0, LIVE 2026-12-25: the Burg rat on a 17 deg slope, enematk
              * takes/px/rat2, 586 of 600 updates to 1e-6 rad, all to 5e-5): a tenth of the way each update to the slope
              * along its facing, from this update's ground normal (+0x190) and the yaw before the frame's turn */
             const float nf = p->gn[0] * sinf(e->yaw) + p->gn[2] * cosf(e->yaw), mx = e->var->undulate * (PI / 180);
-            e->pitch += 0.1f * (-atan2f(nf, p->gn[1]) - e->pitch);
+            e->pitch += lean_k * (-atan2f(nf, p->gn[1]) - e->pitch);
             e->pitch = e->pitch > mx ? mx : e->pitch < -mx ? -mx : e->pitch;  /* (maxUndurationAng: ASSUMED on the lean,
                                                                                 * the take's targets past 30 deg not cut) */
             static unsigned char lean_logged[MAX_ENEMIES];

@@ -101,6 +101,17 @@ typedef struct {
 } ColTri;
 typedef int (*ColTriFn)(const ColTri *t, void *u);
 int col_each_tri(const float lo[3], const float hi[3], unsigned mask, ColTriFn fn, void *u);
+/* the proxy's candidate cache (lossless-collision): gather the triangles col_each_tri would visit for box G (kept in a
+ * ring: returns a handle for col_cache_select, 0 if not cacheable); then col_cache_each(C) visits exactly
+ * col_each_tri(C)'s triangles for any C inside the current gather's G (-1: not inside, walk the map) */
+unsigned col_cache_gather(const float lo[3], const float hi[3], unsigned mask);
+int col_cache_select(unsigned h);
+extern unsigned col_cache_gathers, col_cache_lost, col_cache_bytes;  /* (diagnostics so far: gathers, kept entries found
+                                                                     * expired, bytes kept) */
+int col_cache_covers(const float lo[3], const float hi[3], unsigned mask);
+int col_cache_each(const float lo[3], const float hi[3], unsigned mask, ColTriFn fn, void *u);
+void col_cache_drop(void);
+extern unsigned col_gen;  /* changes whenever the collision does (load, unload, triangle switches, pages) */
 
 /* Player capsule (NpcParam hitRadius / hitHeight) and step limits used by the prototype */
 #define COL_PLAYER_R 0.4f

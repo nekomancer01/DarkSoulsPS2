@@ -23,6 +23,18 @@ int px_cast_tri(const float p[3], const float q[3], const float d[3], float r, c
                 const float c[3], float start_tol, float max_extra, float *start_gap, float start_n[3], float *hit_f,
                 float hit_n[3], float *hit_gap);
 
+/* px_cast_tri, told the hits the caller can use (cut 1: none past fcut; 2: none past fcut + 1e-5; 0: every one) */
+int px_cast_tri_cut(const float p[3], const float q[3], const float d[3], float r, const float a[3], const float b[3],
+                    const float c[3], float start_tol, float max_extra, int cut, float fcut, float *start_gap,
+                    float start_n[3], float *hit_f, float hit_n[3], float *hit_gap);
+
+/* px_cast_tri_cut with a memo of the start distance (have 0: computed and kept; 1: used): two casts of one segment
+ * against one triangle (integrate's first and move casts from one place) share it */
+typedef struct { int have; float d0, x[3], y[3]; } PxSegTri;
+int px_cast_tri_memo(const float p[3], const float q[3], const float d[3], float r, const float a[3], const float b[3],
+                     const float c[3], float start_tol, float max_extra, int cut, float fcut, PxSegTri *memo,
+                     float *start_gap, float start_n[3], float *hit_f, float hit_n[3], float *hit_gap);
+
 /* the same cast against a segment s0 s1 (another character's capsule axis; r: the two radii) */
 int px_cast_seg(const float p[3], const float q[3], const float d[3], float r, const float s0[3], const float s1[3],
                 float start_tol, float max_extra, float *start_gap, float start_n[3], float *hit_f, float hit_n[3],

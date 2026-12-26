@@ -605,10 +605,12 @@ def main():
     # the turn-in-place anims (EnemyTurnAnim, FUN_14039E8B0: MoveParam turnL / trunR / largeTurnL / largeTurnR of the
     # NpcParam's moveAnimId row, and 606, FUN_14039E8B0's fixed alternative to the large turns), kept with the essentials
     turn_anims = {a for _, _, npc, _ in variants for a in turn_set(P, npc)[:5] if a > 0}
-    # MAX_ANIMS keeps the first ones: the essentials and the events' anims before the script constants
+    # MAX_ANIMS keeps the first ones: the essentials and the events' anims, then the script constants (attacks, throws),
+    # the turn anims last (a type over the cap loses those first: turn_step falls back to the plain turn without them;
+    # ranked with the essentials they had pushed the Burg hollows' 9000 / 9010 and other types' attacks out)
     want = sorted(set(ANIMS) | turn_anims | throw_anims | script_anims(game, map_id, goal_ids) | ev_anims |
                   {t["callHelp_CallActionId"] for _, _, _, t in variants if t["callHelp_CallActionId"] > 0},
-                  key=lambda a: (a not in ANIMS and a not in ev_anims and a not in turn_anims, a))
+                  key=lambda a: (0 if a in ANIMS or a in ev_anims else 2 if a in turn_anims else 1, a))
     offsets = sorted({npc["animIdOffset"] for _, _, npc, _ in variants if npc["animIdOffset"] > 0})
     ids = []
     for aid in want:
