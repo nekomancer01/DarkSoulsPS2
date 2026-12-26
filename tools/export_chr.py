@@ -25,7 +25,7 @@ they leave to Common_Battle_Activate), plus the NpcParam.animIdOffset versions (
 for variants that use them.
 
 chr.bin (little-endian):
-  header  "DSRC", u32 version 17, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
+  header  "DSRC", u32 version 18, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
           u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone: it and its descendants
           are the guard pose layer; -1 none; parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
           the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks,
@@ -43,6 +43,8 @@ chr.bin (little-endian):
           hp and the four defences are those rows' maxHpRate / <element>DiffenceRate times NpcParam's (npc_scaling);
           f32 part_rate[10] (by damage part id: 0 = 1, 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
           partsDamageRate7 / 8), i32 parts_type (NpcParam partsDamageType)                                (316 B)
+          i32 turn_anim[5] (MoveParam turnL, trunR, largeTurnL, largeTurnR, 606), f32 turn_thr (deg), u8 turn_keep,
+          turn_wait, move_type, chr_layer (the proxy's Havok layer), undulate (deg), 3 pad                (348 B)
   anim    i32 id, f32 length s, u32 first window, u32 windows, u32 first root sample, u32 root samples,
           i32 first root height (-1 none: only anims with an IGNORE_GRAVITY window that move up or down)    (28 B)
   window  i16 type (ChrActionFlag id, -1 = attack hit, 10000 + id = TAE 231 event message), i16 bone A, i16 bone B, i16 damage level (AtkParam
@@ -438,6 +440,22 @@ def event_anims(game, map_id, entities):
     return out
 
 
+def turn_set(P, npc):
+    """EnemyTurnAnim's settings for an NpcParam row (FUN_14037F7B0 / FUN_14039E8B0 / FUN_14039E0F0): the MoveParam row
+    moveAnimId's turnL, trunR, largeTurnL, largeTurnR (-1: none), 606, the threshold 5 deg (35 for moveType 4), and
+    the flags moveType 4 (+0x34: a playing turn anim may be replaced), isMoveAnimWait (+0x35: a turn anim hands over to
+    the plain turn 90 % through), moveType (9: another controller class, FUN_14039C2D0, not decoded)"""
+    mv = P["MoveParam"].get(npc["moveAnimId"])
+    f = mv[1] if mv else {}
+    t = npc["moveType"]
+    # then the character's Havok collision layer (enemy.c chr_layer: 5 with NpcParam useRagdoll, the big creatures,
+    # else 2: FrpgCollisionFilter, LIVE) and with NpcParam isUnduration its maxUndurationAng (deg; enemy.c undulate: the
+    # body leans to the ground; 0: it does not)
+    return (f.get("turnL", -1), f.get("trunR", -1), f.get("largeTurnL", -1), f.get("largeTurnR", -1), 606,
+            35.0 if t == 4 else 5.0, int(t == 4), int(npc.get("isMoveAnimWait", 0)), t, 5 if npc.get("useRagdoll") else 2,
+            min(255, int(npc.get("maxUndurationAng", 0))) if npc.get("isUnduration") else 0, 0, 0, 0)
+
+
 def npc_scaling(P, npc):
     """The NpcParam's resident SpEffects (spEffectID0..7: the area tiers 7000-7011, the 7100 elite rate ...) multiplied:
     (hp rate, [def rate phys, mag, fire, thun], [atk rate phys, mag, fire, thun]). DSR applies the attack rates to an
@@ -584,10 +602,13 @@ def main():
     throw_anims = {f["defAnimId"] for _, f in P["ThrowParam"].values()
                    if f["AtkChrId"] == 0 and f["DefChrId"] in (chr_num, 0) and f["defAnimId"] > 0}
     ev_anims = event_anims(game, map_id, entities) if entities else set()
+    # the turn-in-place anims (EnemyTurnAnim, FUN_14039E8B0: MoveParam turnL / trunR / largeTurnL / largeTurnR of the
+    # NpcParam's moveAnimId row, and 606, FUN_14039E8B0's fixed alternative to the large turns), kept with the essentials
+    turn_anims = {a for _, _, npc, _ in variants for a in turn_set(P, npc)[:5] if a > 0}
     # MAX_ANIMS keeps the first ones: the essentials and the events' anims before the script constants
-    want = sorted(set(ANIMS) | throw_anims | script_anims(game, map_id, goal_ids) | ev_anims |
+    want = sorted(set(ANIMS) | turn_anims | throw_anims | script_anims(game, map_id, goal_ids) | ev_anims |
                   {t["callHelp_CallActionId"] for _, _, _, t in variants if t["callHelp_CallActionId"] > 0},
-                  key=lambda a: (a not in ANIMS and a not in ev_anims, a))
+                  key=lambda a: (a not in ANIMS and a not in ev_anims and a not in turn_anims, a))
     offsets = sorted({npc["animIdOffset"] for _, _, npc, _ in variants if npc["animIdOffset"] > 0})
     ids = []
     for aid in want:
@@ -674,6 +695,11 @@ def main():
                 # Message: the Taurus Demon's 3008 / 3009 jump attacks send 710 / 700, m10_01 event 11015386 aligns it)
                 windows.append((EVENT_MSG + p[0], 0, 0, 0, 0, s, e, 0, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0,
                                 0, (0, 0, 0, 0, 0, 0), 0.0, 0.0))
+            elif etype == 224 and p:  # the turn speed (deg/s) while it lasts (FUN_14033FD90 case 0xE0 ->
+                # [ChrCtrl+0x48]+0x98; -1 outside: NpcParam turnVellocity): its value in the phys field (enemy.c W_TURN_SPEED)
+                spd = struct.unpack("<f", struct.pack("<I", p[0] & 0xFFFFFFFF))[0]
+                windows.append((-2, 0, 0, 0, 0, s, e, spd, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
+                                (0, 0, 0, 0, 0, 0), 0.0, 0.0))
             elif etype == 1:  # AttackBehavior: AttackType, AttackIndex, BehaviorJudgeID
                 b = beh.get(200000000 + npc0["behaviorVariationId"] * 1000 + p[2])
                 a = atk.get(b[1]["refId"]) if b and b[1]["refId"] >= 0 else None
@@ -694,7 +720,7 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
     append_vr_anims(os.path.join(out_dir, "model.bin"), anim_vr.Skeleton(names, parents, ref), anims)
-    HDR, VAR, WIN = 80, 316, 116
+    HDR, VAR, WIN = 80, 348, 116
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
     win_off = anim_off + 28 * len(info)
@@ -727,6 +753,9 @@ def main():
         prates = [1.0] + [npc[f"partsDamageRate{k}"] for k in range(1, 7)] + [npc["weakPartsDamageRate"],
                                                                             npc["partsDamageRate7"], npc["partsDamageRate8"]]
         v += struct.pack("<10fi", *prates, npc["partsDamageType"])
+        # the turn-in-place controller (enemy.c turn_step): its anims, the angle it starts a turn anim past (deg), and
+        # NpcParam moveType 4's flag +0x34 / isMoveAnimWait's +0x35
+        v += struct.pack("<5if8B", *turn_set(P, npc))
         assert len(v) == VAR, len(v)
         var_blob += v
     spine = next((i for i, n in enumerate(names) if "spine" in n.lower()), -1)
@@ -741,7 +770,7 @@ def main():
         print(f"{cid}: {len(locks)} lock points, the first 8 kept (enemy.c COMBAT_LOCK_PTS)")
         locks = locks[:8]
     lock_off = rag_off + len(rag_blob) + 4 * len(roots_y)
-    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 17, len(info), len(windows), len(variants), anim_off, win_off, root_off,
+    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 18, len(info), len(windows), len(variants), anim_off, win_off, root_off,
                       var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top, lock_off,
                       len(locks), *lod_m)
     assert len(hdr) == HDR

@@ -15,6 +15,30 @@
 #include <string.h>
 #include "collision.h"
 
+/* the walk the enemies took before their character proxy (collision.c col_move / col_walk until #413), kept here as
+ * the harness's exercise of col_push_capsule and col_sphere_floor */
+#define COL_STEP_UP 0.6f
+#define COL_STEP_DOWN 1.2f
+static int col_walk(float pos[3], float dx, float dz, float r, float height, float step_up, float step_down,
+                    unsigned mask, ColHit *hit)
+{
+    const float len = sqrtf(dx * dx + dz * dz);
+    if (!(len < 20.0f))
+        return 0;
+    const int n = (int)(len / (r * 0.5f)) + 1;
+    for (int i = 0; i < n; i++) {
+        pos[0] += dx / n, pos[2] += dz / n;
+        col_push_capsule(pos, r, height, step_up, mask);
+    }
+    ColHit h;
+    if (!col_sphere_floor(pos[0], pos[2], pos[1] + step_up, pos[1] - step_down, COL_SWEEP_K * r, mask, &h))
+        return 0;
+    pos[1] = h.y;
+    if (hit)
+        *hit = h;
+    return 1;
+}
+
 static void *slurp(const char *p)
 {
     FILE *f = fopen(p, "rb");
