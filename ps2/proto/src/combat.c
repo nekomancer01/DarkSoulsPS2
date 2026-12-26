@@ -5,6 +5,7 @@
  * - player fall damage rate PlayerIns vtable+0x2A8 FUN_14035f750 -> FUN_1402df3a0 / FUN_1402df580 (0x141A2B61C..668) */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "combat.h"
 #include "combat_data.h"
@@ -217,17 +218,26 @@ void combat_unregister(CombatChr *c)
  * at 0, summed. Physical defence is the typed one for a slash / blow / thrust attack (FUN_1402dbda0 param 1-3). The
  * function's extra factors (x1.4 by a flag, x1.125 / x0.8 by a sign test at 0x141A2B5B4..BC) come from callers in
  * the obfuscated .text and are not applied (TECH_DEBT combat-2). Absorption stays the port's physical cut. */
+static void damage_inputs(const CombatChr *t, const CombatAttack *atk, float a[4], float d[4])
+{
+    d[0] = t->def_phys;
+    if (t->has_typed && atk->attr >= ATK_SLASH && atk->attr <= ATK_THRUST)
+        d[0] = t->def_typed[atk->attr - 1];
+    a[0] = atk->phys * atk->atk_phys_rate;
+    for (int e = 0; e < 3; e++)
+        a[1 + e] = atk->el[e] * atk->el_rate[e], d[1 + e] = t->def_el[e];
+}
+
 float combat_damage_on(const CombatChr *t, const CombatAttack *atk)
 {
-    float def = t->def_phys;
-    if (t->has_typed && atk->attr >= ATK_SLASH && atk->attr <= ATK_THRUST)
-        def = t->def_typed[atk->attr - 1];
-    float sum = combat_damage_f(atk->phys * atk->atk_phys_rate, def) * (1 - t->absorb_phys);
-    for (int e = 0; e < 3; e++) {
-        float a = atk->el[e] * atk->el_rate[e];
-        if (a > 0)
-            sum += combat_damage_f(a, t->def_el[e]);
-    }
+    float a[4], d[4];
+    damage_inputs(t, atk, a, d);
+    float sum = combat_damage_f(a[0], d[0]) * (1 - t->absorb_phys);
+    for (int e = 1; e < 4; e++)
+        if (a[e] > 0)
+            sum += combat_damage_f(a[e], d[e]);
+    if (atk->core)  /* a hit in the attack's core (combat_cast): x1.125 or the part's rate */
+        sum *= atk->core_rate;
     return sum > 0 ? sum : 0;
 }
 
@@ -541,10 +551,15 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
     for (int i = 0; i < COMBAT_MAX_CHRS; i++)
         if (chrs[i] == t)
             since_hit[i] = 0;
-    printf("combat: %s hit by %s, atk %.0f def %.0f dmg %d hp %d level %d dir %.0f%s%s\n", t->team == TEAM_PLAYER ? "player" :
-           t->team == TEAM_ENEMY ? "enemy" : "dummy", atk->team == TEAM_PLAYER ? "player" : "enemy",
-           atk->phys * atk->atk_phys_rate, t->def_phys, dmg, t->hp, level, a * 57.29578f,
+    float ea[4], ed[4];
+    damage_inputs(t, &ga, ea, ed);
+    printf("combat: %s hit by %s, atk %.3f %.3f %.3f %.3f def %.1f %.1f %.1f %.1f dmg %d hp %d level %d dir %.0f ap %d parts %x first %d ht %d pf %.3f wk %d cast %d%s%s\n",
+           t->team == TEAM_PLAYER ? "player" : t->team == TEAM_ENEMY ? "enemy" : "dummy",
+           atk->team == TEAM_PLAYER ? "player" : "enemy", ea[0], ea[1], ea[2], ea[3], ed[0], ed[1], ed[2], ed[3], dmg,
+           t->hp, level, a * 57.29578f, atk->atk_param, t->hit_parts, t->hit_first, atk->hit_type, t->part_factor, atk->wframe, atk->cast,
            t->guarding && !t->guard_hit ? " guard up" : "", t->guard_hit ? (t->guard_broken ? " guarded BROKEN" : " guarded") : "");
+    if (t->guard_hit)
+        printf("combat: guard stamina %.3f (atkStam x (100 - staminaGuardDef) / 100)\n", t->guard_stamina_dmg);
     combat_last = (CombatLast){dmg, atk->atk_param, atk->phys * atk->atk_phys_rate, t->def_phys, t->hp, level};
     return dmg;
 }
@@ -571,7 +586,74 @@ int combat_sweep(const float a[3], const float b[3], float r, const CombatAttack
         if (seg_seg_d2(a, b, p, q) > reach * reach || (c->hit_test && !c->hit_test(c, a, b, r)))
             continue;
         hit_mark(i, atk->window);
+        c->hit_first = -1, c->part_factor = 1;
         combat_apply(c, atk);
+        hits++;
+    }
+    return hits;
+}
+
+int combat_cast(const float pa[3], const float pb[3], int has_prev, const float a[3], const float b[3], float r,
+                const CombatAttack *atk)
+{
+    float sh[3] = {0, 0, 0};
+    if (has_prev)
+        for (int k = 0; k < 3; k++)
+            sh[k] = (pa[k] + pb[k] - a[k] - b[k]) * 0.5f;
+    const float spa[3] = {a[0] + sh[0], a[1] + sh[1], a[2] + sh[2]}, spb[3] = {b[0] + sh[0], b[1] + sh[1], b[2] + sh[2]};
+    int hits = 0;
+    if (combat_sweep_hook)
+        combat_sweep_hook(a, b, r, atk);
+    for (int i = 0; i < COMBAT_MAX_CHRS; i++) {
+        CombatChr *c = chrs[i];
+        if (!c || c->team == atk->team || c->dead || hit_seen(i, atk->window))
+            continue;
+        /* broad phase: the vertical capsule (widened to its hit capsules' bounds) along the cast, 9 steps */
+        float rr = c->radius, h = c->height;
+        if (c->hit_test)
+            rr = c->reach > rr ? c->reach : rr, h = c->top > h ? c->top : h;
+        float lo = c->pos[1] + rr, hi = c->pos[1] + h - rr;
+        if (hi < lo)
+            lo = hi = c->pos[1] + h * 0.5f;
+        const float p[3] = {c->pos[0], lo, c->pos[2]}, q[3] = {c->pos[0], hi, c->pos[2]};
+        const float reach = r + rr;
+        int near = 0;
+        for (int k = 0; k <= 8 && !near; k++) {
+            const float s = k / 8.0f;
+            float A[3], B[3];
+            for (int j = 0; j < 3; j++)
+                A[j] = a[j] + sh[j] * (1 - s), B[j] = b[j] + sh[j] * (1 - s);
+            near = seg_seg_d2(A, B, p, q) <= reach * reach;
+        }
+        if (!near)
+            continue;
+        int body = -1;
+        if (c->first_part) {  /* the hit capsules: the first one the cast reaches */
+            body = c->first_part(c, spa, spb, a, b, r);
+#ifdef LAB
+            if (getenv("LAB_BODIES"))
+                printf("cast ht %d r %.2f from %.3f %.3f %.3f / %.3f %.3f %.3f to %.3f %.3f %.3f / %.3f %.3f %.3f body %d\n",
+                       atk->hit_type, r, spa[0], spa[1], spa[2], spb[0], spb[1], spb[2], a[0], a[1], a[2], b[0], b[1],
+                       b[2], body);
+#endif
+            if (body < 0)
+                continue;
+        }
+        hit_mark(i, atk->window);
+        c->hit_first = body;
+        /* FUN_1402d9660 p10 = the hit object's byte +0x1B4, which FUN_1403c7520 copies into the hit's record: set
+         * while the attack's ChrActionFlag 42 window is open (combat.c's player loop: core_on). p12 = the part's
+         * NpcParam rate with partsDamageType (FUN_14034b250, called only for a part), else -1: x1.125 in the core. The
+         * part's rate outside the core: by the sum's formula, not measured live (the live hits on parts were in it) */
+        CombatAttack ca = *atk;
+        /* (FUN_1402d9660: x p12 when p12 >= 0, whether p10 is set or not; x1.125 by p10 only when p12 < 0) */
+        const float pr = c->part_rate ? c->part_rate(c, body) : -1;
+        if (pr >= 0)
+            ca.core = 1, ca.core_rate = pr;
+        else
+            ca.core_rate = 1.125f;
+        c->part_factor = ca.core ? ca.core_rate : 1;
+        combat_apply(c, &ca);
         hits++;
     }
     return hits;
@@ -715,6 +797,27 @@ int combat_hand_phys_corr(int hand, int judge)
     return ar ? ar->phys_corr : -1;
 }
 
+static CombatChr player_chr;
+
+int combat_throw_attack(int hand, int judge, float rate, CombatAttack *atk)
+{
+    const AtkRow *ar = combat_hand_atk(hand, judge);
+    if (!ar)
+        return 0;
+    for (int e = 0; e < 4; e++) {
+        const float v = (chr_stats.valid ? chr_stats.ar[hand][e] : e ? 0 : combat_player_ar()) *
+                        sp_atk_rate(&player_chr, e) * rate;
+        if (e)
+            atk->el[e - 1] = v;
+        else
+            atk->phys = v;
+    }
+    atk->atk_phys_rate = ar->phys_corr / 100.0f;
+    atk->el_rate[0] = ar->mag_corr / 100.0f, atk->el_rate[1] = ar->fire_corr / 100.0f;
+    atk->el_rate[2] = ar->thun_corr / 100.0f;
+    return 1;
+}
+
 /* the action's clip at t with the torso aim (TAE 232, player_torso_pose), not the whole drawn pose (no pose blend:
  * attack windows start after the action's fade-in; no foot placement offset for the hits: TECH_DEBT combat-15), the
  * bones up to `last` to world as model_draw places the model: rotate by yaw + pi (model faces -Z), translate to the
@@ -723,6 +826,28 @@ static M34 world[SK_BONES_MAX];  /* gamedata_init refuses more bones */
 static int fade_in;  /* bones_world blends the player's fading-out action anim in (set by the bullet launch) */
 static int drawn_drop;  /* ... and sits the body at the drawn one's foot placement offset (the bullet launch) */
 static M34 place;  /* the model's placement (bones_world): the body dummies that follow no bone */
+static void bones_world(const Player *p, int anim_id, float t, int last);
+
+/* hit shape h of an AtkParam row in the posed world (bones_world first): hitSourceType 0 the weapon model's dummy polys
+ * on its hand's bone, 1 the body's (the kick's foot, the fists' parry dummy 131) on the bones they follow */
+static int hit_ends(const AtkRow *ar, int h, int model, int bone, float a[3], float b[3])
+{
+    if (ar->src == 1) {
+        const BodyDummy *b1 = body_dummy(ar->hit[h].dp1), *b2 = body_dummy(ar->hit[h].dp2);
+        if (!b1 || !b2)
+            return 0;
+        m34_apply(b1->bone < 0 ? &place : &world[b1->bone], b1->p, a);
+        m34_apply(b2->bone < 0 ? &place : &world[b2->bone], b2->p, b);
+    } else {
+        const float *d1 = dummy_pos(model, ar->hit[h].dp1), *d2 = dummy_pos(model, ar->hit[h].dp2);
+        if (!d1 || !d2)
+            return 0;
+        m34_apply(&world[bone], d1, a);
+        m34_apply(&world[bone], d2, b);
+    }
+    return 1;
+}
+
 static void bones_world(const Player *p, int anim_id, float t, int last)
 {
     static BoneLocal pose[MAX_BONES];
@@ -748,8 +873,21 @@ static void bones_world(const Player *p, int anim_id, float t, int last)
     }
 }
 
-static CombatChr player_chr;
 float combat_hit_a[3], combat_hit_b[3];  /* last blade capsule (debug drawing) */
+/* The attack's core: its ChrActionFlag 42 window (the whiff window, WHIFF_FLAG) open at the 60 Hz hit test at anim time
+ * ts, by DSR's TAE event rule (player_esd.c flag_on: start <= t and t_prev < end, t_prev a 60 Hz frame back). DSR sets
+ * the hit object's byte +0x1B4 over it, FUN_1403c7520 copies it into the hit's record and FUN_1402d9660 takes it as p10:
+ * x1.125 (live DSR, trapc.py: the Crescent Axe R1's a30 3000 window 40-42 / 60 s set the byte on its window frames
+ * 2-4 and its hit on frame 2 took x1.125; the Battle Axe R2's hit one frame before its byte rose took none; the
+ * Club R1 / Battle Axe 2H R2 hits inside theirs x1.125 whatever part or hit shape (hilt) met the hollow) */
+static int core_on(const AnimData *an, float ts)
+{
+    for (int w = 0; an && w < an->nwin; w++)
+        if (an->win[w].type == WHIFF_FLAG && an->win[w].start <= ts + 1e-4f && ts - 1 / 60.0f + 1e-4f < an->win[w].end)
+            return 1;
+    return 0;
+}
+
 int combat_hit_active;
 
 int combat_player_frame(Player *p, int anim, float t, float dt)
@@ -757,6 +895,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     static int play = 0, last_anim = -1;
     static unsigned last_serial;
     static float last_t;
+    chrstat_humanity();  /* (humanity moved since the ratings: the chaos weapons follow it) */
     /* hurtbox: Warrior capsule (COL_PLAYER_R / H; NpcParam row of the player not decoded) */
     player_chr.pos[0] = p->pos.x, player_chr.pos[1] = p->pos.y, player_chr.pos[2] = p->pos.z;
     player_chr.yaw = p->yaw;
@@ -825,16 +964,25 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     player_torso_frame(p, an, t, dt);
     for (int w = 0; an && w < an->nwin; w++) {
         const Window *aw = &an->win[w];
-        if (aw->type > ATK_J || aw->type <= ATK_J - JUDGE_MAX || t < aw->start || t >= aw->end)
+        /* (1e-4 s: the anim clock's float sum lands a hair under a start on the frame grid - the Scimitar R1's 28 / 60
+         * s - and DSR's event test opened that frame; player_esd.c FLAG_EPS) */
+        if (aw->type > ATK_J || aw->type <= ATK_J - JUDGE_MAX)
+            continue;
+        /* (a 30 Hz frame's first 60 Hz frame, half way, is tested too when it falls in the window, the window ended by
+         * now or not: a two-frame window 40-42 / 60 has its 41 / 60 test) */
+        const float tm = prev_t >= 0 && t - prev_t > 1.5f / 60 ? (prev_t + t) * 0.5f : -1;
+        const int now_in = t + 1e-4f >= aw->start && t + 1e-4f < aw->end;
+        const int mid_in = tm >= 0 && tm + 1e-4f >= aw->start && tm + 1e-4f < aw->end;
+        if (!now_in && !mid_in)
             continue;
         const AtkRow *ar = variation_atk(p->anim_var, ATK_J - aw->type);
         if (!ar)
             continue;
         /* one id per window of this play (enemy windows: enemy.c, under 0x4000000; throws 0x7E000000 up) */
         const int window = 0x40000000 | (play & 0x3FFF) << 10 | (w & 0x3FF);
-        bones_world(p, clip, t, ar->src == 1 ? SK_BONES - 1 : bone);
+        const float dur = weapon_dur_factor(p, hand);  /* worn (<= 30 %) x0.7, broken x0.5 */
         CombatAttack atk = {TEAM_PLAYER, ar->id, (chr_stats.valid ? chr_stats.ar[hand][EL_PHYS] : combat_player_ar()) *
-                                                     sp_atk_rate(&player_chr, 0),
+                                                     sp_atk_rate(&player_chr, 0) * dur,
                             ar->phys_corr / 100.0f,
                             (chr_stats.valid ? chr_stats.poise_dmg[hand] : WEP_POISE_DMG) * ar->sa_corr / 100.0f,
                             ar->dmg_level, {p->pos.x, p->pos.y, p->pos.z}, window};
@@ -842,32 +990,60 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         atk.knock = ar->knock;
         if (chr_stats.valid)
             for (int e = 0; e < 3; e++)
-                atk.el[e] = chr_stats.ar[hand][1 + e] * sp_atk_rate(&player_chr, 1 + e);
+                atk.el[e] = chr_stats.ar[hand][1 + e] * sp_atk_rate(&player_chr, 1 + e) * dur;
         atk.el_rate[0] = ar->mag_corr / 100.0f, atk.el_rate[1] = ar->fire_corr / 100.0f;
         atk.el_rate[2] = ar->thun_corr / 100.0f;
-        for (int h = 0; h < ar->nhit; h++) {
-            /* AtkParam hitSourceType: 0 the weapon model's dummy polys on its hand's bone, 1 the body's (the kick's
-             * foot, the fists' parry dummy 131) on the bones they follow */
-            float a[3], b[3];
-            if (ar->src == 1) {
-                const BodyDummy *b1 = body_dummy(ar->hit[h].dp1), *b2 = body_dummy(ar->hit[h].dp2);
-                if (!b1 || !b2)
+        /* DSR's hit test (FUN_1403c8dd0 -> FUN_1403c6850, one call per hit shape per 60 Hz frame): each shape (AtkParam
+         * hitSourceType 0: the weapon model's dummy polys on its hand's bone, 1: the body's, the kick's foot) is cast
+         * with this frame's orientation from last frame's position (its window's first frame: no cast) against the
+         * characters' hit capsules, and the first contact hits (once per window per character), x1.125 when it lands
+         * in the attack's core (core_on, combat_cast). The shapes are tested in AtkParam order on the window's even
+         * frames and reversed on its odd ones (live DSR, FUN_1403c6850's calls: blade / hilt / blade ... from the
+         * window's first frame; the Scimitar R1's hilt sphere met the head first on window frame 3, the Club R1's blade
+         * on frame 2). A 30 Hz frame tests its two 60 Hz frames, the first at the pose half way */
+        float subs[2];
+        int nsub = 0;
+        if (mid_in)
+            subs[nsub++] = tm;
+        if (now_in)
+            subs[nsub++] = t;
+        float ends[2][4][2][3];  /* [last / now][shape][a / b] */
+        int have[2] = {0, 0};
+        float tl = nsub == 2 ? prev_t : prev_t;
+        if (prev_t >= 0 && tl + 1e-4f >= aw->start && tl < t) {
+            bones_world(p, clip, tl, ar->src == 1 ? SK_BONES - 1 : bone);
+            for (int h = 0; h < ar->nhit && h < 4; h++)
+                have[0] |= hit_ends(ar, h, model, bone, ends[0][h][0], ends[0][h][1]) << h;
+        }
+        for (int s = 0; s < nsub; s++) {
+            const float ts = subs[s];
+            bones_world(p, clip, ts, ar->src == 1 ? SK_BONES - 1 : bone);
+            have[1] = 0;
+            for (int h = 0; h < ar->nhit && h < 4; h++)
+                have[1] |= hit_ends(ar, h, model, bone, ends[1][h][0], ends[1][h][1]) << h;
+            int k = (int)floorf((ts - aw->start) * 60.0f + 1e-3f);
+            k = k < 0 ? 0 : k;  /* (a time a hair under the start, inside the 1e-4 s the window opens by: its frame 0) */
+#ifdef LAB
+            if (getenv("LAB_BODIES"))
+                printf("window %.4f-%.4f anim %d frame %d t %.4f player %.3f %.3f %.3f yaw %.4f\n", aw->start, aw->end, clip, k, ts, p->pos.x, p->pos.y, p->pos.z, p->yaw);
+#endif
+            for (int o = 0; o < ar->nhit && o < 4; o++) {
+                const int h = k & 1 ? ar->nhit - 1 - o : o;
+                if (!(have[1] >> h & 1))
                     continue;
-                m34_apply(b1->bone < 0 ? &place : &world[b1->bone], b1->p, a);
-                m34_apply(b2->bone < 0 ? &place : &world[b2->bone], b2->p, b);
-            } else {
-                const float *d1 = dummy_pos(model, ar->hit[h].dp1), *d2 = dummy_pos(model, ar->hit[h].dp2);
-                if (!d1 || !d2)
-                    continue;
-                m34_apply(&world[bone], d1, a);
-                m34_apply(&world[bone], d2, b);
+                atk.hit_type = ar->hit[h].type;
+                atk.wframe = k, atk.cast = have[0] >> h & 1;
+                atk.core = core_on(an, ts);
+                if (h == 0)
+                    memcpy(combat_hit_a, ends[1][h][0], 12), memcpy(combat_hit_b, ends[1][h][1], 12), combat_hit_active = 1;
+                int n = combat_cast(ends[0][h][0], ends[0][h][1], have[0] >> h & 1, ends[1][h][0], ends[1][h][1],
+                                    ar->hit[h].r, &atk);
+                hits += n;
+                if (n && ar->hit_stop > p->hitstop)  /* AtkParam hitStopTime: the swing stops for a moment on contact */
+                    p->hitstop = ar->hit_stop;
             }
-            if (h == 0)
-                memcpy(combat_hit_a, a, 12), memcpy(combat_hit_b, b, 12), combat_hit_active = 1;
-            int n = combat_sweep(a, b, ar->hit[h].r, &atk);
-            hits += n;
-            if (n && ar->hit_stop > p->hitstop)  /* AtkParam hitStopTime: the swing stops for a moment on contact */
-                p->hitstop = ar->hit_stop;
+            memcpy(ends[0], ends[1], sizeof ends[1]);
+            have[0] = have[1];
         }
     }
     /* the whiff: an attack whose ChrActionFlag 42 window closes with nothing hit goes on as its entry + 40 from the same
@@ -939,6 +1115,8 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         }
         if (as >= 0 && as < 4 && chr_stats.valid)
             o.poise_dmg = chr_stats.ammo_poise[as];
+        for (int e = 0; e < 4; e++)  /* the launching weapon's durability factor (ASSUMED: on the whole shot) */
+            o.ar[e] *= weapon_dur_factor(p, hand);
         if (bow) {
             const ItemWeapon *bw_ = hand_weapon(hand);
             o.dist_rate = bw_ && bw_->bow_dist > -100 ? bw_->bow_dist : 0;

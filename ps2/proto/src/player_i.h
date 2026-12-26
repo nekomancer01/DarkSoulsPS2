@@ -126,6 +126,7 @@ int weapon_f311(const Player *p, int sel);  /* the weaponSel's weapon's durabili
 int weapon_f312(const Player *p, int sel);  /* its special spends durability in that hand (f312) */
 int weapon_durability(const Player *p, int h);     /* hand h's weapon's durability (its maximum when not held) */
 void weapon_wear(const Player *p, int h, int n);   /* spend n of it (floored at 0; n < 0 gives it back) */
+float weapon_dur_factor(const Player *p, int h);   /* its attack factor: 1, 0.7 at <= 30 %, 0.5 broken */
 int weapon_too_heavy(const Player *p);     /* STR below the checked weapon's properStrength (vt+0x550) */
 int esd_anim_for(const Player *p, int sel, int id);  /* anim_for with the c1_134 override (FUN_140325f70) */  /* anim_hand + the weapon's variation / model as the anim starts */         /* the right weapon can backstab / riposte (its rows have the throw's) */
 int hand_motion(int h);                    /* wepmotionCategory of a hand's weapon */

@@ -69,7 +69,7 @@ int items_init(void)
         ammo = chunk_get(&f, CHUNK_ID('A', 'M', 'M', 'O'), 1, &n2);
         icon_map = chunk_get(&f, CHUNK_ID('I', 'C', 'M', 'P'), 1, &n3);
         unsigned n4 = 0;
-        wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 2, &n4);  /* (older items.bin: none) */
+        wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 3, &n4);  /* (older items.bin: none) */
         nwepn = wepn ? n4 / sizeof(ItemWeapon) : 0;
     }
     if (!core || !goods || !ammo || !icon_map) {
@@ -130,6 +130,9 @@ static const Goods *find_goods(u32 row)
     }
     return 0;
 }
+
+int item_weapon_count(void) { return nwepn; }
+const ItemWeapon *item_weapon_at(int i) { return i >= 0 && i < nwepn ? &wepn[i] : 0; }
 
 const ItemWeapon *item_weapon(u32 id)
 {

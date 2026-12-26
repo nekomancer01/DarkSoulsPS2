@@ -302,6 +302,10 @@ int save_boot(int argc, char **argv, const char *boot_area)
     flags_init();
     progress_new_game();
     loaded = save_load();
+#if START_ALL_WEAPONS
+    if (loaded)  /* (a save from before: its inventory gets the test loadout too) */
+        progress_test_loadout();
+#endif
     if (!loaded)
         seen_flags = flags_changes(), seen_prog = progress_changes();
     printf("save: device %s, %s; resident %d B (flags %d, progress %d, buffer %d)\n",
@@ -596,6 +600,8 @@ int save_test_cmd(const char *line, const Player *pl)
         flag_range_set(a, b, c);
     else if (!strcmp(w, "souls") && sscanf(r, "%lu", &a) == 1)
         prog.souls = a, progress_touch();
+    else if (!strcmp(w, "humanity") && sscanf(r, "%lu", &a) == 1)  /* (the chaos weapons' attack scales with it) */
+        prog.humanity = a, progress_touch(), stat_recalc = 1;
     else if (!strcmp(w, "item") && sscanf(r, "%li %li", (long *)&a, (long *)&b) == 2)
         inv_add(a, (long)b);
     else if (!strcmp(w, "stat") && sscanf(r, "%15s %lu", what, &a) == 2) {

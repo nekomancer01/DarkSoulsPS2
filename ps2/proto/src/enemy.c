@@ -91,8 +91,8 @@
 #define CHR_PUSH_WEIGHT 1  /* the player / enemy capsule push shared by NpcParam weight (0 = the enemy takes it all) */
 #endif
 #define PLAYER_WEIGHT 100.0f  /* kg (ASSUMED: the human NpcParam rows) */
-float enemy_player_push[2];  /* this frame's capsule pushes on the player (player_move.c constrain_px walks them) */
 int enemy_ai_all_off;
+int enemy_no_move;  /* test scripts (nomove 1): DSR's ChrDbg AllNoMove - the player's capsule pushes no enemy */
 #ifndef ENEMY_TMP_GENTLE
 #define ENEMY_TMP_GENTLE 1  /* arena_get: never clear drawn cells while the heap has room (0 = the old order) */
 #endif
@@ -139,9 +139,13 @@ typedef struct {
     int skip_arrival_visible_check;
     float weight;             /* NpcParam weight (kg): how far the player's capsule pushes it (CHR_PUSH_WEIGHT) */
     float lock_dist;          /* NpcParam lockDist (m): the lock-on's extra radius (combat.c) */
-    int pad[2];
+    unsigned short atk_rate[4];  /* x1000: its resident SpEffects' attack power rates (physics, magic, fire, thunder;
+                                  * the area tier 7002: 1125). hp / def_* have those rows' rates in already */
+    float part_rate[10];      /* by damage part id (RagBody.part): 0 = 1, 1-6 partsDamageRate1-6, 7 weakPartsDamageRate,
+                               * 8 / 9 partsDamageRate7 / 8 */
+    int parts_type;           /* NpcParam partsDamageType: 0 = a hit in an attack's core is x1.125, the rates unused */
 } ChrVar;
-_Static_assert(sizeof(ChrVar) == 272, "export_chr.py chr.bin variant record");
+_Static_assert(sizeof(ChrVar) == 316, "export_chr.py chr.bin variant record");
 typedef struct { int id; float length; unsigned first_win, nwin, first_root, nroot; int first_y; } ChrAnim;
 _Static_assert(sizeof(ChrAnim) == 28, "export_chr.py chr.bin anim record");
 typedef struct {
@@ -169,6 +173,7 @@ _Static_assert(sizeof(ChrWin) == 116, "export_chr.py chr.bin window record");
 #define EV_MSG_HOLD 0.1f   /* s a TAE event message stays visible to EMEVD 4[08] (ASSUMED, enemy_entity_msg) */
 #define W_EVENT_MSG 10000  /* window type 10000 + id: a TAE 231 event message (export_chr.py EVENT_MSG) */
 #define F_NO_GRAVITY 27  /* IGNORE_GRAVITY (export_player.py FLAG_IGNORE_GRAVITY): root motion sets the height */
+#define F_CORE 42        /* the attack's core: its hits x1.125 (FUN_1402d9660 p10, as the player's: combat.c core_on) */
 #define F_STEP_B 79
 #define F_COMBO 86       /* -> ctx+0x19C bit4: f120 (next attack of a combo) answers inside it */
 
@@ -674,7 +679,7 @@ static int chr_same(const ChrType *t, const void *cb, unsigned size)
 static int type_head(ChrType *t, void *cb, unsigned csize, unsigned hash)
 {
     const ChrHdr *h = cb;
-    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 14 || h->bones > MDL_MAX_BONES ||
+    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 16 || h->bones > MDL_MAX_BONES ||
         !h->variants || h->var_off + h->variants * sizeof(ChrVar) > csize || h->lock_n > COMBAT_LOCK_PTS ||
         h->lock_off + h->lock_n * sizeof(ChrLock) > csize) {
         printf("enemy: %.8s: bad chr.bin\n", t->name);
@@ -974,7 +979,41 @@ static int hit_test(CombatChr *c, const float a[3], const float b[3], float r)
     const ChrType *t = e->ct;
     if (!t->rag || !t->model)
         return 1;
-    return rag_hit(t->rag, t->nrag, enemy_world(e, 1), a, b, r) >= 0;
+    c->hit_parts = rag_hit_mask(t->rag, t->nrag, enemy_world(e, 1), a, b, r);
+    return c->hit_parts != 0;
+}
+
+static int first_part(CombatChr *c, const float pa[3], const float pb[3], const float a[3], const float b[3], float r)
+{
+    Enemy *e = c->owner;
+    const ChrType *t = e->ct;
+#ifdef LAB  /* LAB_BODIES=1: the hit capsules' frames (world) when a cast reaches this character (comparing poses) */
+    if (getenv("LAB_BODIES") && t->rag && t->model) {
+        const float (*w)[12] = enemy_world(e, 1);
+        printf("bodies root %.3f %.3f %.3f yaw %.4f anim %d t %.3f\n", e->pos.x, e->pos.y, e->pos.z, e->yaw, e->act, e->act_t);
+        for (int k = 0; k < t->nrag; k++) {
+            const M34 *bw = (const M34 *)w[t->rag[k].bone];
+            float o[3];
+            m34_apply(bw, t->rag[k].t, o);
+            printf("bodies %d %.3f %.3f %.3f\n", k, o[0], o[1], o[2]);
+        }
+    }
+#endif
+    return t->rag && t->model ? rag_first_hit(t->rag, t->nrag, enemy_world(e, 1), pa, pb, a, b, r) : -1;
+}
+
+/* a hit in the attack's core (combat_cast): FUN_1402d9660 p12 = FUN_14034b250(npc, part) -> FUN_14052e560, the hit
+ * part's NpcParam rate (RagBody.part: c####.hkxpwv; 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
+ * partsDamageRate7 / 8) when partsDamageType is set, else -1 (the sum's x1.125). Live DSR: the call is made only for a
+ * hit on a part (the Club R1's on the hollow's head, part 7; none for the Crescent Axe R1's on its forearm) */
+static float part_rate(CombatChr *c, int body)
+{
+    Enemy *e = c->owner;
+    const ChrType *t = e->ct;
+    if (!e->var->parts_type || body < 0 || !t->rag || body >= t->nrag || t->rag[body].part <= 0 ||
+        t->rag[body].part > 9)
+        return -1;
+    return e->var->part_rate[t->rag[body].part];
 }
 
 static unsigned ent_gen;  /* bumped when a slot's entity can change (enemy_entity's index) */
@@ -1039,7 +1078,7 @@ static void place(ChrType *t, const unsigned char *r, int i, int block, int seed
     cc->poise_max = e->var->poise;
     cc->owner = e, cc->lock_points = lock_points, cc->lock_dist = e->var->lock_dist;
     if (t->h->rag_n) {  /* + margin for poses reaching past the bind pose (ASSUMED 0.5 m / 0.3 m) */
-        cc->hit_test = hit_test, cc->owner = e;
+        cc->hit_test = hit_test, cc->first_part = first_part, cc->part_rate = part_rate, cc->owner = e;
         cc->reach = t->h->rag_reach + 0.5f, cc->top = t->h->rag_top + 0.3f;
     }
     if (esd_ok) {
@@ -1998,12 +2037,19 @@ static void attack_sweeps(Enemy *e)
             world = enemy_world(e, 1);
         V3 pa = mdl_point(world[w->bone_a], w->a), pb = mdl_point(world[w->bone_b], w->b);
         float fa[3] = {pa.x, pa.y, pa.z}, fb[3] = {pb.x, pb.y, pb.z};
-        CombatAttack atk = {.team = TEAM_ENEMY, .atk_param = w->atk_param, .phys = w->phys, .atk_phys_rate = w->phys_rate,
+        const unsigned short *ar = e->var->atk_rate;  /* the NpcParam SpEffects' attack power rates (export_chr.py) */
+        CombatAttack atk = {.team = TEAM_ENEMY, .atk_param = w->atk_param, .phys = w->phys * ar[0] / 1000.0f,
+                            .atk_phys_rate = w->phys_rate,
                             .poise_dmg = w->poise, .damage_level = w->dmg_level,
                             .window = (e->index << 20) | ((e->act_serial & 0x3FFF) << 6) | (int)i,
-                            .el = {w->el[0], w->el[1], w->el[2]}, .el_rate = {1, 1, 1}, .attr = w->attr,
+                            .el = {w->el[0] * ar[1] / 1000.0f, w->el[1] * ar[2] / 1000.0f, w->el[2] * ar[3] / 1000.0f},
+                            .el_rate = {1, 1, 1}, .attr = w->attr,
                             .stam_dmg = w->stam, .unblockable = w->no_guard, .src = &e->cc,
                             .parryable = in_window(e, F_PARRY),
+                            /* live DSR (TECH_DEBT enemy-28): the hollows' 13000-13004 (animIdOffset 10000), flag 42
+                             * over each AttackBehavior, hit the player x1.125 against the port's damage; the 3000s,
+                             * without it, x1. The player has no damage parts: the part rate never replaces it */
+                            .core = in_window(e, F_CORE), .core_rate = 1.125f,
                             .st = {w->st_type, w->st_build, w->st_hp, w->st_tick, w->st_time, w->st_rate},
                             .knock = w->knock};
         memcpy(atk.src_pos, &e->pos, 12);
@@ -2859,15 +2905,9 @@ void enemy_update(Player *pl, float dt)
              * like a hollow, Ame's report 2026-11-17 21:31 t 352.8). PLAYER_WEIGHT ASSUMED: the player's own row is
              * not decoded; most human NpcParam rows say 100 kg */
             float w = act[i]->var->weight > 1 ? act[i]->var->weight : PLAYER_WEIGHT;
-            float share = CHR_PUSH_WEIGHT ? PLAYER_WEIGHT / (PLAYER_WEIGHT + w) : 1.0f;
-            Enemy *e = act[i];
-            float dx = pl->pos.x - e->pos.x, dz = pl->pos.z - e->pos.z, d = sqrtf(dx * dx + dz * dz);
-            float min = e->var->radius + COL_PLAYER_R;
-            if (CHR_PUSH_WEIGHT && !e->cc.dead && fabsf(e->pos.y - pl->pos.y) <= e->var->height && d < min && d > 1e-3f) {
-                float k = (min - d) * (1 - share) / d;
-                enemy_player_push[0] += dx * k, enemy_player_push[1] += dz * k;
-            }
-            separate(e, pl->pos, COL_PLAYER_R, share);
+            float share = enemy_no_move ? 0.0f : CHR_PUSH_WEIGHT ? PLAYER_WEIGHT / (PLAYER_WEIGHT + w) : 1.0f;
+            /* (the player's own share is taken in its move: enemy_block_player) */
+            separate(act[i], pl->pos, COL_PLAYER_R, share);
         }
         for (int j = i + 1; j < na; j++) {
             if (!act[j]->ct->drawable)
@@ -3137,7 +3177,7 @@ int enemy_entity_kill(int entity, int award)
 int enemy_warp_near(const float at[3], const float to[3], int set_yaw, float yaw, int fall)
 {
     Enemy *best = 0;
-    float bd = 1.5f * 1.5f;
+    float bd = 6.0f * 6.0f;  /* the nearest within 6 m (a knocked-back target moved by the next warp) */
     for (int i = 0; i < nenemies; i++) {
         Enemy *e = &enemies[i];
         const float dx = e->pos.x - at[0], dz = e->pos.z - at[2], d = dx * dx + dz * dz;
@@ -3166,6 +3206,42 @@ int enemy_kill_near(V3 p, float r)
         float dx = e->pos.x - p.x, dy = e->pos.y - p.y, dz = e->pos.z - p.z;
         if (!e->cc.dead && e->registered && dx * dx + dy * dy + dz * dz < r * r)
             e->cc.hp = -1, e->cc.dead = 1, e->awarded = 1, n++;
+    }
+    return n;
+}
+
+/* The player's move against the characters' capsules (player_move.c, each proxy step): a living enemy within reach
+ * height-wise blocks the player at the two radii + keepDistance (0.05, the proxy's PX_KEEP), the player's part of it
+ * (all of it with enemy_no_move; else its weight share, the rest left to the enemy's separate()). Live DSR (the damage
+ * rig, AllNoMove hollow): a Longsword R1 from 1.1 m stopped at 0.85 m = 0.4 + 0.4 + 0.05 from the hollow; the port had
+ * walked to 0.42 m and was pushed out after */
+void enemy_block_player(float pos[3], float r, float h)
+{
+    for (int i = 0; i < nenemies; i++) {
+        Enemy *e = &enemies[i];
+        if (e->cc.dead || !e->registered || !e->ct || !e->ct->drawable || e->var->radius <= 0)
+            continue;
+        if (pos[1] + h < e->pos.y || pos[1] > e->pos.y + e->var->height)
+            continue;
+        const float dx = pos[0] - e->pos.x, dz = pos[2] - e->pos.z, d = sqrtf(dx * dx + dz * dz);
+        const float min = r + e->var->radius + 0.05f;
+        if (d >= min || d < 1e-4f)
+            continue;
+        const float w = e->var->weight > 1 ? e->var->weight : PLAYER_WEIGHT;
+        const float share = enemy_no_move ? 0.0f : CHR_PUSH_WEIGHT ? PLAYER_WEIGHT / (PLAYER_WEIGHT + w) : 1.0f;
+        const float k = (min - d) * (1 - share) / d;
+        pos[0] += dx * k, pos[2] += dz * k;
+    }
+}
+
+int enemy_set_hp_near(V3 p, float r, int hp)
+{
+    int n = 0;
+    for (int i = 0; i < nenemies; i++) {
+        Enemy *e = &enemies[i];
+        float dx = e->pos.x - p.x, dy = e->pos.y - p.y, dz = e->pos.z - p.z;
+        if (!e->cc.dead && e->registered && dx * dx + dy * dy + dz * dz < r * r)
+            e->cc.hp = hp, n++;
     }
     return n;
 }

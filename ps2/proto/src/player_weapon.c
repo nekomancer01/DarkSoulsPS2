@@ -81,6 +81,19 @@ int weapon_durability(const Player *p, int h)
     return w ? w->dur_max - (e ? e->wear : 0) : 0;
 }
 
+/* The attack's durability factor (FUN_1402d9ab0: durability / durabilityMax <= 0.3 (0x141A2B5C0) -> 0.7 (0x141A2B5C8),
+ * <= 0 -> 0.5 (0x141A2B5CC), else 1). Live DSR, a Longsword (max 200) on a hollow: 40 damage at durability 200 and 61,
+ * 16 at 60 and 1, 7 at 0 (2026-12-13) */
+float weapon_dur_factor(const Player *p, int h)
+{
+    const ItemWeapon *w;
+    sel_entry(p, h == HAND_L ? 0 : 1, &w);
+    if (!w || w->dur_max <= 0)
+        return 1;
+    const float r = (float)weapon_durability(p, h) / w->dur_max;
+    return r > 0.3f ? 1 : r > 0 ? 0.7f : 0.5f;
+}
+
 void weapon_wear(const Player *p, int h, int n)
 {
     const ItemWeapon *w;

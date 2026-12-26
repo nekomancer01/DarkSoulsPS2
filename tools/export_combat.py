@@ -27,8 +27,9 @@ GRAPH_ROWS = (100, 150, 113, 102, 110, 111, 112)  # CalcCorrectGraph rows used b
 KNOCK_KINDS = ("Min", "S", "M", "L", "BlowS", "Push", "Uppercut", "Strike")
 SK_BONES_MAX = 256  # world[] in combat.c is sized by this; the loader refuses a skeleton with more bones
 
-HIT = Struct("AtkHit", [("r", FLOAT), ("dp1", S16), ("dp2", S16)],
-             "radius, dummy poly 1, dummy poly 2; a sphere when both are the same")
+HIT = Struct("AtkHit", [("r", FLOAT), ("dp1", S16), ("dp2", S16), ("type", S8), ("pad", S8, 3)],
+             "radius, dummy poly 1, dummy poly 2 (a sphere when both are the same), AtkParam hit<n>_hitType (0 the "
+             "blade, 2 the hilt / handle; the attack's core takes either)")
 ATKROW = Struct("AtkRow", [("id", INT), ("phys_corr", INT), ("sa_corr", INT), ("dmg_level", INT), ("nhit", INT),
                            ("hit", HIT, 4), ("attr", INT), ("mag_corr", INT), ("fire_corr", INT), ("thun_corr", INT),
                            ("hit_stop", FLOAT), ("knock", FLOAT), ("src", INT), ("base", INT, 4),
@@ -159,15 +160,17 @@ def atk_value(atk, rid):
     """an AtkParam_Pc row's AtkRow value (rid None: an empty row)"""
     r3 = lambda v: round(v, 3)  # noqa: E731
     if rid is None:
-        return {"id": -1, "phys_corr": 0, "sa_corr": 0, "dmg_level": 0, "nhit": 0, "hit": [{"r": 0, "dp1": 0, "dp2": 0}] * 4,
+        return {"id": -1, "phys_corr": 0, "sa_corr": 0, "dmg_level": 0, "nhit": 0,
+                "hit": [{"r": 0, "dp1": 0, "dp2": 0, "type": 0, "pad": [0, 0, 0]}] * 4,
                 "attr": 0, "mag_corr": 0, "fire_corr": 0, "thun_corr": 0, "hit_stop": 0, "knock": 0, "src": 0,
                 "base": [0, 0, 0, 0], "stam": 0}
     a = atk[rid][1]
-    hits = [(a[f"hit{h}_Radius"], a[f"hit{h}_DmyPoly1"], a[f"hit{h}_DmyPoly2"]) for h in range(4)]
-    hits = [(r, d1, d2 if d2 >= 0 else d1) for r, d1, d2 in hits if r > 0 and d1 >= 0]
+    hits = [(a[f"hit{h}_Radius"], a[f"hit{h}_DmyPoly1"], a[f"hit{h}_DmyPoly2"], a[f"hit{h}_hitType"]) for h in range(4)]
+    hits = [(r, d1, d2 if d2 >= 0 else d1, t) for r, d1, d2, t in hits if r > 0 and d1 >= 0]
     return {"id": rid, "phys_corr": a["atkPhysCorrection"], "sa_corr": a["atkSuperArmorCorrection"],
             "dmg_level": a["dmgLevel"], "nhit": len(hits),
-            "hit": [{"r": r3(r), "dp1": d1, "dp2": d2} for r, d1, d2 in hits] + [{"r": 0, "dp1": 0, "dp2": 0}] * (4 - len(hits)),
+            "hit": [{"r": r3(r), "dp1": d1, "dp2": d2, "type": t, "pad": [0, 0, 0]} for r, d1, d2, t in hits] +
+                   [{"r": 0, "dp1": 0, "dp2": 0, "type": 0, "pad": [0, 0, 0]}] * (4 - len(hits)),
             "attr": a["atkAttribute"], "mag_corr": a["atkMagCorrection"], "fire_corr": a["atkFireCorrection"],
             "thun_corr": a["atkThunCorrection"], "hit_stop": r3(a["hitStopTime"]), "knock": r3(a["knockbackDist"]),
             "src": a["hitSourceType"], "base": [a["atkPhys"], a["atkMag"], a["atkFire"], a["atkThun"]],

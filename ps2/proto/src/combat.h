@@ -17,6 +17,15 @@ typedef struct CombatChr {
     /* optional finer hurtbox (enemies: the hkx ragdoll capsules, src/ragdoll.c): an attack capsule hits only when it
      * touches the vertical capsule widened to `reach` / raised to `top` AND hit_test says so */
     int (*hit_test)(struct CombatChr *c, const float a[3], const float b[3], float r);
+    unsigned hit_parts;    /* set by hit_test: the hit capsules (ragdoll bodies) the last accepted attack touched */
+    /* the first hit capsule a shape moving from (pa, pb) to (a, b) reaches (-1 none); hit_first: the last hit's */
+    int (*first_part)(struct CombatChr *c, const float pa[3], const float pb[3], const float a[3], const float b[3],
+                      float r);
+    int hit_first;
+    /* a hit in an attack's core (combat_cast, CombatAttack.core): the hit part's rate (>= 0: NpcParam
+     * partsDamageType) or -1 (FUN_1402d9660's x1.125); part_factor: the last hit's factor, for the log */
+    float (*part_rate)(struct CombatChr *c, int body);
+    float part_factor;
     void *owner;
     float reach, top;      /* bounds of the finer hurtbox around pos (0: the vertical capsule's) */
     int team;              /* attacks never hit their own team */
@@ -89,12 +98,23 @@ typedef struct CombatAttack {
      * 2 toxic, 3 bleed, 4 curse; buildup; and the effect when the meter fills */
     struct { int type, build; float hp, tick, time, rate; } st;
     float knock;           /* AtkParam knockbackDist (m) */
+    float prev_a[3], prev_b[3];  /* the hit shape's ends last frame (has_prev): DSR casts it from there to now */
+    int has_prev;
+    int hit_type;          /* the shape's AtkParam hit<n>_hitType (0 blade, 2 hilt / handle) */
+    int wframe, cast;      /* the window's 60 Hz frame of the hit test, and whether the shape was cast (not its first) */
+    int core;              /* the attack's ChrActionFlag 42 window was open at the hit test (FUN_1402d9660 p10) */
+    float core_rate;       /* the core's factor (combat_cast): x1.125, or the hit part's NpcParam rate */
 } CombatAttack;
 
 int combat_register(CombatChr *c);    /* returns a slot (>= 0) or -1 when full */
 void combat_unregister(CombatChr *c);
 /* Capsule from a to b with radius r (the attack's dummy-poly segment this frame); hits every registered hurtbox
  * of another team that it touches and that was not already hit in this window. Returns the number of hits. */
+/* DSR's hit test of one attack shape (FUN_1403c6850): the capsule a-b (radius r) cast with this orientation from
+ * last frame's centre (has_prev: the ends pa / pb; else no cast, its window's first frame) to now; each character it
+ * reaches is hit at its first contact (the hit capsule: its part's rate in the attack's core). Returns the hits */
+int combat_cast(const float pa[3], const float pb[3], int has_prev, const float a[3], const float b[3], float r,
+                const CombatAttack *atk);
 int combat_sweep(const float a[3], const float b[3], float r, const CombatAttack *atk);
 /* Called by every combat_sweep with the same capsule (breakable objects: main.c sets objects_sweep_hook), so any
  * attacker's weapon breaks them. NULL = none. */
@@ -165,6 +185,9 @@ int combat_sweep_list(const float a[3], const float b[3], float r, const CombatA
 CombatChr *combat_chr(int slot);  /* the character registered in a slot (NULL none) */
 /* atkPhysCorrection of the AtkParam_Pc row a judge names for the weapon in a hand, -1 none (the throws) */
 int combat_hand_phys_corr(int hand, int judge);
+/* a throw's attack (backstab / riposte, player.c): every element of the hand's AR x its SpEffect rates x rate, with that
+ * judge's AtkParam_Pc corrections; 0 when the judge names no row */
+int combat_throw_attack(int hand, int judge, float rate, CombatAttack *atk);
 float combat_damage_f(float atk, float def);
 float combat_fall_rate(float h);
 

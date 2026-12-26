@@ -34,7 +34,7 @@ typedef struct {
     u8 tab, sub;
     u16 weight, dur, x0, x1, x2, x3;
     s16 st[16];
-    u32 x4;   /* weapon: saWeaponDamage | attack type bits << 16 (WT_*) */
+    u32 x4;   /* weapon: saWeaponDamage | attack type bits << 16 (WT_*) | guardLevel << 24 | isLuckCorrect << 28 */
 } ItemRow;
 /* itemx.bin weapon attack type bits (x4 >> 16): isNormal / Slash / Blow / ThrustAttackType */
 #define WT_NORMAL 1
@@ -63,6 +63,9 @@ typedef struct {
                                               * right / left, 6 left / two-handed, 7 any; 0 none) */
     u8 weight_rate;                          /* weaponWeightRate x 100 (0 / 70 / 100): the input of an attack's TAE
                                               * 300 cancel ramps (player_esd.c cancel_ramps) */
+    u8 throw_rate;                           /* throwAtkRate: a backstab / riposte deals (100 + it) % (the Dagger
+                                              * 31, the Rapier 20; most weapons 0) */
+    u8 pad[3];
 } ItemWeapon;
 #define ITEM_FISTS 900000  /* EquipParamWeapon "Fists": the weapon DSR gives an empty hand */
 #define WF_DRAGONSLAYER 1  /* isDragonSlayer: greatbows / great arrows (an ammo fits a bow when the two match) */
@@ -72,6 +75,8 @@ typedef struct {
 #define WF_PARRY 16        /* enableParry: L2 parries with it in the left hand (else L2 attacks with it) */
 #define WF_CAST 32         /* enableMagic / Sorcery / Miracle / VowMagic: a catalyst / talisman / flame */
 const ItemWeapon *item_weapon(u32 id);  /* a weapon id's base row (NULL: not a weapon / no WEPN in items.bin) */
+int item_weapon_count(void);            /* the WEPN rows (every base weapon of the game, ammunition too) */
+const ItemWeapon *item_weapon_at(int i);  /* the i-th of them, by row id (NULL out of range) */
 
 int items_init(void);              /* boot: items.bin from menu.pak; 0 when missing (every item then stacks to 99) */
 int item_max(u32 id);              /* stack size: goods maxNum, ammunition 99, else 1 (each weapon / armour / ring

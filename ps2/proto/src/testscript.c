@@ -36,7 +36,7 @@ int test_god;
 
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_BEHIND, C_FRONT, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
        C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE, C_AI,
-       C_CHRWARP, C_CHRDROP, C_CHRKILL };
+       C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_NOMOVE };
 
 /* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
  * read as a huge finite value), so a NaN marker would pass for the yaw, and wrap() (vmath.h) never ends on it */
@@ -120,17 +120,19 @@ static int parse(Prog *p, char *text)
         {"hit", C_HIT, 2},  /* hit <physical attack> <stamina damage>: a parryable enemy hit from 1 m in front */
         {"hitlv", C_HITLV, 3},  /* hitlv <physical attack> <stamina damage> <AtkParam dmgLevel>: the same at that level */   {"wait", C_WAIT, 1},   {"frames", C_FRAMES, 1},
         {"ai", C_AI, 1},  /* ai 0: every character's logic off (enemy_ai_all_off, DSR's ChrDbg AllNoUpdateAI) */
+        {"nomove", C_NOMOVE, 1},  /* nomove 1: the player pushes no enemy (enemy_no_move, DSR's ChrDbg AllNoMove) */
         {"approach", C_APPROACH, 3}, {"freeze", C_FREEZE, 1}, {"pitch", C_PITCH, 1}, {"stats", C_STATS, 0}, {"shot", C_SHOT, 0},
         {"log", C_LOG, 0}, {"loop", C_LOOP, 0}, {"end", C_END, 0},
         {"park", C_PARK, 0},  /* warm start (tools/warmstate.py): wait here for the next script from the host */
         {"kill", C_KILL, 0},
-        {"chrwarp", C_CHRWARP, 0},  /* chrwarp X0 Y0 Z0 X Y Z [YAW]: the enemy nearest (X0, Y0, Z0) moved to X Y Z */
+        {"chrwarp", C_CHRWARP, 0},  /* chrwarp X0 Y0 Z0 X Y Z [YAW]: the enemy nearest (X0, Y0, Z0), within 6 m, moved to X Y Z */
         {"chrdrop", C_CHRDROP, 0},  /* chrdrop X0 Y0 Z0 X Y Z [YAW]: as chrwarp, left in the air at X Y Z to fall */
         {"chrkill", C_CHRKILL, 3},  /* chrkill X Y Z: the living enemy nearest it dies (within 0.5 m across) */
+        {"chrhp", C_CHRHP, 4},  /* chrhp X Y Z HP: the living enemy nearest it gets HP (damage tests: many hits) */
         {"loadscreen", C_LOADSCR, 1},  /* the loading screen held open for n s (src/loading.c), for screenshots */
         {"pad", C_PAD, 0},  /* one press of the named buttons (menus, bonfire): test_pad() */  /* player HP below 0, as EMEVD's kill of the player (event.c OP_KILL): ESD death, respawn */
         /* game state (save.c save_test_cmd): event flags, souls, items, stats, equipment, checks, save / load */
-        {"flag", C_GAME, 0}, {"flags", C_GAME, 0}, {"souls", C_GAME, 0}, {"item", C_GAME, 0}, {"check", C_GAME, 0},
+        {"flag", C_GAME, 0}, {"flags", C_GAME, 0}, {"souls", C_GAME, 0}, {"humanity", C_GAME, 0}, {"item", C_GAME, 0}, {"check", C_GAME, 0},
         {"save", C_GAME, 0}, {"load", C_GAME, 0}, {"wipe", C_GAME, 0}, {"stat", C_GAME, 0}, {"equip", C_GAME, 0},
         {"dur", C_GAME, 0},  /* dur ID n: the held weapon id at durability n (save.c) */
         /* EMEVD runtime (event.c event_test_cmd): action, expect flag / obj / hit / treasure / x / y / z, warp, trace */
@@ -142,7 +144,7 @@ static int parse(Prog *p, char *text)
     };
     int opts = 0, cap = 0, line = 0;
     memset(p, 0, sizeof *p);
-    enemy_ai_all_off = 0, player_lock_auto = 0;  /* ("ai 0" and "option autolock" hold for their own script only) */
+    enemy_ai_all_off = 0, enemy_no_move = 0, player_lock_auto = 0;  /* ("ai 0" and "option autolock" hold for their own script only) */
     for (char *s = text; *s;) {
         char *e = s;
         while (*e && *e != '\n')
@@ -565,6 +567,7 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         }
         case C_FREEZE: frozen = c->a[0] != 0; break;
         case C_AI: enemy_ai_all_off = c->a[0] == 0; break;
+        case C_NOMOVE: enemy_no_move = c->a[0] != 0; break;
         case C_STATS: seg_reset(); break;
         case C_LOG: printf("TEST log %s\n", c->text); break;
         case C_SND:
@@ -590,6 +593,15 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             if (!enemy_nearest_live(at, &e, &ey) || (e.x - at[0]) * (e.x - at[0]) + (e.z - at[2]) * (e.z - at[2]) > 0.25f ||
                 !enemy_kill_near(e, 0.1f))
                 printf("TEST error chrkill: none near %.2f %.2f %.2f\n", (double)at[0], (double)at[1], (double)at[2]);
+            break;
+        }
+        case C_CHRHP: {
+            const float at[3] = {c->a[0], c->a[1], c->a[2]};
+            V3 e;
+            float ey;
+            if (!enemy_nearest_live(at, &e, &ey) || (e.x - at[0]) * (e.x - at[0]) + (e.z - at[2]) * (e.z - at[2]) > 0.25f ||
+                !enemy_set_hp_near(e, 0.1f, (int)c->a[3]))
+                printf("TEST error chrhp: none near %.2f %.2f %.2f\n", (double)at[0], (double)at[1], (double)at[2]);
             break;
         }
         case C_LOADSCR: loading_show(c->a[0]); break;

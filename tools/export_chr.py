@@ -20,7 +20,7 @@ Animations: the ESD essentials (ANIMS) + every anim id the variants' battle / lo
 for variants that use them.
 
 chr.bin (little-endian):
-  header  "DSRC", u32 version 14, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
+  header  "DSRC", u32 version 16, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
           u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone: it and its descendants
           are the guard pose layer; -1 none; parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
           the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks
@@ -33,7 +33,11 @@ chr.bin (little-endian):
           f32 def_mag, def_fire, def_thunder (NpcParam), f32 def_slash, def_blow, def_thrust (NpcParam % adjustments of
           def_phys against typed attacks), f32 nose_dist, ear_ang_x, ear_ang_y (deg), i32 skip_arrival_visible_check
           (NpcThinkParam nose_dist, ear_angX, ear_angY, skipArrivalVisibleCheck), f32 weight (NpcParam, kg),
-          f32 lock_dist (NpcParam lockDist, m: the lock-on's extra radius), i32 pad[2]                    (272 B)
+          f32 lock_dist (NpcParam lockDist, m: the lock-on's extra radius), u16 atk_rate[4] (x1000: physics,
+          magic, fire, thunder AttackPowerRate of the NpcParam spEffectID0..7 rows, multiplied)            (272 B)
+          hp and the four defences are those rows' maxHpRate / <element>DiffenceRate times NpcParam's (npc_scaling);
+          f32 part_rate[10] (by damage part id: 0 = 1, 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
+          partsDamageRate7 / 8), i32 parts_type (NpcParam partsDamageType)                                (316 B)
   anim    i32 id, f32 length s, u32 first window, u32 windows, u32 first root sample, u32 root samples,
           i32 first root height (-1 none: only anims with an IGNORE_GRAVITY window that move up or down)    (28 B)
   window  i16 type (ChrActionFlag id, -1 = attack hit, 10000 + id = TAE 231 event message), i16 bone A, i16 bone B, i16 damage level (AtkParam
@@ -80,8 +84,9 @@ SCRIPT_ANIM = [(3000, 3999), (700, 799), (6000, 6999), (9900, 9999)]
 # 27 IGNORE_GRAVITY (export_player.py): inside it the root motion's height moves the character (the Taurus Demon's
 # 9061 jump down from its tower, 11.5 m; its 3008 jump attack);
 # 12: the ragdoll takes over (ASSUMED from where it sits: only in the deaths 22xx, ladder falls 16xx and thrown deaths
-# 25xx, near the moment the body reaches the ground; TECH_DEBT enemy-17)
-FLAGS = (5, 7, 8, 11, 12, 23, 24, 27, 79, 86)
+# 25xx, near the moment the body reaches the ground; TECH_DEBT enemy-17);
+# 42 the attack's core: a hit while it is open takes FUN_1402d9660's x1.125, as the player's (live, TECH_DEBT enemy-28)
+FLAGS = (5, 7, 8, 11, 12, 23, 24, 27, 42, 79, 86)
 EVENT_MSG = 10000  # window type of a TAE 231 event message: 10000 + its id (enemy.c W_EVENT_MSG)
 LODS = {0: 0x0, 1: 0x1000000, 2: 0x2000000}
 PALETTE = 61  # bones one VU1 window holds (vu1.c palette room); above it the unused bones are folded
@@ -184,10 +189,10 @@ def qt_mul(a, b):
     return ha.qmul(qa, qb), (ta[0] + r[0], ta[1] + r[1], ta[2] + r[2])
 
 
-RAG_BODY = 148
+RAG_BODY = 152
 
 
-def ragdoll_blob(rag, names, full_names, full_parents, full_world):
+def ragdoll_blob(rag, names, full_names, full_parents, full_world, parts=None):
     """chr.bin ragdoll section (format above) + (reach, top). Each body follows the exported bone it maps to (or its
     nearest kept ancestor); bind frames from the anibnd skeleton, which the hkx bodies match (checked on c2510)."""
     if not rag:
@@ -209,11 +214,12 @@ def ragdoll_blob(rag, names, full_names, full_parents, full_world):
             top = max(top, p[1] + b["radius"])
         q = ha.qmul(export_model.qconj(bw[1]), bq)
         j = parent_of.get(k)
-        out += struct.pack("<2h6f6f2f4f3f3f3f3f3f3f", bone, j["parent"] if j else -1,
+        out += struct.pack("<2h6f6f2f4f3f3f3f3f3f3f2h", bone, j["parent"] if j else -1,
                            *to_local(bw, wa), *to_local(bw, wb), *b["a"], *b["b"], b["radius"], b["mass"], *q, *to_local(bw, bt),
                            *(j["pivot_child"] if j else (0, 0, 0)), *(j["pivot_parent"] if j else (0, 0, 0)),
                            *(j["axis_child"] if j else (1, 0, 0)), *(j["axis_parent"] if j else (1, 0, 0)),
-                           j["cone"] if j else 0, j["twist_min"] if j else 0, j["twist_max"] if j else 0)
+                           j["cone"] if j else 0, j["twist_min"] if j else 0, j["twist_max"] if j else 0,
+                           parts[k] if parts else 0, 0)
     assert len(out) == RAG_BODY * len(rag["bodies"]), len(out)
     return out, reach, top
 
@@ -331,6 +337,28 @@ def event_anims(game, map_id, entities):
                 if target:
                     visit(target, ins.raw[8:])
     return out
+
+
+def npc_scaling(P, npc):
+    """The NpcParam's resident SpEffects (spEffectID0..7: the area tiers 7000-7011, the 7100 elite rate ...) multiplied:
+    (hp rate, [def rate phys, mag, fire, thun], [atk rate phys, mag, fire, thun]). DSR applies the attack rates to an
+    NPC's AtkParam_Npc attack (FUN_1402db190: atkPhys x the attack record's rate + its additive; live, a Firelink
+    hollow (NpcParam 254000, SpEffect 7002) hit the player with 110 x 1.125 = 123.75). The HP and defence rates are
+    the same rows' (ASSUMED: unmeasured above x1)"""
+    S = P["SpEffectParam"]
+    f32 = lambda x: struct.unpack("<f", struct.pack("<f", x))[0]  # noqa: E731  (the exe's float products)
+    hp, dfn, atk = 1.0, [1.0] * 4, [1.0] * 4
+    for k in range(8):
+        sid = npc.get(f"spEffectID{k}", 0)
+        if sid <= 0 or sid not in S:
+            continue
+        r = S[sid][1]
+        for e, el in enumerate(("physics", "magic", "fire", "thunder")):
+            assert not r.get(f"{el}AttackPower") and not r.get(f"{el}Diffence"), f"SpEffect {sid}: additive power"
+            atk[e] *= r[f"{el}AttackPowerRate"]
+            dfn[e] *= r[f"{el}DiffenceRate"]
+        hp = f32(hp * r["maxHpRate"])
+    return hp, dfn, atk
 
 
 def think_values(think, npc):
@@ -552,30 +580,39 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
     append_compact_anims(os.path.join(out_dir, "model.bin"), len(names), anims)
-    HDR, VAR, WIN = 72, 272, 116
+    HDR, VAR, WIN = 72, 316, 116
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
     win_off = anim_off + 28 * len(info)
     root_off = win_off + WIN * len(windows)
     rag_off = root_off + 12 * len(roots)
-    rag_blob, reach, top = ragdoll_blob(rag, names, full_names, full_parents, full_world)
+    rag_blob, reach, top = ragdoll_blob(rag, names, full_names, full_parents, full_world,
+                                        havok_ragdoll.hit_parts(rag, chrbnd.get(f"{cid}.hkxpwv")))
     hide_bits = 0
     var_blob = b""
     for npc_id, tid, npc, t in variants:
         show = sum(1 << (8 + k) for k in range(16) if npc.get(f"modelDispMask{k}", 0))
         hide_bits |= show
-        v = struct.pack("<6iI5f11f4i2fi", npc_id, tid, npc["hp"], t["logicId"], t["battleGoalID"], npc["animIdOffset"],
-                        show, npc["hitRadius"], npc["hitHeight"], npc["turnVellocity"], npc["def_phys"],
+        hp_rate, def_rate, atk_rate = npc_scaling(P, npc)
+        v = struct.pack("<6iI5f11f4i2fi", npc_id, tid, int(struct.unpack("<f", struct.pack("<f", npc["hp"] * hp_rate))[0]), t["logicId"], t["battleGoalID"],
+                        npc["animIdOffset"], show, npc["hitRadius"], npc["hitHeight"], npc["turnVellocity"],
+                        npc["def_phys"] * def_rate[0],
                         npc["superArmorDurability"], t["eye_dist"], t["eye_angX"], t["eye_angY"], t["ear_dist"],
                         t["ear_soundcut_dist"], t["nearDist"], t["midDist"], t["farDist"], t["outDist"],
                         t["SightTargetForgetTime"] / FORGET_FPS, t["SoundTargetForgetTime"] / FORGET_FPS,
                         t["goalAction_ToCaution"], t["goalID_ToCaution"], t["goalAction_ToFind"], t["goalID_ToFind"],
                         t["callHelp_CallValidRange"], t["callHelp_CallValidMinDistTarget"], npc["teamType"])
         v += struct.pack("<24f", *think_values(t, npc))
-        v += struct.pack("<9fi", npc["def_mag"], npc["def_fire"], npc["def_thunder"], npc["def_slash"], npc["def_blow"],
+        v += struct.pack("<9fi", npc["def_mag"] * def_rate[1], npc["def_fire"] * def_rate[2],
+                         npc["def_thunder"] * def_rate[3], npc["def_slash"], npc["def_blow"],
                          npc["def_thrust"], t["nose_dist"], t["ear_angX"], t["ear_angY"], t["skipArrivalVisibleCheck"])
         # NpcParam weight (kg): the capsule push share (enemy.c); lockDist (m): the lock-on's extra radius (combat.c)
-        v += struct.pack("<2f2i", npc["weight"], npc["lockDist"], 0, 0)
+        v += struct.pack("<2f4H", npc["weight"], npc["lockDist"], *(round(r * 1000) for r in atk_rate))
+        # the damage parts' rates by part id 0..9 (FUN_14052e560: 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
+        # partsDamageRate7 / 8) and partsDamageType (0: a hit in an attack's core is x1.125, the rates unused: FUN_14034b250)
+        prates = [1.0] + [npc[f"partsDamageRate{k}"] for k in range(1, 7)] + [npc["weakPartsDamageRate"],
+                                                                            npc["partsDamageRate7"], npc["partsDamageRate8"]]
+        v += struct.pack("<10fi", *prates, npc["partsDamageType"])
         assert len(v) == VAR, len(v)
         var_blob += v
     spine = next((i for i, n in enumerate(names) if "spine" in n.lower()), -1)
@@ -590,7 +627,7 @@ def main():
         print(f"{cid}: {len(locks)} lock points, the first 8 kept (enemy.c COMBAT_LOCK_PTS)")
         locks = locks[:8]
     lock_off = rag_off + len(rag_blob) + 4 * len(roots_y)
-    hdr = struct.pack("<4s9Ii3I2f2I", b"DSRC", 14, len(info), len(windows), len(variants), anim_off, win_off, root_off,
+    hdr = struct.pack("<4s9Ii3I2f2I", b"DSRC", 16, len(info), len(windows), len(variants), anim_off, win_off, root_off,
                       var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top, lock_off,
                       len(locks))
     assert len(hdr) == HDR
