@@ -765,19 +765,26 @@ static int ts_place(TexSet *s)
     unsigned room = gs_vram_room(GSO_CHR);
     if (s->blocks > room && (ts_reclaim(s->blocks - room), s->blocks > gs_vram_room(GSO_CHR)))
         return 0;
-    HM_TAG("enemy %.5s", s->name);  /* HEAPMAP: its textures in the VRAM census (render.c) */
-    int ok = 1;
-    for (int i = 0; i < s->n && ok; i++) {
-        GSTEXTURE *t = &s->tv[i];
-        t->Vram = r_vram_tex(ts_gs, t->Width, t->Height, t->PSM, GSO_CHR);
-        t->VramClut = r_vram_clut(ts_gs, t->ClutPSM, GSO_CHR);
-        ok = t->Vram && t->VramClut;
+    int ok = 0;
+    for (int tries = 0; !ok && tries < 2; tries++) {
+        /* VRAM itself full (r_vram said so, the row's own count not: GS_VRAM_ENFORCE 0, or the row has room and VRAM
+         * not): nothing kept; the sets not drawn lately go and it is tried once more */
+        if (tries && !ts_reclaim(s->blocks))
+            break;
+        HM_TAG("enemy %.5s", s->name);  /* HEAPMAP: its textures in the VRAM census (render.c) */
+        ok = 1;
+        for (int i = 0; i < s->n && ok; i++) {
+            GSTEXTURE *t = &s->tv[i];
+            t->Vram = r_vram_tex(ts_gs, t->Width, t->Height, t->PSM, GSO_CHR);
+            t->VramClut = r_vram_clut(ts_gs, t->ClutPSM, GSO_CHR);
+            ok = t->Vram && t->VramClut;
+        }
+        HM_TAG0();
+        if (!ok)
+            ts_unplace(s);
     }
-    HM_TAG0();
-    if (!ok) {  /* VRAM itself full (r_vram said so): nothing kept */
-        ts_unplace(s);
+    if (!ok)
         return 0;
-    }
     s->resident = 1;
     mdl_tex_stats.resident++, mdl_tex_stats.vram_kb += s->blocks / 4;
     for (int i = 0; i < s->n && ok; i++) {

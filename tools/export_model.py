@@ -236,7 +236,7 @@ def skin_bytes(blob, nte=None):
     from vu1layout import L
     _, bones, nv, nt, _, ntex, ng, _, _, vo, to, _, _, go, uo = struct.unpack_from("<4s6I8I", blob)
     nte = ntex if nte is None else nte
-    ms = any(blob[vo + 36 * i + 34] or blob[vo + 36 * i + 35] for i in range(nv))
+    ms = any(blob[vo + 36 * i + 33] or blob[vo + 36 * i + 34] for i in range(nv))  # (metal, spec: model.c Vertex)
     tris = struct.unpack_from(f"<{3 * nt}H", blob, to)
     total = 0
     for g in range(ng):
