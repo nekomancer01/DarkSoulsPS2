@@ -89,7 +89,8 @@ static void qturn(float *q, const float *w)
 int rag_first_hit(const RagBody *body, int n, const float (*world)[12], const float pa[3], const float pb[3],
                   const float a[3], const float b[3], float r)
 {
-    /* DSR's cast (FUN_1403c6850): this frame's shape, moved from last frame's centre to this frame's */
+    /* DSR's cast (FUN_1403c6850): this frame's shape, moved from where the caller's pa-pb has it (combat_cast: by its
+     * first dummy poly) to this frame's */
     float sh[3];
     for (int i = 0; i < 3; i++)
         sh[i] = (pa[i] + pb[i] - a[i] - b[i]) * 0.5f;

@@ -141,6 +141,24 @@ int in_window(int anim, int type, float t)
     return 0;
 }
 
+/* a TAE window over the frame's anim time range (t0, t1], DSR's event test (FUN_140444780: start <= t_now and
+ * t_prev < end), as the request layer's flag_on: on through the frame its end falls in, where in_window's point test
+ * at t1 was a frame short (TECH_DEBT esd-18). A 30 Hz frame is on when either of DSR's two 60 Hz frames in it is.
+ * The windows lie on the frame grid: 1e-4 s on both sides takes a float sum of the anim clock that lands a hair off a
+ * start or an end as on it (the rolls' flag 8 ends at 11 / 30 s: on through the frame at 0.367 s, 11 frames at
+ * 30 Hz from the anim's first update, live DSR's 22 at 60; the point test gave 10). t0 > t1 (a new anim this frame):
+ * the point test at t1 */
+static int in_window_range(int anim, int type, float t0, float t1)
+{
+    if (t0 > t1)
+        return in_window(anim, type, t1);
+    const AnimData *a = &anims[anim];
+    for (int i = 0; i < a->nwin; i++)
+        if (a->win[i].type == type && a->win[i].start <= t1 + 1e-4f && t0 + 1e-4f < a->win[i].end)
+            return 1;
+    return 0;
+}
+
 /* a TAE flag window as an action's turning reads it: on the anim time the frame began at, the end inclusive (live DSR
  * lk_roll_90 / lk_dash_90: a00 703, flag 7 over 0.133 - 0.6, turns through its 9th frame and again from its 39th) */
 static int in_window_turn(int anim, int type, float t_prev)
@@ -804,8 +822,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     }
     /* item use: the item anim's TAE 65 ConsumeCurrentGoods window applies the quick item once per play of the anim
      * (Estus: a charge for goods 201's heal; drinking again restarts 7586, so a restart re-arms it). Not while an
-     * event anim plays: the pickup crouch a00 7503 (also goodsUseAnim 8) carries TAE 65 too, and in DSR a pickup
-     * uses no item; the item anims come from the ESD, never through player_event_anim */
+     * event anim plays: a00 7503 (goodsUseAnim 8, the pickup anim until 2026-11-30) carries TAE 65 too, and in DSR a
+     * pickup uses no item; the item anims come from the ESD, never through player_event_anim */
     if (!esd_action(p) || p->t < p->item_t)
         p->item_used = 0;
     if (esd_action(p) && !player_event_anim_playing(p) && in_window(p->anim, ITEM_USE, p->t) &&
@@ -935,8 +953,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         }
         if (p->state != ST_IDLE)  /* (not after the large turn's cut: the run is full) */
             p->lb_act = p->anim, p->lb_act_t = p->t;  /* (it fades out under what follows it) */
-        p->invincible = in_window(p->anim, FLAG_INVINCIBLE, p->t);
-        p->hitting = in_window(p->anim, -1, p->t);
+        p->invincible = in_window_range(p->anim, FLAG_INVINCIBLE, t_prev, p->t);
+        p->hitting = in_window_range(p->anim, -1, t_prev, p->t);
         stamina_tick(p, p->anim, p->t, dt);  /* (the TAE 225 register: regen_step) */
         ticked = 1;
         /* landing is engine-driven (not an ESD state): it ends by itself or by a move cancel. Its last frame has

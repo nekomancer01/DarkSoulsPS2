@@ -596,10 +596,14 @@ int combat_sweep(const float a[3], const float b[3], float r, const CombatAttack
 int combat_cast(const float pa[3], const float pb[3], int has_prev, const float a[3], const float b[3], float r,
                 const CombatAttack *atk)
 {
+    /* the shape at this frame's orientation, moved from last frame's place to this one's by its origin, the first dummy
+     * poly a (live DSR, the Crescent Axe R1 on the Burg: FUN_1403c6850's record +0x160 is a every frame and its cast
+     * runs from last frame's a to this one's; by the capsule's centre that R1's second cast began 0.15 m further from
+     * the target. TECH_DEBT combat-15) */
     float sh[3] = {0, 0, 0};
     if (has_prev)
         for (int k = 0; k < 3; k++)
-            sh[k] = (pa[k] + pb[k] - a[k] - b[k]) * 0.5f;
+            sh[k] = pa[k] - a[k];
     const float spa[3] = {a[0] + sh[0], a[1] + sh[1], a[2] + sh[2]}, spb[3] = {b[0] + sh[0], b[1] + sh[1], b[2] + sh[2]};
     int hits = 0;
     if (combat_sweep_hook)
@@ -819,12 +823,11 @@ int combat_throw_attack(int hand, int judge, float rate, CombatAttack *atk)
 }
 
 /* the action's clip at t with the torso aim (TAE 232, player_torso_pose), not the whole drawn pose (no pose blend:
- * attack windows start after the action's fade-in; no foot placement offset for the hits: TECH_DEBT combat-15), the
- * bones up to `last` to world as model_draw places the model: rotate by yaw + pi (model faces -Z), translate to the
- * feet; world[last] after the call */
+ * attack windows start after the action's fade-in), the bones up to `last` to world as model_draw places the model:
+ * rotate by yaw + pi (model faces -Z), translate to the drawn body's feet: the capsule's, sunk by the foot placement
+ * offset (DSR's hit shapes, bullets and trail all ride the drawn body, TECH_DEBT combat-15); world[last] after the call */
 static M34 world[SK_BONES_MAX];  /* gamedata_init refuses more bones */
 static int fade_in;  /* bones_world blends the player's fading-out action anim in (set by the bullet launch) */
-static int drawn_drop;  /* ... and sits the body at the drawn one's foot placement offset (the bullet launch) */
 static M34 place;  /* the model's placement (bones_world): the body dummies that follow no bone */
 static void bones_world(const Player *p, int anim_id, float t, int last);
 
@@ -865,7 +868,7 @@ static void bones_world(const Player *p, int anim_id, float t, int last)
     float c = cosf(by + 3.14159265f), s = sinf(by + 3.14159265f);
     /* (live DSR: the Longbow's level shot leaves 1.326 m above the feet on flat floor, 1.136 by Firelink's bonfire,
      * where the floor under the feet spans 0.21 m: the arrow leaves the drawn body, sunk by its foot placement) */
-    const float y = p->pos.y + (drawn_drop ? player_draw_drop() : 0);
+    const float y = p->pos.y + player_draw_drop();
     place = (M34){{c, 0, s, 0, 1, 0, -s, 0, c, p->pos.x, y, p->pos.z}};
     for (int i = 0; i <= last; i++) {
         M34 local = m34_from_qt(pose[i].q, pose[i].t);
@@ -961,7 +964,12 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
      * the judge's AtkParam_Pc row for that weapon's variation */
     const AnimData *an = anim >= 0 && anim < anim_count ? &anim_tab[anim] : 0;
     const int clip = an ? an->id : -1;
-    player_torso_frame(p, an, t, dt);
+    player_torso_frame(p, an, t, prev_t, dt);
+    /* the hits from the drawn body (bones_world): its foot placement offset is player_draw_drop, last frame's (the drawn
+     * pose runs after the simulation). Live DSR (2026-12-13, trapc.py, the Burg's upper street): the Crescent Axe R1's
+     * shapes 6.4 cm under the capsule's, its drawn body on the h* ground (9.42, l* 9.484); with the feet on h* (the
+     * Lab's LAB_FEET_H) the port's shapes came within 0.4-1.1 cm of DSR's. The port's feet read l* (char-23): over 240
+     * standing spots of the Burg its drop is 3.0 cm from h*'s on average, the capsule's 8.1 cm */
     for (int w = 0; an && w < an->nwin; w++) {
         const Window *aw = &an->win[w];
         /* (1e-4 s: the anim clock's float sum lands a hair under a start on the frame grid - the Scimitar R1's 28 / 60
@@ -1025,7 +1033,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
             k = k < 0 ? 0 : k;  /* (a time a hair under the start, inside the 1e-4 s the window opens by: its frame 0) */
 #ifdef LAB
             if (getenv("LAB_BODIES"))
-                printf("window %.4f-%.4f anim %d frame %d t %.4f player %.3f %.3f %.3f yaw %.4f\n", aw->start, aw->end, clip, k, ts, p->pos.x, p->pos.y, p->pos.z, p->yaw);
+                printf("window %.4f-%.4f anim %d frame %d t %.4f player %.3f %.3f %.3f yaw %.4f torso %.4f %.4f drop %.4f\n", aw->start, aw->end, clip, k, ts, p->pos.x, p->pos.y, p->pos.z, p->yaw, p->torso[0], p->torso[1], player_draw_drop());
 #endif
             for (int o = 0; o < ar->nhit && o < 4; o++) {
                 const int h = k & 1 ? ar->nhit - 1 - o : o;
@@ -1099,9 +1107,8 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         float pos[3], aim[3];
         fade_in = p->fade_anim >= 0 && p->fade_anim < anim_count && anim_tab[p->fade_anim].id >= 0 && p->pose_blend > 0 &&
                   t < p->pose_blend;
-        drawn_drop = 1;
         bones_world(p, clip, t, SK_BONES - 1);
-        fade_in = drawn_drop = 0;
+        fade_in = 0;
         m34_apply(bd->bone < 0 ? &place : &world[bd->bone], bd->p, pos);
         BulletOwner o = {TEAM_PLAYER, {0}, chr_stats.valid ? chr_stats.poise_dmg[hand] : WEP_POISE_DMG, var,
                          &player_chr, player_chr.pos, 0, bow};

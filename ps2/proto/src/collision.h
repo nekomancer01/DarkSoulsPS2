@@ -65,6 +65,11 @@ int col_floor(float x, float z, float y_top, float y_bottom, unsigned mask, ColH
 int col_sphere_floor(float x, float z, float y_top, float y_bottom, float r, unsigned mask, ColHit *hit);
 /* col_floor in one world block's collision only (map.c: each block's draw groups follow its own part under the player) */
 int col_floor_block(int block, float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
+/* The feet's own collision (TECH_DEBT char-23 / combat-15: DSR's foot placement reads h*, the capsule l*): a whole
+ * collision.bin only foot placement reads (NULL: none). col_floor_feet is col_floor in that set where it covers (x, z)
+ * (hit->block -1), col_floor elsewhere or without one */
+int col_feet_load(const void *blob);
+int col_floor_feet(float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
 
 /* Push a vertical capsule standing at feet `pos` out of non-floor triangles (normal.y < COL_WALKABLE_NY),
  * horizontally only, so the caller's move slides along walls. The capsule spans pos.y + step .. pos.y + height

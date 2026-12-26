@@ -148,7 +148,7 @@ void bow_aim_frame(Player *p, int l1);      /* the aim mode: L1 toggles it (two-
 /* player_draw.c: the vertical torso aim (TAE 232) - player_torso_frame eases p->torso toward the playing action anim's
  * aim at t (once a frame, before anything poses the body), player_torso_pose turns a pose's Spine / Spine1 by it;
  * player_draw_drop: the drawn body's foot placement offset last frame (m, added to pos.y; 0 before any draw) */
-void player_torso_frame(Player *p, const AnimData *an, float t, float dt);
+void player_torso_frame(Player *p, const AnimData *an, float t, float t_prev, float dt);  /* t_prev < 0: none */
 void player_torso_pose(const Player *p, BoneLocal *pose);
 float player_draw_drop(void);
 /* the last drawn pose: its bones' model-space matrices into ms (as model_world at the origin, yaw 0: 0..8 the rotation,

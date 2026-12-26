@@ -176,6 +176,16 @@ static int boot(const char *root, const char *area, const char *script)
         world_boot_map(), world_stream_open();
     if (!col || !col_init(col))
         return printf("error collision %s\n", area), 0;
+    /* LAB_FEET_H=FILE: a feet-only collision.bin for col_floor_feet (h*: DSR's foot placement rays read it, the port's
+     * l*: TECH_DEBT char-23 / combat-15; tools/export_collision.py GAME FILE MAP h with AREA_BLOCK) */
+    if (getenv("LAB_FEET_H") && *getenv("LAB_FEET_H")) {
+        FILE *f = fopen(getenv("LAB_FEET_H"), "rb");
+        long n = f && !fseek(f, 0, SEEK_END) ? ftell(f) : -1;
+        void *b = n > 0 ? malloc(n) : NULL;
+        if (!b || fseek(f, 0, SEEK_SET) || fread(b, 1, n, f) != (size_t)n || !col_feet_load(b))
+            return printf("error feet collision %s\n", getenv("LAB_FEET_H")), 0;
+        fclose(f);
+    }
     dg_init(dgb, dg_size, map_chunk_count(), (unsigned)col_tris());  /* (main.c: the boot block's draw groups) */
     if (!lab_noenemies)  /* (main.c: "option noenemies" places no enemy roster) */
         enemy_init(NULL, enemy_blob, enemy_size, lua, (int)lua_size);
@@ -317,9 +327,11 @@ static void skel_line(void)
     static int on = -1;
     if (on < 0)
         on = getenv("LAB_POSEDUMP") && *getenv("LAB_POSEDUMP") == '1';
+    /* the drawn pose every frame, as frame.c's: the hits and the bullet launch take its foot placement offset
+     * (player_draw_drop) */
+    player_draw(&pl);
     if (!on)
         return;
-    player_draw(&pl);
     static float w[MAX_BONES][12];
     float at[4];
     const int n = player_draw_bones(w, at);
@@ -449,7 +461,7 @@ static void replay(const char *path)
         in.dpad = (int)u[7];
         yaw = x[8], pitch = x[9];
         if (u[10] & 1 || first)  /* moved since the last frame (a test spawn, a warp), or the start: as recorded */
-            pl.pos = v3(x[11], x[12], x[13]), pl.yaw = x[14];
+            pl.pos = v3(x[11], x[12], x[13]), pl.yaw = x[14], pl.stand_serial++;  /* (the console's player_stand) */
         lab_held = (u[10] & 4) != 0;  /* the console's world held the player (streaming): the Lab holds it the same */
         /* version 3: the camera as the console's simulate read it (cam_follow's own result is replaced) */
         lab_cam = h[1] >= 3 ? x + 15 : NULL;
@@ -457,6 +469,7 @@ static void replay(const char *path)
             step();
         else
             world_step(), lab_dg_step();
+        player_draw(&pl);  /* (frame.c draws every frame: the hits take its foot placement offset, player_draw_drop) */
         lab_held = 0;
         first = 0;
         frame = u[0];  /* (the .state log names the frame the input belongs to) */
@@ -494,7 +507,7 @@ int main(int argc, char **argv)
         if (!strcmp(cmd, "boot") && sscanf(rest, "%255s %31s", a, cmd) == 2)
             printf(boot(a, cmd, NULL) ? "ok\n" : "");
         else if (!strcmp(cmd, "spawn") && sscanf(rest, "%f %f %f %f", v, v + 1, v + 2, v + 3) == 4)
-            pl.pos = v3(v[0], v[1], v[2]), pl.yaw = v[3], printf("ok\n");
+            pl.pos = v3(v[0], v[1], v[2]), pl.yaw = v[3], pl.stand_serial++, printf("ok\n");  /* (feet afresh) */
         else if (!strcmp(cmd, "cam") && sscanf(rest, "%f %f", v, v + 1) == 2)
             yaw = v[0], pitch = v[1], printf("ok\n");
         else if (!strcmp(cmd, "stick") && sscanf(rest, "%f %f", v, v + 1) == 2)
@@ -507,7 +520,7 @@ int main(int argc, char **argv)
         else if (!strcmp(cmd, "step")) {
             int n = atoi(rest);
             for (int i = 0; i < (n > 0 ? n : 1); i++)
-                step();
+                step(), player_draw(&pl);  /* (as frame.c: the drawn pose after the simulate, every frame) */
             state_line();
         } else if (!strcmp(cmd, "replay") && sscanf(rest, "%255s", a) == 1)
             replay(a), printf("ok\n");
