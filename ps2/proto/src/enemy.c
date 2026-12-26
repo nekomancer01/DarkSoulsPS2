@@ -2090,12 +2090,13 @@ static int hit_live(const ChrWin *w, float ts)
     return w->start <= ts - HIT_DT + 1e-4f && ts - 2 * HIT_DT < w->end - 1e-4f;
 }
 
+#define HIT_REC 64  /* open hit records, every enemy together (a crowd's windows at once: 16 cycled each other out) */
 static struct {  /* the open hit records' last shape ends: (enemy, action, window), tested last on `frame` */
     const Enemy *e;
     unsigned serial, frame;
     int win;
     float a[3], b[3];
-} hit_rec[16];
+} hit_rec[HIT_REC];
 
 static void attack_sweeps(Enemy *e)
 {
@@ -2112,12 +2113,19 @@ static void attack_sweeps(Enemy *e)
         const ChrWin *w = &e->ct->wins[an->first_win + i];
         if (w->type != W_ATTACK || (!hit_live(w, subs[0]) && !hit_live(w, subs[nsub - 1])))
             continue;
-        int r = -1, old = 0;
-        for (int k = 0; k < 16; k++) {
+        /* (a record tested this frame or the last is open: never taken for another; the oldest other one is) */
+        int r = -1, old = -1;
+        for (int k = 0; k < HIT_REC; k++) {
             if (hit_rec[k].e == e && hit_rec[k].serial == e->act_serial && hit_rec[k].win == (int)i)
                 r = k;
-            if (hit_rec[k].frame < hit_rec[old].frame)
+            else if ((!hit_rec[k].e || frame - hit_rec[k].frame > 1) && (old < 0 || hit_rec[k].frame < hit_rec[old].frame))
                 old = k;
+        }
+        if (r < 0 && old < 0) {
+            static int said;
+            if (!said++)
+                printf("enemy: all %d hit records open, a window waits\n", HIT_REC);
+            continue;
         }
         int have = r >= 0 && hit_rec[r].frame + 1 == frame;
         if (r < 0)
@@ -2144,10 +2152,18 @@ static void attack_sweeps(Enemy *e)
                 have = 0;
                 continue;
             }
+            atk.core = in_window_at(e, F_CORE, ts, 1 / 60.0f);  /* (each 60 Hz test's own frame) */
             float wa[12], wb[12];
             if (s + 1 < nsub) {  /* half way: the clip at ts, placed half way */
                 BoneLocal pose[mdl_bones(m)];
                 mdl_sample(m, e->act_slot, ts, e->act_loop, pose);
+                /* (the action still blending in from what was drawn: the drawn pose's mix, half a step back) */
+                const float bw = e->blend - (e->blend_time > 0 ? (e->act_t - ts) / e->blend_time : 1);
+                if (bw < 1 && e->from) {
+                    BoneLocal clip[mdl_bones(m)];
+                    memcpy(clip, pose, sizeof clip);
+                    mdl_blend(m, e->from, clip, bw, pose);
+                }
                 V3 p = v3((e->pos0.x + e->pos.x) * 0.5f, (e->pos0.y + e->pos.y) * 0.5f, (e->pos0.z + e->pos.z) * 0.5f);
                 float yaw = e->yaw0 + wrap(e->yaw - e->yaw0) * 0.5f;
                 mdl_bone_world(m, pose, p, yaw, w->bone_a, wa);
