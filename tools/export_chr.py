@@ -25,7 +25,7 @@ they leave to Common_Battle_Activate), plus the NpcParam.animIdOffset versions (
 for variants that use them.
 
 chr.bin (little-endian):
-  header  "DSRC", u32 version 17, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
+  header  "DSRC", u32 version 18, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
           u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone: it and its descendants
           are the guard pose layer; -1 none; parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
           the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks,
@@ -43,6 +43,8 @@ chr.bin (little-endian):
           hp and the four defences are those rows' maxHpRate / <element>DiffenceRate times NpcParam's (npc_scaling);
           f32 part_rate[10] (by damage part id: 0 = 1, 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
           partsDamageRate7 / 8), i32 parts_type (NpcParam partsDamageType)                                (316 B)
+          i32 turn_anim[5] (MoveParam turnL, trunR, largeTurnL, largeTurnR, 606), f32 turn_thr (deg), u8 turn_keep,
+          turn_wait, move_type, chr_layer (the proxy's Havok layer), undulate (deg), 3 pad                (348 B)
   anim    i32 id, f32 length s, u32 first window, u32 windows, u32 first root sample, u32 root samples,
           i32 first root height (-1 none: only anims with an IGNORE_GRAVITY window that move up or down)    (28 B)
   window  i16 type (ChrActionFlag id, -1 = attack hit, 10000 + id = TAE 231 event message), i16 bone A, i16 bone B, i16 damage level (AtkParam
@@ -768,7 +770,7 @@ def main():
         print(f"{cid}: {len(locks)} lock points, the first 8 kept (enemy.c COMBAT_LOCK_PTS)")
         locks = locks[:8]
     lock_off = rag_off + len(rag_blob) + 4 * len(roots_y)
-    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 17, len(info), len(windows), len(variants), anim_off, win_off, root_off,
+    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 18, len(info), len(windows), len(variants), anim_off, win_off, root_off,
                       var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top, lock_off,
                       len(locks), *lod_m)
     assert len(hdr) == HDR

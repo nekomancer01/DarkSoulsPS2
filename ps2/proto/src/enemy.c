@@ -110,7 +110,7 @@ int enemy_ai_all_off;
 static const float enemy_gov_pose_m[4] = {ANIM_LOD_DIST, 10.0f, 6.0f, 3.0f};
 #define TEAM_NEUTRAL 2      /* NpcParam teamType of the bonfire dummy, NPCs and Frampt */
 
-/* chr.bin v17 (tools/export_chr.py) */
+/* chr.bin v18 (tools/export_chr.py) */
 typedef struct {
     char magic[4];
     unsigned version, anims, windows, variants, anim_off, win_off, root_off, var_off, hide_bits;
@@ -283,6 +283,8 @@ typedef struct {
     /* the turn-in-place anim (turn_step): its anim id (-1 none), slot, chr.bin info + 1, time, and share */
     int turn_id, turn_slot, turn_info;
     float turn_t, turn_share;
+    unsigned turn_frame;      /* frame + 1 when a turn anim's root moved it last (px_step takes its share that frame, its last
+                               * frame too, after turn_end) */
     unsigned char turn_mode;  /* EnemyTurnAnim +0x2C: the plain turn's remainder x1.25 (1 / 2) or x1.75 (3 / 4) */
     int loco_info;            /* chr.bin info + 1 of the locomotion anim (its TAE 224 turn speed) */
     float loco_since;         /* s the locomotion anim has played (WalkAnim +0x1B8: the 606 large turn past 0.5) */
@@ -734,7 +736,7 @@ static int chr_same(const ChrType *t, const void *cb, unsigned size)
 static int type_head(ChrType *t, void *cb, unsigned csize, unsigned hash)
 {
     const ChrHdr *h = cb;
-    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 17 || h->bones > MDL_MAX_BONES ||
+    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 18 || h->bones > MDL_MAX_BONES ||
         !h->variants || h->var_off + h->variants * sizeof(ChrVar) > csize || h->lock_n > COMBAT_LOCK_PTS ||
         h->lock_off + h->lock_n * sizeof(ChrLock) > csize) {
         printf("enemy: %.8s: bad chr.bin\n", t->name);
@@ -1978,7 +1980,7 @@ static int enemy_floor(const Enemy *e, float x, float z, float top, float bottom
  * player) replays in havok/model.py to under 0.1 mm per update, pxproxy.c to 0.005 mm of the model.
  * walking: a walk that leaves the ground undoes the update (the AI's ledge rule), and so does the leash (leash_ok,
  * enemy-21) for a walk or root motion from the ground; a move off the ground over a world block still loading
- * (world_hold) waits, as the player's. Returns 1 when a walk was undone. */
+ * (world_wait) waits, as the player's. Returns 1 when a walk was undone. */
 #define PX_FOLLOW 0.5f  /* m: moved this far at most since its last update (a warp's settle), the proxy follows */
 static int px_step(Enemy *e, float dt, int walking)
 {
@@ -2015,7 +2017,7 @@ static int px_step(Enemy *e, float dt, int walking)
      * ([0x141C749D0] 1, enematk takes/px/f6d: 597 updates) follows havok/model.py --unlifted to the update */
     p->unlifted = CHR_OMIT && e->om.level != 0;
     /* a turn anim's share (ChrProxy+0x1C0, FUN_1402BB460): the feet follow the update's result that much */
-    p->follow = e->turn_id >= 0 && (e->act < 0 || act_ended(e)) ? e->turn_share : 1.0f;
+    p->follow = e->turn_frame == frame + 1 ? e->turn_share : 1.0f;
     static PxProxy before;
     if (guard)
         before = *p;
@@ -2058,7 +2060,7 @@ static int px_step(Enemy *e, float dt, int walking)
             return walking;
         }
     }
-    if (!p->grounded && world_hold(p->feet)) {  /* over a world block still loading (src/world.c): wait there */
+    if (!p->grounded && world_wait(p->feet)) {  /* over a world block still loading (src/world.c): wait there */
         p->feet[0] = old[0], p->feet[1] = old[1], p->feet[2] = old[2];
         p->hvel[0] = p->hvel[1] = p->hvel[2] = 0;
         e->wc_moves |= MV_NO_FLOOR;
@@ -2622,12 +2624,15 @@ static void update_one(Enemy *e, Player *pl, float dt)
         mv_tag = MV_ROOT;
         move_by(e, c * dx + s * dz, -s * dx + c * dz, 0);  /* (the proxy's feet follow x the share: px_step) */
         e->yaw = wrap(e->yaw - (r1[2] - r0[2]) * e->turn_share);
+        e->turn_frame = frame + 1;  /* (+ 1: a zeroed slot's 0 is no frame) */
         if (e->turn_t >= turn_len(e))
             turn_end(e);
     }
     int moving = !e->cc.dead && !e->air && (e->act < 0 || act_ended(e)) && e->loco_enabled && o->move;
     int loco = 0;
     float walk_speed = 0;  /* > 0: the AI walks this frame (m/s) */
+    if (moving && e->turn_id >= 0)
+        turn_end(e);  /* (the walk takes over from a turn anim: not a walk at the turn's share, facing the old yaw) */
     if (moving) {
         /* SpEffect stateInfo 102 (the Stone Greatsword's aura, SpEffect 500): the AI's run becomes a walk (READ:
          * EnemyCtrl's move request FUN_14037fb90 passes HasState(102) to WalkAnim, which turns gait 1 into 0) */
@@ -3364,7 +3369,7 @@ int enemy_entity_warp(int entity, const float pos[3], float yaw)
         if (e->entity != entity)
             continue;
         ColHit h;
-        int ok = enemy_floor(e, pos[0], pos[2], pos[1] + 2, pos[1] - 5, COL_SOLID, &h);
+        int ok = enemy_floor(e, pos[0], pos[2], pos[1] + 2, pos[1] - 5, COL_CHAR_ENEMY, &h);  /* (the floors its proxy stands on) */
         e->pos = v3(pos[0], ok ? h.y : pos[1], pos[2]);
         e->yaw = yaw, e->air = 0, e->vy = 0, e->px_live = 0, e->fall_y0 = e->pos.y;
         if (test_active())
@@ -3483,7 +3488,7 @@ int enemy_warp_near(const float at[3], const float to[3], int set_yaw, float yaw
     if (!best)
         return 0;
     ColHit h;
-    const int ok = !fall && enemy_floor(best, to[0], to[2], to[1] + 1, to[1] - 2, COL_SOLID, &h);
+    const int ok = !fall && enemy_floor(best, to[0], to[2], to[1] + 1, to[1] - 2, COL_CHAR_ENEMY, &h);
     best->pos = v3(to[0], ok ? h.y : to[1], to[2]);
     best->air = fall != 0, best->vy = 0, best->px_live = 0, best->fall_y0 = best->pos.y;
     if (set_yaw)
@@ -3537,8 +3542,12 @@ static void px_bones_build(V3 ppos, float dt)
             for (int j = 0; j < npx_bones[last] && dt > 0; j++)
                 if (px_bones_who[last][j] == who) {
                     const PxBody *o = &px_bones[last][j];
+                    float m[3];
                     for (int c = 0; c < 3; c++)
-                        b->v[c] = ((b->a[c] + b->b[c]) - (o->a[c] + o->b[c])) * 0.5f / dt;
+                        m[c] = ((b->a[c] + b->b[c]) - (o->a[c] + o->b[c])) * 0.5f;
+                    if (m[0] * m[0] + m[1] * m[1] + m[2] * m[2] <= WC_JUMP * WC_JUMP)  /* (a warp is no velocity) */
+                        for (int c = 0; c < 3; c++)
+                            b->v[c] = m[c] / dt;
                     break;
                 }
             px_bones_who[cur][n++] = who;

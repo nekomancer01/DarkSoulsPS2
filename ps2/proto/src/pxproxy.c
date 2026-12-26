@@ -119,8 +119,9 @@ void px_bodies(const PxBody *b, int n)
     bodies = b, nbodies = n;
 }
 
-/* Havok's linear cast (hkpWorld::linearCast, the iterative cast per triangle) of the segment base + a..b up (a == b:
- * a sphere) with radius r along d */
+/* Havok's linear cast (hkpWorld::linearCast, the iterative cast per triangle) of the segment base + a..b up (a = b = 0:
+ * a sphere, the sweep / lift / support casts; a capsule whose a = b, hitHeight 2 x hitRadius, is still a capsule) with
+ * radius r along d */
 static void cast(Cast *k, const float base[3], float a, float b, float r, const float d[3], float tol, float mx,
                  int want_starts, unsigned mask)
 {
@@ -137,7 +138,7 @@ static void cast(Cast *k, const float base[3], float a, float b, float r, const 
     /* the other characters' proxy capsules, in the capsule casts only (integrate's: LIVE 2026-12-24, hollow A's proxy
      * against the player's capsule, havok/model.py --others: every update with the contact to 0.1 mm; the sweep, lift
      * and support spheres do not see them there); after the map's triangles at equal fractions */
-    for (int i = 0; a != b && i < nchars; i++) {
+    for (int i = 0; (a != 0 || b != 0) && i < nchars; i++) {
         const PxChar *o = &chars[i];
         if (i == self_char || o->r <= 0 || !px_layers_collide(self_layer, o->layer))
             continue;
@@ -161,7 +162,7 @@ static void cast(Cast *k, const float base[3], float a, float b, float r, const 
     }
     /* the big creatures' ragdoll bodies: keyframed rigid bodies, in the capsule casts only (LIVE, px_bodies); after
      * the characters at equal fractions */
-    for (int i = 0; a != b && i < nbodies; i++) {
+    for (int i = 0; (a != 0 || b != 0) && i < nbodies; i++) {
         const PxBody *o = &bodies[i];
         if (!px_layers_collide(self_layer, o->layer))
             continue;
@@ -184,7 +185,7 @@ static void cast(Cast *k, const float base[3], float a, float b, float r, const 
             h->f = hf, cpy3(h->c.n, hn), h->c.d = hg, h->c.tri = i, h->c.block = PX_BODY_BLOCK, h->material = 0;
         }
     }
-    if (a == b && k->nhit > 1) {
+    if (a == 0 && b == 0 && k->nhit > 1) {
         /* a sphere cast (the sweep, the lift, the support test: one closest hit kept): of the hits at the first
          * fraction (to 1e-5: one edge seen from several triangles; above float noise, under the 2.8e-5 DSR resolved by
          * fraction on the stairs) the last triangle wins (EMPIRICAL, LIVE: the Firelink stairs' coincident subparts of
