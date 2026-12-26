@@ -44,8 +44,11 @@ int omit_step(Omit *o, float dt, unsigned frame, unsigned phase, float *run_dt)
     const float period = lv / 60.0f;
     if (o->now)
         o->acc = (phase % 4) * (1 / 120.0f);  /* (a fresh start: spread over frames) */
+    else if (lv != o->seen)  /* (a new, worse level: its schedule spread over the period by the slot, not all at once) */
+        o->acc = lv > 0 ? (float)(phase % lv) / 60.0f : 0;
     else
-        o->acc += dt;
+        o->acc = lv > 0 ? o->acc + dt : 0;  /* (level 0 keeps no clock) */
+    o->seen = (signed char)lv;
     if (lv > 0 && !o->now && o->acc + 1e-4f < period) {
         omit_skipped++;
         return 0;
@@ -63,5 +66,5 @@ int omit_step(Omit *o, float dt, unsigned frame, unsigned phase, float *run_dt)
 
 void omit_reset(Omit *o)
 {
-    o->level = OMIT_OFF, o->now = 1, o->dt = 0, o->acc = 0;
+    o->level = OMIT_OFF, o->now = 1, o->dt = 0, o->acc = 0, o->seen = OMIT_OFF;
 }

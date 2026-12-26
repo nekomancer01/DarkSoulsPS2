@@ -232,7 +232,9 @@ int px_cast_tri_memo(const float p[3], const float q[3], const float d[3], float
         goto have_d0;
     }
 #ifndef PX_NO_LB
-    if (dp * dq > 0) {
+    /* (not a sliver: the cross product's direction error, float eps / sin of the corner, times an edge stays under
+     * PX_LB_MARGIN for corners over 1e-3 rad and edges to 10 m) */
+    if (dp * dq > 0 && dot3(P.n, P.n) > 1e-6f * P.ee[0] * P.ee[2]) {
         const float m = fabsf(dp) < fabsf(dq) ? fabsf(dp) : fabsf(dq), R = r + start_tol + len + PX_LB_MARGIN;
         if (m * m > R * R * dot3(P.n, P.n))
             return 0;

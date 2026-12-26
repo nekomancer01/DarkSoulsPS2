@@ -213,6 +213,10 @@
  * LUA_GC_STEP_US      | 1000     | fallback | -DLUA_GC_STEP_US=0                            | game   | #95   | ai.c          | incremental Lua GC; 0 = stop the world
  * LUA_POOL_GROW       | 1        | fallback | -DLUA_POOL_GROW=0                             | game   | #140  | lua0.c        | Lua small objects in their own chunks (runtime: option set LUA_POOL_GROW 0)
  * PX_TRACE            | off      | host     | -                                             | game   | new   | pxproxy.c     | host debug builds: a printout of each integrate iteration of the character proxy (casts, hits, planes, the solved velocity)
+ * PX_LB_MARGIN        | 0.01 m   | tune     | -                                             | game   | #414  | pxgeom.c      | the casts' plane-distance rejection: a triangle farther than the reach by this is not tested in full
+ * PX_NO_LB            | off      | debug    | -DPX_NO_LB                                    | game   | #414  | pxgeom.c      | every triangle the full segment-triangle test (no plane-distance rejection): the A/B of its results
+ * CC_RING             | 65536 B  | tune     | -                                             | game   | #414  | colcache.inc  | the proxy's candidate cache ring (a power of two past the largest entry)
+ * CC_VERIFY           | off      | debug    | -DCC_VERIFY                                   | game   | #414  | colcache.inc  | every cached visit compared with the map walk's, a difference printed
  * RAG_CONTACTS        | 1        | fallback | -DRAG_CONTACTS=0                              | scene  | #241  | ragdoll.c     | ragdoll bodies collide with the map's walls and with each other; 0 = floor only
  * RAG_DEBUG           | 0        | debug    | -DRAG_DEBUG=1                                 | scene  | #241  | ragdoll.c     | EE log twice a second per awake ragdoll: fastest body, bodies at rest, body pushes
  * ESD_TRACE           | off      | host     | -                                             | game   | init  | esd.c         | ESD trace hook (native test harness)

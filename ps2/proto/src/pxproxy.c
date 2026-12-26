@@ -220,14 +220,22 @@ static void cache_prepare(PxProxy *p, int x1f8, unsigned mask)
 /* Havok's linear cast (hkpWorld::linearCast, the iterative cast per triangle) of the segment base + a..b up (a = b = 0:
  * a sphere, the sweep / lift / support casts; a capsule whose a = b, hitHeight 2 x hitRadius, is still a capsule) with
  * radius r along d */
+/* the update's cast box, prepared by its first cast (a still character answered from its support memo casts nothing
+ * and gathers nothing); only px_update casts */
+static PxProxy *prep_p;
+static int prep_x1f8, prep_done;
+static unsigned prep_mask;
+
 static void cast(Cast *k, const float base[3], float a, float b, float r, const float d[3], float tol, float mx,
                  int want_starts, unsigned mask)
 {
+    if (!prep_done && prep_p)
+        prep_done = 1, cache_prepare(prep_p, prep_x1f8, prep_mask);
     k->p[0] = base[0], k->p[1] = base[1] + a, k->p[2] = base[2];
     k->q[0] = base[0], k->q[1] = base[1] + b, k->q[2] = base[2];
     cpy3(k->d, d);
     k->r = r, k->tol = tol, k->mx = mx, k->want_starts = want_starts, k->nstart = k->nhit = 0;
-    k->sphere = a == b;
+    k->sphere = a == 0 && b == 0;
     if (!k->sphere && (!memo_ok || memcmp(memo_pq, k->p, 12) | memcmp(memo_pq + 3, k->q, 12)))  /* (another segment: memo afresh) */
         memo_n = 0, memo_ok = 1, cpy3(memo_pq, k->p), cpy3(memo_pq + 3, k->q);
     float lo[3], hi[3];
@@ -683,7 +691,7 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
      * while a big creature updates (bones_gate), every update for the player (+0x23C bit 0x20), every 10th (+0x100)
      * for the others. Overlap = the capsules within each other (ASSUMED: the query's tolerance not read) */
     memo_n = 0, memo_ok = 0;  /* (each update afresh: the map may change between updates) */
-    cache_prepare(p, x1f8, mask);
+    prep_p = p, prep_x1f8 = x1f8, prep_mask = mask, prep_done = 0;  /* (cache_prepare at the first cast) */
     p->ran = 0;
     const int still_test = p->bones_gate && nbodies > 0 && (p->dyn || p->ticks % 10 == 0);
     p->ticks++;

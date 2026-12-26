@@ -43,6 +43,7 @@ typedef struct {
     unsigned char now;  /* moved to a better level: updates this frame */
     float dt;           /* time gathered since the last update */
     float acc;          /* the schedule's clock: an update each time it passes level / 60 s (DSR's frames) */
+    signed char seen;   /* the level acc runs for */
 } Omit;
 
 /* what omit_rank needs to know about one active character this frame */
