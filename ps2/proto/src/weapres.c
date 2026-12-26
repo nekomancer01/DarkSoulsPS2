@@ -286,9 +286,10 @@ static void move_set(WSlot *s, unsigned char *to)
     memset(&page_used[(s->buf - region) / WR_PAGE], 0, s->pages);
     memset(&page_used[(to - region) / WR_PAGE], 1, s->pages);
     AnimSet *as = (AnimSet *)((unsigned char *)s->as + d);
-    as->anims = (AnimData *)((unsigned char *)as->anims + d);
+    AnimData *anims = (AnimData *)((unsigned char *)as->anims + d);  /* (the set's own copy: written here) */
+    as->anims = anims;
     for (int i = 0; i < as->nanims; i++) {
-        AnimData *a = &as->anims[i];
+        AnimData *a = &anims[i];
         a->name = (const char *)((const unsigned char *)a->name + d);
         a->win = (const Window *)((const unsigned char *)a->win + d);
         a->root = (const RootSample *)((const unsigned char *)a->root + d);
