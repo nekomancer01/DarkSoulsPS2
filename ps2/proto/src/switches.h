@@ -218,6 +218,8 @@
  * ESD_TRACE           | off      | host     | -                                             | game   | init  | esd.c         | ESD trace hook (native test harness)
  * OBJ_HOST            | off      | host     | -                                             | game   | init  | objects.c     | piece bodies for the host test harness
  * MEM_HOST_TEST       | off      | host     | -                                             | core   | new   | mem.c         | the pages / bump / pool parts only, for tools/ci/test_mem.sh on the host
+ * WR_REGION_KB        | 1280 KB  | tune     | -                                             | game   | #405  | weapres.h     | the weapons' resident region: the held weapons' sets, meshes and variations (export_weapons.py fails the build when the heaviest pairing does not fit)
+ * WR_HEAP_FALLBACK    | 0        | fallback | -DWR_HEAP_FALLBACK=1                          | game   | #405  | weapres.c     | 1: a held weapon the region cannot fit loads into the heap; 0: it waits for room, its attack input with it
  *
  * scripted test builds (testscript.c, testscript.h, debug_hud.c, hud.c, loading.c, main.c)
  * TEST_SPAWN          | off      | debug    | -DTEST_SPAWN=0,0,0,0; -DTEST_SPAWN=0,0,0,0 -DCOMBAT_DUMMY; -DTEST_SPAWN=0,0,0,0 -DENEMY_VIEW=0,0,3 | core   | init  | testscript.c | start position x,y,z,angle
