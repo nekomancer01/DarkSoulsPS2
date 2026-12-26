@@ -22,7 +22,25 @@ CombatChr combat_dummy;
 CombatLast combat_last;
 
 static CombatChr *chrs[COMBAT_MAX_CHRS];
-static int hit_window[COMBAT_MAX_CHRS];  /* last attack window that hit this slot */
+/* the attack windows that hit each slot lately: a window hits a character once, two windows open together once each */
+#define HIT_KEEP 4
+#define HIT_NONE (-0x7FFFFFFF - 1)
+static int hit_wins[COMBAT_MAX_CHRS][HIT_KEEP];
+static unsigned char hit_next[COMBAT_MAX_CHRS];
+
+static int hit_seen(int i, int w)
+{
+    for (int k = 0; k < HIT_KEEP; k++)
+        if (hit_wins[i][k] == w)
+            return 1;
+    return 0;
+}
+
+static void hit_mark(int i, int w)
+{
+    hit_wins[i][hit_next[i]] = w;
+    hit_next[i] = (unsigned char)((hit_next[i] + 1) % HIT_KEEP);
+}
 static float since_hit[COMBAT_MAX_CHRS];
 
 /* PROVISIONAL: poise returns to full after this long without a hit (the exe's poise recovery is not decoded) */
@@ -164,7 +182,9 @@ int combat_register(CombatChr *c)
             return i;
     for (int i = 0; i < COMBAT_MAX_CHRS; i++)
         if (!chrs[i]) {
-            chrs[i] = c, hit_window[i] = -1, since_hit[i] = 99;
+            chrs[i] = c, since_hit[i] = 99, hit_next[i] = 0;
+            for (int k = 0; k < HIT_KEEP; k++)
+                hit_wins[i][k] = HIT_NONE;
             memset(c->lock_in, 0, sizeof c->lock_in), memset(c->lock_blocked, 0, sizeof c->lock_blocked);
             if (c->poise_max > 0 && c->poise <= 0)
                 c->poise = c->poise_max;
@@ -524,7 +544,7 @@ int combat_sweep(const float a[3], const float b[3], float r, const CombatAttack
         combat_sweep_hook(a, b, r, atk);
     for (int i = 0; i < COMBAT_MAX_CHRS; i++) {
         CombatChr *c = chrs[i];
-        if (!c || c->team == atk->team || c->dead || hit_window[i] == atk->window)
+        if (!c || c->team == atk->team || c->dead || hit_seen(i, atk->window))
             continue;
         float rr = c->radius, h = c->height;
         if (c->hit_test)  /* broad phase: the bounds of its own capsules */
@@ -536,7 +556,7 @@ int combat_sweep(const float a[3], const float b[3], float r, const CombatAttack
         float reach = r + rr;
         if (seg_seg_d2(a, b, p, q) > reach * reach || (c->hit_test && !c->hit_test(c, a, b, r)))
             continue;
-        hit_window[i] = atk->window;
+        hit_mark(i, atk->window);
         combat_apply(c, atk);
         hits++;
     }
@@ -632,7 +652,7 @@ int combat_hit_active;
 
 int combat_player_frame(Player *p, int anim, float t, float dt)
 {
-    static int window = 0, cur_win = -1, last_anim = -1;
+    static int play = 0, last_anim = -1;
     static float last_t;
     /* hurtbox: Warrior capsule (COL_PLAYER_R / H; NpcParam row of the player not decoded) */
     player_chr.pos[0] = p->pos.x, player_chr.pos[1] = p->pos.y, player_chr.pos[2] = p->pos.z;
@@ -678,7 +698,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     int hits = 0;
     combat_hit_active = 0;
     if (anim != last_anim || t < last_t)
-        cur_win = -1;
+        play++;  /* (a new play of an anim: its windows hit again) */
     last_anim = anim, last_t = t;
     /* the weapon the attack is made with: the playing anim's hand (its weaponSel) and the weapon it held as the anim
      * started (anim_set_hand), its model's dummies on that hand's weapon bone, the hand's attack rating and poise
@@ -696,8 +716,8 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         const AtkRow *ar = variation_atk(p->anim_var, ATK_J - aw->type);
         if (!ar)
             continue;
-        if (cur_win != w)
-            cur_win = w, window++;
+        /* one id per window of this play (enemy windows: enemy.c, under 0x4000000; throws 0x7E000000 up) */
+        const int window = 0x40000000 | (play & 0x3FFF) << 10 | (w & 0x3FF);
         bones_world(p, clip, t, ar->src == 1 ? SK_BONES - 1 : bone);
         CombatAttack atk = {TEAM_PLAYER, ar->id, chr_stats.valid ? chr_stats.ar[hand][EL_PHYS] : combat_player_ar(),
                             ar->phys_corr / 100.0f,

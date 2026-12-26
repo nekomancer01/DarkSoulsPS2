@@ -29,7 +29,8 @@ typedef enum { ST_IDLE, ST_MOVE, ST_ATTACK, ST_ROLL, ST_JUMP, ST_FALL, ST_LAND, 
 #define REQ_ROLL_F 15
 #define REQ_JUMP 42
 /* PadManipulator FUN_140396860 writes: R1 -> slots 0 and 7, R2 -> 5; L1 / L2 by the left weapon (two-handing: the
- * held one; player.c): L1 -> 1 and 21 (21 = the guard hold) when it can guard or two-handing, else 51; L2 -> 20 (the
+ * held one; player.c): L1 -> 1 and 21 (21 = the guard hold) when it can guard or two-handing, 51 unless it can guard (two-handing a weapon
+ * that cannot: both); L2 -> 20 (the
  * parry) when it can parry, else 52; 19 = 51 || 52. c0000 group 1 state 0 enters the parry (86) on f239 =
  * f100(20), the left-hand weapon attack (55) on f238 = f100(19) */
 #define REQ_R1_STEP 7
@@ -54,7 +55,7 @@ typedef struct Player {
     float idle_t;
     int stamina, stamina_max;  /* int, as chr+0x3F8 / +0x3FC in the game */
     int stamina_due;    /* the playing action pays stamina at its behaviour events (TECH_DEBT esd-3) */
-    unsigned stamina_paid;  /* ... the event windows it has paid (bit = window index) */
+    unsigned long long stamina_paid;  /* ... the event windows it has paid (bit = window index: nwin <= 64) */
     float regen_acc;    /* fractional regen carried between frames (chr+0x1E0) */
     float regen_off;    /* the TAE 225 regen register as the cut (1 - ctx+0x9C / 100): player_stamina.c regen_step */
     float dash_acc;     /* dash time since the last -1 tick (chr+0x1F0) */
@@ -125,7 +126,7 @@ typedef struct Player {
     int lock_ref_on;       /* lock_ref set (TurnAnim +0x38) */
     void *throw_cc;        /* a backstab / riposte in progress: its target, anim, the damage windows already applied */
     int throw_anim;
-    unsigned throw_done;
+    unsigned long long throw_done;  /* (bit = window index) */
     int anim_var, anim_model;
     int anim_override;     /* c1_134 SetAnimOverride (ctx+0x440): played instead while the weapon is too heavy */  /* the variation and model of the weapon the playing anim started with (its hits) */
     unsigned ctx_a0, ctx_a4;              /* ChrActionFlag bit sets (ctx+0xA0 / +0xA4) */

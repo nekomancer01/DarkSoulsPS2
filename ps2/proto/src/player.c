@@ -625,8 +625,9 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     {
         /* L1 / L2 by the left weapon W (two-handing: the held one; an empty hand: Fists), FUN_140396860: with a cast
          * flag (not two-handing the right weapon) L1 casts (slot 3, no spells yet) and sets nothing else; L1 guards
-         * (1 + 21) when W can guard or the player two-hands, else it is the left attack's 51; L2 parries (20) when W
-         * can parry, else 52; 19 (state 55: the left-hand attack) = 51 || 52. INFERRED: the cast button is L1 (the
+         * (1 + 21) when W can guard or the player two-hands, and is the left attack's 51 unless W can guard (two-handing
+         * a weapon without enableGuard sets both: 51 is cleared only by W's guard flag, the two-handed guard comes
+         * from FUN_140326300, hold style 2 / 3); L2 parries (20) when W can parry, else 52; 19 (state 55: the left-hand attack) = 51 || 52. INFERRED: the cast button is L1 (the
          * manipulator's cast test FUN_1401A42A0 is in the encrypted pad range) */
         const ItemWeapon *w = hand_weapon(p->hold_style == 3 ? HAND_R : HAND_L);
         const int f = w ? w->flags : 0, two = p->hold_style == 2 || p->hold_style == 3;
@@ -742,11 +743,11 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
      * through i-frames and guards (the axes' and greatswords' backstabs have two: judges 500 and 501) */
     if (p->throw_cc && (p->state != ST_ATTACK || p->anim != p->throw_anim))
         p->throw_cc = 0, p->throw_anim = -1;
-    for (int w = 0; p->throw_cc && w < anims[p->throw_anim].nwin && w < 32; w++) {
+    for (int w = 0; p->throw_cc && w < anims[p->throw_anim].nwin && w < 64; w++) {
         const Window *tw = &anims[p->throw_anim].win[w];
         if (tw->type > THROW_J || tw->type <= THROW_J - JUDGE_MAX || p->t < tw->start || (p->throw_done >> w & 1))
             continue;
-        p->throw_done |= 1u << w;
+        p->throw_done |= 1ull << w;
         const int corr = combat_hand_phys_corr(HAND_R, THROW_J - tw->type);
         if (corr < 0)
             continue;

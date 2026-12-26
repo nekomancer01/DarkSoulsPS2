@@ -220,6 +220,8 @@ def anim_record(inv, ent):
                 grads.append((GRAD_GRAVITY, s, e, f32(p[1]), f32(p[2])))
             elif etype == 236 and p[2] & 0xFF == 0:  # f32 at start, f32 at end, u8 type 0 (scaled by mobility)
                 grads.append((GRAD_ROOT_REDUCTION, s, e, f32(p[0]), f32(p[1])))
+        # (the run time keeps an anim's paid / done windows in 64-bit masks by window index: player.h stamina_paid)
+        assert len(wins) <= 64, (cname, ent["set"], aid, len(wins))
         x0, _, z0, w0 = root[0] if root else (0, 0, 0, 0)
         dist = math.hypot(root[-1][0] - x0, root[-1][2] - z0) if root else 0
         speed = dist / ((len(root) - 1) / 30) if loop and len(root) > 1 else 0

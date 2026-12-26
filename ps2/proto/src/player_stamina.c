@@ -79,11 +79,11 @@ void stamina_due_tick(Player *p)
     if (!p->stamina_due || p->anim < 0)
         return;
     const AnimData *an = &anims[p->anim];
-    for (int w = 0; w < an->nwin && w < 32; w++) {
+    for (int w = 0; w < an->nwin && w < 64; w++) {
         const int t = an->win[w].type, common = t <= BEH_C && t > BEH_C - JUDGE_MAX;
         if ((!common && !(t <= BEH_J && t > BEH_J - JUDGE_MAX)) || p->t < an->win[w].start || (p->stamina_paid >> w & 1))
             continue;
-        p->stamina_paid |= 1u << w;
+        p->stamina_paid |= 1ull << w;
         set_stamina(p, p->stamina - combat_behavior_stamina(common ? -1 : p->anim_var, (common ? BEH_C : BEH_J) - t));
     }
 }

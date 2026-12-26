@@ -53,6 +53,7 @@ typedef struct {
     unsigned size, pages;
     unsigned seen, req_seen;  /* the frames it was last wanted at all / by a held weapon */
     unsigned retry;           /* WR_FAILED: the frame it may be read again (0: never: not in the pack) */
+    unsigned up_retry;        /* K_MESH: after a failed texture upload, the frame it is tried again */
     Model *mdl;  /* K_MESH */
     const WeaponDummy *dum;
     int ndum;
@@ -75,13 +76,12 @@ static unsigned char *index_buf;
 
 /* ---- the region: first fit over pages ---- */
 
-/* first fit: the sets (large) from the bottom, the meshes and variations (small) from the top, so the small ones do
- * not cut the room the next set needs into pieces */
-#define WR_SMALL (64 * 1024)
-static unsigned char *region_alloc(unsigned n, unsigned *pages)
+/* first fit: the sets from the bottom, the meshes and variations from the top (whatever their size: region_compact
+ * moves only sets, so an entry of another kind among them would pin them and cut the room the next set needs) */
+static unsigned char *region_alloc(unsigned n, int kind, unsigned *pages)
 {
     const unsigned np = (n + WR_PAGE - 1) / WR_PAGE;
-    const int down = n < WR_SMALL;
+    const int down = kind != K_SET;
     for (unsigned k = 0, run = 0; region && k < WR_PAGES; k++) {
         const unsigned i = down ? WR_PAGES - 1 - k : k;
         run = page_used[i] ? 0 : run + 1;
@@ -410,14 +410,14 @@ static int start(int kind, int key, int sync, int req, const struct Player *p)
      * down again after each */
     if (region_room(1) < region_room(0))
         region_compact();
-    unsigned char *buf = region_alloc(size, &s->pages);
+    unsigned char *buf = region_alloc(size, kind, &s->pages);
     if (!buf && region_room(0) * 1024 >= size)
-        region_compact(), buf = region_alloc(size, &s->pages);
+        region_compact(), buf = region_alloc(size, kind, &s->pages);
     WSlot *old;
     while (!buf && (old = evictable(p, req)) && old != s) {
-        drop(old), buf = region_alloc(size, &s->pages);
+        drop(old), buf = region_alloc(size, kind, &s->pages);
         if (!buf && region_room(0) * 1024 >= size)
-            region_compact(), buf = region_alloc(size, &s->pages);
+            region_compact(), buf = region_alloc(size, kind, &s->pages);
     }
     if (!buf && req) {
 #if WR_HEAP_FALLBACK
@@ -513,8 +513,13 @@ void weapres_update(const struct Player *p)
         if (s->state != WR_READY || !s->mdl || !wr_gs)  /* (the Lab: no GS) */
             continue;
         const int on = s->key == held[0] || s->key == held[1];
-        if (on && !s->uploaded)
+        if (on && !s->uploaded && wr_frame >= s->up_retry) {
+            /* (no VRAM for it: tried again WR_RETRY frames on, not every frame, each try a cache flush and the
+             * uploads of the textures before the one that failed) */
             s->uploaded = mdl_upload(s->mdl, wr_gs, GSO_CHR_PLAYER) >= 0;
+            if (!s->uploaded)
+                s->up_retry = wr_frame + WR_RETRY;
+        }
         else if (!on && s->uploaded)
             mdl_free_textures(s->mdl), s->uploaded = 0;
     }
