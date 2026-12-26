@@ -461,7 +461,7 @@ static void replay(const char *path)
         in.dpad = (int)u[7];
         yaw = x[8], pitch = x[9];
         if (u[10] & 1 || first)  /* moved since the last frame (a test spawn, a warp), or the start: as recorded */
-            pl.pos = v3(x[11], x[12], x[13]), pl.yaw = x[14];
+            pl.pos = v3(x[11], x[12], x[13]), pl.yaw = x[14], pl.stand_serial++;  /* (the console's player_stand) */
         lab_held = (u[10] & 4) != 0;  /* the console's world held the player (streaming): the Lab holds it the same */
         /* version 3: the camera as the console's simulate read it (cam_follow's own result is replaced) */
         lab_cam = h[1] >= 3 ? x + 15 : NULL;
@@ -507,7 +507,7 @@ int main(int argc, char **argv)
         if (!strcmp(cmd, "boot") && sscanf(rest, "%255s %31s", a, cmd) == 2)
             printf(boot(a, cmd, NULL) ? "ok\n" : "");
         else if (!strcmp(cmd, "spawn") && sscanf(rest, "%f %f %f %f", v, v + 1, v + 2, v + 3) == 4)
-            pl.pos = v3(v[0], v[1], v[2]), pl.yaw = v[3], printf("ok\n");
+            pl.pos = v3(v[0], v[1], v[2]), pl.yaw = v[3], pl.stand_serial++, printf("ok\n");  /* (feet afresh) */
         else if (!strcmp(cmd, "cam") && sscanf(rest, "%f %f", v, v + 1) == 2)
             yaw = v[0], pitch = v[1], printf("ok\n");
         else if (!strcmp(cmd, "stick") && sscanf(rest, "%f %f", v, v + 1) == 2)

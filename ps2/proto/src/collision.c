@@ -150,8 +150,8 @@ int col_floor_feet(float x, float z, float y_top, float y_bottom, unsigned mask,
     if (!f->hdr || x < f->lo[0] || x > f->hi[0] || z < f->lo[2] || z > f->hi[2])
         return col_floor(x, z, y_top, y_bottom, mask, hit);
     ColHit h;
-    if (!floor1(f, x, z, y_top, y_bottom, mask, &h))
-        return 0;
+    if (!floor1(f, x, z, y_top, y_bottom, mask, &h))  /* (a gap in the set's box: l* there, as outside it) */
+        return col_floor(x, z, y_top, y_bottom, mask, hit);
     h.block = -1;
     if (hit)
         *hit = h;

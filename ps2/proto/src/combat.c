@@ -964,7 +964,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
      * the judge's AtkParam_Pc row for that weapon's variation */
     const AnimData *an = anim >= 0 && anim < anim_count ? &anim_tab[anim] : 0;
     const int clip = an ? an->id : -1;
-    player_torso_frame(p, an, t, dt);
+    player_torso_frame(p, an, t, prev_t, dt);
     /* the hits from the drawn body (bones_world): its foot placement offset is player_draw_drop, last frame's (the drawn
      * pose runs after the simulation). Live DSR (2026-12-13, trapc.py, the Burg's upper street): the Crescent Axe R1's
      * shapes 6.4 cm under the capsule's, its drawn body on the h* ground (9.42, l* 9.484); with the feet on h* (the

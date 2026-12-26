@@ -778,6 +778,21 @@ static int in_window(const Enemy *e, int type)
     return 0;
 }
 
+/* a flag window at the 60 Hz frame ending at t (DSR's event test over (t - 1/60, t]): the core of a hit tested at t, as
+ * the player's (combat.c core_on), not over the whole 30 Hz step */
+static int in_window_at(const Enemy *e, int type, float t)
+{
+    if (e->act < 0 || !e->act_info)
+        return 0;
+    const ChrAnim *a = &e->ct->anims[e->act_info - 1];
+    for (unsigned i = 0; i < a->nwin; i++) {
+        const ChrWin *w = &e->ct->wins[a->first_win + i];
+        if (w->type == type && w->start <= t + 1e-4f && t - 1 / 60.0f + 1e-4f < w->end)
+            return 1;
+    }
+    return 0;
+}
+
 static float act_length(const Enemy *e)
 {
     if (e->act_info)
@@ -2060,7 +2075,7 @@ static void attack_sweeps(Enemy *e)
                             /* live DSR (TECH_DEBT enemy-28): the hollows' 13000-13004 (animIdOffset 10000), flag 42
                              * over each AttackBehavior, hit the player x1.125 against the port's damage; the 3000s,
                              * without it, x1. The player has no damage parts: the part rate never replaces it */
-                            .core = in_window(e, F_CORE), .core_rate = 1.125f,
+                            .core = in_window_at(e, F_CORE, e->act_t), .core_rate = 1.125f,
                             .st = {w->st_type, w->st_build, w->st_hp, w->st_tick, w->st_time, w->st_rate},
                             .knock = w->knock};
         memcpy(atk.src_pos, &e->pos, 12);

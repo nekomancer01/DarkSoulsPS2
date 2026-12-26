@@ -256,13 +256,16 @@ static float torso_pitch(const Player *p)
     return cam_view(eye, fwd) ? asinf(clampf(fwd[1], -1, 1)) : 0;
 }
 
-void player_torso_frame(Player *p, const AnimData *an, float t, float dt)
+void player_torso_frame(Player *p, const AnimData *an, float t, float t_prev, float dt)
 {
     float x = 0;
+    /* (the anim's own time at the frame before: frozen in a hit stop, sync_rate's pace; none on a new anim or a
+     * restart: the point test) */
+    const float tp = t_prev >= 0 && t_prev <= t ? t_prev : t;
     for (int w = 0; an && w < an->nwin; w++) {
         const Window *tw = &an->win[w];
-        /* (DSR's TAE event test over the frame's time range, start <= t and t - dt < end: TECH_DEBT esd-18) */
-        if (tw->type != TORSO_AIM || t + 1e-4f < tw->start || t - dt + 1e-4f >= tw->end)
+        /* (DSR's TAE event test over the frame's time range, start <= t and t_prev < end: TECH_DEBT esd-18) */
+        if (tw->type != TORSO_AIM || t + 1e-4f < tw->start || tp + 1e-4f >= tw->end)
             continue;
         const float d = PI / 180.0f;
         const int up = (signed char)(an->torso & 0xFF), down = (signed char)(an->torso >> 8 & 0xFF);
