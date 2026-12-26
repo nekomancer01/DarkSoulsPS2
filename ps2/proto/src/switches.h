@@ -180,6 +180,7 @@
  * TEXQ_CHR_QW         | 1024     | tune     | -                                             | gfx    | #104  | vu1.c         | character texture queue
  * TEXQ_SLICE          | 512      | tune     | -                                             | gfx    | #104  | vu1.c         | IMAGE qwords per GIF packet
  * SKIN_CLIP_MARGIN    | 1.5 m    | tune     | -                                             | gfx    | init  | vu1.c         | bone origin to farthest vertex
+ * SKIN_CLIP_FORCE     | off      | debug    | -DSKIN_CLIP_FORCE                             | gfx    | #411  | vu1.c         | every character through vu1skinclip (single-buffered), on screen or not: the clipping path's A/B
  * FX_VU1              | 1        | fallback | -DFX_VU1=0                                    | fx     | #106  | fx.c          | particles on VU1; 0 = EE billboards
  * FX_QCLIP            | 1        | fallback | -DFX_QCLIP=0                                  | fx     | new   | fx.c          | an EE billboard past the guard band (in front of the near plane) clipped once as a flat polygon in the current batch; 0 = r_tri_clip per triangle, own GS packets
  * FX_CLOSED           | 1        | fallback | -DFX_CLOSED=0                                 | fx     | #281  | fx.c          | particles keep their spawn state, position at an age in closed form (ppos), VU1 moves them; 0 = the EE integrates each particle every frame
