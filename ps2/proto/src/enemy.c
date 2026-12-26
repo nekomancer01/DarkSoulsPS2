@@ -87,12 +87,12 @@
  * A load counts twice the model: its model.bin buffer takes the heap when the arena has no room, beside the compact
  * copy (the Taurus Demon's load took RAM to 278 KB under the bridge, ISO 2026-11-06) */
 #define STREAM_RAM_FLOOR (1536u << 10)
-#ifndef CHR_PUSH_WEIGHT
-#define CHR_PUSH_WEIGHT 1  /* the player / enemy capsule push shared by NpcParam weight (0 = the enemy takes it all) */
-#endif
-#define PLAYER_WEIGHT 100.0f  /* kg (ASSUMED: the human NpcParam rows) */
+/* The player's and an enemy's capsules block each other's moves at the two radii + keepDistance (0.05, the proxy's
+ * PX_KEEP); neither pushes the other (enemy_block_player, player_block). Live DSR, AllNoMove off (shelf enematk): the
+ * player running into idle hollow A stopped at 0.8500 m and slid round it at 0.851-0.852, the hollow unmoved; hollow
+ * A's attacks 3000 / 3002, root motion into the standing player, held at 0.850 for 14 frames, the player unmoved */
+#define CHR_KEEP 0.05f
 int enemy_ai_all_off;
-int enemy_no_move;  /* test scripts (nomove 1): DSR's ChrDbg AllNoMove - the player's capsule pushes no enemy */
 #ifndef ENEMY_TMP_GENTLE
 #define ENEMY_TMP_GENTLE 1  /* arena_get: never clear drawn cells while the heap has room (0 = the old order) */
 #endif
@@ -138,7 +138,7 @@ typedef struct {
     float def_type_pct[3];    /* NpcParam def_slash / def_blow / def_thrust: % on def_phys against typed attacks */
     float nose_dist, ear_ang_x, ear_ang_y;  /* NpcThinkParam (read by the AI) */
     int skip_arrival_visible_check;
-    float weight;             /* NpcParam weight (kg): how far the player's capsule pushes it (CHR_PUSH_WEIGHT) */
+    float weight;             /* NpcParam weight (kg; no use: characters do not push each other, CHR_KEEP) */
     float lock_dist;          /* NpcParam lockDist (m): the lock-on's extra radius (combat.c) */
     unsigned short atk_rate[4];  /* x1000: its resident SpEffects' attack power rates (physics, magic, fire, thunder;
                                   * the area tier 7002: 1125). hp / def_* have those rows' rates in already */
@@ -237,6 +237,9 @@ typedef struct {
     float act_t, act_prev_t;
     int act_loop;
     unsigned act_serial;
+    unsigned test_act;  /* test scripts (chract): act_serial + 1 of the action a script started (it faces the player) */
+    V3 pos0;            /* last frame's spot and yaw (attack_sweeps: the 60 Hz test half way through a 30 Hz frame) */
+    float yaw0;
     /* locomotion */
     int loco_enabled, loco_anim;
     float loco_t;
@@ -776,16 +779,15 @@ static int in_window(const Enemy *e, int type)
     return 0;
 }
 
-/* a flag window at the 60 Hz frame ending at t (DSR's event test over (t - 1/60, t]): the core of a hit tested at t, as
- * the player's (combat.c core_on), not over the whole 30 Hz step */
-static int in_window_at(const Enemy *e, int type, float t)
+/* ... at one 60 Hz frame of the action's time, ts (DSR's TAE event rule: start <= ts, the frame before < end) */
+static int in_window_at(const Enemy *e, int type, float ts, float step)
 {
     if (e->act < 0 || !e->act_info)
         return 0;
     const ChrAnim *a = &e->ct->anims[e->act_info - 1];
     for (unsigned i = 0; i < a->nwin; i++) {
         const ChrWin *w = &e->ct->wins[a->first_win + i];
-        if (w->type == type && w->start <= t + 1e-4f && t - 1 / 60.0f + 1e-4f < w->end)
+        if (w->type == type && w->start <= ts + 1e-4f && ts - step + 1e-4f < w->end)
             return 1;
     }
     return 0;
@@ -819,7 +821,9 @@ static int enemy_env(EsdCtx *c, int id, const float *a, int n, float *out)
     case 202:  v = 99999; break;                             /* scripted event request: none */
     case 205:  v = 0; break;
     case 206:  v = !e->damaged; break;                       /* 0 on the frame a hit landed (damage branches) */
-    case 222:  {  /* hit direction, as esd_env_move.c reads the reaction poses: 3 front, 2 behind, 0 / 1 sides */
+    case 222:  {  /* hit direction, as esd_env_move.c read the reaction poses: 3 front, 2 behind, 0 / 1 sides (not the
+                   * player's combat_damage_dir: live, hollow A hit from the front played 2000 with 2300, TECH_DEBT
+                   * enemy-5) */
         float d = e->cc.hit_dir;
         v = fabsf(d) < PI / 4 ? 3 : fabsf(d) > 3 * PI / 4 ? 2 : d > 0 ? 0 : 1;
         break;
@@ -1867,12 +1871,27 @@ static int wall_between(const Enemy *e, const float p[3])
 
 static unsigned mp_sub[4];  /* MOVE_PROF: ticks in col_walk / leash (nav) / wall ray / ledge floor, all moves */
 #define MP_SUB(i, x) ({ unsigned mp_t0_ = lpass_now(); __typeof__(x) mp_r_ = (x); mp_sub[i] += lpass_now() - mp_t0_; mp_r_; })
+/* the player's capsule blocks an enemy's move (CHR_KEEP): a move ending inside the two radii + keepDistance ends on
+ * that circle instead, round the player (the slide); the player is not moved */
+static void player_block(const Enemy *e, float *dx, float *dz)
+{
+    const Player *pl = last_player;
+    if (!pl || e->var->radius <= 0 || pl->pos.y + COL_PLAYER_H < e->pos.y || pl->pos.y > e->pos.y + e->var->height)
+        return;
+    const float x = e->pos.x + *dx - pl->pos.x, z = e->pos.z + *dz - pl->pos.z, d = sqrtf(x * x + z * z);
+    const float min = e->var->radius + COL_PLAYER_R + CHR_KEEP;
+    if (d >= min || d < 1e-4f)
+        return;
+    *dx = pl->pos.x + x * (min / d) - e->pos.x, *dz = pl->pos.z + z * (min / d) - e->pos.z;
+}
+
 static int move_by(Enemy *e, float dx, float dz, int walking)
 {
     if (!e->air && (mv_tag == MV_ROOT || mv_tag == MV_WALK) && (e->sep_c[0] != 0 || e->sep_c[1] != 0)) {
         dx += e->sep_c[0], dz += e->sep_c[1];
         e->sep_c[0] = e->sep_c[1] = 0;
     }
+    player_block(e, &dx, &dz);
     e->wc_moves |= mv_tag | (e->air ? MV_AIR : 0);
     if (e->ev && e->ev->no_maphit) {  /* 2004[31]: through the map */
         e->pos.x += dx, e->pos.z += dz;
@@ -1946,6 +1965,18 @@ static int move_prof(Enemy *e, float dx, float dz, int walking)
 #define move_by move_prof
 
 
+/* The ground under a character at (x, z), its feet from top down to bottom: where DSR's character proxy's ground sweep
+ * holds it, a sphere of COL_SWEEP_K x its radius (col_sphere_floor), as col_walk. Live (2026-12-24, the hollows' paths
+ * of nine DSR takes on Firelink's slope fed to the port's proxy, 6,863 moving frames): the proxy gives DSR's height to
+ * 1.9 mm (mean; p95 3.3 mm), the sphere alone 2.4 mm (p95 7 mm), the old point floor (col_floor) 2.0 cm lower (p95
+ * 3.9 cm, up to 15 cm). The player's own path there: the proxy 2.0 mm too (the port's collision grid). The sphere's
+ * radius follows the character's (the hollow's 0.4 m: its proxy's, as the 0.85 m keep between characters); for other
+ * radii ASSUMED (enemy-29) */
+static int enemy_floor(const Enemy *e, float x, float z, float top, float bottom, unsigned mask, ColHit *hit)
+{
+    return col_sphere_floor(x, z, top, bottom, COL_SWEEP_K * e->var->radius, mask, hit);
+}
+
 /* Gravity for an airborne character (as the player: 9.8 m/s^2, at most 50 m/s down, collision-2): lands on the
  * collision floor; a kill plane / lethal fall triangle or y below FALL_KILL_Y kills it; a landing takes the player's
  * fall damage as a share of its HP (ASSUMED for enemies: combat_fall_rate, 5 m .. 20 m) */
@@ -1959,7 +1990,7 @@ static void fall_step(Enemy *e, float dt)
         e->vy = -50;
     float y = e->pos.y + e->vy * dt;
     ColHit hit;
-    if (col_floor(e->pos.x, e->pos.z, e->pos.y + 0.05f, y, COL_SOLID | COL_DEATH, &hit)) {
+    if (enemy_floor(e, e->pos.x, e->pos.z, e->pos.y + 0.05f, y, COL_SOLID | COL_DEATH, &hit)) {
         if (test_active() && e->fall_y0 - hit.y > WC_FALL_M)  /* a long fall: from where, by what move */
             printf("enemy: fell %d %s entity %d block %d %.1f m to %.2f %.2f %.2f (left the ground at y %.2f), floor tri "
                    "%d/%d filter %u, moves%s%s%s%s r %.2f\n", e->index, e->ct->name, e->entity, e->block,
@@ -2006,7 +2037,7 @@ static void root_rise(Enemy *e, float dy, int may_land)
         return;
     }
     ColHit hit;
-    if (col_floor(e->pos.x, e->pos.z, e->pos.y + 0.05f, e->pos.y + dy, COL_SOLID | COL_DEATH, &hit)) {
+    if (enemy_floor(e, e->pos.x, e->pos.z, e->pos.y + 0.05f, e->pos.y + dy, COL_SOLID | COL_DEATH, &hit)) {
         e->pos.y = hit.y, e->air = 0, e->vy = 0, e->root_fly = 0, e->fly_landed = e->act_serial + 1u;
         if ((1u << hit.hit_filter) & COL_DEATH && !e->cc.dead)
             e->cc.hp = -1, e->cc.dead = 1;
@@ -2044,23 +2075,61 @@ static int nav_route(Enemy *e, V3 dest, V3 *wp)
     return 1;
 }
 
+/* DSR's hit test of an enemy's attack (FUN_1403c8dd0 -> FUN_1403c6850, one call per hit shape per 60 Hz frame). Live
+ * (shelf enematk, hardware traps on hollow A's 3000 / 3001 at the player): an AttackBehavior's hit record is made in a
+ * frame's TAE update and tested from the next frame's hit pass, every 60 Hz frame, until the frame after the one its end
+ * falls in (3000's window 0.8667-1.0333: tests at anim time 0.8833 ... 1.0500; 3001's 0.8000-0.9333: 0.8167 ...
+ * 0.9500): a test at ts when the window was open at ts - 1/60 by DSR's event rule (start <= t, t_prev < end). Each test
+ * casts the shape with this frame's orientation from the last test's place of its first dummy poly (the record's first
+ * test: no cast, and it finds nothing, combat_cast) against the player's hit capsules on the drawn pose (combat_cast, player_first_part); the contact, the
+ * damage sum and the HP write fall in one frame. A 30 Hz frame tests its two 60 Hz frames, the first at the action
+ * clip's pose half way, placed half way between last frame's spot and this one's */
+#define HIT_DT (1 / 60.0f)
+static int hit_live(const ChrWin *w, float ts)
+{
+    return w->start <= ts - HIT_DT + 1e-4f && ts - 2 * HIT_DT < w->end - 1e-4f;
+}
+
+#define HIT_REC 64  /* open hit records, every enemy together (a crowd's windows at once: 16 cycled each other out) */
+static struct {  /* the open hit records' last shape ends: (enemy, action, window), tested last on `frame` */
+    const Enemy *e;
+    unsigned serial, frame;
+    int win;
+    float a[3], b[3];
+} hit_rec[HIT_REC];
+
 static void attack_sweeps(Enemy *e)
 {
     if (e->act < 0 || !e->act_info || e->cc.dead)
         return;
-    const ChrAnim *a = &e->ct->anims[e->act_info - 1];
-    const float (*world)[12] = NULL;
-    for (unsigned i = 0; i < a->nwin; i++) {
-        const ChrWin *w = &e->ct->wins[a->first_win + i];
-        /* (the point test, not in_window's range: an attack window is DSR's hit record, made at the event's start and
-         * dropped on the frame its end falls in; live, the Crescent Axe R1's 8-frame window took 8 hit tests on a
-         * swing without hit stop: TECH_DEBT esd-18) */
-        if (w->type != W_ATTACK || e->act_t < w->start || e->act_t >= w->end)
+    const ChrAnim *an = &e->ct->anims[e->act_info - 1];
+    const Model *m = e->ct->model;
+    float subs[2];
+    int nsub = 0;
+    if (e->act_prev_t >= 0 && e->act_t - e->act_prev_t > 1.5f * HIT_DT)
+        subs[nsub++] = (e->act_prev_t + e->act_t) * 0.5f;
+    subs[nsub++] = e->act_t;
+    for (unsigned i = 0; i < an->nwin; i++) {
+        const ChrWin *w = &e->ct->wins[an->first_win + i];
+        if (w->type != W_ATTACK || (!hit_live(w, subs[0]) && !hit_live(w, subs[nsub - 1])))
             continue;
-        if (!world)
-            world = enemy_world(e, 1);
-        V3 pa = mdl_point(world[w->bone_a], w->a), pb = mdl_point(world[w->bone_b], w->b);
-        float fa[3] = {pa.x, pa.y, pa.z}, fb[3] = {pb.x, pb.y, pb.z};
+        /* (a record tested this frame or the last is open: never taken for another; the oldest other one is) */
+        int r = -1, old = -1;
+        for (int k = 0; k < HIT_REC; k++) {
+            if (hit_rec[k].e == e && hit_rec[k].serial == e->act_serial && hit_rec[k].win == (int)i)
+                r = k;
+            else if ((!hit_rec[k].e || frame - hit_rec[k].frame > 1) && (old < 0 || hit_rec[k].frame < hit_rec[old].frame))
+                old = k;
+        }
+        if (r < 0 && old < 0) {
+            static int said;
+            if (!said++)
+                printf("enemy: all %d hit records open, a window waits\n", HIT_REC);
+            continue;
+        }
+        int have = r >= 0 && hit_rec[r].frame + 1 == frame;
+        if (r < 0)
+            r = old, hit_rec[r].e = e, hit_rec[r].serial = e->act_serial, hit_rec[r].win = (int)i;
         const unsigned short *ar = e->var->atk_rate;  /* the NpcParam SpEffects' attack power rates (export_chr.py) */
         CombatAttack atk = {.team = TEAM_ENEMY, .atk_param = w->atk_param, .phys = w->phys * ar[0] / 1000.0f,
                             .atk_phys_rate = w->phys_rate,
@@ -2073,14 +2142,52 @@ static void attack_sweeps(Enemy *e)
                             /* live DSR (TECH_DEBT enemy-28): the hollows' 13000-13004 (animIdOffset 10000), flag 42
                              * over each AttackBehavior, hit the player x1.125 against the port's damage; the 3000s,
                              * without it, x1. The player has no damage parts: the part rate never replaces it */
-                            .core = in_window_at(e, F_CORE, e->act_t), .core_rate = 1.125f,
+                            .core = in_window_at(e, F_CORE, e->act_t, 1 / 60.0f), .core_rate = 1.125f,  /* (the hit's 60 Hz frame) */
                             .st = {w->st_type, w->st_build, w->st_hp, w->st_tick, w->st_time, w->st_rate},
                             .knock = w->knock};
         memcpy(atk.src_pos, &e->pos, 12);
-        int h = combat_sweep(fa, fb, w->radius, &atk);
-        if (h)
-            ev_chr_player_hit(e->entity);  /* EMEVD 4[01] with the player as target */
-        hits_on_player += h;
+        for (int s = 0; s < nsub; s++) {
+            const float ts = subs[s];
+            if (!hit_live(w, ts)) {
+                have = 0;
+                continue;
+            }
+            atk.core = in_window_at(e, F_CORE, ts, 1 / 60.0f);  /* (each 60 Hz test's own frame) */
+            float wa[12], wb[12];
+            if (s + 1 < nsub) {  /* half way: the clip at ts, placed half way */
+                BoneLocal pose[mdl_bones(m)];
+                mdl_sample(m, e->act_slot, ts, e->act_loop, pose);
+                /* (the action still blending in from what was drawn: the drawn pose's mix, half a step back) */
+                const float bw = e->blend - (e->blend_time > 0 ? (e->act_t - ts) / e->blend_time : 1);
+                if (bw < 1 && e->from) {
+                    BoneLocal clip[mdl_bones(m)];
+                    memcpy(clip, pose, sizeof clip);
+                    mdl_blend(m, e->from, clip, bw, pose);
+                }
+                V3 p = v3((e->pos0.x + e->pos.x) * 0.5f, (e->pos0.y + e->pos.y) * 0.5f, (e->pos0.z + e->pos.z) * 0.5f);
+                float yaw = e->yaw0 + wrap(e->yaw - e->yaw0) * 0.5f;
+                mdl_bone_world(m, pose, p, yaw, w->bone_a, wa);
+                mdl_bone_world(m, pose, p, yaw, w->bone_b, wb);
+            } else {
+                const float (*world)[12] = enemy_world(e, 1);
+                memcpy(wa, world[w->bone_a], sizeof wa), memcpy(wb, world[w->bone_b], sizeof wb);
+            }
+            V3 pa = mdl_point(wa, w->a), pb = mdl_point(wb, w->b);
+            float fa[3] = {pa.x, pa.y, pa.z}, fb[3] = {pb.x, pb.y, pb.z};
+            int h = combat_cast(hit_rec[r].a, hit_rec[r].b, have, fa, fb, w->radius, &atk);
+            if (test_active() && e->test_act == e->act_serial + 1)
+                printf("enemy: test %d t %.4f a %.4f %.4f %.4f b %.4f %.4f %.4f cast %d hit %d\n", e->index,
+                       (double)ts, (double)fa[0], (double)fa[1], (double)fa[2], (double)fb[0], (double)fb[1],
+                       (double)fb[2], have, h);
+            memcpy(hit_rec[r].a, fa, 12), memcpy(hit_rec[r].b, fb, 12), have = 1;
+            if (h)
+                ev_chr_player_hit(e->entity);  /* EMEVD 4[01] with the player as target */
+            if (h && test_active())
+                printf("enemy: hit %d frame %u act %d t %.4f window %.4f-%.4f core %d\n", e->index, frame, e->act,
+                       (double)ts, (double)w->start, (double)w->end, atk.core);
+            hits_on_player += h;
+        }
+        hit_rec[r].frame = frame;
     }
 }
 
@@ -2208,6 +2315,7 @@ static int dead_ragdoll(Enemy *e, float dt)
 static void update_one(Enemy *e, Player *pl, float dt)
 {
     ChrType *t = e->ct;
+    e->pos0 = e->pos, e->yaw0 = e->yaw;
     /* hits taken -> the damage env functions. Each ESD group steps once per frame, so a one-frame flag can be missed
      * (e.g. while group 0 leaves a hit-reaction state): latch it until group 0 changes state (0.2 s at most), and
      * keep a dead enemy flagged until a death anim plays */
@@ -2275,8 +2383,11 @@ static void update_one(Enemy *e, Player *pl, float dt)
             printf("ai: state %d %s entity %d %d -> %d dist %.1f dy %.1f\n", e->index, e->ct->name, e->entity, st0,
                    e->ai.state, (double)v3dist(e->pos, pl->pos), (double)(pl->pos.y - e->pos.y));
     }
-    else if (!e->cc.dead)
+    else if (!e->cc.dead) {
         e->ai.out = (AiOut){.req = -1, .guard = -1};  /* logic off / special wait: stands still */
+        if (e->test_act == e->act_serial + 1 && playing)  /* chract: the Attack goal's turn while it plays (ai.c) */
+            e->ai.out.face = 1, e->ai.out.face_yaw = atan2f(pl->pos.x - e->pos.x, pl->pos.z - e->pos.z);
+    }
     LG_END_X(ai, LG_AI);
     e->req = e->cc.dead ? -1 : o->req;
     /* a destination: the way there over the navmesh replaces the straight line */
@@ -2410,11 +2521,20 @@ static void update_one(Enemy *e, Player *pl, float dt)
     LG_BEGIN(fall);
     fall_step(e, dt);
     LG_END(fall, LG_MOVE);
-    /* turning: NpcParam turnVellocity, not inside TAE "disable turning" windows */
-    if (o->face && !e->cc.dead && !in_window(e, F_NO_TURN)) {
-        float d = wrap(o->face_yaw - e->yaw), step = e->var->turn * (PI / 180) * dt;
-        e->yaw = wrap(e->yaw + (d > step ? step : d < -step ? -step : d));
-    }
+    /* turning: NpcParam turnVellocity, not inside TAE "disable turning" windows, as DSR's two 60 Hz frames of a 30 Hz
+     * one, each with its own flag 7 test (live, hollow A's 3000: the turn stops on the 60 Hz frame its window opens,
+     * shelf enematk replay.py traj; one test at 30 Hz lost half a frame's turn at each edge, 2-3 deg) */
+    if (o->face && !e->cc.dead)
+        for (int k = 0; k < 2; k++) {
+            if (in_window_at(e, F_NO_TURN, e->act_t - (1 - k) * dt * 0.5f, dt * 0.5f))
+                continue;
+            float d = wrap(o->face_yaw - e->yaw), step = e->var->turn * (PI / 180) * dt * 0.5f;
+            e->yaw = wrap(e->yaw + (d > step ? step : d < -step ? -step : d));
+        }
+    if (e->test_act == e->act_serial + 1 && e->act >= 0 && !act_ended(e) && test_active())  /* chract: per frame */
+        printf("enemy: act %d frame %u t %.4f pos %.4f %.4f %.4f yaw %.4f player %.4f %.4f %.4f\n", e->index, frame,
+               (double)e->act_t, (double)e->pos.x, (double)e->pos.y, (double)e->pos.z, (double)e->yaw,
+               (double)pl->pos.x, (double)pl->pos.y, (double)pl->pos.z);
 
     /* pose: only for characters on screen or inside an attack window (the hit capsules read it); beyond
      * ANIM_LOD_DIST every other frame (CHR pass budget) */
@@ -2922,17 +3042,7 @@ void enemy_update(Player *pl, float dt)
     for (int i = 0; i < na; i++) {
         if (!act[i]->ct->drawable)
             continue;
-        {
-            /* CHR_PUSH_WEIGHT (default on; 0 = the enemy takes the whole push, the old path): the overlap is
-             * shared by weight, the enemy moving PLAYER_WEIGHT / (both) of it and the player the rest (Havok
-             * character proxies push each other by mass: the Taurus Demon, NpcParam weight 500 kg, was shoved around
-             * like a hollow, Ame's report 2026-11-17 21:31 t 352.8). PLAYER_WEIGHT ASSUMED: the player's own row is
-             * not decoded; most human NpcParam rows say 100 kg */
-            float w = act[i]->var->weight > 1 ? act[i]->var->weight : PLAYER_WEIGHT;
-            float share = enemy_no_move ? 0.0f : CHR_PUSH_WEIGHT ? PLAYER_WEIGHT / (PLAYER_WEIGHT + w) : 1.0f;
-            /* (the player's own share is taken in its move: enemy_block_player) */
-            separate(act[i], pl->pos, COL_PLAYER_R, share);
-        }
+        /* (the player: no push either way, each blocks the other's move: player_block, enemy_block_player) */
         for (int j = i + 1; j < na; j++) {
             if (!act[j]->ct->drawable)
                 continue;
@@ -3118,7 +3228,7 @@ int enemy_entity_warp(int entity, const float pos[3], float yaw)
         if (e->entity != entity)
             continue;
         ColHit h;
-        int ok = col_floor(pos[0], pos[2], pos[1] + 2, pos[1] - 5, COL_SOLID, &h);
+        int ok = enemy_floor(e, pos[0], pos[2], pos[1] + 2, pos[1] - 5, COL_SOLID, &h);
         e->pos = v3(pos[0], ok ? h.y : pos[1], pos[2]);
         e->yaw = yaw, e->air = 0, e->vy = 0, e->root_fly = 0, e->fall_y0 = e->pos.y;
         if (test_active())
@@ -3237,7 +3347,7 @@ int enemy_warp_near(const float at[3], const float to[3], int set_yaw, float yaw
     if (!best)
         return 0;
     ColHit h;
-    const int ok = !fall && col_floor(to[0], to[2], to[1] + 1, to[1] - 2, COL_SOLID, &h);
+    const int ok = !fall && enemy_floor(best, to[0], to[2], to[1] + 1, to[1] - 2, COL_SOLID, &h);
     best->pos = v3(to[0], ok ? h.y : to[1], to[2]);
     best->air = fall != 0, best->vy = 0, best->root_fly = 0, best->fall_y0 = best->pos.y;
     if (set_yaw)
@@ -3261,10 +3371,9 @@ int enemy_kill_near(V3 p, float r)
 }
 
 /* The player's move against the characters' capsules (player_move.c, each proxy step): a living enemy within reach
- * height-wise blocks the player at the two radii + keepDistance (0.05, the proxy's PX_KEEP), the player's part of it
- * (all of it with enemy_no_move; else its weight share, the rest left to the enemy's separate()). Live DSR (the damage
+ * height-wise blocks the player at the two radii + keepDistance (CHR_KEEP), the enemy unmoved. Live DSR (the damage
  * rig, AllNoMove hollow): a Longsword R1 from 1.1 m stopped at 0.85 m = 0.4 + 0.4 + 0.05 from the hollow; the port had
- * walked to 0.42 m and was pushed out after */
+ * walked to 0.42 m and was pushed out after. AllNoMove off: the same (CHR_KEEP) */
 void enemy_block_player(float pos[3], float r, float h)
 {
     for (int i = 0; i < nenemies; i++) {
@@ -3274,14 +3383,33 @@ void enemy_block_player(float pos[3], float r, float h)
         if (pos[1] + h < e->pos.y || pos[1] > e->pos.y + e->var->height)
             continue;
         const float dx = pos[0] - e->pos.x, dz = pos[2] - e->pos.z, d = sqrtf(dx * dx + dz * dz);
-        const float min = r + e->var->radius + 0.05f;
+        const float min = r + e->var->radius + CHR_KEEP;
         if (d >= min || d < 1e-4f)
             continue;
-        const float w = e->var->weight > 1 ? e->var->weight : PLAYER_WEIGHT;
-        const float share = enemy_no_move ? 0.0f : CHR_PUSH_WEIGHT ? PLAYER_WEIGHT / (PLAYER_WEIGHT + w) : 1.0f;
-        const float k = (min - d) * (1 - share) / d;
+        const float k = (min - d) / d;
         pos[0] += dx * k, pos[2] += dz * k;
     }
+}
+
+/* chract: an action replayed from a DSR take (shelf enematk): the AI's choice played as the ESD would start it
+ * (start_action, DSR's 0.25 s blend from what plays); logged with the frame, as each hit of it (attack_sweeps) */
+int enemy_act_near(V3 p, float r, int anim)
+{
+    Enemy *best = NULL;
+    float bd = r * r;
+    for (int i = 0; i < nenemies; i++) {
+        Enemy *e = &enemies[i];
+        float dx = e->pos.x - p.x, dy = e->pos.y - p.y, dz = e->pos.z - p.z, d = dx * dx + dy * dy + dz * dz;
+        if (!e->cc.dead && e->registered && d < bd)
+            best = e, bd = d;
+    }
+    if (!best)
+        return 0;
+    start_action(best, anim, 0, 0.25f, 0);
+    best->test_act = best->act_serial + 1;
+    printf("enemy: test act %d %s plays %d (%s) frame %u\n", best->index, best->ct->name, anim,
+           best->act_info ? "in its chr.bin" : "NOT in its chr.bin", frame);
+    return 1;
 }
 
 int enemy_set_hp_near(V3 p, float r, int hp)

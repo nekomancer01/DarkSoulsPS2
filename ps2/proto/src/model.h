@@ -97,6 +97,8 @@ void mdl_sample(const Model *m, int anim, float t, int loop, BoneLocal *out);
 void mdl_blend(const Model *m, const BoneLocal *a, const BoneLocal *b, float k, BoneLocal *out);
 /* World 3x4 matrix per bone (rotation rows m[0..8], translation m[9..11]) for the pose placed at pos / yaw */
 void mdl_world(const Model *m, const BoneLocal *pose, V3 pos, float yaw, float (*world)[12]);
+/* one bone's world matrix of mdl_world (its chain only) */
+void mdl_bone_world(const Model *m, const BoneLocal *pose, V3 pos, float yaw, int bone, float out[12]);
 /* A bone-local point through a world matrix from mdl_world */
 V3 mdl_point(const float *world, const float *local);
 /* Skin and draw (into the current VU1 chain) at pos with facing yaw (model forward is -Z, game forward at yaw 0

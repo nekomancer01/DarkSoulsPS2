@@ -154,6 +154,9 @@ int combat_lockable(const CombatChr *c);
 
 /* Knockback this frame (owners move the character by it through their collision): x / z metres */
 void combat_knock_step(CombatChr *c, float dt, float out[2]);
+/* DSR's GetDamageDirection (ESD f222, ctx+0x1E8) of a hit at angle a (hit_dir: the attacker's bearing from the
+ * target's facing, rad): 2 front, 3 behind, 1 / 0 the sides */
+int combat_damage_dir(float a);
 
 /* Status hook (status.c): a hit with st.type set landed on t (called by combat_apply unless guarded / parried) */
 extern void (*combat_status_hook)(CombatChr *t, const CombatAttack *atk);

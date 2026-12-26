@@ -60,8 +60,8 @@ extern int col_contacts;
 int col_floor(float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
 /* The ground under a sphere of radius r lowered straight down at (x, z), its bottom from y_top to y_bottom: hit->y is
  * where its bottom rests, hit->n the contact normal (from the touched point to the centre: a slope's own normal on a
- * face, tilted on an edge). The shape of the proxy's ground sweep (FUN_1402BCB00), for placing a test spawn where the
- * sweep would hold it (testscript.c); the proxy's own sweep is pxproxy.c's cast */
+ * face, tilted on an edge). The shape of the proxy's ground sweep (FUN_1402BCB00): the enemies' ground (col_walk,
+ * enemy.c) and a test spawn where the sweep would hold it (testscript.c); the player's own sweep is pxproxy.c's cast */
 int col_sphere_floor(float x, float z, float y_top, float y_bottom, float r, unsigned mask, ColHit *hit);
 /* col_floor in one world block's collision only (map.c: each block's draw groups follow its own part under the player) */
 int col_floor_block(int block, float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
@@ -84,9 +84,10 @@ int col_push_capsule(float pos[3], float r, float height, float step, unsigned m
  * sliding. y is not changed. Returns 1 if any wall was touched. */
 int col_move(float pos[3], float dx, float dz, float r, float height, float step, unsigned mask);
 
-/* One walk step for a character: col_move, then the floor under the result within [y - step_down, y + step_up].
- * Returns 1 and sets pos[1] to the floor if there is one, 0 if not (x/z still moved, y unchanged: falling / ledge,
- * the caller decides). hit (may be NULL) gets the floor triangle. */
+/* One walk step for a character: col_move, then the ground under the result within [y - step_down, y + step_up]:
+ * col_sphere_floor with the proxy's ground sweep sphere, COL_SWEEP_K x r. Returns 1 and sets pos[1] to it if there is
+ * one, 0 if not (x/z still moved, y unchanged: falling / ledge, the caller decides). hit (may be NULL) gets the
+ * ground triangle. */
 int col_walk(float pos[3], float dx, float dz, float r, float height, float step_up, float step_down, unsigned mask,
              ColHit *hit);
 
@@ -111,5 +112,7 @@ int col_each_tri(const float lo[3], const float hi[3], unsigned mask, ColTriFn f
 #define COL_PLAYER_H 1.5f
 #define COL_STEP_UP 0.6f
 #define COL_STEP_DOWN 1.2f
+/* The character proxy's ground sweep: a sphere of 0.8 x its lift sphere (DAT_1412B1A24; pxproxy.c PX_SWEEP_R) */
+#define COL_SWEEP_K 0.8f
 
 #endif

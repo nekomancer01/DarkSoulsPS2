@@ -154,6 +154,9 @@ float player_draw_drop(void);
 /* the last drawn pose: its bones' model-space matrices into ms (as model_world at the origin, yaw 0: 0..8 the rotation,
  * 9..11 the position), where it stood (x, y with the drop, z, the drawn yaw); returns the bone count (LAB_POSEDUMP) */
 int player_draw_bones(float (*ms)[12], float at[4]);
+/* player_drawn_world: the last drawn pose's bones in world space, as drawn (the player's hit capsules ride it); the
+ * bone count, 0 before the first draw */
+int player_drawn_world(float (*w)[12]);
 /* the last drawn frame's fade (before the guard layer, the twist, the torso aim, the foot placement): its two poses in
  * model space and the target's weight (1: no fade) */
 float player_draw_fade(float (*from)[12], float (*target)[12]);

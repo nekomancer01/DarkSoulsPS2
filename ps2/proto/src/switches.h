@@ -214,7 +214,6 @@
  * LUA_GC_STEP_US      | 1000     | fallback | -DLUA_GC_STEP_US=0                            | game   | #95   | ai.c          | incremental Lua GC; 0 = stop the world
  * LUA_POOL_GROW       | 1        | fallback | -DLUA_POOL_GROW=0                             | game   | #140  | lua0.c        | Lua small objects in their own chunks (runtime: option set LUA_POOL_GROW 0)
  * PX_TRACE            | off      | host     | -                                             | game   | new   | pxproxy.c     | host debug builds: a printout of each integrate iteration of the character proxy (casts, hits, planes, the solved velocity)
- * CHR_PUSH_WEIGHT     | 1        | fallback | -DCHR_PUSH_WEIGHT=0                           | game   | #257  | enemy.c       | player / enemy capsule push shared by NpcParam weight (chr.bin v13); 0 = the enemy takes it all
  * RAG_CONTACTS        | 1        | fallback | -DRAG_CONTACTS=0                              | scene  | #241  | ragdoll.c     | ragdoll bodies collide with the map's walls and with each other; 0 = floor only
  * RAG_DEBUG           | 0        | debug    | -DRAG_DEBUG=1                                 | scene  | #241  | ragdoll.c     | EE log twice a second per awake ragdoll: fastest body, bodies at rest, body pushes
  * ESD_TRACE           | off      | host     | -                                             | game   | init  | esd.c         | ESD trace hook (native test harness)

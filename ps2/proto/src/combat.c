@@ -22,6 +22,7 @@
 #include "bullet.h"
 #include "progress.h"
 #include "speffect.h"
+#include "ragdoll.h"
 
 CombatChr combat_dummy;
 CombatLast combat_last;
@@ -440,15 +441,30 @@ int combat_lockable(const CombatChr *c)
     return !c->dead && c->fall <= LOCK_FALL_MAX;
 }
 
+/* A knockback moves its target from the third 60 Hz frame after the contact (live DSR, shelf enematk: the player hit by
+ * hollow A, its HP on the contact's frame, the damage anim's action the next, its pool control the one after, the first
+ * move 8.6 cm the third; hollow A hit by the player's R1 the same, 14.1 cm on the third): the profile from 2/60 s on */
+#define KNOCK_DELAY (2 / 60.0f)
+
 /* distance covered t s into a knockback: v0 for cont s, then slowing linearly to 0 over dec s */
 static float knock_dist(const CombatChr *c, float t)
 {
+    if (t <= 0)
+        return 0;  /* (the delay after the hit: KNOCK_DELAY) */
     float s = c->knock_v * (t < c->knock_cont ? t : c->knock_cont), u = t - c->knock_cont;
     if (u > 0) {
         u = u < c->knock_dec0 ? u : c->knock_dec0;
         s += c->knock_v * (u - (c->knock_dec0 > 0 ? u * u / (2 * c->knock_dec0) : 0));
     }
     return s;
+}
+
+/* Live DSR (shelf enematk replay.py hits; the player turned by enemyrec.py --pyaw so hollow A's attacks came from every
+ * side; the angle on the contact's frame): hits at -42..+18 deg played a00 2002, +45.3..+82 2001, -132..-117 2000,
+ * +138..+153 2003, the player ESD's c1_3(2, 2000 + f222): front |a| < 45 deg, behind |a| > 135, 1 for a > 0 */
+int combat_damage_dir(float a)
+{
+    return a > -0.785398f && a < 0.785398f ? 2 : a >= 2.356194f || a <= -2.356194f ? 3 : a > 0 ? 1 : 0;
 }
 
 void combat_knock_step(CombatChr *c, float dt, float out[2])
@@ -539,7 +555,10 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
         float len = sqrtf(dx * dx + dz * dz);
         if (cont + dec * 0.5f > 0 && len > 1e-3f) {
             t->knock_dir[0] = -dx / len, t->knock_dir[1] = -dz / len;
-            t->knock_v = d / (cont + dec * 0.5f), t->knock_cont = cont, t->knock_dec0 = dec, t->knock_dec = 0;
+            /* it starts KNOCK_DELAY after the contact; a target updated later in this frame (the enemies: the
+             * player's hits land before enemy_update) waits that step too */
+            t->knock_v = d / (cont + dec * 0.5f), t->knock_cont = cont, t->knock_dec0 = dec;
+            t->knock_dec = -(KNOCK_DELAY + (atk->team == TEAM_PLAYER ? 1 / 30.0f : 0));
         }
     }
     if (atk->st.type > 0 && combat_status_hook && !t->guard_hit)  /* a guarded hit builds no status (ASSUMED) */
@@ -608,13 +627,21 @@ int combat_cast(const float pa[3], const float pb[3], int has_prev, const float 
     int hits = 0;
     if (combat_sweep_hook)
         combat_sweep_hook(a, b, r, atk);
+    /* The window's first test (no last place: a cast of no length) finds nothing; it only takes the shape's place for
+     * the next frame's cast. Live DSR (shelf enematk, 2026-12-24): the trap of FUN_1403C6850 shows hollow A's 3002 first
+     * test with +0x160 = +0x180 and no contact although DSR's own shape there reached 1.5 cm into the port's thigh, and
+     * 8 of 8 enemy hits the port took on a first test (overlaps of 1.4-30 cm) came a 60 Hz frame later in DSR, on its
+     * cast; the player's attacks the same (the damage batches: each of the 60 first hits that the port took a 60 Hz
+     * frame early against DSR's drop frame was on a first test, none on a cast) */
+    if (!has_prev)
+        return 0;
     for (int i = 0; i < COMBAT_MAX_CHRS; i++) {
         CombatChr *c = chrs[i];
         if (!c || c->team == atk->team || c->dead || hit_seen(i, atk->window))
             continue;
         /* broad phase: the vertical capsule (widened to its hit capsules' bounds) along the cast, 9 steps */
         float rr = c->radius, h = c->height;
-        if (c->hit_test)
+        if (c->hit_test || c->first_part)
             rr = c->reach > rr ? c->reach : rr, h = c->top > h ? c->top : h;
         float lo = c->pos[1] + rr, hi = c->pos[1] + h - rr;
         if (hi < lo)
@@ -803,6 +830,25 @@ int combat_hand_phys_corr(int hand, int judge)
 
 static CombatChr player_chr;
 
+/* The player's hit capsules: c0000.hkx's ragdoll bodies (combat.gd rag, export_combat.py) on the drawn pose, as an
+ * enemy's (enemy.c first_part). Live DSR (shelf enematk, a hardware trap on FUN_1403c7520 / FUN_1403c6850): hollow
+ * A's 3000 cast its 0.2 m sphere 0.36 m from the player's axis at 1.0 m without a contact and met the body the next
+ * frame, 16 cm in front of the axis; the port's 0.4 m capsule took that hit a frame early */
+_Static_assert(sizeof(PlayerRag) == sizeof(RagBody), "combat.gd rag: RagBody's layout");
+static int player_first_part(CombatChr *c, const float pa[3], const float pb[3], const float a[3], const float b[3],
+                             float r)
+{
+    (void)c;
+    static float w[MAX_BONES][12];
+    const int n = NPLAYER_RAG > 0 ? player_drawn_world(w) : 0;
+    for (int k = 0; k < NPLAYER_RAG && n; k++)
+        if (combat_data->rag[k].bone >= n)
+            return -1;  /* (a body on a bone the drawn skeleton lacks: none on c0000) */
+    if (!n)
+        return -1;
+    return rag_first_hit((const RagBody *)combat_data->rag, NPLAYER_RAG, (const float (*)[12])w, pa, pb, a, b, r);
+}
+
 int combat_throw_attack(int hand, int judge, float rate, CombatAttack *atk)
 {
     const AtkRow *ar = combat_hand_atk(hand, judge);
@@ -903,6 +949,8 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     player_chr.pos[0] = p->pos.x, player_chr.pos[1] = p->pos.y, player_chr.pos[2] = p->pos.z;
     player_chr.yaw = p->yaw;
     player_chr.radius = 0.4f, player_chr.height = 1.5f;
+    player_chr.reach = 1.0f, player_chr.top = 2.0f;  /* (combat_cast's broad phase around the bodies, any pose) */
+    player_chr.first_part = player_first_part;
     player_chr.team = TEAM_PLAYER;
     /* HP: merge both sides since the last sync - the player side (fall damage, respawn, estus) changed p->hp, combat
      * (enemy sweeps, which run after this) changed player_chr.hp */
