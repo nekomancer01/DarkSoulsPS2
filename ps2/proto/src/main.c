@@ -103,7 +103,7 @@ static int pad_input(Input *in, unsigned short *prev)
         dual = 1;
     }
     unsigned short btn = 0xFFFF ^ st.btns;
-    in->raw_x = (st.ljoy_h - 128) / 127.0f, in->raw_y = -(st.ljoy_v - 128) / 127.0f;
+    in->raw_x = fmaxf(-1, (st.ljoy_h - 128) / 127.0f), in->raw_y = fminf(1, -(st.ljoy_v - 128) / 127.0f);
     input_move(in->raw_x, in->raw_y, &in->mx, &in->my);
     in->cx = axis(st.rjoy_h);
     in->cy = axis(st.rjoy_v);

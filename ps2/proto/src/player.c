@@ -1,16 +1,17 @@
-/* The player: its frame (player_update), the pad's requests, its anims and actions, lock-on.
+/* The player: its frame (player_update), the pad's requests, and the actions the ESD plays.
  *
  * Timing, cancel windows, hit windows, root motion, loop speeds and attack stamina come from the game's own files via
  * player_data.h (tools/export_player.py). Which action runs when (R1 chain, roll, backstep, jump, rolling / running
- * attacks) is decided by c0000.esd through the ESD runtime (esd.c): player_update maps the pad to the request slots the
- * ESD reads (f100 / f102 / f108), player_esd.c latches them through the TAE windows (the request model) and implements
- * the character's env functions and commands (player_esd_env / _cmd), and this file plays what the ESD asks for.
- * Locomotion (walk / run / dash) is the engine's WalkAnim in DSR, so it runs here, in player_update, while the ESD
- * enables it (c1_101). The rest of the player is split by subject: player_loco.c (root motion, loop lengths, turning,
- * the movement set), player_move.c (the move against the world: ground, walls, slopes, landing, respawn),
- * player_esd.c, player_stamina.c, player_draw.c; player_i.h is what they share. Stamina, turn and dash rules are the
- * exe's (addresses in each module; notes/EXE_FINDINGS.md). Values marked PROVISIONAL are not decoded yet; see
- * notes/PORTING.md. */
+ * attacks) is decided by c0000.esd through the ESD runtime (esd.c): this file turns the pad into the request slots the
+ * ESD reads (f100 / f102 / f108) and plays what the ESD asks for. The rest of the player is split by subject:
+ * player_loco.c (walk / run / dash and turning: DSR's WalkAnim / TurnAnim, which run while the ESD enables them,
+ * c1_101), player_move.c and pxproxy.c (the move through DSR's character proxy), player_esd.c (the request model, the
+ * env functions and commands), player_stamina.c, player_draw.c; player_i.h is what they share.
+ *
+ * notes/MOVEMENT.md describes the whole and gives the evidence for each rule. Comments here use its labels: an exe
+ * address is READ (code) or CONST (a stored value), "live DSR" is LIVE (measured on the running game), EMPIRICAL a rule
+ * fitted to live measurements whose mechanism was not found, DERIVED computed from those, ASSUMED a guess (with its
+ * notes/TECH_DEBT.md row), OPEN not known. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,16 +44,43 @@
 #define STEP_RELEASE_MIN 9     /* FUN_140398920 registers the roll on release only with stamina > 9 */
 
 #define DASH_RUN_TIME 0.3f     /* WalkAnim_Twist FUN_1403a5030: run gait for > 0.3 s (0x1412E9AAC) before dashing */
+
 #define ROLL_TAP 0.40f         /* FUN_140398920: Circle held > 0.4 s (0x141A2C0A0) = dash request, shorter = roll */
 
-/* Walk/run: run above 0.97 + 0.01, back to walk below 0.97 - 0.01 (WalkAnim_Twist +0x21C / +0x220). ASSUMED pad
- * mapping: main.c gives a per-axis 0.18 dead zone with full tilt = 1; worn DualShock sticks often stop short of the
- * rim, so a radial tilt of STICK_FULL counts as 1.0 (PC magnitudes are already normalized by the input layer). */
-#define RUN_ON 0.98f
-#define RUN_OFF 0.96f
-#define STICK_FULL 0.92f
+#define HALF_DSR_FRAME (0.5f / 60)
 
-static int in_window(int anim, int type, float t)
+/* Turning on the spot without lock-on (TurnAnim's free path FUN_1403A0440): standing (no move input) for more than
+ * TURN_STILL and the stick more than TURN_LARGE (strictly) from the facing plays a00 620, which ignores the stick until
+ * it ends or its move cancel (flag 11, 0.233 s) meets a held stick: then the rest of the angle snaps and the run starts
+ * at full speed (loco_cut). Its rotation and backward motion are its own root motion, the same to the 60 Hz frame as
+ * live DSR (138-180 deg right, 160 left, held or flicked 2 / 5 frames) */
+#define TURN_LARGE 2.3562f
+
+#define TURN_STILL 0.2f
+
+/* Walk / run (WalkAnim_Twist +0x21C / +0x220) on the move vector's length (input_move): run above RUN_ON, kept down to
+ * RUN_OFF, and under it the run holds RUN_HOLD before the walk (+0x270). Live DSR: the stick's run threshold between
+ * 0.93 and 0.94 raw (0.938 here), the walk loop 7 frames after the stick drops to 0.5; centring the stick ends the run
+ * at once */
+#define RUN_ON 0.98f
+
+#define RUN_OFF 0.96f
+
+#define RUN_HOLD 0.1f
+
+/* The run / dash quick turn (TurnAnim, 0x141A2C154 / 158): the stick heading jumping more than QUICK_TURN between two
+ * frames while running (run time > QUICK_RUN_T) or dashing sets ctx+0x1DC bit 1 / 0 for the ESD (f253 / f211: group 0
+ * state 38 plays a00 640, state 37 a00 610) and keeps last frame's facing; the dash side wants the dash timer at
+ * QUICK_DASH_T */
+#define QUICK_TURN (105.0f * PI / 180.0f)
+
+/* a swing out of the forward clip's sector: WalkAnim picks its directional clip by the stick against the facing, cos
+ * of PI / 4 (DAT_14132BD00, FUN_1403A3480 / FUN_1403A3A10; live DSR: a 45 deg swing runs on, 46 restarts) */
+#define RUN_SWING (45.0f * PI / 180.0f)
+
+#define QUICK_RUN_T 0.2f
+
+int in_window(int anim, int type, float t)
 {
     const AnimData *a = &anims[anim];
     for (int i = 0; i < a->nwin; i++)
@@ -84,7 +112,8 @@ void player_init(Player *p)
     for (int i = 0; i < REQ_SLOTS; i++)
         p->hold_time[i] = -1;
     p->loco = ANIM_WALK;
-    p->gait = -1;
+    p->gait = p->gait_prev = -1;
+    p->lb_act = -1;
     p->esd_loco = 1;
     /* c0000.esd, packed by tools/export_esd.py; the blob stays allocated for the ESD tables */
     static void *blob;
@@ -100,19 +129,39 @@ void player_init(Player *p)
     esd_start(&esd);
 }
 
+float win_start(int anim, int type)
+{
+    const AnimData *a = &anims[anim];
+    for (int i = 0; i < a->nwin; i++)
+        if (a->win[i].type == type)
+            return a->win[i].start;
+    return -1;
+}
+
 void start_anim(Player *p, PlayerState st, int anim, int stamina_cost)
 {
     p->state = st;
     p->anim = anim;
     p->t = 0;
     p->speed = 0;
+    if (!IS_QTURN(anim))  /* the action replaces the locomotion's clips */
+        p->nlb = 0;
+    p->loco_pending = 0;
+    p->loco_cut = 0;
+    p->turning = 0; /* (an action cuts a large turn short; the turn sets it again after starting its anim) */
+    p->anim_src = 2;  /* the engine, unless the ESD's command marks it (player_esd_cmd) */
     set_stamina(p, p->stamina - stamina_cost);
 }
 
 /* Running jump: Circle released while dashing opens a 0.2 s window (FUN_140398920 +0x340 = 0x3E4CCCCD); pressing it
  * again requests slot 42 -> ESD group 1 state 36: f1001() > 10, c1_1001(-30), anim f110(5) = MoveParam dashEscapeF */
 #define JUMP_WINDOW 0.2f
+
+/* the dash's quick turn wants the dash timer at 0.4 s or more (TurnAnim FUN_140381FE0 / FUN_14039F980) */
+#define QUICK_DASH_T 0.4f
+
 #define JUMP_COST 30
+
 /* Root-motion reduction (TAE 236, FUN_140343660 / FUN_14037c250): delta *= 1 - clamp(v * (1 - mobility), 0, 1);
  * mobility = PlayerIns vtable+0x5A0 FUN_140360bf0 = FUN_1402e1c20(equip weight / max load): < 0.5 -> 0.9,
  * 0.5 -> 0.75, <= 1 -> 0.85, > 1 -> 0.6. Warrior: 21.4 / 52 (max load 40 + END: FUN_140362340 not decoded) */
@@ -136,7 +185,6 @@ int playing_anim(const Player *p)
            p->state == ST_FALL || p->state == ST_DEAD;
 }
 
-
 /* For combat.c: the TAE id of the attack animation playing, or -1 */
 int player_attack_anim(const Player *p)
 {
@@ -145,10 +193,22 @@ int player_attack_anim(const Player *p)
 
 int esd_action(const Player *p) { return p->state == ST_ATTACK || p->state == ST_ROLL || p->state == ST_JUMP; }
 
+/* The guard raised (the ESD's upper-body guard anims on layer 4, not yet the lowering 101 / 116): DSR's anim pool
+ * excludes the fading-out clips from the root motion then (pool byte +0x7C 0 from the guard's first frame to its
+ * release, live DSR running under the guard), so a start under the guard is at the loop's full speed from its second
+ * frame (the standing clip fading out no longer counts), as an ESD action's first frames are */
+static int guard_up(const Player *p)
+{
+    /* (and the lowering's first frame: the pool's byte goes back to 1 a frame after the release, live) */
+    return p->ovl_anim >= 0 && ((p->ovl_anim != ANIM_GUARD_END && p->ovl_anim != ANIM_GUARD_MOVE_END) ||
+                                p->ovl_t < HALF_DSR_FRAME);
+}
+
 void player_update(Player *p, const Input *in, float cam_yaw, float dt)
 {
     V3 old = p->pos;
     p->frame_dt = dt;
+    p->dash_t = p->state == ST_MOVE && IS_DASH(p->loco) ? p->dash_t + dt : 0;  /* (WalkAnim's dash timer) */
     /* stats / equipment changed in a menu (level up, armour): new maxima at once (chrstat.c) */
     if (chr_stats.valid && (p->hp_max != chr_stats.hp_max || p->stamina_max != chr_stats.stamina_max)) {
         if (p->hp > 0)
@@ -158,29 +218,44 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             p->hp = p->hp_max;
         set_stamina(p, p->stamina);
     }
+    /* the move vector (input_move: DSR's dead zone already applied) and its camera-relative heading */
     float tilt = sqrtf(in->mx * in->mx + in->my * in->my);
     if (tilt > 1)
         tilt = 1;
-    /* camera-relative stick heading */
-    float stick_yaw = cam_yaw + atan2f(in->mx, in->my);
-    int moving = tilt > 0.2f;
+    /* (with the camera of the frame before: DSR moves the character before its camera, so the stick turns by the
+     * camera's last heading; live: the camera's drift reaches the facing a frame late through every run) */
+    const float cam_used = p->cam_prev_ok ? p->cam_prev : cam_yaw;
+    p->cam_prev = cam_yaw, p->cam_prev_ok = 1;
+    float stick_yaw = cam_used + atan2f(in->mx, in->my);
+    int moving = tilt > 0;
     {   /* f212 forward flick: the stick leaves the dead zone pointing within 45 deg of the facing */
         float d = stick_yaw - p->yaw;
         while (d > 3.14159265f) d -= 6.2831853f;
         while (d < -3.14159265f) d += 6.2831853f;
-        if (p->prev_tilt <= 0.2f && tilt > 0.2f && d > -0.785f && d < 0.785f)
+        if (p->prev_tilt <= 0 && moving && d > -0.785f && d < 0.785f)
             p->fwd_flick = 0;
         else
             p->fwd_flick += dt;
-        if (tilt <= 0.2f)
+        if (!moving)
             p->fwd_flick = 1;
         p->prev_tilt = tilt;
     }
 
-    /* gait with the exe's walk/run hysteresis; dashing needs the run gait for > DASH_RUN_TIME */
-    float mag = tilt / STICK_FULL;
-    p->gait = !moving ? -1 : (p->gait == 1 ? mag >= RUN_OFF : mag > RUN_ON);
+    /* gait with the exe's walk/run hysteresis and the run's hold (RUN_HOLD: the walk loop shows 7 DSR frames after the
+     * stick drops, the 0.1 s and a frame); dashing needs the run gait for > DASH_RUN_TIME */
+    p->gait_prev = p->gait;
+    if (!moving)
+        p->gait = -1, p->run_hold = 0;
+    else if (p->gait == 1) {
+        if (tilt >= RUN_OFF)
+            p->run_hold = 0;
+        else if ((p->run_hold += dt) > RUN_HOLD + DSR_FRAME + HALF_DSR_FRAME)
+            p->gait = 0, p->run_hold = 0;
+    } else
+        p->gait = tilt > RUN_ON;
     p->run_t = p->gait == 1 ? p->run_t + dt : 0;
+    const float still_before = p->still_t;  /* (WalkAnim +0x1C0, as the large turn reads it on the push frame) */
+    p->still_t = moving ? 0 : p->still_t + dt;
 
     /* Circle: tap (release before ROLL_TAP) = roll / backstep, hold = dash, as in DS1; released while dashing and
      * pressed again within JUMP_WINDOW = running jump (FUN_140398920; the DSR L3-jump option is not modelled) */
@@ -192,7 +267,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     else {
         if (p->circle_held > 0 && p->circle_held < ROLL_TAP && p->stamina > STEP_RELEASE_MIN)
             roll_pressed = 1;
-        if (p->circle_held >= ROLL_TAP && p->state == ST_MOVE && p->loco == ANIM_DASH && moving)
+        if (p->circle_held >= ROLL_TAP && p->state == ST_MOVE && IS_DASH(p->loco) && moving)
             p->jump_window = JUMP_WINDOW;
         p->circle_held = 0;
     }
@@ -340,7 +415,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     /* parry: the Parry AttackBehavior window of the parry anim (export_player.py records AttackBehaviors as type -1) */
     p->parrying = esd_action(p) && p->anim == ANIM_PARRY && in_window(p->anim, -1, p->t);
 
-    int ticked = 0;
+    int ticked = 0, land_ended = 0;
     if (respawn_src && p->hp >= 0) {  /* hp restored without a respawn (test god, regen) */
         respawn_src = 0;
         world_source_off(WSRC_RESPAWN);
@@ -378,15 +453,44 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         float f0, s0, f1, s1;
         root_at(p->anim, p->t, &f0, &s0);
         float keep = 1 - clampf(grad_at(p->anim, 236, p->t, 0) * (1 - MOBILITY), 0, 1);
+        float t_prev = p->t;  /* the anim time this frame started at (the large turn's backward motion) */
         if (p->hitstop > 0)  /* hit stop: the anim (and its root motion) holds for hitStopTime (TECH_DEBT combat-12) */
             p->hitstop -= dt;
         else
             p->t += dt;
         root_at(p->anim, p->t, &f1, &s1);
-        float df = (f1 - f0) * keep, ds = (s1 - s0) * keep, sy = sinf(p->yaw), cy = cosf(p->yaw);
-        p->pos.x += sy * df + cy * ds;
-        p->pos.z += cy * df - sy * ds;
-        if (moving && !in_window(p->anim, FLAG_DISABLE_TURNING, p->t) && p->anim != event_anim) {
+        /* the root's rotation turns the facing (the large / quick turns 620 / 640); its translation is in the anim's
+         * own start frame, so it goes along the facing the anim started from (live DSR: 620 moves straight back from
+         * where it began while it turns) */
+        const float ry0 = root_yaw_at(p->anim, t_prev), ry1 = root_yaw_at(p->anim, p->t), ya = p->yaw - ry0;
+        float df = (f1 - f0) * keep, ds = (s1 - s0) * keep, sy = sinf(ya), cy = cosf(ya);
+        p->yaw = wrap(p->yaw + ry1 - ry0);
+        if (p->nlb && (p->anim == ANIM_DASH_STOP || p->anim == ANIM_DASH_STOP_M || IS_QTURN(p->anim))) {
+            /* the loops still fading under 511 (the dash stop) or 640 (the quick turn): the clips' mean (under 640,
+             * an ESD action, without the fading loops: lb_step's act, as DSR's pool excludes them) */
+            float dx, dz;
+            lb_step(p, dt, &dx, &dz, p->anim_src == 1);
+            p->pos.x += dx, p->pos.z += dz;
+        } else {
+            /* (a jump's carry is the proxy's: +0x1F3 ignores the desired displacement, pxproxy.c) */
+            p->pos.x += sy * df + cy * ds, p->pos.z += cy * df - sy * ds;
+        }
+        if (p->turning) {  /* the large turn (a00 620): the stick is not read until its move cancel or its end */
+            const float cut = win_start(ANIM_TURN, FLAG_MOVE_CANCEL);
+            if (moving && cut >= 0 && p->t > cut + HALF_DSR_FRAME) {
+                /* the rest snaps (the drawn body follows at the turn rate); the run at full speed, a dead stop when
+                 * the stick is let go (loco_cut) */
+                face_snap(p, stick_yaw);
+                const int run = loco_set(p)[move_set()][1];
+                /* (its time from the next frame: this frame moves by 620's root motion alone, live DSR 1.07 m/s) */
+                p->lb[0] = (struct LocoClip){.kind = 1, .anim = (short)run, .born = 1, .t = 0, .e = 1, .blend = 1,
+                                             .w = 1};
+                p->nlb = 1, p->loco = run, p->loco_t = 0, p->loco_cut = 1;
+                p->turning = 0, p->state = ST_IDLE, p->lb_act = -1;
+            } else if (p->t >= anims[p->anim].length)
+                p->turning = 0;  /* (it ends as the landings do, below) */
+        } else if (moving && !in_window(p->anim, FLAG_DISABLE_TURNING, p->t) && p->anim != event_anim &&
+                   !(p->ctx_1dc & 3u)) {
             /* locked on, actions turn to the target and rolls / steps keep their facing (the side roll went with
              * the stick before) */
             float tp[3];
@@ -396,13 +500,18 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                      p->anim != ANIM_BACKSTEP)
                 turn_toward(p, atan2f(tp[0] - p->pos.x, tp[2] - p->pos.z), dt);
         }
+        if (p->state != ST_IDLE)  /* (not after the large turn's cut: the run is full) */
+            p->lb_act = p->anim, p->lb_act_t = p->t;  /* (it fades out under what follows it) */
         p->invincible = in_window(p->anim, FLAG_INVINCIBLE, p->t);
         p->hitting = in_window(p->anim, -1, p->t);
         stamina_tick(p, p->anim, p->t, dt);
         ticked = 1;
-        /* landing is engine-driven (not an ESD state): it ends by itself or by a move cancel */
-        if (p->state == ST_LAND && (p->t >= anims[p->anim].length || (moving && in_window(p->anim, FLAG_MOVE_CANCEL, p->t))))
-            p->state = ST_IDLE;
+        /* landing is engine-driven (not an ESD state): it ends by itself or by a move cancel. Its last frame has
+         * moved by its clip: the locomotion takes it over next frame (lb_act, fading out), as after an action the ESD
+         * ends, not on this frame as well (two moves in one frame) */
+        if (p->state == ST_LAND && !p->turning &&
+            (p->t >= anims[p->anim].length || (moving && in_window(p->anim, FLAG_MOVE_CANCEL, p->t))))
+            p->state = ST_IDLE, land_ended = 1;
     }
 
     /* an event anim has no ESD state to end it: it ends with its TAE (a loop plays until another one replaces it) */
@@ -410,22 +519,36 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         p->state = ST_IDLE;
     if (!player_event_anim_playing(p))
         event_anim = -1;
-    /* the ESD: may start or end an action (player_esd_cmd) */
-    esd.p = esd.chr = p, esd.in = in, esd.dt = dt;
-    esd_update(&esd);
-    if (test_active()) {  /* test runs: the action group's state changes, for scripts that check a move */
-        static int last1 = -1;
-        int s1 = esd_state(&esd, 1);
-        if (s1 != last1)
-            printf("player: esd 1 state %d (anim %s t %.2f) at %.2f %.2f yaw %.2f\n", s1,
-                   esd_action(p) ? anims[p->anim].name : "-", p->t, p->pos.x, p->pos.z, p->yaw);
-        last1 = s1;
-    }
-
-    if (!playing_anim(p) && p->state != ST_FALL && p->state != ST_DEAD) {
+    int quick_set = 0;  /* a quick turn asked for this frame: the next ESD step's f211 / f253 */
+    if (!playing_anim(p) && p->state != ST_FALL && p->state != ST_DEAD && !land_ended) {
         p->invincible = p->hitting = 0;
-        if (moving && p->esd_loco) {
-            int loco = dashing ? ANIM_DASH : p->gait == 1 ? ANIM_RUN : ANIM_WALK;
+        const int after_act = p->lb_act >= 0;  /* locomotion enabled again after an action the ESD ended last frame */
+        if (p->lb_act >= 0) {  /* the action the ESD ended last frame fades out under whatever comes next, moving on */
+            if (!p->nlb)
+                p->lb[0] = (struct LocoClip){.kind = 2, .anim = (short)p->lb_act, .t = p->lb_act_t, .e = 1, .blend = 1,
+                                             .w = 1, .ya = p->yaw - root_yaw_at(p->lb_act, p->lb_act_t)},
+                p->nlb = 1;
+            p->lb_act = -1;
+        }
+        float turn_d = stick_yaw - p->yaw;
+        while (turn_d > 3.14159265f) turn_d -= 6.2831853f;
+        while (turn_d < -3.14159265f) turn_d += 6.2831853f;
+        if (moving && p->esd_loco && p->state == ST_IDLE && !p->lock && still_before > TURN_STILL &&
+            fabsf(turn_d) > TURN_LARGE + 1e-3f) {
+            /* from standing, the stick more than 135 deg away: the large turn a00 620 (TURN_LARGE), its first frame's
+             * root motion now (DSR turns and moves from the frame the stick is pushed): the turn from the facing it
+             * starts at, always the same way (620's root yaw) whichever side the stick is on */
+            start_anim(p, ST_LAND, ANIM_TURN, 0);
+            p->turning = 1;
+            float f1, s1;
+            root_at(ANIM_TURN, dt, &f1, &s1);
+            p->pos.x += sinf(p->yaw) * f1 + cosf(p->yaw) * s1, p->pos.z += cosf(p->yaw) * f1 - sinf(p->yaw) * s1;
+            p->yaw = wrap(p->yaw + root_yaw_at(ANIM_TURN, dt)), p->t = dt;
+            p->loco = loco_set(p)[move_set()][1], p->loco_t = 0;
+            if (!ticked)
+                stamina_tick(p, -1, 0, dt);
+        } else if (moving && p->esd_loco) {
+            int loco = loco_set(p)[move_set()][dashing ? 2 : p->gait == 1 ? 1 : 0];
             /* locked on (not sprinting): face the target and strafe with MoveParam row 0 walk / run B / L / R */
             float tp[3], face = stick_yaw;
             p->strafe = 0;
@@ -439,36 +562,107 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                                  run[4] = {ANIM_RUN, ANIM_RUN_B, ANIM_RUN_L, ANIM_RUN_R};
                 loco = p->gait == 1 ? run[p->strafe] : walk[p->strafe];
             }
-            if (loco != p->loco || p->state != ST_MOVE) {
-                /* keep the stride phase when switching walk/run/dash, as the loops are aligned at frame 0 */
-                float ph = p->loco_t / loop_len(p->loco);
-                p->loco = loco;
-                p->loco_t = (ph - floorf(ph)) * loop_len(loco);
+            const struct LocoClip *m = lb_main(p);
+            const int cur = m && m->kind == 1 ? m->anim : -1;
+            if (loco != cur && cur < 0 && !p->loco_pending && !after_act)
+                /* WalkAnim spends one frame stopped with the stick before the loop clip starts (live DSR: from standing
+                 * a frame after the stick; after a swing's stop frame one more); locomotion enabled again after an
+                 * action (c1_101) starts it at once (live: attacks and rolls into a run). EMPIRICAL: WalkAnim's states
+                 * were not decoded */
+                p->loco_pending = 1;
+            else if (loco != cur) {
+                /* a new loop clip (lb_push: the blend). A frame after the stick (above),
+                 * with that frame's gait, its time and fade counting at once (live DSR: the loop shows a frame after
+                 * the stick, its time 1/60 there, its weight smoothstep(k / 20) k frames after the stick; a stick
+                 * ramped to full over 3 frames starts the run, not a walk), from its time 0. Between walk / run / dash
+                 * in the old loop's stride phase (the loops are aligned at frame 0), except dash -> run: live DSR
+                 * starts the run from its time 0 (1/60 one frame after Circle is let go) */
+                float t0 = 0;
+                if (cur >= 0 && !(IS_DASH(cur) && !IS_DASH(loco))) {
+                    const float ph = m->t / loop_len(cur);
+                    t0 = (ph - floorf(ph)) * loop_len(loco);
+                }
+                if (cur < 0)
+                    p->loco_cut = 0;
+                lb_push(p, 1, loco, t0, cur < 0);
+                p->lb[p->nlb - 1].born = 0;  /* (its time runs from this frame: the old loop's stride goes on) */
+                p->loco_pending = 0;
+            }
+            p->loco = loco;
+            /* the run / dash quick turn: the heading jumping more than QUICK_TURN since last frame keeps the facing and
+             * asks the ESD for a00 640 (ctx+0x1DC bit 1 running, bit 0 dashing; group 0 state 38) */
+            int quick = 0;
+            const int was_moving = p->state == ST_MOVE;
+            if (p->state == ST_MOVE && !p->strafe && fabsf(wrap(stick_yaw - p->want_yaw_prev)) > QUICK_TURN &&
+                ((IS_DASH(loco) && p->dash_t >= QUICK_DASH_T) || (p->gait == 1 && p->run_t > QUICK_RUN_T)))
+                quick = 1, quick_set = IS_DASH(loco) ? 1 : 2;
+            /* a swing of more than RUN_SWING in one frame (quick turns too): the frame counts as a stop, the standing
+             * clip (a00 804, standing's 0.30 s) comes in, and the loop starts again as from standing (live DSR, a 90
+             * deg swing while running: the locomotion field -1 for 2 frames, the run clip new; 45 deg runs on, 46
+             * restarts: the forward clip's +-45 deg sector, FUN_1403A6170) */
+            int swing = 0;
+            if (was_moving && !p->strafe && fabsf(wrap(stick_yaw - p->want_yaw_prev)) > RUN_SWING) {
+                lb_push(p, 0, -1, 0, 1);
+                p->loco_pending = 0, swing = 1, p->lag_fast = 1;
             }
             p->state = ST_MOVE;
-            turn_toward(p, face, dt);
-            /* the loop's own root motion moves the character, as in the game (no constant speed) */
-            float loop = loop_len(p->loco), t0 = fmodf(p->loco_t, loop), t1 = t0 + dt, f0, s0, f1, s1;
-            root_at(p->loco, t0, &f0, &s0);
-            if (t1 <= loop) {
-                root_at(p->loco, t1, &f1, &s1);
-            } else {  /* wrapped: rest of this cycle + start of the next */
-                float fe, se, fw, sw;
-                root_at(p->loco, loop, &fe, &se);
-                root_at(p->loco, t1 - loop, &fw, &sw);
-                f1 = fe + fw, s1 = se + sw;
-            }
-            p->speed = (f1 - f0) / dt;
-            /* strafe loops move sideways: both root components, as the action anims */
-            float df = f1 - f0, ds = p->strafe >= 2 ? s1 - s0 : 0;
-            p->pos.x += sinf(p->yaw) * df + cosf(p->yaw) * ds;
-            p->pos.z += cosf(p->yaw) * df - sinf(p->yaw) * ds;
-            p->loco_t += dt;
+            /* (the facing snaps to the stick on its frame: live DSR at 60 Hz, turns of 45 / 90 / 135 deg and stick
+             * flicks; up to TURN_LARGE from standing, beyond it the large turn. A swing's frame is a stop: the facing
+             * waits for the next) */
+            if (player_lock_target(p, tp) && !dashing)
+                turn_toward(p, face, dt);  /* locked on: FUN_14039fcc0 turns the facing at the rate */
+            else if (!quick && !swing && !p->quick_turn)  /* free: the facing snaps, the drawn body follows (body_turn);
+                                                          * not while last frame's quick turn waits for the ESD */
+                face_snap(p, face);
+            /* the clips' blended root motion moves the character, as in the game (no constant speed); strafe loops
+             * move sideways too */
+            float dx, dz;
+            lb_step(p, dt, &dx, &dz, guard_up(p));
+            lb_sync(p);
+            p->speed = sqrtf(dx * dx + dz * dz) / dt;
+            p->pos.x += dx, p->pos.z += dz;
             if (!ticked)
-                stamina_tick(p, p->loco, t0, dt);
+                stamina_tick(p, p->loco, fmodf(p->loco_t, loop_len(p->loco)), dt);
+        } else if (p->state == ST_MOVE && IS_DASH(p->loco) && model_anim(anims[dash_stop_anim()].id) >= 0) {
+            /* the stick centred mid-dash: DSR's dash stop a00 511 (regen held by its TAE 225 window, its own root
+             * motion, a move cancel from 0.267 s), played as the landings are (engine-driven, ESD actions replace it).
+             * Letting go of Circle while still moving just runs on (live DSR trace; TECH_DEBT gameplay-14). 511 is a
+             * new clip of the blend: the dash fades out under it (live DSR at 60 Hz: 511's time 1/60 on the release
+             * frame) */
+            struct LocoClip keep[LB_MAX];
+            const int nkeep = p->nlb, stop = dash_stop_anim();
+            memcpy(keep, p->lb, sizeof keep);
+            start_anim(p, ST_LAND, stop, 0);
+            memcpy(p->lb, keep, sizeof keep), p->nlb = nkeep;
+            lb_push(p, 2, stop, 0, 1);  /* (as a stop: its fade counts on the release frame) */
+            p->lb[p->nlb - 1].born = 0;
+            float dx, dz;
+            lb_step(p, dt, &dx, &dz, guard_up(p));
+            p->t = dt;
+            p->pos.x += dx, p->pos.z += dz;
+            p->speed = sqrtf(dx * dx + dz * dz) / dt;
+            if (!ticked)
+                stamina_tick(p, stop, p->t, dt);
         } else {
+            if (p->loco_pending) {  /* a one-frame stick: its loop clip still starts (with that frame's gait) */
+                lb_push(p, 1, p->loco, 0, 1);
+                p->lb[p->nlb - 1].born = 0;
+                p->loco_pending = 0;
+            }
+            const struct LocoClip *m = lb_main(p);
+            if (p->loco_cut && m && m->kind == 1)  /* a run out of a large turn: a dead stop */
+                p->nlb = 0, p->loco_cut = 0;
+            else if (m && m->kind != 0)  /* the stick let go: the standing clip comes in (the blend's stop) */
+                lb_push(p, 0, -1, 0, 1);
             p->state = ST_IDLE;
             p->speed = 0;
+            if (p->nlb) {  /* the clips fading out move on, along the facing */
+                float dx, dz;
+                lb_step(p, dt, &dx, &dz, guard_up(p));
+                lb_sync(p);
+                p->pos.x += dx, p->pos.z += dz;
+                p->speed = sqrtf(dx * dx + dz * dz) / dt;
+            }
             p->idle_t += dt;
             float tp[3];  /* locked on: standing turns to the target */
             if (player_lock_target(p, tp))
@@ -482,14 +676,19 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         combat_knock_step(combat_player(), dt, k);
         p->pos.x += k[0], p->pos.z += k[1];
     }
+    p->want_yaw_prev = moving ? stick_yaw : p->yaw;
+    body_turn(p, dt);
     if (p->on_map)
         constrain(p, old);
+    esd_step(p, in, dt);
+    if (quick_set)
+        p->quick_turn = quick_set;
 }
 
 int player_breaks_objects(const Player *p)
 {
     int s = player_esd_state(1);
-    return (p->state == ST_MOVE && p->loco == ANIM_DASH) ||
+    return (p->state == ST_MOVE && IS_DASH(p->loco)) ||
            (p->state == ST_ROLL && ((s >= 32 && s <= 35) || (s >= 37 && s <= 40)));
 }
 
@@ -497,15 +696,18 @@ const char *player_state_name(const Player *p)
 {
     static char buf[48];
     if (esd_ok && (esd_action(p) || p->state == ST_IDLE || p->state == ST_MOVE)) {
-        const char *n = p->state == ST_IDLE ? "IDLE" : p->state == ST_MOVE ? (p->loco == ANIM_DASH ? "DASH" :
-                        p->loco == ANIM_RUN ? "RUN" : "WALK") : anims[p->anim].name;
+        const char *n = p->state == ST_IDLE ? "IDLE" : p->state == ST_MOVE ? (IS_DASH(p->loco) ? "DASH" :
+                        IS_RUN(p->loco) ? "RUN" : "WALK") : anims[p->anim].name;
         int id = p->state == ST_MOVE ? anims[p->loco].key : esd_action(p) ? anims[p->anim].key : 0;
         snprintf(buf, sizeof buf, "ESD %d/%d %s %d", esd_state(&esd, 0), esd_state(&esd, 1), n, id);
         return buf;
     }
     switch (p->state) {
     case ST_IDLE: return "IDLE";
-    case ST_MOVE: return p->loco == ANIM_DASH ? "DASH A00_0510" : p->loco == ANIM_RUN ? "RUN A00_0500" : "WALK A00_0200";
+    case ST_MOVE:
+        snprintf(buf, sizeof buf, "%s A00_%04d", IS_DASH(p->loco) ? "DASH" : IS_RUN(p->loco) ? "RUN" : "WALK",
+                 anims[p->loco].key % 10000);
+        return buf;
     default:
         snprintf(buf, sizeof buf, "%s %d", anims[p->anim].name, anims[p->anim].key);
         return buf;

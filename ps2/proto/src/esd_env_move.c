@@ -1,10 +1,11 @@
 /* ESD env functions / commands of the movement side (character proxy: ground, airborne, falling, landing).
  * esd.c calls esd_env_move / esd_cmd_move first for every id; return 1 when handled.
  *
- * The physics itself (capsule vs map collision, gravity, airborne velocity, landing) runs every frame in player_move.c
- * constrain() and leaves its result in the Player (airborne, vel, fall_y0, hp). In DSR the normal fall loop
- * (a00_0760) and its landing (761 / 610) are engine-driven, not ESD states; the ESD only sees the proxy through the
- * env functions below and handles the fall *death* (group 0 states 57-59: 6065 / 6066 / 6067). */
+ * The physics itself (the character proxy: collision, gravity, airborne velocity, landing) runs every frame in
+ * player_move.c (pxproxy.c) and leaves its result in the Player (airborne, vel, fall_y0, land_h, hp). The ESD sees it
+ * through the env functions below, on the proxy's own frame (the ESD steps last: notes/MOVEMENT.md, "The frame"), and
+ * plays the falls and landings itself: group 0 states 14 / 15 (a00 1550 / 1500), the landings 31-33 (1750 / 1755 /
+ * 1760), the lethal ones 97 / 99, the fall death 57-59 (6065 / 6066 / 6067). */
 #include "esd.h"
 #include "player.h"
 #include "combat.h"

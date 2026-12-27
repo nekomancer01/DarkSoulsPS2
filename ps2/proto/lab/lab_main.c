@@ -259,26 +259,32 @@ static void state_line(void)
     /* LAB_FID=1: one row per frame of the values a recording of the original game (DSR) holds, for comparing the port
      * with such a recording ("rowcols" names the columns once, so a tool binds them by name; the state line itself
      * stays as lab.py compare reads it).
-     *   anim         the playing action's anim key (-1 none), its time and length; loco: the locomotion loop's key while
-     *                moving (-1 standing)
-     *   load         equipment load %, hold: hold style (1 one-handed, 3 two-handed right), lock: locked on
-     *   cond         the ESD request layer: the slots set in manipulator +0x84 (T: a slot is set while its button is down:
-     *                the press edges and held buttons together), ctx+0x468 (L, buffered), ctx+0xF2 (E, Anim Cancel),
-     *                ctx+0x1A0 (B, Key Input), then ctx+0xA0 / +0xA4 / +0x1DC; last, as it holds spaces */
+     *   anim / src   the playing action's anim key (-1 none) and who started it: 1 the ESD (what DSR's ChrCtrl+0x400
+     *                shows), 2 the engine (events, throws, the large turn, the dash stop), 0 none; its time and length
+     *   loco         the locomotion loop's key while moving (-1 standing); moveset: the MoveParam row of the load class
+     *   load         equipment load %, hold: hold style (1 one-handed, 3 two-handed right), lock: locked on,
+     *                turning: the large turn on the spot (a00 620) playing
+     *   cond         the ESD request layer: the slots set in manipulator +0x84 (T: a slot is set while its button is
+     *                down: the press edges and held buttons together), ctx+0x468 (L, buffered), ctx+0xF2 (E, Anim
+     *                Cancel), ctx+0x1A0 (B, Key Input), then ctx+0xA0 / +0xA4 / +0x1DC; last, as it holds spaces */
     static int fid = -1, cols;
     if (fid < 0)
         fid = getenv("LAB_FID") && *getenv("LAB_FID") == '1';
     if (!fid)
         return;
     if (!cols++)
-        printf("rowcols frame x y z yaw esd0 esd1 anim anim_t anim_len loco st st_max hp hp_max load hold lock cond\n");
+        printf("rowcols frame x y z yaw esd0 esd1 anim src anim_t anim_len loco st st_max hp hp_max moveset load hold "
+               "lock turning cond\n");
     int action = !(pl.state == ST_IDLE || pl.state == ST_MOVE) && pl.anim >= 0;
     const AnimData *an = action ? &player_data->anims[pl.anim] : 0;
-    printf("row %u %.4f %.4f %.4f %.4f %d %d %d %.4f %.4f %d %d %d %d %d %d %d %d", frame, pl.pos.x, pl.pos.y, pl.pos.z,
-           pl.yaw, player_esd_state(0), player_esd_state(1), an ? an->key : -1, an ? pl.t : 0.0f, an ? an->length : 0.0f,
-           pl.state == ST_MOVE ? player_data->anims[pl.loco].key : -1, pl.stamina, pl.stamina_max, pl.hp, pl.hp_max,
-           chr_stats.valid && chr_stats.equip_max > 0 ? (int)(100 * chr_stats.equip_weight / chr_stats.equip_max + 0.5f) : -1,
-           pl.hold_style, pl.lock != 0);
+    int load = chr_stats.valid && chr_stats.equip_max > 0
+                   ? (int)(100 * chr_stats.equip_weight / chr_stats.equip_max + 0.5f)
+                   : -1;
+    printf("row %u %.4f %.4f %.4f %.4f %d %d %d %d %.4f %.4f %d %d %d %d %d %d %d %d %d %d", frame, pl.pos.x, pl.pos.y,
+           pl.pos.z, pl.yaw, player_esd_state(0), player_esd_state(1), an ? an->key : -1, action ? pl.anim_src : 0,
+           an ? pl.t : 0.0f, an ? an->length : 0.0f, pl.state == ST_MOVE ? player_data->anims[pl.loco].key : -1,
+           pl.stamina, pl.stamina_max, pl.hp, pl.hp_max, player_move_set(), load, pl.hold_style, pl.lock != 0,
+           pl.turning);
     static const char tag[4] = {'T', 'L', 'E', 'B'};
     unsigned char t[REQ_SLOTS];
     for (int i = 0; i < REQ_SLOTS; i++)

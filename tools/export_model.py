@@ -74,6 +74,8 @@ def spec_terms(sp, uv):
 TEX_MAX = 256
 # (TAE file prefix, anim id, archive): the same anims as export_player.py's ANIMS, plus idle first (the item anims
 # are appended here but sit after BACKSTAB there; lookups go by anim id, so the order does not matter)
+# medium / heavy walk run dash, the large turn, the quick turns (run 640, dash 610)
+MOVE_ANIMS = (300, 550, 760, 310, 560, 770, 620, 640, 610)
 # Item use by goodsUseAnim (group 1 states 1-23: Estus 7585-7588, the other goods' anims, 7510 = nothing to use)
 ITEM_ANIMS = (7585, 7586, 7587, 7588, 7510, 7500, 7501, 7502, 7530, 7540, 7550, 7560, 7561, 7562, 7570, 7571, 7580,
               6212, 6412)
@@ -109,12 +111,24 @@ ANIMS = [("a00", 0, "c0000_a00_lo"), ("a00", 200, "c0000_a00_lo"), ("a00", 500, 
          ("a00", aid, "c0000_a00_md") for aid in (7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721, 7722)] + [
          ("a00", 7503, "c0000_a00_md")] + [  # item pickup (export_player.py PICKUP), compact
          # item use by goodsUseAnim (export_player.py ESTUS_* / ITEM_*), compact
-         ("a00", aid, "c0000_a00_md") for aid in ITEM_ANIMS]
+         ("a00", aid, "c0000_a00_md") for aid in ITEM_ANIMS] + [
+         ("a00", 511, "c0000_a00_lo"),  # dash stop (export_player.py DASH_STOP, TECH_DEBT gameplay-14), compact
+         ("a00", 761, "c0000_a00_lo")] + [  # the medium / heavy dash stop (export_player.py DASH_STOP_M), compact
+         # the medium / heavy movement sets' walk / run / dash loops, the large and the quick turn (export_player.py
+         # WALK_M .. DASH_TURN)
+         ("a00", aid, "c0000_a00_lo") for aid in MOVE_ANIMS] + [
+         # the two-handed movement set (export_player.py WALK_2H ..), keyed 100000 + id in the model (a10 shares a00's
+         # ids; stored at 30 fps: the keys 100000 + id are not in COMPACT)
+         ("a10", aid, "c0000_a1x") for aid in (200, 500, 510, 300, 550, 760, 310, 560)]
 # Anims written in the compact layout (export_chr.append_compact_anims: 15 fps, only the bones that move; model.c reads
 # both kinds): long, slow anims whose poses interpolate well
 COMPACT = {7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721, 7722}
 COMPACT |= {7503}  # item pickup
 COMPACT |= {7410}  # fog-wall walk
+COMPACT |= {511, 761}  # dash stops
+# The medium / heavy loops and the turns compact too, as the other added movement anims (resident in c0000.pak). Their
+# poses at 15 fps: TECH_DEBT char-22
+COMPACT |= set(MOVE_ANIMS)
 # The guard set, R2, kick, jumping attack, plunge landing and parry (PRs #216 / #218) as well: at full 30 fps they
 # made model.bin 0.97 MB bigger and boot RAM free 1 MB smaller (22.95 -> 21.94 MB)
 COMPACT |= {1, 210, 515, 520, 140, 141, 142, 3300, 3301, 3310, 3100, 3600, 3810, 5100, 3400, 3201}  # + throws (#219)
@@ -395,7 +409,7 @@ def main():
     for prefix, aid, archive in ANIMS:
         files = {souls.basename(n): d for _, n, d in souls.bnd3(souls.read(f"{chr_dir}/{archive}.anibnd.dcx"))}
         nf, fps, baked = bake(files, prefix, aid, ref)
-        anims.append((aid, baked))
+        anims.append((100000 + aid if prefix == "a10" else aid, baked))
         print(f"{prefix}_{aid:04d}: {nf} frames @ {fps:.0f} fps")
     write_model(out, names, parents, ref, mb, anims)
     if preview:

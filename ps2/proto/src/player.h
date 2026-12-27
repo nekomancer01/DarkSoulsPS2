@@ -5,8 +5,9 @@
 
 /* One frame of controller input, already mapped from the pad (or the demo script) */
 typedef struct Input {
-    float mx, my;      /* left stick, -1..1; my > 0 = forward (away from camera); after the dead zone (input_move) */
-    float raw_x, raw_y;  /* the left stick as read (about -1..1), before the dead zone: records and tapes keep these */
+    float mx, my;      /* the move vector: the left stick through DSR's radial dead zone (input_move), length 0..1;
+                        * my > 0 = forward (away from camera) */
+    float raw_x, raw_y;  /* the left stick as read (-1..1), before the dead zone: records and tapes keep these */
     float cx, cy;      /* right stick */
     int r1;            /* R1 pressed this frame */
     int circle;        /* Circle held */
@@ -42,7 +43,7 @@ typedef struct Player {
     int anim;           /* ANIM_* playing in ST_ATTACK / ST_ROLL */
     float t;            /* time in that animation */
     float speed;        /* current locomotion speed, m/s */
-    int loco;           /* ANIM_WALK / ANIM_RUN / ANIM_DASH while moving */
+    int loco;           /* the locomotion loop while moving (player_loco.c loco_anim / loco_anim_2h, or a strafe) */
     float loco_t;       /* time in the looping walk/run/dash animation, advanced by speed */
     float idle_t;
     int stamina, stamina_max;  /* int, as chr+0x3F8 / +0x3FC in the game */
@@ -50,7 +51,17 @@ typedef struct Player {
     float dash_acc;     /* dash time since the last -1 tick (chr+0x1F0) */
     float dash_lock;    /* no-dash timer after a dash emptied stamina (chr+0x1F4) */
     int gait;           /* -1 no stick, 0 walk, 1 run (WalkAnim_Twist +0x140) */
+    int gait_prev;      /* last frame's gait (the drawn body's turn rate reads it) */
     float run_t;        /* time in the run gait (WalkAnim_Twist +0x1B8) */
+    float run_hold;     /* run gait with the stick under RUN_OFF: how long (WalkAnim +0x270; walk after RUN_HOLD) */
+    float still_t;      /* time with no move input (WalkAnim +0x1C0): the large turn needs > TURN_STILL */
+    float yaw_lag;      /* the drawn body's yaw minus the facing (DSR TurnAnim +0x74 and its SpinJoints on Upper_Root /
+                         * Lower_Root): the facing snaps to the stick, the body follows at the turn rate */
+    int lag_fast;       /* a swing's restart: the body closes its lag at the standing rate until it has caught up */
+    float want_yaw_prev;  /* last frame's stick heading while moving (the quick turn's 105 deg jump test) */
+    float cam_prev;     /* last frame's camera yaw: the stick turns by it (DSR moves the character before its camera) */
+    int cam_prev_ok;
+    int quick_turn;     /* ctx+0x1DC bit 0 (dashing) / 1 (running) set by a quick turn, for the ESD's next step */
     /* ESD request model, as the exe's ESD context (ctx = ChrCtrl+0x48) and PadManipulator keep it */
     unsigned char trig[REQ_SLOTS];        /* pad requests made this frame (manipulator +0x84[slot]; f100) */
     unsigned char latch[REQ_SLOTS];       /* buffered requests (ctx+0x468[slot]; f102 / f108) */
@@ -94,8 +105,28 @@ typedef struct Player {
     int esd_layer, esd_group;  /* c1_3 layer (anim slot priority) and ESD group of the playing ESD anim */
     int esd_loco;       /* ESD c1_101: locomotion (WalkAnim) enabled */
     float circle_held;  /* seconds Circle has been down: tap = roll / backstep, hold = dash */
+    /* the locomotion's clips as DSR's anim blender keeps them (player_loco.c lb_*): the standing clip, the loops, an
+     * action fading out under them; the last one not fading out is the current one. Empty = standing, full weight */
+    struct LocoClip {
+        short kind;     /* 0 standing, 1 a loop (ANIM_*), 2 an action fading out (ANIM_*, its root motion), 3 the
+                         * guard's lowering (weight, no motion, not drawn) */
+        short anim;
+        unsigned char out, fresh, born;  /* fading out; its fade started this frame (no fade yet); the clip itself
+                                          * started this frame (no time yet) */
+        float t, e, blend, w0, w;  /* clip time, fade time, fade length, weight at the fade's start, weight now */
+        float ya;       /* an action's: the facing its anim began at (its root motion's frame) */
+    } lb[8];            /* (LB_MAX, player_i.h) */
+    int nlb;
+    int lb_act;         /* the action anim playing last frame (ANIM_*), -1 none: it fades out under what follows */
+    float lb_act_t;
+    int loco_cut;       /* the run came out of a large turn: no blend-out, a dead stop (player.c) */
+    int loco_pending;   /* the stick left the dead zone last frame from standing: the loop clip starts this frame */
+    int turning;        /* a large turn on the spot playing (a00 620, player.c TURN_LARGE) */
+    int anim_src;       /* who started the playing anim: 1 the ESD (c1_3 / its death anims: what DSR's ChrCtrl+0x400
+                         * shows), 2 the engine (events, throws, the large turn, the dash stop), 0 none */
     int invincible, hitting;
     float frame_dt;     /* last update's dt, for animation blending in player_draw */
+    float dash_t;          /* s in the dash loop (WalkAnim's dash timer: the dash quick turn) */
     int on_map;         /* walk on the map's navmesh instead of the infinite plane */
     int hp, hp_max;     /* max from VIT (combat_player_hp_max, 594 for the Warrior); < 0 when dead (ESD f1000() < 0) */
     int last_fall_damage;  /* HP lost on the latest landing (HUD) */
@@ -116,6 +147,9 @@ int player_lock_target(const Player *p, float out[3]);
 /* The camera's yaw and pitch from this frame's right stick and the lock-on target (src/cam_input.c: the frame's input
  * phase, and the Lab's script runner) */
 void cam_input(const Player *p, const Input *in, float *cam_yaw, float *cam_pitch, float dt);
+/* The yaw the body is drawn (and the weapon placed) at: the facing plus the turn lag (Player.yaw_lag) */
+float player_body_yaw(const Player *p);
+int player_move_set(void);                  /* MoveParam row of the load class: 0 / 5 / 10 / 15 */
 /* The orbit camera behind the player (frame.c's simulate phase): the follow height (*cam_y) and wall pull-in
  * (*cam_dist) carried between frames, the eye and target out, then r_camera */
 void cam_follow(const Player *p, float cam_yaw, float cam_pitch, float dt, int col_ok, float *cam_y, float *cam_dist,
@@ -125,6 +159,9 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt);
 void player_draw(const Player *p);
 /* Restart the ESD (both groups at their first state, requests cleared), e.g. after a respawn */
 void player_esd_reset(Player *p);
+/* Stand the player afresh where it is: no action, fall, locomotion clip, turn, guard, lock-on, knockback or ESD
+ * request carried over (a respawn, a test script's spawn) */
+void player_stand(Player *p);
 /* Current ESD state id of a group (0 airborne / damage, 1 actions), -1 without an ESD (test scripts, HUD) */
 int player_esd_state(int group);
 /* Rolling / backstepping (ESD group 1 states 32-35, 37-40) or dashing: breaks objects it runs into (objects.c) */
