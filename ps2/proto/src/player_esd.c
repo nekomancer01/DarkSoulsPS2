@@ -486,6 +486,18 @@ static int flag_cmd_bit(int id)
     return -1;
 }
 
+/* The hold style (chr+0x198[0], ESD f207): c1_104 and the hold changes' TAE 32 (FUN_1403418f0) set it; the stats and
+ * the locomotion set follow it */
+void player_set_hold(Player *p, int style)
+{
+    if (style == p->hold_style)
+        return;
+    p->hold_style = style;
+    chr_two_hand = style == 3;
+    chrstat_select();
+    printf("player: hold style %d\n", style);
+}
+
 int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
 {
     Player *p = c->p;
@@ -625,13 +637,10 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
         return 1;
     case 109: p->motion_mode = n > 0 ? (int)a[0] : -1; return 1;  /* SetChrMotionMode (chr+0x270) */
     case 134: p->anim_override = n > 0 && a[0] > 0 ? (int)a[0] : 0; return 1;  /* SetAnimOverride: ctx+0x440 */
-    case 104:   /* SetWeaponHoldStyle (chr+0x198[0]): at the end of the hold change states (200 -> 3, 189 -> 1) */
-        if (n > 0) {
-            p->hold_style = (int)a[0];
-            chr_two_hand = p->hold_style == 3;
-            chrstat_select();
-            printf("player: hold style %d\n", p->hold_style);
-        }
+    case 104:   /* SetWeaponHoldStyle (chr+0x198[0]): on the exits of the hold change states (199-202 -> 3, 188-191 -> 1;
+                 * their anims' TAE 32 has set it already, player_bow.c) */
+        if (n > 0)
+            player_set_hold(p, (int)a[0]);
         return 1;
     case 132: p->ctx_1dc |= 0x2000; return 1;
     case 133: p->ctx_1e0 = n > 0 ? (unsigned char)(int)a[0] : 0; return 1;

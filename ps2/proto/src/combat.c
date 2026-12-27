@@ -877,6 +877,17 @@ static int fade_in;  /* bones_world blends the player's fading-out action anim i
 static M34 place;  /* the model's placement (bones_world): the body dummies that follow no bone */
 static void bones_world(const Player *p, int anim_id, float t, int last);
 
+/* a hand's weapon bone in the posed world (bones_world first) as its weapon's dummies are placed: the left hand's turned
+ * as DSR holds a left weapon (weapres_left_frame, as player_draw.c draws it); the pointer is valid until the next call */
+static const M34 *weapon_frame(int bone)
+{
+    static M34 left;
+    if (bone != SK_L_WEAPON)
+        return &world[bone];
+    weapres_left_frame(&world[bone], &left);
+    return &left;
+}
+
 /* hit shape h of an AtkParam row in the posed world (bones_world first): hitSourceType 0 the weapon model's dummy polys
  * on its hand's bone, 1 the body's (the kick's foot, the fists' parry dummy 131) on the bones they follow */
 static int hit_ends(const AtkRow *ar, int h, int model, int bone, float a[3], float b[3])
@@ -891,8 +902,9 @@ static int hit_ends(const AtkRow *ar, int h, int model, int bone, float a[3], fl
         const float *d1 = dummy_pos(model, ar->hit[h].dp1), *d2 = dummy_pos(model, ar->hit[h].dp2);
         if (!d1 || !d2)
             return 0;
-        m34_apply(&world[bone], d1, a);
-        m34_apply(&world[bone], d2, b);
+        const M34 *f = weapon_frame(bone);
+        m34_apply(f, d1, a);
+        m34_apply(f, d2, b);
     }
     return 1;
 }
@@ -1207,8 +1219,9 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
             continue;
         float a[3], c[3];
         bones_world(p, clip, t, bone);
-        m34_apply(&world[bone], b, a);
-        m34_apply(&world[bone], e, c);
+        const M34 *f = weapon_frame(bone);
+        m34_apply(f, b, a);
+        m34_apply(f, e, c);
         trail_sample(a, c);
         break;
     }

@@ -65,6 +65,10 @@ BULLET_J, BULLET_D = -22000, -24000
 # Window type of TAE 33 SwitchWeapon slot 2 / 3 (a00 96 / 95): the left / right hand's ammo swap (FUN_140341980):
 # SWITCH_WEAPON - slot (src/player_bow.c). Slots 0 / 1, the weapon switch, the port makes at the d-pad press
 SWITCH_WEAPON = -11000
+# Window type of TAE 32 (the hold style: FUN_1403418f0, the TAE dispatcher FUN_14033fd90's case 0x20, writes its value
+# to the hold style, chr+0x198[0]): HOLD_STYLE - style, 1 / 3 (the hold changes a00 90-93 put the left weapon away and
+# set 3, a10 40-42 let go with the left hand and set 1; src/player_bow.c)
+HOLD_STYLE = -10000
 TAE_BLADE = 118  # SpawnFFX_Blade (DSAnimStudio TAE.Template.DS1.xml): FFXID s32, DummyPolySource s16, BladeBase s16, ..
 WARRIOR = 3000
 
@@ -73,7 +77,7 @@ WINDOW = Struct("Window", [("type", S16), ("start", FLOAT), ("end", FLOAT)],
                 "type: ChrActionFlag id, or -1 hit, -2 - sp regen %, ITEM_USE, STAMINA_AT, PARRY_AT, TORSO_AIM, "
                 "EZ_MESSAGE - n, "
                 "BEH_J / BEH_C / THROW_J / ATK_J / BULLET_J - judge, TRAIL_B / TRAIL_T / BULLET_D - dummy, "
-                "SWITCH_WEAPON - slot")
+                "SWITCH_WEAPON - slot, HOLD_STYLE - style")
 ROOT = Struct("RootSample", [("x", FLOAT), ("z", FLOAT), ("yaw", FLOAT)], "30 fps; forward is -z")
 GRAD = Struct("Grad", [("type", S16), ("start", FLOAT), ("end", FLOAT), ("v0", FLOAT), ("v1", FLOAT)],
               "value ramp from v0 at start to v1 at end: type 27 gravity multiplier, 236 root-motion reduction")
@@ -140,6 +144,7 @@ def HEADER():
                f"#define BULLET_D ({BULLET_D})",
                f"#define SWITCH_WEAPON ({SWITCH_WEAPON})  /* TAE 33 SwitchWeapon slot 2 / 3 (the ammo swap): "
                "SWITCH_WEAPON - slot */",
+               f"#define HOLD_STYLE ({HOLD_STYLE})  /* TAE 32: HOLD_STYLE - the hold style it sets (1 / 3) */",
                f"#define CANCEL_RAMP {CANCEL_RAMP:#x}  /* Window type CANCEL_RAMP | input << 8 | flag bits: TAE 300 ramps "
                "(0 -> 1) setting Anim Cancel flags early (input 1 the load class position, 2 the weapon's weight rate) */",
                "#define RAMP_FLAGS {" + ", ".join(map(str, RAMP_FLAGS)) + "}  /* the flags of a CANCEL_RAMP's bits */"] +
@@ -217,6 +222,8 @@ def anim_record(inv, ent):
                 wins.append((BULLET_D - p[0], s, e))
             elif etype == 33 and p and p[0] in (2, 3):  # SwitchWeapon slot 2 / 3: the ammo swap (a00 95 / 96)
                 wins.append((SWITCH_WEAPON - p[0], s, e))
+            elif etype == 32 and p and p[0] in (1, 2, 3):  # the hold style (the hold changes' TAE 32)
+                wins.append((HOLD_STYLE - p[0], s, e))
             elif etype == TAE_BLADE and len(p) >= 3:  # SpawnFFX_Blade: the weapon trail (DummyPolySource 2: the
                 # right weapon; src/trail.c draws it from the anim's weapon)
                 src, base = struct.unpack("<hh", struct.pack("<I", p[1]))

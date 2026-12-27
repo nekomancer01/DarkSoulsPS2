@@ -142,12 +142,19 @@ MOVES = [
     ("ITEM_7580", 3, 7580, False, "CC"), ("ITEM_6212", 3, 6212, False, "CC"), ("ITEM_6412", 3, 6412, False, "CC"),
     # Weapon switch (d-pad left / right: group 1 states 218 / 217, c1_4(2, 80 / 81) on layer 4)
     ("SWITCH_L", 2, 80, False, "CC"), ("SWITCH_R", 2, 81, False, "CC"), ("SWITCH_END", 2, 86, False, "CC"),  # 221
-    # Two-handing (Triangle -> f104 3 / 1): hold changes with a shield in the left hand (group 1 states 200 -> 203:
-    # a00 90 / 30; back 186 -> 189: a00 42 / 85; c1_104 sets the style) and the two-handed moveset c1_3(-1, ...):
-    # R1 4000-4002 (107-110), kick 4100 (112), R2 4300 / 4301 / 4310 (115 / 114 / 116), jumping attack 4600 (113)
-    # (a00 90 / 30 / 42 are not in DSR's c0000 anim archives: those states pass straight through, as c1_4 of a
-    # missing anim ends at once)
-    ("HOLD_1H_END", 2, 85, False, "CC"),
+    # Two-handing (Triangle -> f104 3 / 1): the hold changes, c1_4(2, ..) on layer 4 by the left weapon's
+    # wepmotionCategory f225(0). Into two hands, group 1 states 199-202 (91 a left weapon of 20-24 / 27-31 / 33 / 34 /
+    # 41-43, 90 a shield 47 / 48, 93 36-40, 92 25 / 26 / 32 / 35 / 44-46: one-handed locomotion sets a00 / a02 / a03,
+    # 90-93 import a00 80-83's clips), then 203 (30: the two-handed sets a10 / a12-a16; a00 30 imports a10 30). Back,
+    # 185-187 (40 / 42 / 41, the two-handed sets) then 188-191 (86 = SWITCH_END / 85 / 88 / 87, the one-handed sets).
+    # TAE 32 in 90-93 and 40-42 sets the hold style part way (src/player_bow.c), so each state's second half plays in
+    # the new style's locomotion set; c1_104 on the states' exits sets it again. Then the two-handed moveset
+    # c1_3(-1, ...): R1 4000-4002 (107-110), kick 4100 (112), R2 4300 / 4301 / 4310 (115 / 114 / 116), jumping attack
+    # 4600 (113)
+    ("HOLD_2H_90", 2, 90, False, "CC"), ("HOLD_2H_91", 2, 91, False, "CC"), ("HOLD_2H_92", 2, 92, False, "CC"),
+    ("HOLD_2H_93", 2, 93, False, "CC"), ("HOLD_2H_30", 2, 30, False, "CC"),
+    ("HOLD_1H_40", 2, 40, False, "CC"), ("HOLD_1H_41", 2, 41, False, "CC"), ("HOLD_1H_42", 2, 42, False, "CC"),
+    ("HOLD_1H_85", 2, 85, False, "CC"), ("HOLD_1H_87", 2, 87, False, "CC"), ("HOLD_1H_88", 2, 88, False, "CC"),
     ("R1_2H_1", -1, 4000, False, "CC"), ("R1_2H_2", -1, 4001, False, "CC"), ("R1_2H_3", -1, 4002, False, "CC"),
     ("KICK_2H", -1, 4100, False, "CC"), ("R2_2H_1", -1, 4300, False, "CC"), ("R2_2H_2", -1, 4301, False, "CC"),
     ("R2_2H_3", -1, 4310, False, "CC"), ("JUMP_ATK_2H", -1, 4600, False, "CC"),

@@ -847,7 +847,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         }
     }
     /* parry: an AttackBehavior window of AttackType 64 "Parry" (export_player.py PARRY_AT; the shields' a48 5100) */
-    bow_events(p);  /* the ammo swap (player_bow.c; the shot is combat.c's BulletBehavior launch) */
+    bow_events(p);  /* the ammo swap and the hold style (player_bow.c; the shot: combat.c's BulletBehavior) */
     p->parrying = esd_action(p) && in_window(p->anim, PARRY_AT, p->t);
 
     int ticked = 0, land_ended = 0;
