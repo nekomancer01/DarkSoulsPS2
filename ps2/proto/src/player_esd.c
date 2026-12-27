@@ -506,6 +506,12 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
         p->anim_src = 1;
         if (id == 12 && n > 6)
             c1_12_sync(p, anim, (int)a[0], (int)a[2], a[6]);
+        {  /* the pose's fade-in: the anim's TAE event 16 wins over the command's blend argument (live pool: a00 640
+            * came in over 0.0667 s, its c1_3 argument 0.05); the argument only for anims without one (ASSUMED) */
+            const int bi = id == 12 ? 4 : 3;
+            if (anims[anim].blend < 0 && n > bi && a[bi] >= 0)
+                p->pose_blend = a[bi];
+        }
         if (IS_QTURN(anim)) {  /* the quick turn comes in as a clip over the loops still fading (live pool) */
             lb_push(p, 2, anim, 0, 1);  /* (its fade counting at once: it moves on its first step, live) */
             p->lb[p->nlb - 1].born = 0;  /* (its time with p->t: from the next frame's step) */

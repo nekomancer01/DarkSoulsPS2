@@ -88,6 +88,8 @@ float model_anim_length(int anim);
 void model_sample(int anim, float t, int loop, BoneLocal *out);
 void model_blend(const BoneLocal *a, const BoneLocal *b, float k, BoneLocal *out);
 void model_draw(const BoneLocal *pose, V3 pos, float yaw, int tint);
+/* The player model's bones' world matrices for the pose placed at pos / yaw (mdl_world) */
+void model_world(const BoneLocal *pose, V3 pos, float yaw, float (*world)[12]);
 /* Helm on (DSR hide rule for the head under it) or off (head, face and hair shown) */
 void model_helmet(int on);
 

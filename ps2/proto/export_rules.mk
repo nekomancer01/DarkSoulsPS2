@@ -16,7 +16,7 @@ $(G)/esd.bin: $(TS)/export_esd.py.sum $(TS)/esd.py.sum $(TS)/souls.py.sum
 	python3 -I ../../tools/stepcache.py $(BUILD) 'player ESD' $(G)/esd.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_esd.py "$(GAME)" $(G)/esd.bin
 
 # player values (shared): tools/export_player.py
-$(G)/player.gd: $(TS)/export_player.py.sum $(TS)/gamedata.py.sum $(TS)/souls.py.sum
+$(G)/player.gd: $(TS)/export_player.py.sum $(TS)/gamedata.py.sum $(TS)/havok_anim.py.sum $(TS)/souls.py.sum
 	@mkdir -p $(@D)
 	python3 -I ../../tools/stepcache.py $(BUILD) 'player values' $(G)/player.gd :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_player.py "$(GAME)" $(G)/player.gd
 

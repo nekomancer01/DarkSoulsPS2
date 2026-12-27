@@ -192,6 +192,8 @@ void lb_push(Player *p, int kind, int anim, float t, int now)
 {
     const float blend = lb_blend_of(kind, anim);
     struct LocoClip *m = lb_main(p);
+    if (kind == 0)  /* a stop's standing clip: a00 804 for the pose (player_draw STOP_STAND) */
+        p->stand_stop = 1, p->stand_t = 0;
     if (!m && p->nlb == 0) {  /* standing at full weight: it becomes a clip, fading out */
         p->lb[0] = (struct LocoClip){.kind = 0, .anim = -1, .w = 1};
         p->nlb = 1;

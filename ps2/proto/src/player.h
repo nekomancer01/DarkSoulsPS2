@@ -133,8 +133,14 @@ typedef struct Player {
                          * shows), 2 the engine (events, throws, the large turn, the dash stop), 0 none */
     int invincible, hitting;
     float frame_dt;     /* last update's dt, for animation blending in player_draw */
+    unsigned anim_serial;  /* start_anim's count: a restart of the same anim is a new play for the pose */
+    float pose_blend;      /* the playing anim's pose fade-in, s (TAE event 16, else the ESD's blend argument) */
     int sync_b;            /* c1_12's second clip (an anims index) played with the action, synced to it; -1 none */
     float sync_w, sync_rate; /* its weight (f272), and the action's time rate that ends both at their blended length */
+    int stand_stop;        /* the standing clip came from a stop: drawn as a00 804, then the idle (player_draw.c
+                            * STOP_STAND) */
+    float stand_t;         /* s since that standing clip came in */
+    unsigned stand_serial; /* player_stand's count: the drawn pose starts afresh (no fade from the old spot) */
     float dash_t;          /* s in the dash loop (WalkAnim's dash timer: the jump, the dash quick turn) */
     int on_map;         /* walk on the map's navmesh instead of the infinite plane */
     int hp, hp_max;     /* max from VIT (combat_player_hp_max, 594 for the Warrior); < 0 when dead (ESD f1000() < 0) */

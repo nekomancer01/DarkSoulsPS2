@@ -81,6 +81,7 @@ void player_stand(Player *p)
     /* a Circle press from before the stand does nothing here: no armed backstep, roll or jump (a held Circle still
      * dashes) */
     p->step_armed = 0, p->step_fired = 1, p->jump_window = 0;
+    p->stand_stop = 0, p->stand_serial++;  /* the standing pose is the idle (not a stop's a00 804), drawn afresh */
     player_esd_reset(p);  /* both ESD groups back to their start states, no pending requests */
 }
 

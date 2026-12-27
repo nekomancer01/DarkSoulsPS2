@@ -8,8 +8,8 @@ quantized world, and the other choices that explain most remaining differences.
 
 So far this covers the frame (`src/player.c`), input and the ESD's requests (`player.c`, `player_esd.c`), locomotion
 (`player_loco.c`: walk / run / dash and turning), DSR's character proxy, how a move goes through the map collision
-(`player_move.c`, and `pxproxy.c` / `pxgeom.c` / `pxsolve.c`), jumps, falls and landings, and stamina
-(`player_stamina.c`).
+(`player_move.c`, and `pxproxy.c` / `pxgeom.c` / `pxsolve.c`), jumps, falls and landings, stamina
+(`player_stamina.c`), and the drawn pose (`player_draw.c`).
 
 ## Evidence labels
 
@@ -58,7 +58,31 @@ Every map collision part in DSR exists twice: **l\*** (LoHit, coarse) and **h\**
 - **l\* is a different shape, not just a coarser one.** Stairs on l\* are ramps. The Firelink well's rim is a smooth
   0.65-0.72 m wall on l\*, but 0.35-0.52 m with notches on h\*. So movement on h\* would be wrong, not just more
   detailed: the well's rim was climbable on h\*, and DSR never lets you in (collision-15).
+- **DSR's foot IK rays read h\*** (LIVE, and CONST: HitFilterID 0 is named "NoHiHitNoFeetIK"). At the end of a 180
+  deg run turn, DSR's foot solver reports ground at +0.047 and −0.253 under the two feet; h\* has +0.061 / −0.241
+  there, l\* +0.065 / −0.150.
 - **The port holds l\* only** (collision.bin; collision-7). It is what movement needs, and it is the smaller set.
+
+### The concession: the feet stand on l\*
+
+The drawn feet (`player_draw.c`, foot placement: char-23) run DSR's foot solver with its own settings (SkeletonParam
+row 0, CONST), but they cast their rays against l\*, the only set the port holds. Where l\* and h\* differ, the feet
+differ from DSR's:
+
+- **On stairs** l\* is a ramp, so the feet plant on a slope rather than on the treads, and the body sits lower: up the
+  stairs from the shrine, the hips are about 10 cm under DSR's (LIVE).
+- **On uneven l\* ground** the two feet's grounds can be 11-17 cm apart where h\* is flat (the ramp by the spawn). The
+  knee bend that forces stays.
+- **The feet pitch, they do not roll.** DSR tilts a planted foot to its ground's normal (pitch to 45°, roll to 20°). On
+  l\* the one coarse triangle under an ankle rolled the feet sideways against upright shins (a turned ankle standing
+  at the bonfire), where DSR's own solver reads flat ground. So the port pitches planted feet only, from an ankle ray
+  and a toe ray, within ±25° (ASSUMED, as its smoothing). This is a known divergence.
+- **Tried, not kept:** an h\* copy of the boot area as a feet-only set. The run turn's grounds then matched DSR's
+  solver to 1-2 cm, and side by side it looked closer but still not the same. h\* would be a second collision set in
+  memory, and streamed, for every area: a budget decision, not a fidelity one, and it stays open (char-23).
+
+The capsule, and so the gameplay, is unaffected: it is on l\* exactly as DSR's is. The concession is in the drawn pose
+only.
 
 ### Rules from exact vertices, applied to a quantized world
 
@@ -289,6 +313,28 @@ the animation; the proxy carries the take-off velocity under a reduced gravity.
 - DSR's own carried fraction is not repeatable: its two runs of the same recording disagree on integer stamina in 58
   of 276 recordings (LIVE). A one-tick difference in the regen restart is inside DSR's own spread.
 
+## The drawn pose
+
+- **The blend**: while the locomotion's clips are in play (the standing clip, the loops, an action fading out under
+  them) the pose is their mix at the blender's weights, the same weights the root motion uses (Havok's
+  weight-normalised pose blend), so the stride goes with the speed. An action fades in by a smoothstep over its TAE
+  event 16 time, which wins over the ESD command's blend argument (LIVE: a00 640 over 0.0667 s against its argument
+  0.05); the argument is used for anims without one, 0.15 s for anims with neither (both ASSUMED). An action fading
+  out goes on playing under what follows. c1_12's second clip (the landings' pair) is drawn at its weight and synced
+  time.
+- **The standing clip after a stop** is a00 804, not the idle (LIVE through DSR's anim pool): 804 from its start,
+  holding its last frame at 1.33 s, then the idle a00 0 from its start over its 0.30 s blend. The idle restarts when
+  an action ends (LIVE).
+- **The body's yaw** is the facing plus the turn lag ("Locomotion"); the drawn weapon hangs on the drawn bones. The
+  hit capsules do not: they take the action's clip at the character's position (combat-15).
+- **Foot placement** (`foot_ik`): DSR's solver (`FUN_1402A0200`) with its settings from SkeletonParam row 0
+  (`FUN_140380170`, CONST); the solve itself is the port's own. Per leg a ray under the animated ankle (its range
+  about the character's ground); the body follows the lowest ground of the feet not raised, up or down, 0.20 a 60 Hz
+  step (EMPIRICAL: on stairs, live DSR's drawn model's offset from the capsule follows that rule to 0.033 m rms); each
+  leg reaches its ground from the body with a two-bone hip / knee bend, at once when planted, slower as it lifts,
+  held while raised; the calf's twist bone turns with the knee. A respawn or spawn starts it afresh. On l\*, with the
+  pitch-only feet above.
+
 ## Known differences
 
 | Row | What |
@@ -304,3 +350,6 @@ the animation; the proxy carries the take-off velocity under a reduced gravity.
 | gameplay-28 | Heavy-load regen ×0.75: EMPIRICAL |
 | combat-1 | Fall damage scaled by max HP: ASSUMED |
 | gameplay-12 | Regen at 100 % between TAE 225 windows: ASSUMED (the register's reset was not found) |
+| char-23 | The feet's rays read l\* (DSR's h\*); the feet pitch, not roll |
+| char-24 | The neck turn is not modelled |
+| char-25 | The drawn model wears the class's starting armour, not the save's |

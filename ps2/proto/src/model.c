@@ -1135,6 +1135,7 @@ float model_anim_length(int anim) { return mdl_anim_length(pm, anim); }
 void model_sample(int anim, float t, int loop, BoneLocal *out) { mdl_sample(pm, anim, t, loop, out); }
 void model_blend(const BoneLocal *a, const BoneLocal *b, float k, BoneLocal *out) { mdl_blend(pm, a, b, k, out); }
 void model_draw(const BoneLocal *pose, V3 pos, float yaw, int tint) { mdl_draw(pm, pose, pos, yaw, tint); }
+void model_world(const BoneLocal *pose, V3 pos, float yaw, float (*world)[12]) { mdl_world(pm, pose, pos, yaw, world); }
 
 void mdl_hide(Model *m, unsigned bits) { m->hide = bits & ~1u & ~0xF0000000u; }  /* bit 0 cull, 28-31 spec k */
 void model_helmet(int on) { mdl_hide(pm, on ? MDL_HIDE_UNDER_HELM : MDL_HIDE_HELMET); }

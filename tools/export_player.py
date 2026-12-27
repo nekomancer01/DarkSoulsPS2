@@ -6,7 +6,7 @@ Usage: export_player.py <game dir> <out.gd>"""
 import math, struct, sys, os
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gamedata, souls
+import gamedata, havok_anim, souls
 from gamedata import CHAR, FLOAT, INT, S16, Ptr, Struct
 
 # (C name, TAE file, anim id, loop) — a00 = shared movement, a23 = straight-sword attacks (behaviorVariationId 2300 / 100)
@@ -225,10 +225,19 @@ ANIM = Struct("AnimData", [("name", Ptr(CHAR)), ("id", INT), ("key", INT), ("len
                            ("nroot", INT), ("grad", Ptr(GRAD)), ("ngrad", INT), ("blend", FLOAT)],
               "key: ESD anim id as resolved by c1_3: a00 ids as they are, weapon-motion files (aNN) NN * 10000 + id; "
               "blend: the default blend time (s) a new play of the anim fades in over, -1 none (tae_blend)")
+# Foot placement (SkeletonParam row 0, read by FUN_140380170 for the IK objects: s16 fields / 100): the legs'
+# hkaFootPlacementIkSolver (FUN_1402A0200). Live DSR's leg solver runs on bones 9 / 10 / 11 (R_Thigh / R_Calf /
+# R_Foot); the left leg's are the same three by name
+FOOT_IK = ("minAnkleHeightMS", "maxAnkleHeightMS", "cosineMaxKneeAngle", "cosineMinKneeAngle",
+           "footPlantedAnkleHeightMS", "footRaisedAnkleHeightMS", "raycastDistanceUp", "raycastDistanceDown",
+           "onOffGain", "groundAscendingGain", "groundDescendingGain", "footRaisedGain", "footPlantedGain",
+           "footPlacementOn")
+FOOT_BONES = ("L_Thigh", "L_Calf", "L_Foot", "R_Thigh", "R_Calf", "R_Foot")
 RECORD = Struct("PlayerData", [
     ("start_end", INT), ("idle_blend", FLOAT), ("weapon_id", INT), ("weapon_weight", FLOAT), ("weapon_atk_phys", INT),
     ("move_escape", S16, 24), ("weapon_motion_r", INT), ("weapon_motion_l", INT), ("guard_motion_r", INT),
-    ("guard_motion_l", INT), ("anims", ANIM, len(ANIMS))],
+    ("guard_motion_l", INT), ("anims", ANIM, len(ANIMS)), ("foot_ik", FLOAT, len(FOOT_IK)),
+    ("foot_bones", INT, len(FOOT_BONES))],
     f"Warrior (CharaInitParam {WARRIOR}) with the Longsword; move_escape = f110(n) per movement set (equip load: MoveParam rows 0 / 5 / 10 / 15, 6 each): escapeF/B/L/R, "
     "stepMove, dashEscapeF")
 
@@ -272,8 +281,8 @@ def clip_length(hkx):
 def main():
     game, out = sys.argv[1], sys.argv[2]
     chr_dir = os.path.join(game, "chr")
-    taes = {souls.basename(n)[:-4]: souls.tae(d) for _, n, d in souls.bnd3(souls.read(f"{chr_dir}/c0000.anibnd.dcx"))
-            if n.endswith(".tae")}
+    anibnd = list(souls.bnd3(souls.read(f"{chr_dir}/c0000.anibnd.dcx")))
+    taes = {souls.basename(n)[:-4]: souls.tae(d) for _, n, d in anibnd if n.endswith(".tae")}
     hkx = {}
     for f in ("c0000_a00_lo.anibnd.dcx", "c0000_a00_md.anibnd.dcx", "c0000_a1x.anibnd.dcx", "c0000_a2x.anibnd.dcx",
               "c0000_a4x.anibnd.dcx"):
@@ -357,6 +366,11 @@ def main():
     # ESD f110(n) (EzStateActionEnv case 0x6E -> FUN_14037aae0 -> FUN_14052dea0 case n): MoveParam fields of the
     # movement set (ChrCtrl+0x1C0[+0x210]); the set selection by equip load is not decoded, row 0 is used
     mp = P["MoveParam"][0][1]
+    # foot placement (FOOT_IK above): the exe scales the s16 fields by 1 / 100 (FUN_140380170)
+    skel_hkx = [d for _, n, d in anibnd if souls.basename(n) == "Skeleton.hkx"][0]
+    sk = {nm: i for i, nm in enumerate(havok_anim.skeleton(skel_hkx)[0])}
+    sp = P["SkeletonParam"]
+    foot_ik = [float(sp[0][1][k]) if k == "footPlacementOn" else sp[0][1][k] / 100.0 for k in FOOT_IK]
     left = P["EquipParamWeapon"][init["equip_Wep_Left"]][1]
     n = gamedata.write(out, "player", RECORD, {
         "start_end": init["baseEnd"], "idle_blend": round(tae_blend(taes["a00"][0]["events"]), 4),
@@ -365,7 +379,8 @@ def main():
         "move_escape": [P["MoveParam"][row][1][k] for row in MOVE_SETS
                         for k in ("escapeF", "escapeB", "escapeL", "escapeR", "stepMove", "dashEscapeF")],
         "weapon_motion_r": wep["wepmotionCategory"], "weapon_motion_l": left["wepmotionCategory"],
-        "guard_motion_r": wep["guardmotionCategory"], "guard_motion_l": left["guardmotionCategory"], "anims": anims})
+        "guard_motion_r": wep["guardmotionCategory"], "guard_motion_l": left["guardmotionCategory"], "anims": anims,
+        "foot_ik": foot_ik, "foot_bones": [sk[n] for n in FOOT_BONES]})
     for a in anims:
         print(a["name"], a["id"], a["key"], a["length"], a["loop"], a["speed"])
     print(f"{out}: {len(anims)} anims, {n} B")
