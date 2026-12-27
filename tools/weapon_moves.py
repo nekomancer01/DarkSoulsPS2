@@ -94,8 +94,8 @@ MOVES = [
     ("DAMAGE_2006", 2, 2006, False, "FC"),
     ("DAMAGE_2007", 2, 2007, False, "FC"),
     # Guard (ESD group 1 states 75/76/78/79: c1_4(2, 100 / 101 + 2 f278, 106 / 116 + f278); f278(0) the left weapon's
-    # guardmotionCategory one-handed, f278(-1) the two-handed weapon's); reached when a request is left unconsumed,
-    # e.g. R1 at 0 stamina
+    # guardmotionCategory one-handed, f278(-1) the two-handed weapon's, 0 unless it is a shield); reached when a
+    # request is left unconsumed, e.g. R1 at 0 stamina
     ("GUARD", 2, G2(100), False, "FC"),
     ("GUARD_END", 2, G2(101), False, "FC"),
     ("GUARD_MOVE", 2, G1(106), False, "FC"),
@@ -141,7 +141,7 @@ MOVES = [
     ("ITEM_7562", 3, 7562, False, "CC"), ("ITEM_7570", 3, 7570, False, "CC"), ("ITEM_7571", 3, 7571, False, "CC"),
     ("ITEM_7580", 3, 7580, False, "CC"), ("ITEM_6212", 3, 6212, False, "CC"), ("ITEM_6412", 3, 6412, False, "CC"),
     # Weapon switch (d-pad left / right: group 1 states 218 / 217, c1_4(2, 80 / 81) on layer 4)
-    ("SWITCH_L", 2, 80, False, "CC"), ("SWITCH_R", 2, 81, False, "CC"), ("SWITCH_END", 2, 86, False, "CC"),  # 221
+    ("SWITCH_L", 2, 80, False, "FF"), ("SWITCH_R", 2, 81, False, "FF"), ("SWITCH_END", 2, 86, False, "FF"),  # 221
     # Two-handing (Triangle -> f104 3 / 1): the hold changes, c1_4(2, ..) on layer 4 by the left weapon's
     # wepmotionCategory f225(0). Into two hands, group 1 states 199-202 (91 a left weapon of 20-24 / 27-31 / 33 / 34 /
     # 41-43, 90 a shield 47 / 48, 93 36-40, 92 25 / 26 / 32 / 35 / 44-46: one-handed locomotion sets a00 / a02 / a03,
@@ -151,10 +151,10 @@ MOVES = [
     # the new style's locomotion set; c1_104 on the states' exits sets it again. Then the two-handed moveset
     # c1_3(-1, ...): R1 4000-4002 (107-110), kick 4100 (112), R2 4300 / 4301 / 4310 (115 / 114 / 116), jumping attack
     # 4600 (113)
-    ("HOLD_2H_90", 2, 90, False, "CC"), ("HOLD_2H_91", 2, 91, False, "CC"), ("HOLD_2H_92", 2, 92, False, "CC"),
-    ("HOLD_2H_93", 2, 93, False, "CC"), ("HOLD_2H_30", 2, 30, False, "CC"),
-    ("HOLD_1H_40", 2, 40, False, "CC"), ("HOLD_1H_41", 2, 41, False, "CC"), ("HOLD_1H_42", 2, 42, False, "CC"),
-    ("HOLD_1H_85", 2, 85, False, "CC"), ("HOLD_1H_87", 2, 87, False, "CC"), ("HOLD_1H_88", 2, 88, False, "CC"),
+    ("HOLD_2H_90", 2, 90, False, "FF"), ("HOLD_2H_91", 2, 91, False, "FF"), ("HOLD_2H_92", 2, 92, False, "FF"),
+    ("HOLD_2H_93", 2, 93, False, "FF"), ("HOLD_2H_30", 2, 30, False, "FF"),
+    ("HOLD_1H_40", 2, 40, False, "FF"), ("HOLD_1H_41", 2, 41, False, "FF"), ("HOLD_1H_42", 2, 42, False, "FF"),
+    ("HOLD_1H_85", 2, 85, False, "FF"), ("HOLD_1H_87", 2, 87, False, "FF"), ("HOLD_1H_88", 2, 88, False, "FF"),
     ("R1_2H_1", -1, 4000, False, "CC"), ("R1_2H_2", -1, 4001, False, "CC"), ("R1_2H_3", -1, 4002, False, "CC"),
     ("KICK_2H", -1, 4100, False, "CC"), ("R2_2H_1", -1, 4300, False, "CC"), ("R2_2H_2", -1, 4301, False, "CC"),
     ("R2_2H_3", -1, 4310, False, "CC"), ("JUMP_ATK_2H", -1, 4600, False, "CC"),
@@ -397,7 +397,8 @@ def right_contexts(P, w):
     guardmotionCategory a left weapon can have (the ESD's f278(0)); per context the ESD's loadout values"""
     guards = sorted({f["guardmotionCategory"] for _, f in all_weapons(P)})
     return [{"R": w, "L": None, "two": two, "loco": w["wepmotionBothHandId"] if two else w["wepmotionOneHandId"],
-             "f278_0": g, "f278_m1": w["guardmotionCategory"] if two else 0} for two in (False, True) for g in guards]
+             "f278_0": g, "f278_m1": w["guardmotionCategory"] if two and w["wepmotionCategory"] in (47, 48) else 0}
+            for two in (False, True) for g in guards]
 
 
 def left_contexts(P, w):

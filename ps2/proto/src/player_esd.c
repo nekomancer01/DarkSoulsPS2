@@ -446,9 +446,9 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
     case 267: v = p->ctx_1e0; break;
     case 271: v = (p->ctx_a4 >> 10) & 1; break;    /* flag 66 Special Transition */
     case 272: v = esd_f272(); break;    /* the equip load 0..1 (FUN_1403607B0): c1_12's blend weight */
-    case 278: v = s == 0 ? hand_guard_motion(HAND_L) : s == 1 || (s == -1 && p->hold_style == 3) ?
-                  hand_guard_motion(HAND_R) : 0;
-        break;  /* guardmotionCategory (-1: the two-handed weapon's) */
+    case 278:  /* guardmotionCategory (FUN_140326220; -1: the two-handed weapon's, 0 unless it is a shield) */
+        v = s == 0 ? hand_guard_motion(HAND_L) : s == 1 ? hand_guard_motion(HAND_R) : s == -1 ? two_hand_guard_motion(p) : 0;
+        break;
     case 287: v = (p->ctx_1dc >> 15) & 1; break;
     case 245: v = bow_no_ammo(p, s); break;  /* !FUN_14035B260: the hand's bow / crossbow has no usable ammo */
     case 259: case 260: v = bow_turning(p); break;  /* a turn in place (ctx+0x1D8 bit 1 / PlayerCtrl vt+0xA8) */
@@ -516,6 +516,8 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
             if (oa != p->ovl_anim || (int)a[0] < 0)
                 p->ovl_t = 0;
             p->ovl_anim = oa, p->ovl_cmd = 4, p->ovl_loop = n > 3 && a[3] != 0, p->ovl_missing = oa < 0 && (int)a[0] >= 0;
+            if (oa >= 0)
+                p->ovl_blend = anims[oa].blend >= 0 ? anims[oa].blend : n > 2 && a[2] >= 0 ? a[2] : 0;
         }
         return 1;
     case 3:     /* SetAnim(weaponSel, animId, layer, blend, loop) */
@@ -557,6 +559,8 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
                 p->lb[p->nlb++] = (struct LocoClip){.kind = 3, .anim = (short)oa, .out = 1, .fresh = 1,
                                                     .blend = IDLE_BLEND, .w0 = 1, .w = 1};
             p->ovl_anim = oa, p->ovl_cmd = id == 3 ? 3 : 4, p->ovl_missing = oa < 0 && (int)a[1] >= 0;
+            if (oa >= 0)  /* (TAE 16 wins over the argument, as on the main layer: live pool, 90 / 30 0.2 for 0.05) */
+                p->ovl_blend = anims[oa].blend >= 0 ? anims[oa].blend : n > 3 && a[3] >= 0 ? a[3] : 0;
             p->ovl_loop = id == 13 ? (n > 4 && a[4] != 0) : (n > 4 && a[4] != 0) || (oa >= 0 && anims[oa].loop);
             return 1;
         }

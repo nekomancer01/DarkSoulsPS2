@@ -79,6 +79,21 @@ static void lb_pose(const Player *p, BoneLocal *out)
         stand_pose(p, out);
 }
 
+/* the moving clips alone (no standing clip) -> their total weight */
+static float lb_loops(const Player *p, BoneLocal *out)
+{
+    static BoneLocal one[MAX_BONES];
+    float wsum = 0;
+    for (int i = 0; i < p->nlb; i++) {
+        const struct LocoClip *c = &p->lb[i];
+        if (c->w <= 1e-4f || c->kind == 0 || c->kind == 3)
+            continue;
+        model_sample(model_anim(anims[c->anim].id), c->t, c->kind == 1 || anims[c->anim].loop, one);
+        wsum += c->w, model_blend(out, one, c->w / wsum, out);
+    }
+    return wsum;
+}
+
 /* ---- foot placement (DSR: hkaFootPlacementIkSolver per leg, FUN_1402A0200, set up from SkeletonParam row 0 by
  * FUN_140380170, its rays through FrpgFootIkRaycastInterface into the collision). The port's own solve of the same
  * setup: per leg a ray under the animated ankle (raycastDistanceUp / Down about the character's ground) finds the
@@ -631,6 +646,217 @@ static void draw_weapons(const Player *p, float (*world)[12], V3 at, int tint)
     }
 }
 
+/* ---- the upper-body layer (ESD c1_4 / c1_13 on layer 4: the guard, the grip changes) ----
+ * DSR's anim pool, live (2026-12-27: grip changes and guards standing, walking and running, started and stopped under
+ * the guard, every 60 Hz frame):
+ * - each anim is a control that fades in by smoothstep over its own blend time (TAE 16: a00 90 / 30 0.2 s, 42 0.1,
+ *   85 0.333, the guard's raise 0.1), its first frame at time 1/60, with fade_w's overshoot; the one it replaces fades
+ *   out over the same time from full weight, its time running on to its end and holding there;
+ * - standing, it plays in the base slot too, as a control of its own: the whole body. What stood there goes out under it
+ *   (the idle held; a loop the stop let go of or an action that ended, over the blend of the layer's anim) and no
+ *   standing clip comes in until the layer ends: then the idle does, from its start (player.c);
+ * - moving, it covers the upper body only, over the loop's clips, and leaves over the loop's blend time; a loop that
+ *   starts under it takes the base slot over its own blend;
+ * - on the upper body the base slot's controls count (1 - W) times and the layer's W times their weights, W the largest
+ *   of the layer's weights, then the weighted mean: one anim at w over a loop shows as w^2 / (w^2 + 1 - w);
+ * - while the raised guard's anims (raise, hold, walk, hit: not the lowering) hold more than half of the layer, W is 1:
+ *   the legs' clips do not show in the upper body at all (raises of 0.1, 0.2 and 0.233 s: from the first frame past
+ *   half, to the lowering's half);
+ * - a guard loop runs at the time of the loop under it (player_loco.c lb_sync).
+ * Fitted to the drawn bones of 15 takes: the pose within 0.2 deg on every frame. */
+#define LAYER_MAX 6
+struct Layer {
+    int anim;             /* ANIM_* */
+    float t, e, blend, w; /* its time, its fade's time and length, its weight */
+    float bt, be, bblend, bw;  /* the same of its control in the base slot */
+    unsigned char loop, out, guard;  /* fading out; a raised guard's */
+    unsigned char in_base;           /* the base slot's: 0 none, 1 there, 2 fading out */
+};
+static struct Layer layer[LAYER_MAX];
+static int nlayer;
+static struct {
+    int snap;                            /* the standing clip held under the layer, going out (base_snap) */
+    float snap_e, snap_blend, snap_w0;
+    int live;                            /* the layer ended: the idle comes in */
+    float live_e;
+    int let_go;                          /* a stop under the layer: the loops go out over let_blend */
+    float let_e, let_blend;
+} base;
+static BoneLocal base_snap[MAX_BONES];
+
+/* a control's weight at e of its fade */
+static float ctl_w(float e, float blend, int out)
+{
+    const float s = blend > 0 ? fade_w(e / blend, blend, fade_dips(blend)) : 1;
+    return out ? 1 - s : s;
+}
+
+/* a clip's time a step on: a loop wraps, the rest hold their end */
+static float clip_step(float t, float dt, float len, int loop)
+{
+    t += dt;
+    return loop && len > 0 ? fmodf(t, len) : t > len ? len : t;
+}
+
+static void layer_out(float blend)
+{
+    for (int i = 0; i < nlayer; i++)
+        if (!layer[i].out)
+            layer[i].out = 1, layer[i].e = 0, layer[i].blend = blend;
+}
+
+static void base_out(float blend)
+{
+    for (int i = 0; i < nlayer; i++)
+        if (layer[i].in_base == 1)
+            layer[i].in_base = 2, layer[i].be = 0, layer[i].bblend = blend;
+}
+
+/* the anim goes into the base slot from time t: what stands there is held and goes out */
+static void base_in(const Player *p, struct Layer *l, float t, const BoneLocal *cur)
+{
+    int there = base.live;
+    for (int i = 0; i < nlayer; i++)
+        there |= layer[i].in_base;
+    if (!there || base.live) {
+        float w = base.live ? ctl_w(base.live_e, IDLE_BLEND, 0) : 1;
+        if (p->nlb) {  /* (a stop's clips: its standing clip from the weight it has, the loops on their own fades) */
+            stand_pose(p, base_snap), w = 0;
+            for (int i = 0; i < p->nlb; i++)
+                w += p->lb[i].kind == 0 ? p->lb[i].w : 0;
+        } else if (p->lb_act >= 0)
+            w = 0;  /* (an action that ended: its clip is among the loops from the next frame on, player.c) */
+        else
+            memcpy(base_snap, cur, sizeof base_snap);
+        base.snap = w > 1e-4f, base.snap_e = 0, base.snap_blend = l->blend, base.snap_w0 = w;
+    }
+    base.live = 0;
+    l->in_base = 1, l->bt = t, l->be = 0, l->bblend = l->blend, l->bw = 0;
+}
+
+/* One frame of the layer: its controls' times and fades, then this frame's start or stop (which shows from the next
+ * frame on, as DSR's); cur: the pose of the base slot, replaced by the pose with the layer */
+static void layer_pose(const Player *p, int standing, int action, BoneLocal *cur)
+{
+    static BoneLocal one[MAX_BONES], mix[MAX_BONES];
+    static unsigned char upper[MAX_BONES], upper_ok;
+    static int last = -1, stood = 1, after_act, raised, fresh;
+    static float last_t;
+    const float dt = p->frame_dt;
+    if (!upper_ok) {
+        for (int i = 0; i < SK_BONES && i < MAX_BONES; i++)
+            upper[i] = i == SK_SPINE || (sk_parent[i] >= 0 && upper[(int)sk_parent[i]]);
+        upper_ok = 1;
+    }
+    int n = 0;
+    for (int i = 0; i < nlayer; i++) {
+        struct Layer *l = &layer[i];
+        if (anims[l->anim].id < 0 || (action && l->out && l->in_base))
+            continue;  /* (its set was unloaded; an action fades in over the pose drawn, this control's in it) */
+        const float len = anims[l->anim].length;
+        l->t = !l->out && l->anim == p->ovl_anim && (l->loop || p->ovl_t >= last_t)
+                   ? clip_step(p->ovl_t, 0, len, l->loop) : clip_step(l->t, dt, len, l->loop);
+        l->e += dt, l->w = l->out && l->e >= l->blend - 1e-4f ? 0 : ctl_w(l->e, l->blend, l->out);
+        if (action)
+            l->in_base = 0;
+        if (l->in_base) {
+            l->bt = clip_step(l->bt, dt, len, l->loop);
+            l->be += dt, l->bw = ctl_w(l->be, l->bblend, l->in_base == 2);
+            if (l->in_base == 2 && l->be >= l->bblend - 1e-4f)
+                l->in_base = 0;
+        }
+        if (!l->out || l->w > 0 || l->in_base)
+            layer[n++] = *l;
+    }
+    nlayer = n;
+    base.snap_e += dt, base.live_e += dt, base.let_e += dt;
+    if (action || base.snap_e >= base.snap_blend - 1e-4f)
+        base.snap = 0;
+    if (action)
+        base.live = base.let_go = 0;
+
+    /* this frame's start or stop, of the layer and of the loops under it */
+    const struct LocoClip *m = p->nlb ? &p->lb[p->nlb - 1] : 0;
+    const float loop_blend = m ? lb_blend_of(m->kind, m->anim) : p->loco_pending ? lb_blend_of(1, p->loco) : IDLE_BLEND;
+    const int start = p->ovl_anim >= 0 && (p->ovl_anim != last || (!p->ovl_loop && p->ovl_t < last_t)),
+              stop = p->ovl_anim < 0 && last >= 0;
+    if (!standing || action)
+        base.let_go = 0;
+    else if (!stood && last >= 0)
+        base.let_go = 1, base.let_e = 0, base.let_blend = anims[last].blend >= 0 ? anims[last].blend : IDLE_BLEND;
+    else if (start && after_act)  /* (an action ends into it, L1 held: the action goes out over the raise's blend) */
+        base.let_go = 1, base.let_e = 0, base.let_blend = p->ovl_blend;
+    if (!standing && fresh)  /* (it started as an action ended, the stick already out: never in the base slot) */
+        for (int i = 0; i < nlayer; i++)
+            layer[i].in_base = 0;
+    else if (!standing)
+        base_out(loop_blend);
+    fresh = start && after_act;
+    if (start) {
+        struct Layer l = {.anim = p->ovl_anim, .t = p->ovl_t, .blend = p->ovl_blend,
+                          .loop = (unsigned char)(anims[p->ovl_anim].loop || p->ovl_loop),
+                          .guard = p->motion_mode == 11 && anim_base(p->ovl_anim) != ANIM_GUARD_END &&
+                                   anim_base(p->ovl_anim) != ANIM_GUARD_MOVE_END};
+        if (standing && !action)
+            base_in(p, &l, p->ovl_t, cur);
+        layer_out(p->ovl_blend), base_out(p->ovl_blend);
+        if (nlayer == LAYER_MAX)
+            memmove(&layer[0], &layer[1], (LAYER_MAX - 1) * sizeof layer[0]), nlayer--;
+        layer[nlayer++] = l;
+    } else if (stop) {
+        layer_out(action ? p->pose_blend : loop_blend);
+        for (int i = 0; i < nlayer; i++)
+            if (layer[i].in_base)
+                base.live = 1, base.live_e = standing ? 0 : IDLE_BLEND;
+        base_out(IDLE_BLEND);
+    } else if (standing && !action && nlayer && !layer[nlayer - 1].out && layer[nlayer - 1].in_base != 1)
+        base_in(p, &layer[nlayer - 1], 0, cur);  /* (it came to stand under it) */
+    last = p->ovl_anim, last_t = p->ovl_t, stood = standing && !action, after_act = action;
+
+    /* the base slot: the controls in it by their weights (Havok: the weighted mean) */
+    int there = base.snap, on = 0;
+    float wbase = 1, g = 0;
+    for (int i = 0; i < nlayer; i++)
+        there |= layer[i].in_base, on |= !layer[i].out, g += layer[i].guard ? layer[i].w : 0;
+    raised = g > (raised ? 0.499f : 0.501f);  /* (at half exactly, DSR's rounding leaves the raise under it, the
+                                               * lowering's rest over it) */
+    if (there) {
+        float w = 0, k;
+        if (base.snap && (k = base.snap_w0 * ctl_w(base.snap_e, base.snap_blend, 1)) > 0)
+            w += k, memcpy(mix, base_snap, sizeof mix);
+        if (!on)
+            k = base.live ? ctl_w(base.live_e, IDLE_BLEND, 0) : 1, memcpy(one, cur, sizeof one);
+        else if ((k = lb_loops(p, one)) > 0 && base.let_go)
+            k = base.let_e < base.let_blend ? ctl_w(base.let_e, base.let_blend, 1) : 0;
+        if (k > 0)
+            w += k, model_blend(mix, one, k / w, mix);
+        for (int i = 0; i < nlayer; i++)
+            if (layer[i].in_base && layer[i].bw > 0) {
+                model_sample(model_anim(anims[layer[i].anim].id), layer[i].bt, layer[i].loop, one);
+                w += layer[i].bw, model_blend(mix, one, layer[i].bw / w, mix);
+            }
+        if (w > 0)
+            memcpy(cur, mix, sizeof mix), wbase = w;
+    } else
+        base.live = 0;
+    /* the upper body: the base slot and the layer */
+    float w = 0, W = 0;
+    for (int i = 0; i < nlayer && SK_SPINE >= 0; i++)
+        if (layer[i].w > 0) {
+            model_sample(model_anim(anims[layer[i].anim].id), layer[i].t, layer[i].loop, one);
+            w += layer[i].w, model_blend(mix, one, layer[i].w / w, mix);
+            W = layer[i].w > W ? layer[i].w : W;
+        }
+    if (w <= 0)
+        return;
+    if (raised)
+        W = 1;
+    model_blend(cur, mix, w * W / (w * W + wbase * (1 - W)), mix);
+    for (int i = 0; i < SK_BONES && i < MAX_BONES; i++)
+        if (upper[i])
+            cur[i] = mix[i];
+}
+
 void player_draw(const Player *p)
 {
     static BoneLocal cur[MAX_BONES], from[MAX_BONES], target[MAX_BONES];
@@ -640,6 +866,7 @@ void player_draw(const Player *p)
     static int last_anim = -1, last_loop, from_anim = -1, from_loop;
     static float last_t, from_t, last_w = 1;
     static int fade_dip;
+    static float stop_w;  /* the clips' standing clip coming in (a stop): its weight last frame */
     int anim, loop;
     float t;
     long key;  /* what the pose shows: -3 the locomotion's clips, -1 standing, else the playing anim's start */
@@ -672,7 +899,11 @@ void player_draw(const Player *p)
         int carried = last_key == -1;  /* (standing is their standing clip; an action fading out is a clip of theirs) */
         for (int i = 0; i < p->nlb && !carried; i++)
             carried = p->lb[i].kind == 2;
-        if (last_key != -2 && (key != -3 || !carried)) {  /* (a large turn's cut: the run comes in over 620's pose) */
+        /* out of the clips into standing: the stop's standing clip has come in with them, nothing is left to fade (live
+         * DSR: a00 804 alone from the end of its 0.3 s; a second fade here drew it 0.08 s late) */
+        if (key == -1)
+            carried = last_key == -3 && stop_w > 0.5f;
+        if (last_key != -2 && ((key != -3 && key != -1) || !carried)) {  /* (a large turn's cut: the run comes in over 620's pose) */
             memcpy(from, cur, sizeof cur);
             /* an action fading out goes on playing under what comes in (Havok's easing-out controls); a frozen last
              * pose under the run made the feet glide with the body for the whole fade (a run after the large turn's
@@ -712,6 +943,7 @@ void player_draw(const Player *p)
         }
     }
     last_anim = key >= 0 ? anim : -1, last_t = t, last_loop = loop;
+    stop_w = clips && p->lb[p->nlb - 1].kind == 0 ? p->lb[p->nlb - 1].w : 0;
     fade += fade_len > 0 ? p->frame_dt / fade_len : 1;
     if (key >= 0) {  /* an action: over the controls fading out under it, weight-normalised */
         under_step(p->frame_dt);
@@ -735,31 +967,10 @@ void player_draw(const Player *p)
         memcpy(draw_from, fade < 1 ? from : target, sizeof draw_from), memcpy(draw_target, target, sizeof draw_target);
         draw_w = fade < 1 ? smooth01(fade) : 1;
     }
-    /* upper-body layer (guard poses, ESD layer 4): its pose replaces the Spine bone and every bone below it,
-     * faded in / out over the c1_4 blend time of the guard states (0.1 s) */
-    static BoneLocal ovl[MAX_BONES], mixed[MAX_BONES];
-    static unsigned char upper[MAX_BONES], upper_ok;
-    static float ovl_w;
-    static int ovl_last = -1;
-    if (!upper_ok) {
-        for (int i = 0; i < SK_BONES && i < MAX_BONES; i++)
-            upper[i] = i == SK_SPINE || (sk_parent[i] >= 0 && upper[(int)sk_parent[i]]);
-        upper_ok = 1;
-    }
-    if (ovl_last >= 0 && (ovl_last >= ANIM_COUNT || anims[ovl_last].id < 0))
-        ovl_last = -1, ovl_w = 0;  /* (its set was unloaded during the fade-out) */
-    if (p->ovl_anim >= 0)
-        ovl_last = p->ovl_anim;
-    ovl_w += (p->ovl_anim >= 0 ? 1 : -1) * p->frame_dt / 0.1f;
-    ovl_w = ovl_w < 0 ? 0 : ovl_w > 1 ? 1 : ovl_w;
-    if (ovl_w > 0 && ovl_last >= 0 && SK_SPINE >= 0) {
-        model_sample(model_anim(anims[ovl_last].id), p->ovl_anim >= 0 ? p->ovl_t : anims[ovl_last].length,
-                     anims[ovl_last].loop || p->ovl_loop, ovl);
-        model_blend(cur, ovl, ovl_w, mixed);
-        for (int i = 0; i < SK_BONES && i < MAX_BONES; i++)
-            if (upper[i])
-                cur[i] = mixed[i];
-    }
+    /* the upper-body layer over it (standing: on the whole body) */
+    const struct LocoClip *lm = p->nlb ? &p->lb[p->nlb - 1] : 0;
+    layer_pose(p, key < 0 && (!lm || lm->kind == 0) && !p->loco_pending, key >= 0, cur);  /* (a start's loop is a frame
+                                                                                            * behind the stick) */
     /* foot placement on the drawn pose (a copy: cur is the next frame's fade base) */
     static BoneLocal drawn[MAX_BONES];
     memcpy(drawn, cur, sizeof drawn);

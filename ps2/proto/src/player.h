@@ -89,7 +89,9 @@ typedef struct Player {
     int ovl_anim;          /* ANIM_* or -1 */
     float ovl_t;
     int ovl_loop;
-    int ovl_missing;       /* the ESD asked for an upper-body anim DSR's archives do not have (a00 30 / 42 / 90) */
+    float ovl_blend;       /* its fade-in: the anim's TAE 16 time, else the command's argument */
+    int ovl_was;           /* it played last frame (its end brings the idle in from its start) */
+    int ovl_missing;       /* the ESD asked for an upper-body anim this build does not carry */
     int ovl_cmd;           /* ESD command that started it: 3 (c1_3, ends f0) or 4 / 13 (end f1) */
     int motion_mode;       /* c1_109 (chr+0x270): 11 in every guard state of group 1 */
     int guarding;          /* guard up: an upper-body guard anim in motion mode 11 */
