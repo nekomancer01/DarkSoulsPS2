@@ -84,16 +84,17 @@ def chunk_range(ch, end, a, b):
     offset, where mapres.bin's streams area ends) when that falls between the colour stream's start and it (narrow
     streams). Keep in step with the C"""
     lo, hi = None, 0
+    start = lambda k: ch[k][4] - (0 if ch[k][3] & 0x8000 else 16)  # packed (LAY_FOLD): no pos code qword
     for j in range(a, b):
-        tris, nv, pos, col = ch[j][2], ch[j][3], ch[j][4], ch[j][6]
+        tris, nv, pos, col = ch[j][2], ch[j][3] & 0xFF, ch[j][4], ch[j][6]
         if nv:
             e = (col + ((nv * 4 + 15) & ~15) + 16 + tris * 4 + 15) & ~15
         else:
             e = (col + tris * 12 + 15) & ~15
-        cut = ch[j + 1][4] - 16 if j + 1 < len(ch) else end
+        cut = start(j + 1) if j + 1 < len(ch) else end
         if col < cut < e:
             e = cut
-        lo = pos - 16 if lo is None or pos - 16 < lo else lo
+        lo = start(j) if lo is None or start(j) < lo else lo
         hi = max(hi, e)
     return (lo or 0), hi
 

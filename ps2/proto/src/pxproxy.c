@@ -408,6 +408,8 @@ void px_init(PxProxy *p, const float feet[3])
 
 void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, float gm, unsigned st, unsigned mask)
 {
+    if (!(dt > 0))
+        return;  /* (no time: no update; the velocity below divides by dt) */
     if (st & PX_ST_1F2)
         p->f1f3 = 1;  /* (FUN_14031FCA0: +0x1F3 latched while +0x1F2) */
     p->airborne = !p->grounded;  /* FUN_140379880: +0x1F0 = !+0x32 */

@@ -14,7 +14,8 @@
  *   spawn x y z [yaw]       teleport the player onto the collision floor under (x, y, z) (y + 3 .. y - 10 m)
  *   cam yaw pitch           camera yaw / pitch in rad (absolute), held until "cam off"; "cam off" = pad/script stick
  *   pitch p                 camera pitch only (yaw as the last cam / approach set it)
- *   stick mx my             left stick held (-1..1, my > 0 forward); rstick cx cy: right stick
+ *   stick mx my             left stick held (-1..1, my > 0 forward), as the pad reads it: through DSR's radial dead
+ *                           zone (input_move: no move under 0.37, a full move from 0.95); rstick cx cy: right stick
  *   circle 0|1              Circle held / released; r1: one R1 press
  *   pad b [b ...]           one press of pad buttons (start select cross circle square triangle up down left right
  *                           l1 r1 l2 r2) on the next frame, as main.c's pressed mask: Start menu, bonfire menu
@@ -25,7 +26,8 @@
  *                           and flags are not replayed. The script goes on in the frame after the last record
  *   wait s                  wait s game seconds (frames n: wait n frames)
  *   approach obj|x,z d speed  turn the camera at the nearest breakable (obj) or point and walk at `speed` until
- *                           within d m (gives up after 10 s)
+ *                           within d m (gives up after 10 s; speed is a stick magnitude, through the dead zone as
+ *                           stick: 0.6 walks at 0.40)
  *   freeze 0|1              1: player / enemies / objects not updated (render-only; autotest uses it)
  *   stats                   reset the per-segment stats (each shot also resets them)
  *   shot name               marker: world frozen, mailbox shot_seq++ with the name; waits for the host's shot_ack

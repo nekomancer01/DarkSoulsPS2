@@ -72,6 +72,9 @@ def build(subs, cell):
         # 400-599 always slide -> 253, the rest 255; 100-199, the other no-slide class, fit as they are)
         m = s["material"]
         mat = m if 0 <= m < 256 else 254 if 300 <= m < 400 else 253 if 400 <= m < 600 else 255
+        if m in (253, 254):  # a native id the proxy would read as a slide class (pxproxy.c set_material)
+            print(f"export_collision: warning: part {s.get('part')} has material {m}, read as the "
+                  f"{'no-slide' if m == 254 else 'always-slide'} class", file=sys.stderr)
         for t in s["tris"]:
             a, b, c = (vert(p) for p in t)
             if a != b and b != c and a != c:
