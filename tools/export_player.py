@@ -31,13 +31,17 @@ ANIMS = [
     ("FALL_DEATH_LOOP", "a00", 6066, True),
     ("FALL_DEATH_LAND", "a00", 6067, False),
     # The ESD's own fall (group 0): state 14 fall start 1550, state 15 fall loop 1500; landings by fall height f224
-    # and equip load f263: states 31 / 32 / 33 = 1750 / 1755 / 1760 (c1_12; 34 = 1790 and 35 = 1770 not exported); lethal landing
+    # and equip load f263: states 31 / 32 / 33 = 1750 / 1755 / 1760 (c1_12; 35 = 1770 not exported); lethal landing
     # state 97 (f224 >= 20 or HP < 0) = 6070 -> 98 = 6170, state 99 (HP < 0, f224 < 10) = 6073 -> 100 = 6173
     ("ESD_FALL_START", "a00", 1550, False),
     ("ESD_FALL_LOOP", "a00", 1500, True),
     ("ESD_LAND_1750", "a00", 1750, False),
     ("ESD_LAND_1755", "a00", 1755, False),
     ("ESD_LAND_1760", "a00", 1760, False),
+    # a jump's fall (live DSR, the jump over the gap on the crow route): group 0 state 0 -> 13 when f271 (ChrActionFlag
+    # 66, set late in a00 900 and through 1580) = 1580, then 15 at its end; landing with f271 -> state 34 = 1790
+    ("ESD_JUMP_FALL", "a00", 1580, False),
+    ("ESD_LAND_1790", "a00", 1790, False),
     ("ESD_FALL_IMPACT", "a00", 6070, False),
     ("ESD_FALL_IMPACT_END", "a00", 6170, False),
     ("ESD_LAND_DEATH", "a00", 6073, False),
@@ -202,11 +206,17 @@ FLAGS = {4: "RH_ATTACK_CANCEL", 7: "DISABLE_TURNING", 8: "INVINCIBLE", 11: "MOVE
 GRAD_GRAVITY, GRAD_ROOT_REDUCTION = 27, 236
 ITEM_USE = -600  # Window type of TAE 65 (ConsumeCurrentGoods): the moment the quick item takes effect
 EZ_MESSAGE = -300  # Window type of a TAE 231 EzState message n: EZ_MESSAGE - n (SP regen windows use -2 .. -257)
+# "Anim Cancel" ChrActionFlags (DSAnimStudio TAE.Template.DS1): 4 RH Attack, 11 By Movement Key Input, 16 LH Attack,
+# 22 LH Guard, 26 Step Movement, 29 Magic, 31 Item, 32 Generic, 36 First Step RH Attack
+ANIM_CANCEL = {4, 11, 16, 22, 26, 29, 31, 32, 36}
+# Window type at the anim's first AttackBehavior (1) / PCBehavior (307) event: DSR takes the attack's stamina there,
+# not at the anim's start (TECH_DEBT esd-3; live trace: a23 3000's 20 leave at 0.534 s, its event starts at 0.533 s)
+STAMINA_AT = -700
 WARRIOR, LONGSWORD = 3000, 201000
 
 
 WINDOW = Struct("Window", [("type", S16), ("start", FLOAT), ("end", FLOAT)],
-                "type: ChrActionFlag id, or -1 hit, -2 - sp regen %")
+                "type: ChrActionFlag id, or -1 hit, -2 - sp regen %, ITEM_USE, STAMINA_AT, EZ_MESSAGE - n")
 ROOT = Struct("RootSample", [("x", FLOAT), ("z", FLOAT), ("yaw", FLOAT)], "30 fps; forward is -z")
 GRAD = Struct("Grad", [("type", S16), ("start", FLOAT), ("end", FLOAT), ("v0", FLOAT), ("v1", FLOAT)],
               "value ramp from v0 at start to v1 at end: type 27 gravity multiplier, 236 root-motion reduction")
@@ -226,7 +236,9 @@ RECORD = Struct("PlayerData", [
 def HEADER():
     consts = (["/* ChrActionFlag ids (TAE event 0) */"] + [f"#define FLAG_{name} {fid}" for fid, name in FLAGS.items()] +
               [f"#define EZ_MESSAGE ({EZ_MESSAGE})  /* Window type of TAE 231 EzState message n: EZ_MESSAGE - n */",
-               f"#define ITEM_USE ({ITEM_USE})  /* Window type of TAE 65: the quick item takes effect */"] +
+               f"#define ITEM_USE ({ITEM_USE})  /* Window type of TAE 65: the quick item takes effect */",
+               f"#define STAMINA_AT ({STAMINA_AT})  /* Window type: the attack's stamina, at its first "
+               "AttackBehavior / PCBehavior */"] +
               ["", "enum { " + ", ".join(f"ANIM_{c}" for c, *_ in ANIMS) + ", ANIM_COUNT };"])
     names = [("START_END", "start_end", "Warrior END"),
              ("IDLE_BLEND", "idle_blend", "the standing anim a00 0's default blend time (tae_blend)"),
@@ -287,13 +299,32 @@ def main():
             # many anims carry 0 or 2 (damage, guard, items, bonfire).
             length = clip_length(hkx[f"{tfile}_{aid:04d}"])
         wins, stamina, grads = [], 0, []
+        # ChrActionFlag 72 "Knockback Take-Over Time" (DSAnimStudio TAE.Template.DS1), ArgA (f32) 0.09 in c0000's
+        # attacks: DSR applies the anim's Anim Cancel flags that much before their TAE start (live trace, TAE time
+        # anchored on the stamina drop: a23 3000 flag 4 0.767 -> 0.683, a23 3300 1.300 -> 1.217 = the first 60 Hz
+        # frame after start - 0.09; flags 5 / 7 / 56 / 63 / 72 on time; a00 700 / 680, which lack flag 72, open
+        # theirs on time). The code doing it was not found: EMPIRICAL (TECH_DEBT esd-14).
+        lead = max([f32(p[1]) for et, s, e, p in events if et == 0 and p[0] == 72] + [0.0])
         for etype, s, e, p in sorted(events, key=lambda e: e[1]):
             if etype == 0 and 0 < p[0] < 128:  # every ChrActionFlag window (the ESD request model reads ~40 ids)
-                wins.append((p[0], s, e))
+                wins.append((p[0], max(0.0, s - lead) if p[0] in ANIM_CANCEL else s, e))
             elif etype == 1:  # AttackBehavior: AttackType, AttackIndex, BehaviorJudgeID
                 wins.append((-1, s, e))
                 row = beh.get(100000000 + variation * 1000 + p[2])
                 stamina = max(stamina, row[1]["stamina"] if row else 0)
+                if not any(w[0] == STAMINA_AT for w in wins):
+                    wins.append((STAMINA_AT, s, e))
+            elif etype == 307:  # PCBehavior (u16, u16, PCBehaviorType, BehaviorJudgeID): the kick a2x 3100's hit
+                # its stamina is the BehaviorParam_PC row's, as AttackBehavior's (Longsword: 102300410 = 10, a live DSR
+                # trace's cost); the hit itself (a foot dummy poly, not the weapon sweep of the -1 windows) is not
+                # exported yet. PCBehaviorType is a bit set: the kick's is 8; a00's rolls, jumps, falls, landings carry
+                # type 4 with judges 500-504, the common rows (id = judge, variation 0, no stamina): live DSR charges
+                # nothing on the fall anims 1550 / 1500, which the weapon's variation row 102300500 would make 20
+                # (INFERRED from the rows and that trace; the exe's lookup was not read)
+                row = beh.get(p[2] if p[1] & 4 else 100000000 + variation * 1000 + p[2])
+                stamina = max(stamina, row[1]["stamina"] if row else 0)
+                if not any(w[0] == STAMINA_AT for w in wins):
+                    wins.append((STAMINA_AT, s, e))
             elif etype == 225:  # SetSPRegenRatePercent
                 wins.append((-2 - (p[0] & 0xFF), s, e))
             elif etype == 231:  # EzState message to the event Lua (OnCheckEzStateMessage: bonfire 10 / 20 / 30)

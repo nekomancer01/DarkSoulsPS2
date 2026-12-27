@@ -22,11 +22,13 @@ float grad_at(int anim, int type, float t, float none);  /* a TAE ramp's value a
 int esd_action(const Player *p);
 int in_window(int anim, int type, float t);  /* a TAE window of this type is open at t */
 float win_start(int anim, int type);  /* the first window of this type's start, -1 none */
+float esd_f272(void);  /* ESD f272: the equip load 0..1, c1_12's blend weight */
 
 /* player_stamina.c */
 int stamina_max_for(int end);
 void set_stamina(Player *p, int v);
 void stamina_tick(Player *p, int anim, float t, float dt);
+void stamina_due_tick(Player *p);  /* the playing action's cost, at its STAMINA_AT window */
 
 /* player_loco.c */
 void root_at(int anim, float t, float *fwd, float *side);

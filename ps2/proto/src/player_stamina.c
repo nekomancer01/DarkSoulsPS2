@@ -1,5 +1,5 @@
-/* The player's stamina: its maximum by END, the setter, and the per-frame drain and regen (the TAE 225 regen
- * windows, the dash drain and its lockout). */
+/* The player's stamina: its maximum by END, the setter, the attack's cost at its event, and the per-frame drain and
+ * regen (the TAE 225 register, the dash drain and its lockout; notes/MOVEMENT.md, "Stamina"). */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,15 +38,24 @@
 #define DASH_TICK 0.1f
 #define DASH_LOCKOUT 3.0f
 
+/* heavy movement set (load > 50 %; the overloaded set too, not measured over 100 %): live DSR regenerates 3/4 as fast
+ * (a backstep at 9 loads: 44.9 pt/s at 23 %,
+ * 43.7-43.9 at 38-45 %, 33.7-35.2 from 52 to 88 %; where the exe takes it from is not decoded: TECH_DEBT
+ * gameplay-28) */
+#define REGEN_HEAVY 0.75f
+
 /* SetSPRegenRatePercent (TAE 225, written to ctx+0x9C by FUN_14033fd90) windows are exported as type -2 - percent;
- * 100% when none is active (assumed: the per-frame reset was not located) or for anim -1 (idle, not exported) */
+ * 100% when none is active (ASSUMED, TECH_DEBT gameplay-12: the per-frame reset was not located) or for anim -1 (idle,
+ * not exported). The window's end counts as inside (live DSR: the register stays 0 for the window's 60 Hz frames + 1,
+ * regen_step) */
 static float regen_rate(int anim, float t)
 {
     if (anim < 0)
         return 1.0f;
     const AnimData *a = &anims[anim];
     for (int i = 0; i < a->nwin; i++)
-        if (a->win[i].type <= -2 && a->win[i].type > EZ_MESSAGE && t >= a->win[i].start && t < a->win[i].end)
+        if (a->win[i].type <= -2 && a->win[i].type > EZ_MESSAGE && t >= a->win[i].start &&
+            t <= a->win[i].end + 1e-4f)
             return (-2 - a->win[i].type) / 100.0f;
     return 1.0f;
 }
@@ -65,10 +74,39 @@ void set_stamina(Player *p, int v)
     p->stamina = v < STAMINA_FLOOR ? STAMINA_FLOOR : v > p->stamina_max ? p->stamina_max : v;
 }
 
-/* Per-frame stamina, after FUN_14031fca0: dash ticks and the lockout timer, else regen scaled by the playing
- * animation's TAE 225 percent, integer part applied and the fraction carried */
+void stamina_due_tick(Player *p)
+{
+    if (p->stamina_due && p->t >= win_start(p->anim, STAMINA_AT))
+        set_stamina(p, p->stamina - p->stamina_due), p->stamina_due = 0;
+}
+
+/* The TAE 225 regen register (ctx+0x9C), as live DSR keeps it (2026-12-04, frame-exact 60 Hz runs: 680 / 690 / 700 /
+ * 710 / a23 3000-3002, every recording): each 60 Hz frame it is written from the playing anim's TAE at the anim time
+ * one frame back (an action's first frame keeps the value before it: the register goes to 0 one frame after the action
+ * starts), and the stamina update reads the register as the frame before left it. Kept as the percent cut
+ * (p->regen_off, 0 = full) so a zeroed Player regenerates. t: the anim's time at the end of this frame */
+static float regen_step(Player *p, int anim, float t, float sub)
+{
+    const float rate = 1 - p->regen_off;  /* the register as the frame before left it */
+    if (anim < 0)
+        p->regen_off = 0;
+    else if (t - DSR_FRAME > -1e-4f)
+        p->regen_off = 1 - regen_rate(anim, t - DSR_FRAME);
+    return rate * sub;
+}
+
+/* Per-frame stamina, after FUN_14031fca0: dash ticks and the lockout timer, else regen scaled by the TAE 225 register
+ * (regen_step), integer part applied and the fraction carried. The register runs per 60 Hz step (DSR's frame), so a
+ * 30 Hz frame integrates its two DSR frames. t: the anim's time at the end of this frame */
 void stamina_tick(Player *p, int anim, float t, float dt)
 {
+    int steps = (int)(dt / DSR_FRAME + 0.5f);
+    if (steps < 1)
+        steps = 1;
+    const float sub = dt / steps;
+    float regen = 0;
+    for (int i = 0; i < steps; i++)
+        regen += regen_step(p, anim, t - (steps - 1 - i) * sub, sub);
     int dashing = p->state == ST_MOVE && IS_DASH(p->loco);
     if (dashing) {
         p->dash_acc += dt;
@@ -83,8 +121,14 @@ void stamina_tick(Player *p, int anim, float t, float dt)
         p->dash_lock -= dt;
     if (dashing || (p->ctx_1dc & 8))  /* ctx+0x1DC bit 3 (ESD c1_110) also stops regen */
         return;
-    float acc = STAMINA_REGEN * regen_rate(anim, t) * dt + p->regen_acc;
+    float heavy = move_set() >= 2 ? REGEN_HEAVY : 1;
+    float acc = STAMINA_REGEN * heavy * regen + p->regen_acc;
     int n = (int)acc;
     p->regen_acc = acc - n;
     set_stamina(p, p->stamina + n);
+}
+
+int player_regen_pct(const Player *p)
+{
+    return (int)((1 - p->regen_off) * 100 + 0.5f);
 }

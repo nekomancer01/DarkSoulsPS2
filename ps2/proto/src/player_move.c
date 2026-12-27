@@ -77,6 +77,10 @@ void player_stand(Player *p)
     /* no guard raised, hit stop, lock-on, throw or knockback carried to the new spot */
     p->ovl_anim = p->motion_mode = -1, p->guarding = 0, p->hitstop = 0, p->speed = 0, p->lock = 0, p->throw_cc = 0;
     combat_player()->knock_v = 0;
+    p->roll_yaw_set = 0, p->stamina_due = 0, p->sync_b = -1, p->sync_w = 0, p->sync_rate = 1;
+    /* a Circle press from before the stand does nothing here: no armed backstep, roll or jump (a held Circle still
+     * dashes) */
+    p->step_armed = 0, p->step_fired = 1, p->jump_window = 0;
     player_esd_reset(p);  /* both ESD groups back to their start states, no pending requests */
 }
 
@@ -132,6 +136,11 @@ static void land(Player *p, float y)
 
 static PxProxy pxp;
 
+/* the proxy's ChrActionFlag 27 and gravity ramp of the last frame (constrain_px: DSR's character update reads them a
+ * frame late); a fresh proxy starts with neither */
+static unsigned a0_last;
+static float gm_last = 1;
+
 static int pxp_live;  /* pxp follows the player (0: re-seat it at the player's feet first) */
 
 /* how far the player may have been moved since the proxy's last update (an object's box pushing the capsule out,
@@ -149,6 +158,7 @@ static void constrain_px(Player *p, V3 old)
         fabsf(pxp.feet[2] - old.z) > 1e-3f) {  /* a spawn, a respawn, a warp: start afresh there */
         const float at[3] = {old.x, old.y, old.z};
         px_init(&pxp, at);
+        a0_last = 0, gm_last = 1;
         pxp.grounded = !p->airborne;
         if (p->airborne)
             pxp.hvel[0] = p->vel.x, pxp.hvel[1] = p->vel.y, pxp.hvel[2] = p->vel.z;
@@ -167,16 +177,20 @@ static void constrain_px(Player *p, V3 old)
      * multiplier of 0 here: it is +0x1F2 below, which the proxy turns into no gravity and no grounding itself (live
      * DSR, a jump off a ledge: +0x1E4 1.0 through the flag's 6 frames, 0 after them, then the ramp; a 0 during the
      * flag kept the sweep from grounding on the ledge's slanted edge the frame before it) */
-    /* (at 30 Hz the frame's updates read the ramp and the flag once, at the frame's anim time) */
-    const float gm = playing_anim(p) ? grad_at(p->anim, 27, p->t, 1) : 1;
-    /* ChrActionFlag 27 (ctx+0xA0 bit 0x1000) -> +0x1F2 (FUN_14032FC90): the jump's take-off */
-    const unsigned states = (p->ctx_a0 & 0x1000u) ? PX_ST_1F2 : 0;
+    const float gm_now = playing_anim(p) ? grad_at(p->anim, 27, p->t, 1) : 1;
     const PxProxy before = pxp;
     const int was_air = p->airborne;
+    /* ChrActionFlag 27 -> +0x1F2 (FUN_14032FC90), as the character's update reads ctx+0xA0 before this frame's TAE
+     * flags are applied: the last frame's (live DSR, two jumps: the bit on frames 85-90, the proxy's +0x1F2 on 86-91);
+     * +0x1E4 is copied from ctx+0x448 in the same place, so it lags the same frame (the jump's air ramp and its end).
+     * At 30 Hz the frame's first update takes the last frame's, the second this frame's */
     for (int k = 0; k < n; k++) {
         const float w[3] = {dx / n, dy / n, dz / n};
-        px_update(&pxp, w, 0, dt / n, 0, gm, states, COL_SOLID);
+        const unsigned a0 = k == 0 ? a0_last : p->ctx_a0;
+        const float gm = k == 0 ? gm_last : gm_now;
+        px_update(&pxp, w, 0, dt / n, 0, gm, (a0 & 0x1000u) ? PX_ST_1F2 : 0, COL_SOLID);
     }
+    a0_last = p->ctx_a0, gm_last = gm_now;
     if (!pxp.grounded && world_hold(pxp.feet)) {  /* over a world block still loading (src/world.c): wait there */
         pxp = before;
         p->pos = old;

@@ -6,9 +6,10 @@ doesn't, it points to the row in `notes/TECH_DEBT.md`. Facts only (addresses, co
 decompiled code, as everywhere in `notes/`. Read "The decisions behind it" first: the collision set, exact rules on a
 quantized world, and the other choices that explain most remaining differences.
 
-So far this covers the frame (`src/player.c`), the stick and locomotion (`player_loco.c`: walk / run / dash and
-turning) and DSR's character proxy, how a move goes through the map collision (`player_move.c`, and `pxproxy.c` /
-`pxgeom.c` / `pxsolve.c`).
+So far this covers the frame (`src/player.c`), input and the ESD's requests (`player.c`, `player_esd.c`), locomotion
+(`player_loco.c`: walk / run / dash and turning), DSR's character proxy, how a move goes through the map collision
+(`player_move.c`, and `pxproxy.c` / `pxgeom.c` / `pxsolve.c`), jumps, falls and landings, and stamina
+(`player_stamina.c`).
 
 ## Evidence labels
 
@@ -115,10 +116,13 @@ them. A concession like the grid is a row in `TECH_DEBT.md`, so it can be revisi
 DSR's frame, as the port runs it (`player_update`):
 
 1. **Input** → the pad's requests (roll, dash, jump, attack slots).
-2. **Animations step**: the playing action's root motion; the locomotion's clips (walk / run / dash and the blend
+2. **The character's update** (`FUN_14031FCA0`, READ): stamina and regen, and the proxy's states from the *last*
+   frame's ESD context (below). The port doesn't run it as a step of its own: it keeps DSR's results by reading those
+   values a frame back (the regen register in `player_stamina.c`, the proxy's flag and ramp in `player_move.c`).
+3. **Animations step**: the playing action's root motion; the locomotion's clips (walk / run / dash and the blend
    between them).
-3. **The proxy**: the frame's move goes through the character proxy, one update per 60 Hz step (two per 30 Hz frame).
-4. **The ESD steps last** (`esd_step`): it sees this frame's proxy (on the ground or not) and decides what the next
+4. **The proxy**: the frame's move goes through the character proxy, one update per 60 Hz step (two per 30 Hz frame).
+5. **The ESD steps last** (`esd_step`): it sees this frame's proxy (on the ground or not) and decides what the next
    frame plays.
 
 Why this order:
@@ -130,6 +134,9 @@ Why this order:
   distance on its first frame. With the ESD last this falls out: the loop moved before the ESD started the roll.
 - **Nothing of an ended action moves twice** (LIVE): on the frame the ESD ends a roll cancelled into a run, DSR moves
   1.62 m/s; the ESD stepping first moved 3.26 (the action's last step plus its fade's first).
+- **The character's update reads the last frame's ESD context** (LIVE): ChrActionFlag 27 is on in the context on
+  frames 85-90 of a running jump, the proxy's jump state (+0x1F2) on 86-91; the gravity multiplier (+0x1E4, copied
+  from ctx+0x448 in the same function) lags the same frame. The stamina regen register (TAE 225) behaves the same way.
 
 Kept by hand, each because DSR's recordings show it (`player.c`, `player_esd.c`):
 
@@ -144,9 +151,24 @@ clip 1.667 s, TAE to 2.367 s). The death anims keep the TAE's length: the respaw
 
 ## Input
 
+The pad becomes requests in the pad manipulator `FUN_140398920` (READ), which the ESD then reads (f100 / f102 / f108).
+
 - **Stick**: a radial dead zone of 0.37, the magnitude rescaled to reach 1 at 0.95 (READ `FUN_1401AD530`; LIVE: no
   move at 0.35, a walk from 0.40). The stick's heading uses the camera of the frame before (LIVE: DSR moves the
   character before its camera).
+- **Circle**: released before 0.4 s (CONST `0x141A2C0A0`) = roll or backstep; held longer = dash. The roll goes the way
+  of the stick over the release frame and the 4 DSR frames before it, as a maximum decayed 0.9 per frame (LIVE, 23
+  frame-locked recordings); without a stick there, a backstep only if the stick was within the 0.45 box at the press
+  (CONST `0x141A2C09C`). An armed backstep also fires 8 frames after the press while Circle is held (CONST
+  `0x141A2C0B4`, 0.12 s). The roll is registered with stamina > 9 (READ).
+- **The running jump**: Circle released while dashing (WalkAnim's dash timer over 0.3 s, CONST `0x1412E9AAC`) opens a
+  0.2 s window (CONST `0x3E4CCCCD` at manipulator +0x340), counted down from the release frame. A press inside it
+  requests the jump on the *next* frame: the button's hold time (+0x260) is added at the end of the manipulator's
+  update and the jump wants it above 0 (READ; LIVE: pressed on one frame, anim 900 on the next).
+- **The request model** (Key Input / Anim Cancel windows from the TAE's ChrActionFlags, latches, the stamina gate) is
+  `FUN_140388020` / `FUN_140388790` / `FUN_140340580` (READ; `player_esd.c`). The windows are read at the anim time the
+  frame reaches (LIVE: an R1 pressed on the frame its Key Input window opens is buffered). In attacks carrying
+  ChrActionFlag 72, the Anim Cancel windows open its ArgA (0.09 s) early (LIVE; EMPIRICAL: esd-14).
 
 ## Locomotion (walk / run / dash, turning)
 
@@ -238,6 +260,34 @@ the animation; the proxy carries the take-off velocity under a reduced gravity.
 - **The sweep** under +0x1F3 starts at the capsule's centre (0.75 m up, READ `FUN_140879390`) and grounds only with the
   states clear and +0x1E4 back at 1; grounding clears +0x1F3. While +0x1E4 < 1 the character counts as on the ground
   (READ `FUN_1402BC4D0`), so the fall height is counted from the end of the ramp.
+- **Timing**: the proxy reads the flag and the ramp a frame late ("The frame"); at 30 Hz the frame's first update
+  takes the last frame's, the second this frame's.
+- **The fall and landing** are the ESD's: from the jump, group 0 state 13 (a00 1580) when f271 (ChrActionFlag 66, set
+  late in a00 900 and through 1580) is on, landing in state 34 (a00 1790) (CONST `c0000.esd`).
+- **Checked over a gap** (LIVE: the crow route's jump in the Firelink ruins): a dash-jump off a grass ledge, 6 frames
+  of +0x1F2, the ramp, a 5 m fall past a broken column onto a beam. The port: take-off, flight, fall animation and
+  landing on DSR's frames, the path within 3 cm.
+
+## Falls and landings
+
+- Airborne (the proxy not grounded) with ChrActionFlag 51 off: ESD group 0 state 14 (a00 1550), then 15 (the 1500
+  loop) (CONST; f200 READ `FUN_140386850`). Landing by f224 (the height fallen, READ `FUN_14037AC30`) and f263 (equip
+  load %): states 31 / 32 / 33 (a00 1750 / 1755 / 1760; 1755 and 1760 a pair weighted by load through `c1_12`, READ
+  `FUN_1403607B0`, the pair time-synced to its weighted length, LIVE), lethal 97 / 99.
+- Fall damage: max HP × the exe's rate (READ `FUN_1402DF3A0`: 0 under 5 m, (h / 20)² × an equip factor, lethal at 20
+  m). That the rate scales max HP is ASSUMED (combat-1).
+
+## Stamina
+
+- Costs are the ESD's own (`c1_1001`: roll −30, backstep −20, jump −30; CONST); an attack's from BehaviorParam_PC,
+  taken at the anim's first AttackBehavior / PCBehavior event (CONST; LIVE: a23 3000's 20 leave at 0.534 s, its event
+  at 0.533 s). PCBehavior events of type 4 (rolls, jumps, falls, landings) read the common rows: no stamina.
+- Regen 45/s (CONST `0x141A2BE40`) × the TAE 225 percent (ctx+0x9C), the fraction carried (READ `FUN_14031FCA0`); the
+  register is written from the anim's TAE one frame back and read as the frame before left it (LIVE, every roll /
+  backstep / attack recorded). ×0.75 in the heavy movement set (EMPIRICAL: gameplay-28).
+- Dash: −1 per 0.1 s, no regen; running dry locks the dash for 3 s (CONST `0x141A2BC28` / `0x141A2BC2C`).
+- DSR's own carried fraction is not repeatable: its two runs of the same recording disagree on integer stamina in 58
+  of 276 recordings (LIVE). A one-tick difference in the regen restart is inside DSR's own spread.
 
 ## Known differences
 
@@ -250,3 +300,7 @@ the animation; the proxy carries the take-off velocity under a reduced gravity.
 | collision-20 | Moving platforms (keyframed object bodies, the Firelink lift) are not in the port's proxy |
 | collision-21 | The proxy's cost on the EE: pressed into a concave crease, Havok's 10 integrate iterations every update |
 | gameplay-23 | The frame after the quick turn 640 ends: DSR still moves 1.26 m/s, the port 0.62 |
+| esd-14 | The Anim Cancel lead of attacks with ChrActionFlag 72: EMPIRICAL, its code not found |
+| gameplay-28 | Heavy-load regen ×0.75: EMPIRICAL |
+| combat-1 | Fall damage scaled by max HP: ASSUMED |
+| gameplay-12 | Regen at 100 % between TAE 225 windows: ASSUMED (the register's reset was not found) |
