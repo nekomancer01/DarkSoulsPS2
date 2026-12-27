@@ -103,6 +103,8 @@ int pack_req_read(Pack *p, unsigned offset, void *dst, unsigned bytes)
 int pack_req_read_first(Pack *p, unsigned offset, void *dst, unsigned bytes) { return pack_req_read(p, offset, dst, bytes); }
 int pack_req_done(int t, int *result) { (void)t, *result = last_res; return 1; }
 void pack_req_cancel(int t) { (void)t; }
+/* every read here completes at once, so nothing is ever in flight: gone now, as pack.c answers a request not yet sent */
+int pack_req_cancel_async(int t) { (void)t; return 1; }
 int pack_read_async(Pack *p, unsigned offset, void *dst, unsigned bytes) { return pack_req_read(p, offset, dst, bytes); }
 int pack_async_done(int *result) { *result = last_res; return 1; }
 void pack_async_wait(void) {}
