@@ -34,6 +34,9 @@ approach -26.9,5.5 0.8 1
 approach -32.5,1.8 0.8 1
 approach -36.6,-0.8 0.8 1
 approach -42.6,-4.5 0.8 1
+# (round the aqueduct wall's crease: two contact planes 8 deg apart, where the character proxy's solver stops a
+# straight walk)
+approach -43.9,-5.4 0.8 1
 approach -44.8,-8.4 0.8 1
 approach -48.9,-11.0 0.8 1
 # through the aqueduct doorway into the Burg (stuck in front of its co-op checkpoint wall 1011994 until event.c
@@ -223,6 +226,8 @@ approach -48.9,-11.0 0.8 1
 # world_walk.txt; EVT 11010609 repeats once a second from the Parish on): step through
 spawn -44.8 -32.6 -8.4 0.8
 wait 0.5
+# (round the aqueduct wall's crease, coming back)
+approach -43.0,-7.2 0.8 1
 approach -42.6,-4.5 0.8 1
 spawn -36.6 -32.9 -0.8 0.6
 wait 0.5

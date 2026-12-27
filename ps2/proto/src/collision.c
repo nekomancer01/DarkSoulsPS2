@@ -510,7 +510,6 @@ static float closest_seg_tri(const float *p, const float *q, const float *a, con
 }
 
 float col_wall_ny = COL_WALKABLE_NY;
-int col_ride = 0;
 
 /* Capsule axis heights (push1): p0y .. p1y, radius r around it */
 static inline void capsule_axis(const float pos[3], float r, float height, float step, float *p0y, float *p1y)
@@ -539,8 +538,6 @@ static int push_tri(float pos[3], float *p0, float *p1, float *lo, float *hi, fl
     if (d2 >= r * r)
         return 0;
     float dx = cs[0] - ct[0], dz = cs[2] - ct[2], dist = sqrtf(d2), hl = sqrtf(dx * dx + dz * dz);
-    if (col_ride && dist > 1e-4f && cs[1] - ct[1] >= col_wall_ny * dist)
-        return 0; /* col_ride: a contact under the capsule within the slope limit is ground it rides over, not wall */
     if (hl < 1e-4f) {
         /* segment touches/crosses the triangle: push along the horizontal normal, towards the side the capsule axis
          * is on */
@@ -1045,6 +1042,119 @@ int col_floor(float x, float z, float y_top, float y_bottom, unsigned mask, ColH
     return found;
 }
 
+/* ---- the ground sweep: a sphere cast straight down (DSR's FUN_1402BCB00) ---- */
+typedef struct {
+    float x, z, clo, chi, r;  /* the centre's path x / z, its top and bottom height, the radius */
+    float best, ct[3];        /* the highest centre height touching, and the touched point */
+    int found, tri, block, filter, material;
+} SphQ;
+static float sph_d2(const SphQ *q, float cy, const float *a, const float *b, const float *c, float *ct)
+{
+    const float p[3] = {q->x, cy, q->z};
+    float cs[3];
+    return closest_seg_tri(p, p, a, b, c, cs, ct);
+}
+/* the highest centre height on the path at which the sphere touches the triangle (> q->best) */
+static void sph_tri(SphQ *q, const float *a, const float *b, const float *c, int tri, int block, int filter,
+                    int material)
+{
+    const float r2 = q->r * q->r;
+    float ct[3], cs[3];
+    const float top[3] = {q->x, q->chi, q->z}, bot[3] = {q->x, q->clo, q->z};
+    if (closest_seg_tri(bot, top, a, b, c, cs, ct) > r2)
+        return;  /* the path never comes within r of it */
+    float hit = cs[1];
+    if (q->found && q->chi <= q->best)
+        return;
+    if (sph_d2(q, q->chi, a, b, c, ct) <= r2) {
+        if (ct[1] >= q->chi - 1e-4f)
+            return;  /* touching it at the start above or level with its centre, moving down leaves it (the distance
+                      * along the path is convex): a linear cast reports only what it moves into */
+        hit = q->chi;  /* touching at the start (the exe's cast reports it there too) */
+    } else {
+        float lo = cs[1], hi = q->chi;  /* lo touches, hi does not: the boundary between them */
+        for (int i = 0; i < 18; i++) {
+            const float m = (lo + hi) * 0.5f;
+            if (sph_d2(q, m, a, b, c, ct) <= r2)
+                lo = m;
+            else
+                hi = m;
+        }
+        hit = lo;
+    }
+    if (q->found && hit <= q->best)
+        return;
+    sph_d2(q, hit, a, b, c, ct);
+    q->best = hit, memcpy(q->ct, ct, sizeof q->ct), q->found = 1;
+    q->tri = tri, q->block = block, q->filter = filter, q->material = material;
+}
+static int sph_cb(ColBlock *cb, const Frag *f, const unsigned char *t, unsigned g, void *u)
+{
+    SphQ *q = u;
+    float a[3], b[3], c[3];
+    tri2(cb, f, t, a, b, c);
+    sph_tri(q, a, b, c, (int)g, (int)(cb - blk), cb->pat[t[3]] & 0xff, cb->pat[t[3]] >> 8);
+    return 0;
+}
+static void sph_query(SphQ *q, const float lo[3], const float hi[3], unsigned mask);
+int col_sphere_floor(float x, float z, float y_top, float y_bottom, float r, unsigned mask, ColHit *hit)
+{
+    SphQ q = {x, z, y_bottom + r, y_top + r, r, 0, {0, 0, 0}, 0, -1, -1, 0, 0};
+    const float lo[3] = {x - r, y_bottom, z - r}, hi[3] = {x + r, y_top + 2 * r, z + r};
+    sph_query(&q, lo, hi, mask);
+    if (!q.found)
+        return 0;
+    if (hit) {
+        float n[3] = {x - q.ct[0], q.best - q.ct[1], z - q.ct[2]};
+        const float l = sqrtf(dot3(n, n));
+        if (l > 1e-6f)
+            n[0] /= l, n[1] /= l, n[2] /= l;
+        else
+            n[0] = 0, n[1] = 1, n[2] = 0;
+        memcpy(hit->n, n, sizeof hit->n);
+        hit->y = q.best - r, hit->t = 0, hit->tri = q.tri, hit->block = q.block;
+        hit->hit_filter = q.filter, hit->material = q.material;
+    }
+    return 1;
+}
+static void sph_query(SphQ *q, const float lo[3], const float hi[3], unsigned mask)
+{
+    for (int b = 0; b < COL_BLOCKS; b++) {
+        ColBlock *cb = &blk[b];
+        if (!box_hits(cb, lo, hi))
+            continue;
+        if (cb->h2) {
+            each_tri2(cb, lo, hi, mask, sph_cb, q, lo, hi);
+            continue;
+        }
+        const Header *hdr = cb->hdr;
+        if (!hdr)
+            continue;
+        int ix0, iz0, ix1, iz1;
+        cell_index(cb, lo[0], lo[2], &ix0, &iz0);
+        cell_index(cb, hi[0], hi[2], &ix1, &iz1);
+        ix0 = ix0 < 0 ? 0 : ix0, iz0 = iz0 < 0 ? 0 : iz0;
+        ix1 = ix1 >= (int)hdr->gw ? (int)hdr->gw - 1 : ix1, iz1 = iz1 >= (int)hdr->gd ? (int)hdr->gd - 1 : iz1;
+        next_stamp(cb);
+        for (int iz = iz0; iz <= iz1; iz++)
+            for (int ix = ix0; ix <= ix1; ix++) {
+                const unsigned k = iz * hdr->gw + ix;
+                for (unsigned j = cb->cells[k]; j < cb->cells[k + 1]; j++) {
+                    const unsigned ti = cb->list[j];
+                    if (cb->stamp[ti] == cb->cur_stamp)
+                        continue;
+                    cb->stamp[ti] = cb->cur_stamp;
+                    const Tri *t = &cb->tris[ti];
+                    if (!(mask >> t->hit_filter & 1) || TRI_OFF(cb, ti))
+                        continue;
+                    float a[3], bb[3], c[3];
+                    tri_verts(cb, t, a, bb, c);
+                    sph_tri(q, a, bb, c, (int)ti, b, t->hit_filter, t->material);
+                }
+            }
+    }
+}
+
 int col_floor_block(int b, float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit)
 {
     ColHit h;
@@ -1067,6 +1177,60 @@ int col_push_capsule(float pos[3], float r, float height, float step, unsigned m
             contacts += push1(&blk[b], pos, r, height, step, mask);
     }
     return contacts;
+}
+
+typedef struct { ColTriFn fn; void *u; int block; } EachTri;
+static int each_tri_adapt(ColBlock *c, const Frag *f, const unsigned char *t, unsigned gid, void *u)
+{
+    const EachTri *e = u;
+    ColTri ct;
+    tri2(c, f, t, ct.a, ct.b, ct.c);
+    ct.tri = (int)gid, ct.block = e->block;
+    ct.hit_filter = c->pat[t[3]] & 0xff, ct.material = c->pat[t[3]] >> 8;
+    return e->fn(&ct, e->u);
+}
+
+int col_each_tri(const float lo[3], const float hi[3], unsigned mask, ColTriFn fn, void *u)
+{
+    for (int b = 0; b < COL_BLOCKS; b++) {
+        ColBlock *cb = &blk[b];
+        if (!box_hits(cb, lo, hi))
+            continue;
+        if (cb->h2) {
+            EachTri e = {fn, u, b};
+            if (each_tri2(cb, lo, hi, mask, each_tri_adapt, &e, lo, hi))
+                return 1;
+            continue;
+        }
+        const Header *hdr = cb->hdr;  /* a v1 file (the exporter's COL_V1=1): its cells, as sph_query walks them */
+        if (!hdr)
+            continue;
+        int ix0, iz0, ix1, iz1;
+        cell_index(cb, lo[0], lo[2], &ix0, &iz0);
+        cell_index(cb, hi[0], hi[2], &ix1, &iz1);
+        ix0 = ix0 < 0 ? 0 : ix0, iz0 = iz0 < 0 ? 0 : iz0;
+        ix1 = ix1 >= (int)hdr->gw ? (int)hdr->gw - 1 : ix1, iz1 = iz1 >= (int)hdr->gd ? (int)hdr->gd - 1 : iz1;
+        next_stamp(cb);
+        for (int iz = iz0; iz <= iz1; iz++)
+            for (int ix = ix0; ix <= ix1; ix++) {
+                const unsigned k = iz * hdr->gw + ix;
+                for (unsigned j = cb->cells[k]; j < cb->cells[k + 1]; j++) {
+                    const unsigned ti = cb->list[j];
+                    if (cb->stamp[ti] == cb->cur_stamp)
+                        continue;
+                    cb->stamp[ti] = cb->cur_stamp;
+                    const Tri *t = &cb->tris[ti];
+                    if (!(mask >> t->hit_filter & 1) || TRI_OFF(cb, ti))
+                        continue;
+                    ColTri ct;
+                    tri_verts(cb, t, ct.a, ct.b, ct.c);
+                    ct.tri = (int)ti, ct.block = b, ct.hit_filter = t->hit_filter, ct.material = t->material;
+                    if (fn(&ct, u))
+                        return 1;
+                }
+            }
+    }
+    return 0;
 }
 
 int col_ray(const float from[3], const float to[3], unsigned mask, ColHit *hit)

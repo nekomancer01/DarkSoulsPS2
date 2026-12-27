@@ -51,6 +51,11 @@ extern int col_contacts;
 /* Highest triangle of `mask` under (x, z) whose surface lies in [y_bottom, y_top] (ray cast straight down from
  * y_top). Vertical triangles are ignored. Returns 1 and fills hit (may be NULL) when found. */
 int col_floor(float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
+/* The ground under a sphere of radius r lowered straight down at (x, z), its bottom from y_top to y_bottom: hit->y is
+ * where its bottom rests, hit->n the contact normal (from the touched point to the centre: a slope's own normal on a
+ * face, tilted on an edge). The shape of the proxy's ground sweep (FUN_1402BCB00), for placing a test spawn where the
+ * sweep would hold it (testscript.c); the proxy's own sweep is pxproxy.c's cast */
+int col_sphere_floor(float x, float z, float y_top, float y_bottom, float r, unsigned mask, ColHit *hit);
 /* col_floor in one world block's collision only (map.c: each block's draw groups follow its own part under the player) */
 int col_floor_block(int block, float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
 
@@ -58,14 +63,9 @@ int col_floor_block(int block, float x, float z, float y_top, float y_bottom, un
  * horizontally only, so the caller's move slides along walls. The capsule spans pos.y + step .. pos.y + height
  * (radius r, rounded ends): anything lower than `step` (stairs, kerbs) is left to col_floor.
  * Returns the number of contacts resolved (0 = was free). */
-/* The normal.y below which col_push_capsule / col_move treat a triangle as wall (default COL_WALKABLE_NY). The
- * player's character proxy sets its own while it moves (player_move.c PROXY_WALL_NY: hkpCharacterProxyCinfo
- * maxSlope). */
+/* The normal.y below which col_push_capsule / col_move treat a triangle as wall (default COL_WALKABLE_NY). (The
+ * player moves through its own character proxy, pxproxy.c, with Havok's maxSlope; col_move is the enemies'.) */
 extern float col_wall_ny;
-/* col_ride (player_move.c while its proxy moves): a triangle the capsule touches from above, whose contact normal
- * (from the touching point to the capsule axis) is within col_wall_ny of up, does not push: the capsule rides over
- * that edge as Havok's character proxy treats a contact within maxSlope as ground. */
-extern int col_ride;
 int col_push_capsule(float pos[3], float r, float height, float step, unsigned mask);
 
 /* Move feet `pos` by the horizontal (dx, dz) in substeps of at most r / 2, pushing out after each: tunnel-free wall
@@ -81,6 +81,18 @@ int col_walk(float pos[3], float dx, float dz, float r, float height, float step
 /* Segment from -> to against triangles of `mask` (two-sided). Returns 1 with the nearest hit (hit->t in [0, 1]).
  * Camera: eye = from + (to - from) * max(0, t - margin / length). */
 int col_ray(const float from[3], const float to[3], unsigned mask, ColHit *hit);
+
+/* Every triangle of the loaded blocks that may touch box [lo, hi] (its cells overlap the box; a hit test must still
+ * follow), with mask's hit filters and not switched off by an event: fn gets its vertices (as the block's format
+ * decodes them), v1 number, block, hit filter and material; nonzero from fn stops the walk (returned). For the
+ * character proxy's queries (pxproxy.c), which test every triangle themselves as Havok does. */
+typedef struct {
+    float a[3], b[3], c[3];
+    int tri, block;
+    unsigned char hit_filter, material;
+} ColTri;
+typedef int (*ColTriFn)(const ColTri *t, void *u);
+int col_each_tri(const float lo[3], const float hi[3], unsigned mask, ColTriFn fn, void *u);
 
 /* Player capsule (NpcParam hitRadius / hitHeight) and step limits used by the prototype */
 #define COL_PLAYER_R 0.4f

@@ -36,6 +36,9 @@ approach -26.9,5.5 0.8 1
 approach -32.5,1.8 0.8 1
 approach -36.6,-0.8 0.8 1
 approach -42.6,-4.5 0.8 1
+# (round the aqueduct wall's crease: two contact planes 8 deg apart, where the character proxy's solver stops a
+# straight walk)
+approach -43.9,-5.4 0.8 1
 approach -44.8,-8.4 0.8 1
 approach -48.9,-11.0 0.8 1
 shot aqueduct_out
@@ -64,6 +67,8 @@ approach -57.6,-16.4 0.8 1
 approach -53.2,-13.7 0.8 1
 approach -48.9,-11.0 0.8 1
 approach -44.8,-8.4 0.8 1
+# (round the aqueduct wall's crease, coming back)
+approach -43.0,-7.2 0.8 1
 approach -42.6,-4.5 0.8 1
 approach -36.6,-0.8 0.8 1
 shot aqueduct_back

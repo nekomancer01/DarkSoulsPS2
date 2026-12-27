@@ -13,7 +13,7 @@
 /* player.c */
 void start_anim(Player *p, PlayerState st, int anim, int stamina_cost);
 int playing_anim(const Player *p);
-float gravity_scale(const Player *p);
+float grad_at(int anim, int type, float t, float none);  /* a TAE ramp's value at t, `none` outside its windows */
 int esd_action(const Player *p);
 
 /* player_stamina.c */

@@ -19,6 +19,9 @@ shot in_06
 approach -36.6,-0.8 0.8 1
 approach -42.6,-4.5 0.8 1
 shot in_08
+# (round the aqueduct wall's crease: two contact planes 8 deg apart, where the character proxy's solver stops a
+# straight walk)
+approach -43.9,-5.4 0.8 1
 approach -44.8,-8.4 0.8 1
 approach -48.9,-11.0 0.8 1
 shot in_10
@@ -70,6 +73,8 @@ shot out_07
 # world_walk.txt; EVT 11010609 repeats once a second from the Parish on): step through
 spawn -44.8 -32.6 -8.4 0.8
 wait 0.5
+# (round the aqueduct wall's crease, coming back)
+approach -43.0,-7.2 0.8 1
 approach -42.6,-4.5 0.8 1
 shot out_08
 spawn -36.6 -32.9 -0.8 0.6

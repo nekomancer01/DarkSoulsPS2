@@ -102,10 +102,11 @@ typedef struct Player {
     int deaths;            /* deaths so far (HUD) */
     float land_h;          /* height of the latest fall at its landing (ESD f224 once on the ground) */
     int airborne;       /* character proxy in the air (no floor within the step limits) */
-    V3 vel;             /* airborne velocity, m/s: x/z carried from take-off, y from gravity */
+    V3 vel;             /* the character proxy's velocity, m/s (its last update's: airborne, the carry and gravity) */
     float fall_y0;      /* height where the player left the ground (fall distance = fall_y0 - y) */
-    V3 slide;           /* ChrProxy+0x120: slide velocity on ground steeper than 35 deg (player_move.c PROXY_SLIDE) */
+    V3 slide;           /* ChrProxy+0x120: slide velocity on ground steeper than 35 deg (the proxy's, pxproxy.c) */
     float floor_n[3];   /* normal of the floor the proxy stood on last frame (0 0 0 airborne) */
+
     float jump_window;  /* FUN_140398920 +0x340: 0.2 s after releasing Circle while dashing, a new press jumps */
 } Player;
 

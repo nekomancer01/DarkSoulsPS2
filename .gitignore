@@ -74,6 +74,7 @@ gmon.out
 # but never committed. To publish a new note, add a ! line for it here.
 /notes/*
 !/notes/EXE_FINDINGS.md
+!/notes/MOVEMENT.md
 !/notes/PLAYTHROUGH.md
 !/notes/PORTING.md
 !/notes/ROADMAP.md
