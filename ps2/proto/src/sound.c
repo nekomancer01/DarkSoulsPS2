@@ -983,7 +983,10 @@ static int floor_material(const float pos[3])
     ColHit h;
     if (!col_floor(pos[0], pos[2], pos[1] + 0.5f, pos[1] - 1.5f, COL_SOLID, &h))
         return 1;
-    return h.material % 100;  /* ASSUMED: materials >= 100 (101, 102, 201, 301, ...) play their last two digits */
+    /* bytes 254 / 253 are ids 300-399 / 400-599 kept as the proxy's slide classes (export_collision.py); they play
+     * as the 255 they were before */
+    const int m = h.material == 253 || h.material == 254 ? 255 : h.material;
+    return m % 100;  /* ASSUMED: materials >= 100 (101, 102, 201, 301, ...) play their last two digits */
 }
 
 static void cue_fire(const Bank *cb, const SCue *c, unsigned owner, int anim, const float pos[3])
