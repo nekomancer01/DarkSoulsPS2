@@ -671,14 +671,16 @@ def gather(game, map_id):
     banks = dsr_light.draw_banks(game, area)
     probes = dsr_light.load_probes(game, map_id)
     import havok_collision
-    probe_at = dsr_light.ProbeIndex(havok_collision.map_collision(game, map_id)[0], probes,
+    # the probe and spawn lookups below go by collision part name, not by collision.bin's triangles: they read h* (the
+    # detailed set, closer to the drawn mesh) whichever set export_collision.DETAIL exports
+    probe_at = dsr_light.ProbeIndex(havok_collision.map_collision(game, map_id, "h")[0], probes,
                                     {p["name"]: maplight.probe_id(p.get("env_event")) for p in M["parts"] if p["type"] == 5})
     tones = {}
     # the tone map and scattering are global in DSR: the collision part under the player picks the rows (map pieces
     # have none; RenderDoc at the Burg spawn: tone map / ToneCorrect row 11 of the spawn's collision, not the most
     # common row 10). The lit map is baked with the rows of the collision part under the spawn.
     spawn_part, best = None, 1e18
-    for sub in havok_collision.map_collision(game, map_id)[0]:
+    for sub in havok_collision.map_collision(game, map_id, "h")[0]:
         for t in sub["tris"]:
             c = [sum(v[k] for v in t) / 3 for k in range(3)]
             dy = sp[1] - c[1]

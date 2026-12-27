@@ -20,8 +20,9 @@ Sources:
 The cell rules a block must meet (the same ones the hand-set cuts were made by, tools/area.py):
 - a block is a union of xz rectangles of whole 32 m cells; the blocks of one MSB tile its cells with no gap or overlap;
 - its collision fits collision.bin's u16 triangle indices (export_collision.py stops otherwise). The counts here are
-  before the exporters' filters, which only drop triangles (Asylum 65734 here, 65404 exported), so a built block over
-  65535 is a warning (the export is the check) and the automatic cut aims at COL_CUT, under it with a margin.
+  of the high-detail h* set, before the exporters' filters, which only drop triangles (Asylum 65734 here, 65404 on h*).
+  collision.bin holds the low-detail l* set (export_collision.DETAIL), smaller in every block built so far. A built
+  block over 65535 is a warning (the export is the check) and the automatic cut aims at COL_CUT, under it with a margin.
 Reported, not cut by: the enemy roster against area.MAX_ENEMIES (enemy_parts keeps the nearest MAX_ENEMIES of a cropped
 block to its spawn and drops the rest; cutting for it would make one-cell blocks where enemies crowd).
 Automatic cut: the occupied cells' bounding rectangle is split in two along its longer axis (the other one when the

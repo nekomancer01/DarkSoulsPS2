@@ -21,6 +21,18 @@ import gamepath
 import navwalls
 
 SCALE = 1 / 128  # 7.8 mm steps, +-256 m around the origin
+# The collision set the port's characters move on. "l" (LoHit, the low-detail l*.hkx of the map's l<area>.hkxbhd): DSR's
+# character proxy stands on it. Measured in DSR (the player's position read from the running game while standing, the
+# floor of each set sampled at the same x / z), 481 places from 142 recordings at Firelink: off the l* floor by more
+# than 3 cm at 35, more than 10 cm at 4; off the h* floor at 187 and 68. At the spawn's ledge DSR stands 0.12 m inside
+# the h* step, on the l* one; l* turns stairs into ramps, and the Firelink well's rim is 0.65-0.72 m tall on l*,
+# 0.35-0.52 m with notches on h*. "h" (HiHit, the detailed set) was the old choice; ASSUMED to be what DSR's feet IK
+# reads (soulstruct's CollisionHitFilter names HitFilterID 0 "NoHiHitNoFeetIK"). The camera ray reads l* too (ASSUMED:
+# DSR's camera set is not known). Every MSB collision part has both models. Every table numbered by collision.bin's
+# triangles (events.bin ranges, dg.bin, fog rows) reads area_collision() with this default, so they change together.
+# h* is read explicitly by mapgather.py's light probes and spawn tone row (by part name) and by worldmanifest.py's
+# block cuts (triangle counts per cell; the export checks the l* ones).
+DETAIL = "l"
 
 
 def _tri_overlaps_rect(p, x0, z0, x1, z1):
@@ -84,10 +96,11 @@ def build(subs, cell):
 _MEMO = {}  # the last area_collision result (export_map.py asks for it four times per export)
 
 
-def area_collision(game, area, detail="h"):
+def area_collision(game, area, detail=None):
     """havok_collision.map_collision limited to the area's region (tools/area.py): a triangle is kept when one of its
     corners is inside. Shared with export_map.py (fog rows, light probes, visible draw groups). The last result is
     kept for the next call with the same arguments and region (callers must not modify it)."""
+    detail = detail or DETAIL
     key = (game, area, detail, os.environ.get("AREA_BLOCK"), os.environ.get("AREA_RADIUS"), os.environ.get("AREA_SPAWN"),
            os.environ.get("AREA_MAP_RADIUS"))
     if key not in _MEMO:
@@ -102,11 +115,12 @@ def _area_collision(game, area, detail):
     keep = (lambda x, y, z: True) if area_mod.is_whole(area) else \
         area_mod.region(souls.msb1(souls.read(f"{game}/map/MapStudio/{area}.msb")), area)
     # build() drops triangles whose corners meet on its 1/SCALE grid; drop them here too, so the per-triangle tables
-    # of export_map.py (fog rows, dg.bin) number triangles like collision.bin (Burg: 42220 -> 42129)
+    # of export_map.py (fog rows, dg.bin) number triangles like collision.bin (Burg on h*: 42220 -> 42129)
     q = lambda p: tuple(round(c / SCALE) for c in p)
     # the same triangle under both water filters (m18_01: h0399B1 / h0899B1 / h1399B1 / h1699B1 as Water_A 9, the same
     # model again as _0000 parts with Water_B 16, no entity id): collision.c treats 9 and 16 alike (COL_WATER) and no
-    # event can switch such a part, so the second copy is dropped (Asylum 65572 -> 65404 tris, fits the u16 indices)
+    # event can switch such a part, so the second copy is dropped (Asylum on h*: 65572 -> 65404 tris, fits the u16
+    # indices)
     water, seen = (9, 16), set()
     dup = lambda s, t: s["hit_filter"] in water and s["msb"]["entity"] < 0 and frozenset(map(q, t)) in seen
     # walls of one part that seal a doorway another part leaves open (tools/navwalls.py: the Taurus tower's ground
@@ -424,7 +438,7 @@ if __name__ == "__main__":
     game = gamepath.game_dir(sys.argv[1] if len(sys.argv) > 1 else None)
     out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(gamepath.ROOT, "build/gen/collision.bin")
     area = sys.argv[3] if len(sys.argv) > 3 else "m10_02_00_00"
-    detail = sys.argv[4] if len(sys.argv) > 4 else "h"
+    detail = sys.argv[4] if len(sys.argv) > 4 else DETAIL
     subs, missing, unused = area_collision(game, area, detail)
     c = build(subs, float(os.environ.get("CELL", 2)))
     if os.environ.get("COL_V1") != "1":  # DCOL v2 (write_v2), the default; COL_V1=1: the old layout

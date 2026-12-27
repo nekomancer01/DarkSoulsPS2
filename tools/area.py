@@ -136,11 +136,11 @@ BLOCKS = {
     "m11_00_00_00_a": dict(map="m11_00_00_00", spawn_at=(-20.3, 68.4, 719.3), cells=(-4, 20, 1, 24), obj_budget=BLOCK_OBJ_MB),
     "m11_00_00_00_b": dict(map="m11_00_00_00", spawn_at=(-41.0, 50.2, 846.5), cells=(-4, 25, 2, 27), obj_budget=BLOCK_OBJ_MB),
     "m11_00_00_00_c": dict(map="m11_00_00_00", spawn="c0000_0000", cells=(-4, 28, 2, 32), obj_budget=BLOCK_OBJ_MB),
-    # Undead Asylum: the whole MSB in one block (no cells; collision 65404 triangles, just inside collision.bin's u16
-    # indices). DSR loads m18 on its own (no area load list joins it to m10), but its frame is the m10 maps' one: the
-    # Asylum's collision lies at y 68..239 (the cell at 185), Firelink's at y -200..43, the Burg's below 66, under an
-    # overlapping x / z, so it needs no offset (world.bin keeps each block's height range for warps). Spawn = the
-    # first player start (c0000_0000 / _0001 are both the cell the game starts in). Its ConnectCollision parts h0054B1 /
+    # Undead Asylum: the whole MSB in one block (no cells; collision 65404 triangles on h*, just inside collision.bin's
+    # u16 indices; the exported l* set is smaller). DSR loads m18 on its own (no area load list joins it to m10), but its
+    # frame is the m10 maps' one: the Asylum's collision lies at y 68..239 (the cell at 185), Firelink's at y -200..43,
+    # the Burg's below 66, under an overlapping x / z, so it needs no offset (world.bin keeps each block's height range
+    # for warps). Spawn = the first player start (c0000_0000 / _0001 are both the cell the game starts in). Its ConnectCollision parts h0054B1 /
     # h0099B1 (the crow's ledge at the north end) load m10_02 while the player stands on them, as in DSR; the crow
     # event's cutscene warp (EMEVD 2002[04]) then moves the player to Firelink.
     "m18_01_00_00_a": dict(map="m18_01_00_00"),
