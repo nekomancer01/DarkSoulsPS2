@@ -138,7 +138,8 @@ int hand_guard_motion(int h);              /* guardmotionCategory (f278) */
 /* player_bow.c: bows and crossbows (the ammo, the shot) */
 int bow_no_ammo(const Player *p, int sel);  /* ESD f245(sel): the hand's bow / crossbow has no usable ammo */
 int bow_turning(const Player *p);           /* ESD f259 / f260: a turn in place (TurnAnim) playing */
-void bow_events(Player *p);                 /* the playing anims' TAE ammo swap events, once per play */
+void bow_events(Player *p);                 /* the playing anims' TAE ammo swap and hold style events, once per play */
+void player_set_hold(Player *p, int style); /* the hold style (c1_104, TAE 32: player_esd.c) */
 int bow_hand(int h);                        /* the hand holds a bow / crossbow */
 int bow_ammo_slot(const Player *p, int h);  /* the equip slot (EQ_ARROW ..) it shoots from, -1 not a bow */
 int bow_shot_variation(const Player *p, int h);  /* its usable ammo's behaviorVariationId, -1 none */

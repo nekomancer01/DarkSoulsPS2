@@ -139,15 +139,21 @@ static void swap_ammo(Player *p, int slot)
         printf("player: ammo swap %s to slot %d\n", h == HAND_L ? "left" : "right", next);
 }
 
-/* an anim's ammo swap events from its time t on, each once per play (done: the window bits fired) */
+/* an anim's ammo swap (TAE 33) and hold style (TAE 32) events from its time t on, each once per play (done: the window
+ * bits fired) */
 static void anim_events(Player *p, int anim, float t, unsigned *done)
 {
     const AnimData *a = &anims[anim];
     for (int i = 0; i < a->nwin && i < 32; i++) {
         int type = a->win[i].type;
-        if ((*done >> i & 1) || t < a->win[i].start || type > SWITCH_WEAPON || type <= SWITCH_WEAPON - 4)
+        if ((*done >> i & 1) || t < a->win[i].start)
             continue;
-        swap_ammo(p, SWITCH_WEAPON - type);
+        if (type <= SWITCH_WEAPON && type > SWITCH_WEAPON - 4)
+            swap_ammo(p, SWITCH_WEAPON - type);
+        else if (type <= HOLD_STYLE - 1 && type >= HOLD_STYLE - 3)
+            player_set_hold(p, HOLD_STYLE - type);
+        else
+            continue;
         *done |= 1u << i;
     }
 }
@@ -159,7 +165,8 @@ void bow_events(Player *p)
             p->ev_serial = p->anim_serial, p->ev_done = 0;
         anim_events(p, p->anim, p->t, &p->ev_done);
     }
-    /* the upper-body layer (c1_4 on layer 4: the ammo swaps a00 95 / 96): a new anim or a restart re-arms */
+    /* the upper-body layer (c1_4 on layer 4: the ammo swaps a00 95 / 96, the hold changes): a new anim or a restart
+     * re-arms */
     if (p->ovl_anim != p->ovl_ev_anim || p->ovl_t < p->ovl_ev_t)
         p->ovl_ev_done = 0;
     p->ovl_ev_anim = p->ovl_anim, p->ovl_ev_t = p->ovl_t;

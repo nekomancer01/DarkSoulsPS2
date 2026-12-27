@@ -35,6 +35,17 @@ Model *weapres_mesh(int model);
 /* A resident weapon model's dummy poly in the weapon's space (flipped as the mesh): NULL when the model is not
  * resident or has no such dummy */
 const float *weapres_dummy(int model, int id);
+/* The frame a weapon held in the left hand is drawn and hit from: DS1 / DSR turn a right-hand weapon 180 deg about X
+ * and Y on its bone, a left-hand one only about X (DSAnimStudio NewChrAsm.cs, isOldGame: rback / rside, lback / lside).
+ * The models and dummies are exported turned for the right hand (180 deg about Z, export_weapons.py), so the left
+ * hand's bone frame turns 180 deg about its own Y on top: its X and Z columns negated. Without it the shield faced the
+ * body, its grip outward (user report 2026-12-27) */
+static inline void weapres_left_frame(const M34 *bone, M34 *out)
+{
+    *out = *bone;
+    for (int r = 0; r < 3; r++)
+        out->m[3 * r] = -out->m[3 * r], out->m[3 * r + 2] = -out->m[3 * r + 2];
+}
 /* A resident variation's rows, NULL while not loaded */
 const VariationRows *weapres_variation(int variation);
 /* Are the held weapons' entries all resident (their anims, rows and dummies)? While one loads (the first frames after

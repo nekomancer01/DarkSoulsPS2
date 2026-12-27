@@ -614,14 +614,20 @@ static int weapon_bone(const Player *p, int hand)
     return hand == HAND_L ? SK_L_WEAPON : SK_R_WEAPON;
 }
 
-/* Each hand's weapon model (weapres.c: the equipment's, once loaded) on its hand's bone of the drawn pose */
+/* Each hand's weapon model (weapres.c: the equipment's, once loaded) on its hand's bone of the drawn pose; the left
+ * hand's turned as DSR holds a left weapon (weapres_left_frame; by the hand it is equipped in, as DSAnimStudio's slot:
+ * a right-hand bow drawn on L_Weapon keeps the right hand's turn) */
 static void draw_weapons(const Player *p, float (*world)[12], V3 at, int tint)
 {
     for (int h = HAND_R; h <= HAND_L; h++) {
         Model *wm = weapres_mesh(weapres_hand_model(h));
         const int bone = weapon_bone(p, h);
-        if (wm && bone >= 0)
-            mdl_draw_world(wm, (const float (*)[12])&world[bone], at, tint);
+        if (!wm || bone < 0)
+            continue;
+        M34 f = *(const M34 *)world[bone];
+        if (h == HAND_L)
+            weapres_left_frame((const M34 *)world[bone], &f);
+        mdl_draw_world(wm, (const float (*)[12])f.m, at, tint);
     }
 }
 
