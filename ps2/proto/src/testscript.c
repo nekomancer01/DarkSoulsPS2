@@ -35,7 +35,11 @@ volatile TestMailbox test_mb __attribute__((aligned(64))) = {.magic = 0x4D545354
 int test_god;
 
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_BEHIND, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
-       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND };
+       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE };
+
+/* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
+ * read as a huge finite value), so a NaN marker would pass for the yaw, and wrap() (vmath.h) never ends on it */
+#define SPAWN_KEEP_YAW 1e30f
 
 typedef struct {
     unsigned short op, line;
@@ -118,14 +122,15 @@ static int parse(Prog *p, char *text)
         {"kill", C_KILL, 0},
         {"loadscreen", C_LOADSCR, 1},  /* the loading screen held open for n s (src/loading.c), for screenshots */
         {"pad", C_PAD, 0},  /* one press of the named buttons (menus, bonfire): test_pad() */  /* player HP below 0, as EMEVD's kill of the player (event.c OP_KILL): ESD death, respawn */
-        /* game state (save.c save_test_cmd): event flags, souls, items, checks, save / load */
+        /* game state (save.c save_test_cmd): event flags, souls, items, stats, equipment, checks, save / load */
         {"flag", C_GAME, 0}, {"flags", C_GAME, 0}, {"souls", C_GAME, 0}, {"item", C_GAME, 0}, {"check", C_GAME, 0},
-        {"save", C_GAME, 0}, {"load", C_GAME, 0}, {"wipe", C_GAME, 0},
+        {"save", C_GAME, 0}, {"load", C_GAME, 0}, {"wipe", C_GAME, 0}, {"stat", C_GAME, 0}, {"equip", C_GAME, 0},
         /* EMEVD runtime (event.c event_test_cmd): action, expect flag / obj / hit / treasure / x / y / z, warp, trace */
         {"ev", C_EV, 0},
         /* world items (pickup.c pickup_test_cmd): drop NPC X Y Z, expect drops / dialog / shines N, summary */
         {"pickup", C_PICKUP, 0},
         {"snd", C_SND, 0},  /* TEST snd line: sound.c counters (events started / not found / dropped), for muted runs */
+        {"tape", C_TAPE, 0},  /* tape FILE [cam]: a recorded Input per frame (frame.c record format), below */
     };
     int opts = 0, cap = 0, line = 0;
     memset(p, 0, sizeof *p);
@@ -186,10 +191,10 @@ static int parse(Prog *p, char *text)
                     memset(c, 0, sizeof *c);
                     c->op = ops[k].op;
                     c->line = line;
-                    c->a[3] = NAN;  /* spawn without yaw keeps the facing */
+                    c->a[3] = c->op == C_SPAWN ? SPAWN_KEEP_YAW : NAN;  /* spawn without yaw keeps the facing */
                     if (c->op == C_CAM && !strcmp(rest, "off"))
                         c->op = C_CAMOFF;
-                    else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP)
+                    else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP || c->op == C_TAPE)
                         c->text = dupstr(rest, len);
                     else if (c->op == C_GAME)  /* the whole line: 8-digit flag ids do not fit a float */
                         c->text = dupstr(s + used - strlen(word), rest + len - (s + used - strlen(word)));
@@ -268,7 +273,7 @@ static int teleport(Player *pl, float x, float y, float z, float yaw)
     ColHit h;
     int ok = col_floor(x, z, y + 3, y - 10, COL_SOLID, &h);
     pl->pos = v3(x, ok ? h.y : y, z);
-    if (yaw == yaw)
+    if (yaw != SPAWN_KEEP_YAW)
         pl->yaw = yaw;
     pl->vel = v3(0, 0, 0);
     pl->airborne = 0;
@@ -397,11 +402,95 @@ static void seg_reset(void)
     test_mb.seg_chain_map_max = test_mb.seg_chain_chr_max = 0;
 }
 
+/* "tape FILE [cam]": one recorded Input per frame from FILE, a trace in option record's format (frame.c
+ * record_frame: header DSRT version 2 / 3, then a record a frame: word 2-5 sticks, 6 the Input bits, 7 d-pad presses,
+ * 8-9 camera yaw / pitch), resolved as the script's own path (host: unless it names a device). Word 6 bits 9-11 (not
+ * written by the recorder) are Cross / Start / Select presses: Cross is DSR's action button (event_action, as
+ * main.c's pad read), Start / Select go to main.c's pressed mask as "pad" does. With "cam" the camera takes each
+ * frame's yaw / pitch from the tape and the right stick is ignored (a recording of DSR: its own camera, not the
+ * port's, turned the stick into movement); without, the right stick turns the port's own camera. The script waits
+ * on the tape, one record a frame, and goes on in the frame after the last. The tape gives input only: the recorded
+ * dt and flags (frozen frames, a spawn or warp) are not replayed (option fixeddt for the recording's step), the
+ * script's held input is replaced by the tape's, and with cam the camera stays where the tape left it. Tapes come
+ * from option record (record NAME.trace: host:save/NAME.trace) or from a converter writing the same format. */
+typedef struct {
+    unsigned char *data;
+    unsigned rec, n, i;
+} Tape;
+static Tape tape;
+
+static int tape_load(const char *name)
+{
+    char full[160];
+    snprintf(full, sizeof full, "%s%s", strchr(name, ':') ? "" : "host:", name);
+    int fd = fioOpen(full, O_RDONLY);
+    if (fd < 0) {
+        printf("TEST error: tape: cannot open %s\n", full);
+        return 0;
+    }
+    int size = fioLseek(fd, 0, SEEK_END);
+    fioLseek(fd, 0, SEEK_SET);
+    tape.data = size > 24 ? malloc(size) : 0;
+    int got = tape.data ? fioRead(fd, tape.data, size) : -1;
+    fioClose(fd);
+    if (!tape.data || got != size) {  /* (also a failed seek: size -1) */
+        printf("TEST error: tape: %s could not be read\n", full);
+        free(tape.data);
+        tape.data = 0;
+        return 0;
+    }
+    const unsigned *h = (const unsigned *)tape.data;
+    unsigned head = got > 24 && h[1] >= 3 ? 24 : 20;
+    if (h[0] != 0x54525344 || (h[1] != 2 && h[1] != 3) || h[4] < 64 || h[4] > 256) {
+        printf("TEST error: tape: %s is not a trace (DSRT version 2 / 3)\n", full);
+        free(tape.data);
+        tape.data = 0;
+        return 0;
+    }
+    tape.rec = h[4], tape.n = (unsigned)(size - head) / h[4], tape.i = 0;
+    memmove(tape.data, tape.data + head, (size_t)tape.n * tape.rec);
+    printf("TEST tape %s: %u frames\n", full, tape.n);
+    return 1;
+}
+
+/* this frame's record into the script's held input (levels) and mv (one-frame presses); 0 when the tape has ended */
+static int tape_frame(Prog *p, Input *mv, int cam)
+{
+    if (tape.i >= tape.n) {
+        free(tape.data);
+        tape.data = 0;
+        return 0;
+    }
+    const unsigned *u = (const unsigned *)(tape.data + (size_t)tape.i * tape.rec);
+    const float *f = (const float *)u;
+    const unsigned b = u[6];
+    tape.i++;
+    p->held = (Input){0};
+    p->held.raw_x = f[2], p->held.raw_y = f[3];  /* the left stick as read, through the pad's dead zone as main.c's */
+    input_move(f[2], f[3], &p->held.mx, &p->held.my);
+    p->held.circle = b >> 1 & 1, p->held.l1_held = b >> 4 & 1;
+    mv->r1 = b & 1, mv->r1_held = b >> 2 & 1, mv->r2_held = b >> 3 & 1, mv->l2_held = b >> 5 & 1;
+    mv->r3 = b >> 6 & 1, mv->square = b >> 7 & 1, mv->triangle = b >> 8 & 1, mv->dpad = (int)u[7];
+    if (b >> 9 & 1)
+        event_action();
+    if (b >> 10 & 1)
+        pad_pending |= PAD_START;
+    if (b >> 11 & 1)
+        pad_pending |= PAD_SELECT;
+    if (cam)
+        p->cam_on = 1, p->cam_yaw = f[8], p->cam_pitch = f[9];
+    else  /* (the right stick is recorded after its dead zone; input_axis leaves it as it is) */
+        p->held.cx = input_axis(f[4]), p->held.cy = input_axis(f[5]);
+    return 1;
+}
+
 /* Runs commands until one waits; returns 0 when the program has ended */
 static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
 {
     in->r1 = 0;
     for (int guard = 0; p->pc < p->n && guard < 64; guard++) {
+        if (is_script && save_test_busy())  /* stat / equip: wait for the derived values */
+            return 1;
         Cmd *c = &p->cmd[p->pc];
         if (is_script)
             test_mb.line = c->line;
@@ -417,7 +506,10 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_CAM: p->cam_on = 1, p->cam_yaw = c->a[0], p->cam_pitch = c->a[1]; break;
         case C_CAMOFF: p->cam_on = 0; break;
         case C_PITCH: p->cam_on = 1, p->cam_pitch = c->a[0]; break;  /* yaw as last set (cam / approach) */
-        case C_STICK: p->held.mx = c->a[0], p->held.my = c->a[1]; break;
+        case C_STICK:  /* the pad's stick: through the dead zone as main.c's */
+            p->held.raw_x = c->a[0], p->held.raw_y = c->a[1];
+            input_move(c->a[0], c->a[1], &p->held.mx, &p->held.my);
+            break;
         case C_RSTICK: p->held.cx = c->a[0], p->held.cy = c->a[1]; break;
         case C_CIRCLE: p->held.circle = c->a[0] != 0; break;
         case C_R1: in->r1 = 1, in->r1_held = 1; break;
@@ -461,6 +553,17 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_PICKUP: pickup_test_cmd(c->text); break;
         case C_KILL: pl->hp = -1; break;
         case C_LOADSCR: loading_show(c->a[0]); break;
+        case C_TAPE: {
+            char name[128] = "";
+            const int cam = sscanf(c->text, "%127s", name) == 1 && strstr(c->text + strlen(name), "cam") != 0;
+            if (!tape.data && !tape.i && !tape_load(name))
+                break;  /* (error printed) */
+            if (tape_frame(p, in, cam))
+                return 1;
+            tape.i = 0;  /* ended: the next tape command loads again */
+            p->held = (Input){0};
+            break;
+        }
         case C_PAD: pad_pending |= (unsigned short)c->a[0]; break;
         case C_LOOP: p->pc = -1; break;
         case C_PARK:  /* warm start: test_input loads the host's next script (mailbox next / next_seq) */
@@ -489,7 +592,8 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             if (have && dx * dx + dz * dz > c->a[2] * c->a[2] && (p->t += dt) < 10) {
                 p->cam_on = 1;
                 p->cam_yaw = atan2f(dx, dz);
-                in->mx = 0, in->my = c->a[3];
+                in->raw_x = 0, in->raw_y = c->a[3];  /* the stick pushed: through the dead zone as a pad's */
+                input_move(in->raw_x, in->raw_y, &in->mx, &in->my);
                 return 1;
             }
             p->t = 0;
@@ -576,7 +680,7 @@ int test_input(Input *in, Player *pl, float *cam_yaw, float *cam_pitch, float dt
     if (!p)
         return 0;
     Input mv = {0};
-    if (!step(p, &mv, pl, dt, p == &script)) {
+    if (!step(p, &mv, pl, dt, p == &script) && !(p == &script && save_test_busy())) {
         p->done = 1;
         frozen = 0;
         test_mb.state = 2;
@@ -588,7 +692,7 @@ int test_input(Input *in, Player *pl, float *cam_yaw, float *cam_pitch, float dt
     in->r1 = mv.r1, in->r1_held = mv.r1_held;
     in->r2_held |= mv.r2_held, in->l2_held |= mv.l2_held, in->r3 |= mv.r3, in->square |= mv.square, in->dpad |= mv.dpad, in->triangle |= mv.triangle;  /* one-frame presses (r2 / l2 commands) */
     if (mv.my)  /* approach drives the stick itself */
-        in->mx = mv.mx, in->my = mv.my;
+        in->mx = mv.mx, in->my = mv.my, in->raw_x = mv.raw_x, in->raw_y = mv.raw_y;
     if (p->cam_on)
         *cam_yaw = p->cam_yaw, *cam_pitch = p->cam_pitch;
     if (test_frozen())

@@ -10,6 +10,16 @@
 
 #define CAM_WALL (R_NEAR > 0.25f ? R_NEAR + 0.05f : 0.3f)  /* camera margin in front of walls (m) */
 
+float input_axis(float v)
+{
+    return fabsf(v) < 0.18f ? 0 : v;  /* dead zone */
+}
+
+void input_move(float x, float y, float *mx, float *my)
+{
+    *mx = input_axis(x), *my = input_axis(y);  /* each axis on its own */
+}
+
 void cam_input(const Player *pl, const Input *in, float *cam_yaw, float *cam_pitch, float dt)
 {
     *cam_yaw += in->cx * 2.5f * dt;

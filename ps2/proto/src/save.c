@@ -10,6 +10,8 @@
 #include <string.h>
 #include "save.h"
 #include "chrstat.h"
+#include "drb.h"
+#include "items.h"
 #include "flags.h"
 #include "pack.h"
 #include "progress.h"
@@ -548,6 +550,38 @@ static int check(const char *what, long long got, long long want)
     return -1;
 }
 
+/* stat / equip: chrstat_recalc needs itemx.bin, which only boot and the menus hold. Read it a step per frame as the
+ * menus do (a blocking read never finishes in game on the console: the pack jobs advance between frames). A menu
+ * that already holds it is used as it is; one that opens while this reads would share the reader, so test scripts
+ * run stat / equip with no menu open */
+static int stat_recalc, stat_own;
+
+int save_test_busy(void)
+{
+    if (!stat_recalc)
+        return 0;
+    if (!stat_own && items_detail_ready()) {  /* a menu holds it: use it, leave it to the menu */
+        chrstat_recalc();
+        stat_recalc = 0;
+        printf("TEST stat HP %d stamina %d load %.1f/%.0f\n", chr_stats.hp_max, chr_stats.stamina_max,
+               chr_stats.equip_weight, chr_stats.equip_max);
+        return 0;
+    }
+    stat_own = 1;
+    const int r = items_detail_step(ui_alloc, ui_free);
+    if (!r)
+        return 1;
+    if (r > 0)
+        chrstat_recalc();
+    else
+        printf("TEST error stat / equip: itemx.bin not readable (derived values unchanged)\n");
+    items_detail_free();
+    stat_recalc = stat_own = 0;
+    printf("TEST stat HP %d stamina %d load %.1f/%.0f\n", chr_stats.hp_max, chr_stats.stamina_max,
+           chr_stats.equip_weight, chr_stats.equip_max);
+    return 0;
+}
+
 int save_test_cmd(const char *line, const Player *pl)
 {
     char w[16], what[16];
@@ -564,7 +598,25 @@ int save_test_cmd(const char *line, const Player *pl)
         prog.souls = a, progress_touch();
     else if (!strcmp(w, "item") && sscanf(r, "%li %li", (long *)&a, (long *)&b) == 2)
         inv_add(a, (long)b);
-    else if (!strcmp(w, "save"))
+    else if (!strcmp(w, "stat") && sscanf(r, "%15s %lu", what, &a) == 2) {
+        /* stat NAME n: set a stat (e.g. the character of a recorded run of the original game), then the derived
+         * HP / stamina / defence / equip load as a level-up does (player.c takes the new maxima on its next frame) */
+        static const char *const names[ST_COUNT] = {"vit", "att", "end", "str", "dex", "res", "int", "fai"};
+        int i = 0;
+        while (i < ST_COUNT && strcmp(what, names[i]))
+            i++;
+        if (i == ST_COUNT || a < 1 || a > 99)
+            return printf("TEST error stat %s %lu: names vit att end str dex res int fai, 1..99\n", what, a), -1;
+        prog.stats[i] = (u8)a, progress_touch();
+        stat_recalc = 1;  /* save_test_busy: the derived values once itemx.bin is read */
+    } else if (!strcmp(w, "equip") && sscanf(r, "%lu %li", &a, (long *)&b) == 2) {
+        /* equip SLOT id: Progress.equip[SLOT] = param row id (-1 empty), slots in CharaInitParam order (progress.h
+         * EQ_*: 0 L1, 1 R1, 2 L2, 3 R2, 4-7 ammo, 8 helm, 9 armour, 10 gauntlets, 11 legs, 12-13 rings, 14-18 quick) */
+        if (a >= EQ_SLOTS)
+            return printf("TEST error equip slot %lu (0..%d)\n", a, EQ_SLOTS - 1), -1;
+        prog.equip[a] = (s32)(long)b, progress_touch();
+        stat_recalc = 1;
+    } else if (!strcmp(w, "save"))
         return save_write(pl) ? (printf("TEST error save failed (device %d)\n", device), -1) : 0;
     else if (!strcmp(w, "load"))
         return save_load() ? 0 : (printf("TEST error load: no valid save\n"), -1);

@@ -35,8 +35,10 @@ int save_busy(void);  /* a background card write is in progress (for a saving in
 int save_write(const Player *pl);  /* now; 0 ok */
 int save_load(void);  /* reload prog + flags from the device; 1 ok */
 int save_resident_bytes(void);
-/* Test-script commands (testscript.c "flag / flags / souls / item / check / save / load / wipe"); 0 ok, -1 error
- * (prints "TEST error ...") */
+/* Test-script commands (testscript.c "flag / flags / souls / item / stat / equip / check / save / load / wipe"); 0 ok,
+ * -1 error (prints "TEST error ...") */
 int save_test_cmd(const char *line, const Player *pl);
+/* 1 while a stat / equip command's recalculation still reads itemx.bin (a step per call; the script waits) */
+int save_test_busy(void);
 
 #endif
