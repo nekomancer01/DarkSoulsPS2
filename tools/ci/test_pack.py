@@ -194,7 +194,7 @@ def test_off():
     pick = np.array([4 * (t // 6) + quad[t % 6] for t in range(60)])
     P, S, C = P[pick % 40], S[pick % 40], C[pick % 40]
     for gi in (False, True):
-        old = flags(FOLD=True, GRASS_IDX=gi)
+        old = flags(FOLD=True, GRASS_IDX=gi, COL5=False)  # (MAP_COL5 is lossy)
         try:
             g = mapchunks.chunk_packet(0, mapchunks.CHUNK_GRASS, 20, P.tobytes(), S.tobytes(), C.tobytes())
         finally:
