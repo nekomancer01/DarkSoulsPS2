@@ -798,6 +798,11 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         if (p->state == ST_DEAD || p->state == ST_FALL || p->hp < 0)
             p->ovl_anim = -1;
     }
+    /* standing, the layer had the base slot too (player_draw.c layer_pose): the idle comes back from its start (live
+     * pool: a00 0 at 1/60 with the first step of its fade) */
+    if (p->ovl_was && p->ovl_anim < 0 && p->state == ST_IDLE && !p->nlb)
+        p->idle_t = 0, p->stand_stop = 0;
+    p->ovl_was = p->ovl_anim >= 0;
     p->guarding = p->ovl_anim >= 0 && p->motion_mode == 11 && !esd_action(p);
     /* throw in progress: the thrower is invincible (ASSUMED, TAE flags 67 / 68 of the anim are not read) and each
      * of its ThrowAttackBehavior windows deals its damage at its start: each element of the AR x that judge's correction x
@@ -979,9 +984,10 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         p->invincible = p->hitting = 0;
         const int after_act = p->lb_act >= 0;  /* locomotion enabled again after an action the ESD ended last frame */
         if (p->lb_act >= 0) {  /* the action the ESD ended last frame fades out under whatever comes next, moving on */
+            /* (its clip stops where it ended; into a raised guard it plays on: live DSR) */
             if (!p->nlb)
                 p->lb[0] = (struct LocoClip){.kind = 2, .anim = (short)p->lb_act, .t = p->lb_act_t, .e = 1, .blend = 1,
-                                             .w = 1, .held = 1, .ya = p->yaw - root_yaw_at(p->lb_act, p->lb_act_t)},
+                                             .w = 1, .held = !p->guarding, .ya = p->yaw - root_yaw_at(p->lb_act, p->lb_act_t)},
                 p->nlb = 1;
             p->lb_act = -1;
         }

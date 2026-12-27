@@ -131,6 +131,7 @@ int weapon_too_heavy(const Player *p);     /* STR below the checked weapon's pro
 int esd_anim_for(const Player *p, int sel, int id);  /* anim_for with the c1_134 override (FUN_140325f70) */  /* anim_hand + the weapon's variation / model as the anim starts */         /* the right weapon can backstab / riposte (its rows have the throw's) */
 int hand_motion(int h);                    /* wepmotionCategory of a hand's weapon */
 int hand_guard_motion(int h);              /* guardmotionCategory (f278) */
+int two_hand_guard_motion(const Player *p);  /* f278(-1) */
 /* TAE sets by number: a00 shared, a02-a16 the locomotion sets (wepmotionOneHandId / BothHandId), a20-a48 the weapon
  * categories' attacks (wepmotionCategory), a50 and up the special attacks (spAtkcategory) */
 #define LOCO_SET(s) ((s) > 0 && (s) < 20)

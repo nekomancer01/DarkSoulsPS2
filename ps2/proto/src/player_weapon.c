@@ -345,3 +345,12 @@ int hand_guard_motion(int h)
     const ItemWeapon *w = hand_weapon(h);
     return w ? w->guard_motion : 0;
 }
+
+/* f278(-1) (FUN_140326220): the left weapon's in hold style 2, else the right one's, and 0 for any weapon but a shield
+ * (wepmotionCategory 47 / 48). Live DSR, two-handed: the Longsword, Bastard Sword, Dagger and a spear (all 2) guard with
+ * 100 / 1 / 101, a greatshield (1) with 102, a buckler (2) with 104 */
+int two_hand_guard_motion(const Player *p)
+{
+    const ItemWeapon *w = hand_weapon(p->hold_style == 2 ? HAND_L : HAND_R);
+    return w && (w->motion == 47 || w->motion == 48) ? w->guard_motion : 0;
+}

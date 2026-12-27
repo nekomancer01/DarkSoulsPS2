@@ -218,6 +218,9 @@ took the one straight ahead of the player.
   switch; up is up on the screen.
 - **The projection:** ChrCam +0x50..+0x5C: 43° vertical field of view, the window's aspect (1.6 on the reference PC),
   near 0.05 m, far 3100 m (LIVE). The port uses DSR's 43° and 0.05 m and 16:9 (the aspect is the window's, not a constant).
+  The aspect does not change the follow camera (LIVE, 2026-12-27: the same inputs at 1360 × 768 and 1024 × 768, run
+  sideways, walk sideways, right stick: the camera within 0.01 cm on every frame). The same lag is a third more of a 4:3
+  screen's width: at most 56 cm off the centre in a sideways run, 20 % of the way to the edge at 16:9, 26 % at 4:3.
 - **The lock moves the next frame** (READ; LIVE within the rig's one-frame input jitter).
 - LIVE: every switch's target as the rule on the candidates' recorded lock points (DSR's own, from the manager's list).
   Four switches 86-88° off the stick looked like a narrower cone until those were used: one hollow's dummy 220 stands

@@ -328,6 +328,11 @@ void lb_step(Player *p, float dt, float *dx, float *dz, int act)
 void lb_sync(Player *p)
 {
     struct LocoClip *m = lb_main(p);
-    if (m && m->kind == 1)
-        p->loco_t = m->t;
+    if (!m || m->kind != 1)
+        return;
+    p->loco_t = m->t;
+    /* a guard loop over it (a00 210 / 520 / 515) runs at its time (live pool: 210 starts at 200's time and keeps it) */
+    const int g = anim_base(p->ovl_anim);
+    if (p->ovl_anim >= 0 && (g == ANIM_GUARD_WALK || g == ANIM_GUARD_RUN || g == ANIM_GUARD_DASH))
+        p->ovl_t = m->t;
 }
