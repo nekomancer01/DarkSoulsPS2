@@ -128,8 +128,8 @@ unsigned map_chunk_count(void)
 }
 
 /* The boot map's spawn point, kept: the world build lets the boot block's tables go (world.c WORLD_BOOT_LEAN), and a
- * fall onto a kill plane respawns here after that (player.c respawn read a NULL header: TLB misses at 0x14..0x20 and
- * the player at 0 0 0, 2026-11-16) */
+ * fall onto a kill plane respawns here after that (player_move.c respawn read a NULL header: TLB misses at 0x14..0x20
+ * and the player at 0 0 0, 2026-11-16) */
 void map_spawn(V3 *pos, float *yaw)
 {
     static V3 kept_pos;

@@ -133,7 +133,9 @@ rate by distance.
 
 ## Game
 
-**Player** (`player.c`, `player.h`, `player_data.h`). The player runs DSR's own `c0000` ESD (`esd.c`): pad input
+**Player** (`player.c` and its modules `player_loco.c`, `player_move.c`, `player_esd.c`, `player_stamina.c`,
+`player_draw.c`, sharing `player_i.h`; `player.h`, `player_data.h`). The player runs DSR's own `c0000` ESD (`esd.c`):
+pad input
 becomes ESD requests, TAE windows from the playing animation set the action flags (cancels, invincibility, turning,
 stamina regeneration rate), root motion and gravity move the character proxy over the collision. Stamina, turn speed
 and dash values come from params and the exe. All player data loads from `player.gd` at boot.

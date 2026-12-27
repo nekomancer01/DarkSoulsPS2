@@ -8,8 +8,8 @@
  * `~continue` (0xA6) is a bare RET in the opcode table at 0x141A8C620.
  *
  * Dispatch of f<id>(...) / c<bank>_<id>(...): esd_env_move / esd_cmd_move (movement + combat side, every kind of
- * character; check c->kind / c->p), then the context's own env / cmd hooks (player.c for the player, the enemy module
- * for enemies). Unhandled env functions return 0, unhandled commands do nothing. Ids: data/esd_names.json. */
+ * character; check c->kind / c->p), then the context's own env / cmd hooks (player_esd.c for the player, the enemy
+ * module for enemies). Unhandled env functions return 0, unhandled commands do nothing. Ids: data/esd_names.json. */
 #ifndef ESD_H
 #define ESD_H
 

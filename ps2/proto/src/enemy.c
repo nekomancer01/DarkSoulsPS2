@@ -90,7 +90,7 @@
 #define CHR_PUSH_WEIGHT 1  /* the player / enemy capsule push shared by NpcParam weight (0 = the enemy takes it all) */
 #endif
 #define PLAYER_WEIGHT 100.0f  /* kg (ASSUMED: the human NpcParam rows) */
-float enemy_player_push[2];  /* this frame's capsule pushes on the player (player.c constrain walks them) */
+float enemy_player_push[2];  /* this frame's capsule pushes on the player (player_move.c constrain walks them) */
 #ifndef ENEMY_TMP_GENTLE
 #define ENEMY_TMP_GENTLE 1  /* arena_get: never clear drawn cells while the heap has room (0 = the old order) */
 #endif

@@ -43,8 +43,8 @@ int world_obj_read(int block, unsigned rel, void *dst, unsigned bytes);
  * the blocks the triangle under the player no longer keeps. Never waits for the IOP, except on a warp (> WORLD_WARP m in one frame: test spawns,
  * the first frame), which loads and swaps synchronously as DSR's loading screen does. */
 void world_update(const float *feet, float dt);
-/* player.c, when the feet at (x, y, z) have no floor: 1 if they lie in a block whose collision is still loading (and
- * no loaded floor is a short drop below), so the player stays where it is instead of stepping or falling in. The
+/* player_move.c, when the feet at (x, y, z) have no floor: 1 if they lie in a block whose collision is still loading
+ * (and no loaded floor is a short drop below), so the player stays where it is instead of stepping or falling in. The
  * block is then wanted; after WORLD_HOLD_S of holding the frame waits for it (loading screen). 0 without a world. */
 int world_hold(const float *feet);
 /* 1 when nothing the feet want is still loading (no lite set reading, every wanted block on): what a warp's settle

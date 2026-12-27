@@ -1112,7 +1112,7 @@ void mdl_draw_world(const Model *m, const float (*world)[12], V3 pos, int tint)
     skin_draw(m, tint);
 }
 
-/* ---- the player's model (player.c keeps the single-model calls) ---- */
+/* ---- the player's model (player_draw.c keeps the single-model calls) ---- */
 static Model *pm;
 
 int model_init(const void *blob)

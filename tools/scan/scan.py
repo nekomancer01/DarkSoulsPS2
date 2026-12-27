@@ -36,7 +36,7 @@ sys.path.insert(0, HERE)
 # the scan's result depends on these sources: a change to one re-scans every file
 READERS = ["souls.py", "emevd.py", "esd.py", "ffx.py", "havok_anim.py", "havok_collision.py", "havok_ragdoll.py",
            "lua50.py", "fev.py", "fsb4.py", "material.py", "mapgather.py", "export_emevd.py", "export_effects.py"]
-RUNTIME = ["lua0.c", "player.c", "enemy.c", "esd_env_move.c"]
+RUNTIME = ["lua0.c", "player_esd.c", "enemy.c", "esd_env_move.c"]
 
 
 def version():

@@ -21,7 +21,7 @@ int bonfire_busy(void);  /* lighting / sitting / in the menu: movement and the a
 int bonfire_input(unsigned short pressed);
 /* hud.c, inside hud_begin / hud_end: prompt, rest menu, dialogs, BONFIRE LIT */
 void bonfire_hud(float dt);
-/* player.c respawn() of a death (HP < 0): bloodstain at the last spot on the ground, souls / humanity to 0. Before
+/* player_move.c respawn() of a death (HP < 0): bloodstain at the last spot on the ground, souls / humanity to 0. Before
  * the player moves. */
 void bonfire_death(const Player *p);
 /* The respawn point (prog.respawn) if its entity is loaded: feet position and yaw. 0 = use the map's spawn. */

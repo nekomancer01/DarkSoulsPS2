@@ -78,7 +78,7 @@ void mdl_draw_world(const Model *m, const float (*world)[12], V3 pos, int tint);
 #define MDL_HIDE_UNDER_HELM 4  /* head meshes the worn helmet hides */
 void mdl_hide(Model *m, unsigned bits);
 
-/* The player's model (player.c): the same calls on the Warrior loaded by model_init */
+/* The player's model (player_draw.c): the same calls on the Warrior loaded by model_init */
 int model_init(const void *blob);
 int model_upload(GSGLOBAL *gs);
 /* R2: after model_upload, keep only what drawing / sampling needs (mdl_compact) and free the pack blob */

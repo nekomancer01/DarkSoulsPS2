@@ -211,7 +211,7 @@ def main():
     ctypes = sorted({f["correctType"] for _, f in P["EquipParamWeapon"].values()} & set(P["CalcCorrectGraph"]))
     value["graphs"] = [{"id": c, "g": [g6(v) for v in graph_row(P, c)]} for c in ctypes]
     value["ngraphs"] = len(ctypes)
-    # upper-body layer root for the guard poses (player.c): the first "Spine" bone, parents before children
+    # upper-body layer root for the guard poses (player_draw.c): the first "Spine" bone, parents before children
     # the player's throws (ThrowParam AtkChrId 0) with the Longsword's motion file: damage from the atk anim's
     # ThrowAttackBehavior (TAE 304: Index, BehaviorJudgeID -> BehaviorParam_PC -> AtkParam_Pc)
     wfile = f"a{wep['wepmotionCategory']:02d}"

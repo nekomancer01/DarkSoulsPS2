@@ -820,7 +820,7 @@ queue = 12
 args = ["--game", "{GAME}", "--out", "{BUILD}/scan", "-j", "4"]
 out = ["{BUILD}/scan/files.json"]
 side = ["{BUILD}/scan/scan.json", "{BUILD}/scan/summary.md"]
-inputs = ["{SRC}/lua0.c", "{SRC}/player.c", "{SRC}/enemy.c", "{SRC}/esd_env_move.c", "{TOOLS}/scan/known.tsv"]
+inputs = ["{SRC}/lua0.c", "{SRC}/player_esd.c", "{SRC}/enemy.c", "{SRC}/esd_env_move.c", "{TOOLS}/scan/known.tsv"]
 tools = ["scan/*.py", "souls.py", "emevd.py", "esd.py", "ffx.py", "havok_anim.py", "havok_collision.py",
          "havok_ragdoll.py", "lua50.py", "fev.py", "fsb4.py", "material.py", "mapgather.py", "export_emevd.py",
          "export_effects.py"]
