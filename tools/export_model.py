@@ -261,7 +261,7 @@ def skin_bytes(blob, nte=None):
 
 def compact_anim(aid, baked, nbones, fps=15):
     """One anim in the compact layout (same as export_chr.append_compact_anims): u32 id, u32 frames | 1 << 31, u8 fps,
-    rotated bones, translated bones, pad, their bone ids (padded to 4), base pose PackedBone[bones], then per frame
+    rotated bones, translated bones, 1 when the last key is a 30 fps frame after the one before it, their bone ids (padded to 4), base pose PackedBone[bones], then per frame
     q s16x4 of the rotated bones and t s16x3 of the translated ones (padded to 4). Bones that never leave the first
     frame's quantized value use the base pose."""
     q16 = lambda c: int(round(max(-1, min(1, c)) * 32767))
@@ -274,7 +274,7 @@ def compact_anim(aid, baked, nbones, fps=15):
     t = [[tuple(t16(c) for c in pose[b][1]) for pose in frames] for b in range(nbones)]
     rot = [b for b in range(nbones) if any(abs(x - y) > 2 for f in q[b] for x, y in zip(f, q[b][0]))]
     tra = [b for b in range(nbones) if any(abs(x - y) > 2 for f in t[b] for x, y in zip(f, t[b][0]))]
-    head = struct.pack("<II4B", aid, len(frames) | 1 << 31, fps, len(rot), len(tra), 0) + bytes(rot) + bytes(tra)
+    head = struct.pack("<II4B", aid, len(frames) | 1 << 31, fps, len(rot), len(tra), (len(baked) - 1) % step) + bytes(rot) + bytes(tra)
     head += b"\0" * (-len(head) % 4)
     base = b"".join(struct.pack("<4h3hh", *q[b][0], *t[b][0], 0) for b in range(nbones))
     body = bytearray()

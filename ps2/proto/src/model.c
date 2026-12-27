@@ -44,6 +44,7 @@ typedef struct {
 typedef struct MdlAnim {
     int id, frames, fps, nrot, ntra, stride;
     int vr;  /* the VR layout (tools/anim_vr.py): data -> its body */
+    int tail;  /* compact: the last key is half a step after the one before (tools/export_model.py compact_anim) */
     const PackedBone *data;  /* full anims: frames * bones; compact: the base pose; VR: the body */
     const unsigned char *rot, *tra;
     const unsigned char *fdata;
@@ -552,13 +553,13 @@ static Model *load_begin(const void *blob, const Model *tex);
 static void unpack(const PackedBone *b, BoneLocal *o);
 
 /* One anim entry of a model.bin's anim section (or of a clip list, mdl_clips_add): fills a, returns the next entry.
- * Full: u32 id, frames, frames x bones PackedBone; compact (frames bit 31): u8 fps, rotated, translated, pad, their
+ * Full: u32 id, frames, frames x bones PackedBone; compact (frames bit 31): u8 fps, rotated, translated, tail, their
  * bone ids, base pose, frames; VR (frames bit 30, tools/anim_vr.py): u32 bytes, the body */
 static const unsigned char *anim_parse(MdlAnim *a, const unsigned char *p, unsigned bones)
 {
     const unsigned *h = (const unsigned *)p;
     a->id = h[0];
-    a->fps = 30, a->vr = 0, a->rot = a->tra = a->fdata = NULL, a->nrot = a->ntra = a->stride = 0;
+    a->fps = 30, a->vr = a->tail = 0, a->rot = a->tra = a->fdata = NULL, a->nrot = a->ntra = a->stride = 0;
     if (h[1] & 0x40000000) {
         a->frames = h[1] & 0x3FFFFFFF, a->vr = 1;
         a->data = (const PackedBone *)(p + 12);
@@ -569,7 +570,7 @@ static const unsigned char *anim_parse(MdlAnim *a, const unsigned char *p, unsig
         a->data = (const PackedBone *)(p + 8);
         return p + 8 + a->frames * bones * sizeof(PackedBone);
     }
-    a->fps = p[8], a->nrot = p[9], a->ntra = p[10];
+    a->fps = p[8], a->nrot = p[9], a->ntra = p[10], a->tail = p[11];
     a->rot = p + 12, a->tra = p + 12 + a->nrot;
     p += 12 + ((a->nrot + a->ntra + 3) & ~3);
     a->data = (const PackedBone *)p;
@@ -1348,7 +1349,7 @@ static void vr_sample(const Model *m, const unsigned char *clip, float f, BoneLo
 /* (a removed clip, mdl_clips_remove: 0) */
 float mdl_anim_length(const Model *m, int anim)
 {
-    return m->anims[anim].fps ? (m->anims[anim].frames - 1) / (float)m->anims[anim].fps : 0;
+    return m->anims[anim].fps ? (m->anims[anim].frames - (m->anims[anim].tail ? 1.5f : 1)) / m->anims[anim].fps : 0;
 }
 
 static void unpack(const PackedBone *b, BoneLocal *o)
@@ -1403,12 +1404,16 @@ void mdl_sample(const Model *m, int anim, float t, int loop, BoneLocal *out)
     }
     int n = m->anims[anim].frames;
     float f = t * m->anims[anim].fps;
+    /* (tail: a compact clip of an odd number of 30 fps frames has its last key half a step after the one before) */
+    const float end = m->anims[anim].tail ? n - 1.5f : n - 1;
     if (loop && n > 1)
-        f = fmodf(f, (float)(n - 1));
+        f = fmodf(f, end);
     if (f < 0)
         f = 0;
-    if (f > n - 1)
-        f = n - 1;
+    if (f > end)
+        f = end;
+    if (m->anims[anim].tail && f > n - 2)
+        f = n - 2 + (f - (n - 2)) * 2;
     if (m->anims[anim].vr) {  /* the bind pose, then the clip's statics and tracks */
         if (m->vref)
             memcpy(out, m->vref, m->hdr->bones * sizeof *out);
