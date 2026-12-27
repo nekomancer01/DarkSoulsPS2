@@ -21,6 +21,9 @@
   }
  },
  "autotest_m10_02_00_00": {
+  "p00_000": {
+   "map_p90": 14.25
+  },
   "run": {
    "arena_short_kb": 3712,
    "visual_short_kb": 3343

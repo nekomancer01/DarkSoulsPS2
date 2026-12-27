@@ -3,7 +3,8 @@ and returns what lands in VU1 data memory, so the offline tests can check a stre
 the write cycle, sign / zero extension and the offset mode of MAP_ST8) without PCSX2.
 
 Modelled (EE User's Manual, VIF chapter): NOP, STCYCL (CL / WL), STMOD (0 normal, 1 offset: each written field gets
-ROW of that field added), STROW (4 data words), STMASK (1 data word, kept but only write-protect masks are modelled),
+ROW of that field added), STROW (4 data words), STMASK (1 data word: per write-cycle row 0-3 and field, 0 data, 1 ROW,
+3 write protect; 2 COL is not modelled; applies to UNPACKs with the m bit, 0x10),
 MARK, and UNPACK S / V2 / V3 / V4 of 32 / 16 / 8 bits and V4-5, with USN (zero extension) and FLG (address + TOPS).
 A V2 / V3 unpack writes only its own fields; the rest of the qword keeps what was there (the hardware leaves them
 undefined, and no map program reads them). Write cycle CL >= WL: element i goes to addr + (i // WL) * CL + i % WL.
@@ -73,9 +74,19 @@ def run(packet, tops=0, vif=None):
             for i, f in enumerate(_elements(data, vn, vl, n, usn)):
                 q = addr + (i // wl) * cl + i % wl
                 cur = v.mem.setdefault(q, [0, 0, 0, 0])
-                for j, x in enumerate(f):
-                    if cmd & 0x10 and (v.mask >> (2 * j)) & 3 == 3:  # masked unpack: write-protected field (row 0)
+                r = min(i % wl, 3)  # the mask row of this write cycle
+                for j in range(4 if cmd & 0x10 else len(f)):
+                    mk = (v.mask >> (8 * r + 2 * j)) & 3 if cmd & 0x10 else 0
+                    if mk == 3:  # write protected
                         continue
+                    if mk == 1:  # ROW (a V3 unpack's w included: the MAP_A24 colour)
+                        cur[j] = v.row[j]
+                        continue
+                    if mk == 2:
+                        raise ValueError("COL masks are not modelled")
+                    if j >= len(f):  # a field the format does not have, unmasked: left as it was
+                        continue
+                    x = f[j]
                     cur[j] = (x + v.row[j]) & 0xFFFFFFFF if v.mode == 1 else x
         else:
             raise ValueError(f"VIF command 0x{cmd:02x} at byte {o - 4}: not in a map chunk packet")

@@ -227,7 +227,7 @@ def coarse_tris(b):
             else:
                 cov.add(ci)  # covered: coarse chunks, opaque kept ones and the backdrop (map.c hz_covers)
             org, step = np.array(mn_mx_org_step[6:9]), mn_mx_org_step[9]
-            nv, ntri = ntri >> 16, ntri & 0xFFFF  # tris | nv << 16 (export_map.chunk_packet)
+            nv, ntri = ntri >> 16 & 0xFF, ntri & 0xFFFF  # tris | nv << 16 (export_map.chunk_packet; top byte: layout)
             n = 3 * ntri
             # an indexed chunk (nv > 0) stores nv distinct corners, then a u8 x4 triangle stream after its own VIF code
             # qword (map.c CHUNK_IDX); expand it to one entry per corner like an unindexed chunk

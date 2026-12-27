@@ -21,7 +21,7 @@ def index_export(vs):
     ix = export_map.index_chunk(n // 3, pos, st, col)
     if ix is None:  # over CLIPI_MAX (or no smaller): the exporter keeps it unindexed
         return None
-    nv, p2, s2, c2, idx = ix
+    nv, p2, s2, c2, idx = ix[:5]
     verts = [(list(struct.unpack_from('<3h', p2, 6 * i)), list(struct.unpack_from('<2H', s2, 4 * i)),
               list(c2[4 * i:4 * i + 4])) for i in range(nv)]
     tris = [list(idx[4 * t:4 * t + 3]) for t in range(n // 3)]

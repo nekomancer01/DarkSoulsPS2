@@ -710,10 +710,12 @@ static unsigned chunk_range(const Chunk *chunks, unsigned n, unsigned end, unsig
         const Chunk *c = &chunks[j];
         unsigned e = c->nv ? (CHUNK_IDX(c) + c->tris * 4u + 15) & ~15u  /* the triangle stream is the last */
                            : (c->col + c->tris * 12 + 15) & ~15u;  /* colour u8x4 per corner, the last stream */
-        unsigned cut = j + 1 < n ? chunks[j + 1].pos - 16 : end;
+        /* a chunk's packet starts at pos's code qword, or at pos itself when packed (LAY_FOLD: no code qword) */
+        unsigned cut = j + 1 < n ? chunks[j + 1].pos - (chunks[j + 1].lay & LAY_FOLD ? 0 : 16) : end;
         if (cut > c->col && cut < e)
             e = cut;
-        l = c->pos - 16 < l ? c->pos - 16 : l;  /* from pos's code qword (VU1_PKT sends from there) */
+        unsigned s = c->pos - (c->lay & LAY_FOLD ? 0 : 16);
+        l = s < l ? s : l;  /* from the packet's start (VU1_PKT sends from there) */
         h = e > h ? e : h;
     }
     *lo = l == ~0u ? 0 : l;
