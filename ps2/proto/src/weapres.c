@@ -27,6 +27,8 @@
 #define WR_PAGE 4096
 #define WR_PAGES (WR_REGION_KB * 1024 / WR_PAGE)
 #define WR_SLOTS 48
+#define SFX_MODEL 10000  /* a K_MESH key from here on: an effect model, a bullet's (export_weapons.py) */
+#define REST_CLIP 10000  /* a weapon model's own clip at rest (export_weapons.py REST) */
 #define WR_GRACE 60  /* frames an entry no slot wants stays (a quick swap back reloads nothing) */
 /* A held weapon's entry the region has no room for (the old weapon's anims still playing from theirs): 0 waits for the
  * room (its attack input waits too: weapres_held_ready), 1 reads it into the heap */
@@ -38,7 +40,7 @@ enum { WR_FREE, WR_LOADING, WR_READY, WR_FAILED };
 enum { K_MESH, K_SET, K_VAR };
 
 typedef struct {
-    short id, pad;
+    short id, bone;
     float p[3];
 } WeaponDummy;
 
@@ -135,6 +137,22 @@ int weapres_hand_model(int hand)
     return w ? w->model : -1;
 }
 
+const WeaponAttach *weapres_attach(int hold_style, int hand)
+{
+    const ItemWeapon *w = hand_held(hand);
+    const int row = w ? w->motion - ATTACH_CAT0 : 0, both = hand == HAND_R ? 3 : 2;
+    const int hold = hold_style == 1 ? 1 : hold_style == both ? 2 : 0;
+    return &combat_data->attach[combat_data->attach_row[(row > 0 && row < ATTACH_ROWS ? row : 0) * 6 +
+                                                        (hand == HAND_L ? 3 : 0) + hold]];
+}
+
+int weapres_quiver_model(int bolts)
+{
+    const u32 id = equip_item(bolts ? EQ_BOLT : EQ_ARROW);
+    const ItemWeapon *w = id ? item_weapon(id) : 0;
+    return w ? w->model : -1;
+}
+
 static const HandRow *hand_of(unsigned row)
 {
     int lo = 0, hi = nhand - 1;
@@ -151,7 +169,8 @@ static const HandRow *hand_of(unsigned row)
 }
 
 /* What the equipment needs: (kind, key, required) triples, the held weapons' first and required (they may evict any
- * entry they do not need and, last, go to the heap); the other slots' are a prefetch (the d-pad swap's): loaded into
+ * entry they do not need and, last, go to the heap); the quivers' next, required but not waited for (REQ_SHOWN: no
+ * attack needs them); the other slots' are a prefetch (the d-pad swap's): loaded into
  * the region's free or unwanted room only. A weapon's sets are those of the hand it is in, and of a set only that
  * hand's part (WIDX HAND: a shield held left loads neither the a23 fallbacks it would play held right nor the right-hand
  * moves of a48; a dagger held left the 8 anims of a20 its parry and left attacks play, 40 of a20's 388 KB) */
@@ -163,6 +182,8 @@ static int has_key(const int kind[], const int key[], int n, int k, int v)
     return 0;
 }
 
+enum { REQ_SHOWN = 2 };
+
 static int wanted(int kind[], int key[], int req[], int max)
 {
     const ItemWeapon *w[6] = {hand_held(HAND_R), hand_held(HAND_L), slot_weapon(EQ_WEP_R1), slot_weapon(EQ_WEP_R2),
@@ -170,6 +191,9 @@ static int wanted(int kind[], int key[], int req[], int max)
     static const unsigned char right[6] = {1, 0, 1, 1, 0, 0};
     int n = 0;
     for (int i = 0; i < 6; i++) {
+        for (int b = 0; i == 2 && b < 2 && n < max; b++)
+            if (weapres_quiver_model(b) > 0)
+                kind[n] = K_MESH, key[n] = weapres_quiver_model(b), req[n++] = REQ_SHOWN;
         if (!w[i])
             continue;
         const int k[2] = {K_MESH, K_VAR}, v[2] = {w[i]->model, w[i]->variation};
@@ -271,6 +295,11 @@ static void ready(WSlot *s)
         s->dum = chunk_opt(&f, CHUNK_ID('D', 'U', 'M', 'Y'), 1, &nd);
         s->ndum = s->dum ? (int)(nd / sizeof(WeaponDummy)) : 0;
         s->mdl = mdl ? mdl_load(mdl) : 0;
+        if (s->mdl && mdl_bones(s->mdl) > WEAPON_BONES) {
+            printf("weapres: %s: %d bones, over %d\n", name, mdl_bones(s->mdl), WEAPON_BONES);
+            mdl_free(s->mdl);
+            return failed(s);
+        }
         if (mdl && !s->mdl)
             printf("weapres: %s: mesh not loaded\n", name);
     } else if (s->kind == K_SET) {
@@ -532,13 +561,16 @@ void weapres_update(const struct Player *p)
             (s->state == WR_FAILED && s->retry && wr_frame >= s->retry))
             drop(s);
     }
-    /* VRAM for the held weapons' meshes only (the player's row holds two weapon textures: export_weapons.py) */
-    const int held[2] = {weapres_hand_model(HAND_R), weapres_hand_model(HAND_L)};
+    /* VRAM for what is drawn only: the held weapons', the quivers' and a bow's arrow in flight, there while it is
+     * resident (the player's row holds these: export_weapons.py) */
+    const int held[4] = {weapres_hand_model(HAND_R), weapres_hand_model(HAND_L), weapres_quiver_model(0),
+                         weapres_quiver_model(1)};
     for (int i = 0; i < WR_SLOTS; i++) {
         WSlot *s = &slots[i];
         if (s->state != WR_READY || !s->mdl || !wr_gs)  /* (the Lab: no GS) */
             continue;
-        const int on = s->key == held[0] || s->key == held[1];
+        const int on = s->key == held[0] || s->key == held[1] || s->key == held[2] || s->key == held[3] ||
+                       s->key >= SFX_MODEL;
         if (on && !s->uploaded && wr_frame >= s->up_retry) {
             /* (no VRAM for it: tried again WR_RETRY frames on, not every frame, each try a cache flush and the
              * uploads of the textures before the one that failed) */
@@ -601,14 +633,39 @@ Model *weapres_mesh(int model)
     return s && s->state == WR_READY && s->uploaded ? s->mdl : 0;
 }
 
-const float *weapres_dummy(int model, int id)
+int weapres_bones(int model, const M34 *hand, const M34 *away, int key, float t, M34 out[WEAPON_BONES])
+{
+    const WSlot *s = find(K_MESH, model);
+    if (!s || s->state != WR_READY)
+        return 0;
+    out[0] = *hand;
+    const int n = s->mdl ? mdl_bones(s->mdl) : 1;
+    const short *parent = s->mdl ? mdl_parents(s->mdl) : 0;
+    int first = 1;
+    if (n > 1 && parent[1] < 0)
+        out[first++] = *away;
+    if (n > first) {
+        static BoneLocal pose[WEAPON_BONES];
+        int anim = key >= 0 ? mdl_anim(s->mdl, key) : -1;
+        if (anim < 0)
+            anim = mdl_anim(s->mdl, REST_CLIP), t = 0;
+        mdl_sample(s->mdl, anim, t, 0, pose);
+        for (int i = first; i < n; i++) {
+            const M34 l = m34_from_qt(pose[i].q, pose[i].t);
+            out[i] = m34_mul(&out[parent[i]], &l);
+        }
+    }
+    return n;
+}
+
+const float *weapres_dummy(int model, int id, int *bone)
 {
     const WSlot *s = find(K_MESH, model);
     if (!s || s->state != WR_READY)
         return 0;
     for (int i = 0; i < s->ndum; i++)
         if (s->dum[i].id == id)
-            return s->dum[i].p;
+            return *bone = s->dum[i].bone, s->dum[i].p;
     return 0;
 }
 
@@ -625,7 +682,7 @@ int weapres_held_ready(void)
     int kind[64], key[64], req[64], n = wanted(kind, key, req, 64);
     for (int k = 0; k < n; k++) {
         const WSlot *s = find(kind[k], key[k]);
-        if (req[k] && (!s || s->state == WR_LOADING || (s->state == WR_FAILED && s->retry)))
+        if (req[k] == 1 && (!s || s->state == WR_LOADING || (s->state == WR_FAILED && s->retry)))
             return 0;
     }
     return 1;

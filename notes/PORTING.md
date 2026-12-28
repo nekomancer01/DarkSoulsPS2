@@ -508,8 +508,8 @@ area.
   NpcParam.fallDamageDump)/100.
 - Hit shapes: AtkParam_Pc 2300000/10/20 (Longsword R1 chain, BehaviorParam_PC refId): hit0 capsule dummy polys
   100 -> 110 r 0.4, hit1 sphere 120 (or 110) r 0.2, atkPhysCorrection 100, dmgLevel 1. Dummy polys from the weapon
-  FLVER (root bone), flipped like the mesh (-x, -y, z) into R_Weapon space; combat.c rebuilds R_Weapon from
-  model_sample at the attack time and places it as model_draw does.
+  FLVER, each in the space of the bone it follows; combat.c rebuilds the attach point's bone from model_sample at the
+  attack time, places it as model_draw does and poses the weapon's own bones on it (TECH_DEBT weapons-5, weapons-6).
 - Code: src/combat.c/.h (registry of CombatChr hurtboxes, combat_sweep / combat_apply, poise, the player glue
   combat_player_frame), generated src/combat_data.h (tools/export_combat.py). Enemies register a CombatChr (API
   sent to the memory/streaming thread); the HUD reads Player.hp / hp_max.

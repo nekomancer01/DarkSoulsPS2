@@ -57,7 +57,7 @@ int gamedata_init(void)
     combat_data = load(&pk, "combat.gd", COMBAT_LAYOUT, sizeof(CombatData));
     progress_data = load(&pk, "progress.gd", PROGRESS_LAYOUT, sizeof(ProgressData));
     pack_close(&pk);
-    if (combat_data && (combat_data->sk_bones > SK_BONES_MAX || combat_data->sk_r_weapon >= combat_data->sk_bones)) {
+    if (combat_data && combat_data->sk_bones > SK_BONES_MAX) {
         printf("DSRPROTO gamedata: %d bones, SK_BONES_MAX %d\n", combat_data->sk_bones, SK_BONES_MAX);
         combat_data = 0;
     }

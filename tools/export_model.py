@@ -47,6 +47,8 @@ CLASS_ROW = 3000  # CharaInitParam: the Warrior's starting equipment (helm / arm
 FACE_TEX = "FG_m_face_org_d"
 HEAD_LOD = {"FG_A_0000": 0x01000000}  # face at LOD1 (639 + 337 tris; LOD2 loses the lips and eyelids); others LOD2
 HEAD_TEX_MAX = {"FC_M_face": 128, "FG_eye": 128}  # back of head / eyes: small on screen, VRAM
+HEAD_TEX_H = {"FG_eye": 16}  # squashed to this height: an eye is 2-3 px on screen; its 14 KB pay for the quivers' and
+# the flying arrow's (export_weapons.py)
 # Group flag bits for DSR's hide rule: a mesh whose material starts with #NN# is hidden while a worn protector has
 # EquipParamProtector invisibleFlagNN. The armour / gauntlets / leggings are fixed, so their flags drop meshes here;
 # the helmet can come off at runtime (model.c hide mask)
@@ -171,7 +173,7 @@ class MeshBuilder:
         return 0, -1
 
     def add(self, F, bw, m, faceset, ti, col, rigid=None, uv=None, bits=0, spec=None):
-        """rigid = (skeleton bone, flip): every vertex on that bone, flipped 180 deg about Z (DS1 right-hand weapons);
+        """rigid: the bone every vertex goes on as it is (no bind pose);
         uv: per-vertex UVs instead of the mesh's first set; bits: group flag bits (HIDE_*); spec: the mesh's _s map
         (DDS) for the specular terms (spec_terms)"""
         V = m["verts"]
@@ -187,11 +189,9 @@ class MeshBuilder:
             for vi in tri:
                 if vi not in remap:
                     p, n = V["pos"][vi], V["normal"][vi] if V["normal"] else (0, 1, 0)
-                    if rigid:
-                        if rigid[1]:
-                            p, n = (-p[0], -p[1], p[2]), (-n[0], -n[1], n[2])
-                        infl = [(rigid[0], 1.0)]
-                        local = {rigid[0]: (p, n)}
+                    if rigid is not None:
+                        infl = [(rigid, 1.0)]
+                        local = {rigid: (p, n)}
                     else:
                         infl, fb_of = {}, {}
                         for bi, w in zip(V["bone_idx"][vi], V["bone_w"][vi]):
@@ -438,6 +438,10 @@ def add_head(game, parts_dir, params, mb, common, hide_bits):
     def image(name, dds, tint=None):
         dec = souls.dds_decode_rgba(dds, HEAD_TEX_MAX.get(name, TEX_MAX))
         w, h, px = dec
+        if name in HEAD_TEX_H:
+            from PIL import Image
+            h = HEAD_TEX_H[name]
+            px = resample.resize(Image.frombytes("RGBA", dec[:2], bytes(px)), (w, h), Image.BILINEAR).tobytes()
         if tint:  # ASSUMED Ps_Hair g_useHairColor: grey hair texture x hairColor / 255
             px = bytearray(px)
             for i in range(0, len(px), 4):

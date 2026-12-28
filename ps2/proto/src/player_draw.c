@@ -614,36 +614,50 @@ static float foot_ik(const Player *p, BoneLocal *pose, float yaw)
 #undef FIK_GAIN
 }
 
-/* The bone a hand's weapon is drawn on: R_Weapon / L_Weapon. Two-handed (hold style 3), the right weapon in both hands
- * and the left one not drawn (ASSUMED: DSR moves it to the back; the attach point was not read); a bow held so is in
- * the left hand (weaponCategory 10: live DSR / the bows work, the Longbow upright in L_Weapon while drawing); hold
- * style 2 mirrors it. -1: not drawn */
-static int weapon_bone(const Player *p, int hand)
+/* What the player carries this frame, posed once for the silhouette and the picture. Each hand's weapon model (weapres.c:
+ * the equipment's, once loaded) at its attach point on the drawn pose: in the hand, or on the back / the hip while the
+ * other weapon is two-handed (weapres_attach); its scabbard always at the put-away point; the attacking hand's own bones
+ * in the action's clip (weapres_bones). The quivers behind the hip. A shield on the back is not drawn in the bow's aim
+ * mode, when it would stand before the camera (FUN_140206590: points 33 / 34 / 47 / 48 under PlayerIns+0x2A6 bit 4;
+ * live DSR) */
+static struct {
+    const Model *m;
+    M34 bone[WEAPON_BONES];
+} carried[4];
+static int ncarried;
+
+static void pose_weapons(const Player *p, float (*world)[12])
 {
-    const int two = p->hold_style == 3 ? HAND_R : p->hold_style == 2 ? HAND_L : -1;
-    if (two >= 0 && hand != two)
-        return -1;
-    const ItemWeapon *w = hand_weapon(hand);
-    if (two >= 0 && w && w->category == 10)
-        return SK_L_WEAPON;
-    return hand == HAND_L ? SK_L_WEAPON : SK_R_WEAPON;
+    const int action = p->state == ST_ATTACK || p->state == ST_ROLL || p->state == ST_JUMP || p->state == ST_LAND ||
+                       p->state == ST_FALL || p->state == ST_DEAD;
+    const AnimData *an = &anims[p->anim];
+    const float t = action && an->loop && an->length > 0 ? fmodf(p->t, an->length) : p->t;
+    ncarried = 0;
+    for (int h = HAND_R; h <= HAND_L; h++) {
+        const int model = weapres_hand_model(h);
+        const Model *wm = weapres_mesh(model);
+        if (!wm)
+            continue;
+        const WeaponAttach *wa = weapres_attach(p->hold_style, h), *away = weapres_attach(0, h);
+        if (p->aim && (wa->id == 33 || wa->id == 34 || wa->id == 47 || wa->id == 48))
+            continue;
+        const M34 f = m34_mul((const M34 *)world[wa->bone], (const M34 *)wa->f),
+                  fa = m34_mul((const M34 *)world[away->bone], (const M34 *)away->f);
+        weapres_bones(model, &f, &fa, action && h == p->anim_hand ? an->key : -1, t, carried[ncarried].bone);
+        carried[ncarried++].m = wm;
+    }
+    for (int b = 0; b < 2; b++) {
+        const Model *qm = weapres_mesh(weapres_quiver_model(b));
+        const WeaponAttach *qa = &combat_data->attach[combat_data->attach_quiver];
+        if (qm)
+            carried[ncarried].bone[0] = m34_mul((const M34 *)world[qa->bone], (const M34 *)qa->f), carried[ncarried++].m = qm;
+    }
 }
 
-/* Each hand's weapon model (weapres.c: the equipment's, once loaded) on its hand's bone of the drawn pose; the left
- * hand's turned as DSR holds a left weapon (weapres_left_frame; by the hand it is equipped in, as DSAnimStudio's slot:
- * a right-hand bow drawn on L_Weapon keeps the right hand's turn) */
-static void draw_weapons(const Player *p, float (*world)[12], V3 at, int tint)
+static void draw_weapons(V3 at, int tint)
 {
-    for (int h = HAND_R; h <= HAND_L; h++) {
-        Model *wm = weapres_mesh(weapres_hand_model(h));
-        const int bone = weapon_bone(p, h);
-        if (!wm || bone < 0)
-            continue;
-        M34 f = *(const M34 *)world[bone];
-        if (h == HAND_L)
-            weapres_left_frame((const M34 *)world[bone], &f);
-        mdl_draw_world(wm, (const float (*)[12])f.m, at, tint);
-    }
+    for (int i = 0; i < ncarried; i++)
+        mdl_draw_world(carried[i].m, (const float (*)[12])carried[i].bone, at, tint);
 }
 
 /* ---- the upper-body layer (ESD c1_4 / c1_13 on layer 4: the guard, the grip changes) ----
@@ -982,17 +996,18 @@ void player_draw(const Player *p)
     const V3 at = v3(p->pos.x, p->pos.y + drop, p->pos.z);
     static float world[MAX_BONES][12];  /* the drawn pose's bones in world space: the weapons hang on two of them */
     model_world(drawn, at, yaw, world);
+    pose_weapons(p, world);
     memcpy(draw_pose, drawn, sizeof draw_pose);
     draw_at[0] = at.x, draw_at[1] = at.y, draw_at[2] = at.z, draw_at[3] = yaw, drawn_once = 1;
     /* the player's shadow (shadow.c): the silhouette, drawn from the sun into its target first; else a blob */
     if (shadow_sil_begin(p->pos)) {
         model_draw(drawn, at, yaw, 0);
-        draw_weapons(p, world, at, 0);
+        draw_weapons(at, 0);
         shadow_sil_end();
     } else
         shadow_add(p->pos, COL_PLAYER_R, 1);
     /* the body at its drawn yaw: DSR turns Upper_Root and Lower_Root (the children of Master that carry the whole body)
      * by the lag, the same as turning the model about its feet while Master stays over them */
     model_draw(drawn, at, yaw, p->invincible);
-    draw_weapons(p, world, at, p->invincible);
+    draw_weapons(at, p->invincible);
 }

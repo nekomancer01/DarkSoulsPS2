@@ -3,10 +3,12 @@ each entry is loaded on demand when a weapon is equipped (stored raw: read in pl
 
 Entries (each a chunk file, tools/chunkfile.py):
   m<model>  'WPNM' per weapon model (EquipParamWeapon equipModelId, the part parts/WP_A_<model>.partsbnd.dcx; four
-            digits): MODL v1 its mesh as a one-bone model.bin (export_model.py layout: every vertex rigid on bone 0,
-            flipped 180 deg about Z as DS1 / DSR hold weapons: DSAnimStudio NewChrAsm.cs, isOldGame), drawn on the
-            hand's weapon bone (src/player_draw.c); DUMY v1 {s16 id, s16 0, f32 p[3]} its dummy polys in the same
-            space, by id (the hit capsules' ends, src/combat.c)
+            digits): MODL v1 its mesh as a model.bin (export_model.py layout): root bone "w" the weapon's space, drawn
+            at the hand's attach point (src/player_draw.c); root bone "s" its scabbard (the part's _1.flver, which
+            uses the weapon's own texture), drawn where the weapon goes when it is put away; then, for a part with an
+            .anibnd (the whips, bows, crossbows and model 509), its own skeleton under "w" and its clips by the
+            player anim's key they play with, 10000 the rest pose (src/weapres.c weapres_bones); DUMY v1 {s16 id,
+            s16 bone, f32 p[3]} its dummy polys by id (the hit capsules' ends, src/combat.c), each in its bone's space
   s<set>    'WSET' per TAE set a weapon move held in the right hand lands in (a02-a16 locomotion, a20-a48 the weapon
             categories, a50 and up the special attacks; tools/weapon_moves.py exports): ANIM v1 those anims'
             AnimData (an AnimSet gamedata blob of player.gd's layout), CLIP v1 their clips as VR anim entries
@@ -35,11 +37,15 @@ SET_MAX = 11  # sets a weapon needs at most per hand (the index row: u32 weapon,
 TEX_PIXELS = 16384  # a weapon texture's most pixels (128 x 128 T8: 16 KB): two drawn weapons cost what the baked
 # Longsword's 128 x 256 did, so the player's VRAM row (gs_budget.h GSB_CHR_PLAYER_KB 520, every row at its measured
 # peak) holds both hands
+# The quivers (the ammo's equipModelId): two more textures in the player's VRAM row, paid for by the eyes' (export_model.py
+# HEAD_TEX_H)
+QUIVER_PIXELS = {1399: 4096, 1700: 4096}
+SFX_PIXELS = 2048  # an arrow / bolt in flight: a pixel or two thick on screen
 LOD2 = export_model.LOD2
 
 
-def fit_texture(dds):
-    """(w, h, CLUT, indices) of a weapon diffuse, as export_model's MeshBuilder.texture but capped at TEX_PIXELS"""
+def fit_texture(dds, most=TEX_PIXELS):
+    """(w, h, CLUT, indices) of a weapon diffuse, as export_model's MeshBuilder.texture but capped at `most` pixels"""
     from PIL import Image
     dec = souls.dds_decode(dds, 256)
     if not dec:  # BC7 and other formats dds_decode does not take: through bcdec, alpha dropped
@@ -52,28 +58,31 @@ def fit_texture(dds):
     if w < 128:  # (quantize widens it: PSMT8 wants a buffer width of 128)
         img = resample.resize(Image.frombytes("RGB", (w, h), rgb), (128, h * 128 // w), Image.BILINEAR)
         w, h, rgb = 128, h * 128 // w, img.tobytes()
-    if w * h > TEX_PIXELS:  # halved on both sides while wider than 128, then squashed along its length
+    if w * h > most:  # halved on both sides while wider than 128, then squashed along its length
         nw, nh = w, h
-        while nw * nh > TEX_PIXELS and nw > 128:
+        while nw * nh > most and nw > 128:
             nw, nh = nw // 2, max(1, nh // 2)
-        nh = min(nh, max(1, TEX_PIXELS // nw))
+        nh = min(nh, max(1, most // nw))
         img = resample.resize(Image.frombytes("RGB", (w, h), rgb), (nw, nh), Image.BILINEAR)
         w, h, rgb = nw, nh, img.tobytes()
     return export_model.quantize(w, h, rgb)
 
 
 class WeaponMesh(export_model.MeshBuilder):
+    tex_pixels = TEX_PIXELS
+
     def texture(self, name, dds):
         if dds and name not in self.tex_index:
-            q = fit_texture(dds)
+            q = fit_texture(dds, self.tex_pixels)
             if q:
                 self.tex_index[name] = len(self.textures)
                 self.textures.append(q)
         return self.tex_index.get(name, -1)
 
 
-def weapon_entry(game, model, common):
-    """the m<model> chunk file's bytes, None when the game has no such part"""
+def weapon_entry(game, model, common, keys=()):
+    """the m<model> chunk file's bytes, None when the game has no such part; keys: the player anims' (weapon_moves.key)
+    whose clips a moving weapon needs"""
     path = f"{game}/parts/WP_A_{model:04d}.partsbnd.dcx"
     if not os.path.exists(path):
         return None
@@ -82,7 +91,8 @@ def weapon_entry(game, model, common):
     if f"{part}.flver" not in files:
         return None
     tex = souls.tpf(files[f"{part}.tpf"]) if f"{part}.tpf" in files else {}
-    return mesh_entry(files[f"{part}.flver"], tex, common)
+    return mesh_entry(files[f"{part}.flver"], tex, common, files.get(f"{part}_1.flver"),
+                      QUIVER_PIXELS.get(model, TEX_PIXELS), files.get(f"{part}.anibnd"), keys)
 
 
 SFX_MODEL = 10000  # the m<key> entry of an effect model sNNNNN (an arrow / bolt in flight): key = SFX_MODEL + NNNNN
@@ -99,7 +109,7 @@ def sfx_model_entry(lib, mid, common):
         d = lib._tpf.get(m["diffuse"])
         if d is not None:
             tex.update(souls.tpf(d))
-    return mesh_entry(fb, tex, common)
+    return mesh_entry(fb, tex, common, tex_pixels=SFX_PIXELS)
 
 
 def bullet_models(lib, P, bullets):
@@ -133,13 +143,59 @@ def bullet_models(lib, P, bullets):
     return out
 
 
-def mesh_entry(fb, tex, common):
-    """a WPNM chunk file from a flver and its textures: MODL its mesh (one bone, flipped as DS1 holds weapons), DUMY
-    its dummy polys"""
+REST = 10000  # the clip DSR plays on a weapon while its player anim has none (FUN_140208a50)
+
+
+def own_anims(anibnd, keys):
+    """a moving weapon's (bone names, parents, reference pose, {clip key: (frames, half frames)}) from its .anibnd: the
+    clips of the player anims `keys` and REST's first frame (live DSR, 2026-12-27: a weapon at rest holds it at 0)"""
+    files = souls.bnd3(anibnd)
+    skel = next(d for _, n, d in files if "skeleton" in n.lower())
+    names, parents, ref = export_model.ha.skeleton(skel)
+    clips = {}
+    for i, n, d in files:
+        if d is skel or not n.lower().endswith(".hkx") or (i not in keys and i != REST):
+            continue
+        nf, frames = bake(d, ref)
+        half = bake(d, ref, [f + 0.5 for f in range(nf - 1)])[1] if nf > 1 and i != REST else None
+        clips[i] = (frames[:1] if i == REST else frames, half)
+    return names, parents, ref, clips
+
+
+def in_part_space(part, m):
+    """the mesh with its vertices in the part's space: a non-skinned one's (dynamic 0) are relative to its default bone
+    (souls.flver_bind_world), which a dozen weapons turn or move (the bolt case, WP_A_0220 / 0267 / 0274 / 0300 ...)"""
+    b = m["default_bone"]
+    if m["dynamic"] or b < 0:
+        return m
+    o = export_model.bone_to_model(part["bones"], b, (0.0, 0.0, 0.0))
+    V = dict(m["verts"])
+    V["pos"] = [export_model.bone_to_model(part["bones"], b, p) for p in V["pos"]]
+    if V["normal"]:
+        V["normal"] = [tuple(c - k for c, k in zip(export_model.bone_to_model(part["bones"], b, n[:3]), o))
+                       for n in V["normal"]]
+    return dict(m, verts=V)
+
+
+def mesh_entry(fb, tex, common, scabbard=None, tex_pixels=TEX_PIXELS, anibnd=None, keys=()):
+    """a WPNM chunk file from a flver and its textures: MODL its mesh (bones "w", with a scabbard's flver "s", and a
+    moving weapon's own), DUMY its dummy polys"""
     F = souls.flver(fb)
-    mb = WeaponMesh({})
+    names, parents, ref = ["w"], [-1], [((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))]
+    if scabbard:
+        names, parents, ref = names + ["s"], parents + [-1], ref * 2
+    clips, first = {}, len(names)
+    if anibnd:
+        sn, sp, sr, own = own_anims(anibnd, keys)
+        roots = [(r[1], r[0]) for r in ref]
+        clips = {k: tuple(v and [roots + pose for pose in v] for v in c) for k, c in own.items()}
+        names, parents = names + sn, parents + [p + first if p >= 0 else 0 for p in sp]
+        ref = [r[:2] for r in ref] + [r[:2] for r in sr]
     bw = export_model.bind_world(F["bones"])
-    for m in F["meshes"]:
+    mb = WeaponMesh({n: i for i, n in enumerate(names) if i >= first})
+    mb.tex_pixels = tex_pixels
+    parts = [F] + ([souls.flver(scabbard)] if scabbard else [])
+    for bone, part, m in ((i, p, m) for i, p in enumerate(parts) for m in p["meshes"]):
         fs = [f for f in m["facesets"] if f[0] == LOD2] or [f for f in m["facesets"] if not f[0] & 0x80000000]
         if not fs:
             continue
@@ -148,25 +204,28 @@ def mesh_entry(fb, tex, common):
         col = tuple(min(255, int(c * 2.2)) for c in col)  # (as the baked Longsword: an averaged blade reads dark)
         ti = mb.texture(m["diffuse"], d)
         spec = tex.get(m["diffuse"] + "_s") or common.get(m["diffuse"] + "_s")
-        mb.add(F, bw, m, fs[0], ti, col, (0, True), spec=spec)
+        moving = anibnd and bone == 0 and m["dynamic"]
+        mb.add(part, bw, in_part_space(part, m), fs[0], ti, col, None if moving else bone, spec=spec)
     mdl = None  # (Fists' part has dummies and no mesh)
     if mb.tris:
         fd, tmp = tempfile.mkstemp(suffix=".bin")
         os.close(fd)
         try:
-            export_model.write_model(tmp, ["w"], [-1], [((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))], mb, [])
+            export_model.write_model(tmp, names, parents, ref, mb, [(k, clips[k][0]) for k in sorted(clips)],
+                                     vr={k: c[1] for k, c in clips.items()})
             mdl = open(tmp, "rb").read()
         finally:
             os.remove(tmp)
     dummies = {}
     for i in range(struct.unpack_from("<i", fb, 0x14)[0]):
         o = 0x80 + 0x40 * i
-        ref, parent = struct.unpack_from("<hh", fb, o + 0x1C)
-        x, y, z = export_model.bone_to_model(F["bones"], parent, struct.unpack_from("<3f", fb, o))
-        dummies.setdefault(ref, (-x, -y, z))  # (flipped as the mesh)
+        ref_id, parent = struct.unpack_from("<hh", fb, o + 0x1C)
+        p = export_model.bone_to_model(F["bones"], parent, struct.unpack_from("<3f", fb, o))
+        bone, at = mb.skeleton_bone(F, struct.unpack_from("<h", fb, o + 0x2C)[0])  # (it follows its attach bone)
+        dummies.setdefault(ref_id, (bone, export_model.to_local(bw[at], p) if at >= 0 else p))
     if not mdl and not dummies:
         return None
-    dumy = b"".join(struct.pack("<hh3f", d, 0, *(round(c, 4) for c in dummies[d])) for d in sorted(dummies))
+    dumy = b"".join(struct.pack("<hh3f", d, dummies[d][0], *(round(c, 4) for c in dummies[d][1])) for d in sorted(dummies))
     chunks = ([("MODL", 1, mdl, 128)] if mdl else []) + [("DUMY", 1, dumy)]
     return chunkfile.pack("WPNM", chunks), len(mb.tris), [(t[0], t[1]) for t in mb.textures]
 
@@ -248,17 +307,19 @@ def main():
         total[name[0]] = total.get(name[0], 0) + len(blob)
         ent[name] = len(blob)
 
+    inv = weapon_moves.Inventory(game)
+    hands, parts = {}, {}
+    base, sets, _ = weapon_moves.exports(inv, P, hands, parts)
+    # (what an action plays: DSR gives a weapon no anim while its player stands or walks)
+    keys = {e["key"] for es in (base, *sets.values()) for e in es if not e["loop"] or "HOLD" in e["name"]}
     for m in models(P):
-        got = weapon_entry(game, m, common)
+        got = weapon_entry(game, m, common, keys)
         if not got:
             print(f"WP_A_{m:04d}: none")
             continue
         blob, ntri, texs = got
         add(f"m{m:04d}", blob)
         print(f"WP_A_{m:04d}: {ntri} tris, textures {texs}, {len(blob)} B")
-    inv = weapon_moves.Inventory(game)
-    hands, parts = {}, {}
-    _, sets, _ = weapon_moves.exports(inv, P, hands, parts)
     anibnd = {souls.basename(n): d for _, n, d in souls.bnd3(souls.read(f"{game}/chr/c0000.anibnd.dcx"))}
     sk = anim_vr.Skeleton(*export_model.ha.skeleton(anibnd["Skeleton.hkx"]))
     _, _, ref = export_model.ha.skeleton(anibnd["Skeleton.hkx"])
@@ -340,7 +401,7 @@ def budget(P, hands, ent, ammo=None):
     waits for room): over every right x left pairing, the right weapon's held-right sets and the left one's held-left
     sets (shared sets once) plus both models and variations, each entry in whole 4 KB pages; a held bow / crossbow also
     its two ammo slots' variations and bullet models (ammo: {weapon category: [entry keys of one ammo]}), the heaviest
-    pair. Over the region: the build fails (1). The rest of the region is the d-pad swap's prefetch and an old weapon's
+    pair; and both quivers (arrows and bolts can be equipped with any weapon). Over the region: the build fails (1). The rest of the region is the d-pad swap's prefetch and an old weapon's
     anims still playing."""
     pg = lambda n: (n + 4095) // 4096 * 4  # noqa: E731  (KB)
     kb = lambda keys: sum(pg(ent[k]) for k in keys)  # noqa: E731
@@ -357,10 +418,11 @@ def budget(P, hands, ent, ammo=None):
     ws = weapon_moves.all_weapons(P)
     R = [(w, need(w, f, "R")) for w, f in ws if f["rightHandEquipable"]]
     L = [(w, need(w, f, "L")) for w, f in ws if f["leftHandEquipable"]]
+    quivers = {k for k in (f"m{m:04d}" for m in QUIVER_PIXELS) if k in ent}
     worst, at = 0, None
     for rw, re_ in R:
         for lw, le in L:
-            n = kb(re_ | le)
+            n = kb(re_ | le | quivers)
             if n > worst:
                 worst, at = n, (rw, lw)
     room = region_kb()

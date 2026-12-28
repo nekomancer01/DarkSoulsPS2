@@ -72,7 +72,7 @@ vtable +0x8 = `FUN_14038dae0`. The id is the case value (f102 = case 0x66).
 | c1_3 | SetAnim | weaponSel, animId, layer, blend, loop | resolves weapon-motion anim (FUN_140325f70), plays, handle → ctx+0x80 |
 | c1_4 | SetMoveSyncAnim | + syncMode | handle → ctx+0x78, speed synced to WalkAnim |
 | c1_101 | SetLocomotionEnabled | bool | ChrCtrl+0x1B0; 0 during rolls/attacks |
-| c1_109 | SetChrMotionMode | −1..12 | chr+0x270 (meaning open) |
+| c1_109 | SetChrMotionMode | −1..12 | chr+0x270: which hand's weapon model plays the anim with the player (0 / 1 / 5 / 6 the right only, 4 the left only, else both: FUN_140357ae0, live; TECH_DEBT weapons-6) |
 | c1_110 | DisableStaminaRegen | bool | ctx+0x1DC bit 3 |
 | c1_123 / c1_124 | OnSpellRejected / OnItemRejected | – | obfuscated PlayerIns vt+0x330 / +0x368 (low) |
 | c1_134 | SetAnimOverride | animId | ctx+0x440 |
