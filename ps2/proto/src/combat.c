@@ -738,9 +738,6 @@ void combat_update(float dt)
 
 /* ---- the player: hurtbox + the hand weapon's hit capsules from the current pose ---- */
 
-/* a weapon model's dummy poly: the resident entry of weapons.pak (weapres.c; none while it loads: no capsule) */
-static const float *dummy_pos(int model, int id) { return weapres_dummy(model, id); }
-
 /* an AtkParam_Pc row of a variation's entry (the rows its BehaviorParam_PC rows name) */
 static const AtkRow *atk_row(int variation, int id)
 {
@@ -877,20 +874,28 @@ static int fade_in;  /* bones_world blends the player's fading-out action anim i
 static M34 place;  /* the model's placement (bones_world): the body dummies that follow no bone */
 static void bones_world(const Player *p, int anim_id, float t, int last);
 
-/* a hand's weapon bone in the posed world (bones_world first) as its weapon's dummies are placed: the left hand's turned
- * as DSR holds a left weapon (weapres_left_frame, as player_draw.c draws it); the pointer is valid until the next call */
-static const M34 *weapon_frame(int bone)
+/* the attacking weapon's bones in the posed world (bones_world first), as they are drawn: at its attach point, its own
+ * skeleton in the action's clip at t (a whip's hit shapes ride its bones) */
+static M34 weapon_bone[WEAPON_BONES];
+static void weapon_world(int model, const WeaponAttach *at, int key, float t)
 {
-    static M34 left;
-    if (bone != SK_L_WEAPON)
-        return &world[bone];
-    weapres_left_frame(&world[bone], &left);
-    return &left;
+    const M34 f = m34_mul(&world[at->bone], (const M34 *)at->f);
+    weapres_bones(model, &f, &f, key, t, weapon_bone);
 }
 
-/* hit shape h of an AtkParam row in the posed world (bones_world first): hitSourceType 0 the weapon model's dummy polys
- * on its hand's bone, 1 the body's (the kick's foot, the fists' parry dummy 131) on the bones they follow */
-static int hit_ends(const AtkRow *ar, int h, int model, int bone, float a[3], float b[3])
+/* the weapon's dummy poly in the world (weapon_world first), 0 when it has none of this id */
+static int weapon_point(int model, int id, float o[3])
+{
+    int bone;
+    const float *d = weapres_dummy(model, id, &bone);
+    if (d)
+        m34_apply(&weapon_bone[bone], d, o);
+    return d != 0;
+}
+
+/* hit shape h of an AtkParam row in the posed world (bones_world, weapon_world first): hitSourceType 0 the weapon
+ * model's dummy polys, 1 the body's (the kick's foot, the fists' parry dummy 131) on the bones they follow */
+static int hit_ends(const AtkRow *ar, int h, int model, float a[3], float b[3])
 {
     if (ar->src == 1) {
         const BodyDummy *b1 = body_dummy(ar->hit[h].dp1), *b2 = body_dummy(ar->hit[h].dp2);
@@ -899,12 +904,7 @@ static int hit_ends(const AtkRow *ar, int h, int model, int bone, float a[3], fl
         m34_apply(b1->bone < 0 ? &place : &world[b1->bone], b1->p, a);
         m34_apply(b2->bone < 0 ? &place : &world[b2->bone], b2->p, b);
     } else {
-        const float *d1 = dummy_pos(model, ar->hit[h].dp1), *d2 = dummy_pos(model, ar->hit[h].dp2);
-        if (!d1 || !d2)
-            return 0;
-        const M34 *f = weapon_frame(bone);
-        m34_apply(f, d1, a);
-        m34_apply(f, d2, b);
+        return weapon_point(model, ar->hit[h].dp1, a) && weapon_point(model, ar->hit[h].dp2, b);
     }
     return 1;
 }
@@ -935,6 +935,15 @@ static void bones_world(const Player *p, int anim_id, float t, int last)
 }
 
 float combat_hit_a[3], combat_hit_b[3];  /* last blade capsule (debug drawing) */
+/* Does the 60 Hz frame at anim time ts fall in the window, by DSR's TAE event rule (player_esd.c flag_on): the frame its
+ * end falls in still does. An attack's hit shapes are tested on it (live DSR, trapc.py's hit tests: the Longsword's,
+ * the Scimitar's, the Hand Axe's and the Club's R1, 8 frames long, at frames 0 to 8; the Whip's R1 reaches its
+ * furthest there, 4.5 m to a hollow, 4.1 m without it) */
+static int frame_in(const Window *w, float ts)
+{
+    return w->start <= ts + 1e-4f && ts - 1 / 60.0f + 1e-4f < w->end;
+}
+
 /* The attack's core: its ChrActionFlag 42 window (the whiff window, WHIFF_FLAG) open at the 60 Hz hit test at anim time
  * ts, by DSR's TAE event rule (player_esd.c flag_on: start <= t and t_prev < end, t_prev a 60 Hz frame back). DSR sets
  * the hit object's byte +0x1B4 over it, FUN_1403c7520 copies it into the hit's record and FUN_1402d9660 takes it as p10:
@@ -944,7 +953,7 @@ float combat_hit_a[3], combat_hit_b[3];  /* last blade capsule (debug drawing) *
 static int core_on(const AnimData *an, float ts)
 {
     for (int w = 0; an && w < an->nwin; w++)
-        if (an->win[w].type == WHIFF_FLAG && an->win[w].start <= ts + 1e-4f && ts - 1 / 60.0f + 1e-4f < an->win[w].end)
+        if (an->win[w].type == WHIFF_FLAG && frame_in(&an->win[w], ts))
             return 1;
     return 0;
 }
@@ -1016,9 +1025,10 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     }
     last_anim = anim, last_t = t, last_serial = p->anim_serial;
     /* the weapon the attack is made with: the playing anim's hand (its weaponSel) and the weapon it held as the anim
-     * started (anim_set_hand), its model's dummies on that hand's weapon bone, the hand's attack rating and poise
+     * started (anim_set_hand), its model's dummies at that hand's attach point, the hand's attack rating and poise
      * damage */
-    const int hand = p->anim_hand, bone = hand == HAND_L ? SK_L_WEAPON : SK_R_WEAPON;
+    const int hand = p->anim_hand;
+    const WeaponAttach *at = weapres_attach(p->hold_style, hand);
     const int model = p->anim_model;
     /* the playing attack's AttackBehavior / weapon PCBehavior windows (its TAE: export_player.py ATK_J - judge), each
      * the judge's AtkParam_Pc row for that weapon's variation */
@@ -1039,8 +1049,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         /* (a 30 Hz frame's first 60 Hz frame, half way, is tested too when it falls in the window, the window ended by
          * now or not: a two-frame window 40-42 / 60 has its 41 / 60 test) */
         const float tm = prev_t >= 0 && t - prev_t > 1.5f / 60 ? (prev_t + t) * 0.5f : -1;
-        const int now_in = t + 1e-4f >= aw->start && t + 1e-4f < aw->end;
-        const int mid_in = tm >= 0 && tm + 1e-4f >= aw->start && tm + 1e-4f < aw->end;
+        const int now_in = frame_in(aw, t), mid_in = tm >= 0 && frame_in(aw, tm);
         if (!now_in && !mid_in)
             continue;
         const AtkRow *ar = variation_atk(p->anim_var, ATK_J - aw->type);
@@ -1062,7 +1071,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         atk.el_rate[0] = ar->mag_corr / 100.0f, atk.el_rate[1] = ar->fire_corr / 100.0f;
         atk.el_rate[2] = ar->thun_corr / 100.0f;
         /* DSR's hit test (FUN_1403c8dd0 -> FUN_1403c6850, one call per hit shape per 60 Hz frame): each shape (AtkParam
-         * hitSourceType 0: the weapon model's dummy polys on its hand's bone, 1: the body's, the kick's foot) is cast
+         * hitSourceType 0: the weapon model's dummy polys at its attach point, 1: the body's, the kick's foot) is cast
          * with this frame's orientation from last frame's position (its window's first frame: no cast) against the
          * characters' hit capsules, and the first contact hits (once per window per character), x1.125 when it lands
          * in the attack's core (core_on, combat_cast). The shapes are tested in AtkParam order on the window's even
@@ -1079,21 +1088,23 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         int have[2] = {0, 0};
         float tl = nsub == 2 ? prev_t : prev_t;
         if (prev_t >= 0 && tl + 1e-4f >= aw->start && tl < t) {
-            bones_world(p, clip, tl, ar->src == 1 ? SK_BONES - 1 : bone);
+            bones_world(p, clip, tl, ar->src == 1 ? SK_BONES - 1 : at->bone);
+            weapon_world(model, at, an->key, tl);
             for (int h = 0; h < ar->nhit && h < 4; h++)
-                have[0] |= hit_ends(ar, h, model, bone, ends[0][h][0], ends[0][h][1]) << h;
+                have[0] |= hit_ends(ar, h, model, ends[0][h][0], ends[0][h][1]) << h;
         }
         for (int s = 0; s < nsub; s++) {
             const float ts = subs[s];
-            bones_world(p, clip, ts, ar->src == 1 ? SK_BONES - 1 : bone);
+            bones_world(p, clip, ts, ar->src == 1 ? SK_BONES - 1 : at->bone);
+            weapon_world(model, at, an->key, ts);
             have[1] = 0;
             for (int h = 0; h < ar->nhit && h < 4; h++)
-                have[1] |= hit_ends(ar, h, model, bone, ends[1][h][0], ends[1][h][1]) << h;
+                have[1] |= hit_ends(ar, h, model, ends[1][h][0], ends[1][h][1]) << h;
             int k = (int)floorf((ts - aw->start) * 60.0f + 1e-3f);
             k = k < 0 ? 0 : k;  /* (a time a hair under the start, inside the 1e-4 s the window opens by: its frame 0) */
 #ifdef LAB
             if (getenv("LAB_BODIES"))
-                printf("window %.4f-%.4f anim %d frame %d t %.4f player %.3f %.3f %.3f yaw %.4f torso %.4f %.4f drop %.4f\n", aw->start, aw->end, clip, k, ts, p->pos.x, p->pos.y, p->pos.z, p->yaw, p->torso[0], p->torso[1], player_draw_drop());
+                printf("window %.4f-%.4f anim %d frame %d t %.4f player %.3f %.3f %.3f yaw %.4f torso %.4f %.4f drop %.4f shape %.4f %.4f %.4f\n", aw->start, aw->end, clip, k, ts, p->pos.x, p->pos.y, p->pos.z, p->yaw, p->torso[0], p->torso[1], player_draw_drop(), ends[1][0][0][0], ends[1][0][0][1], ends[1][0][0][2]);
 #endif
             for (int o = 0; o < ar->nhit && o < 4; o++) {
                 const int h = k & 1 ? ar->nhit - 1 - o : o;
@@ -1214,14 +1225,11 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         for (int k = 0; k < an->nwin && !tt; k++)
             if (an->win[k].type <= TRAIL_T && an->win[k].type > TRAIL_T - DUMMY_MAX && an->win[k].start == tb->start)
                 tt = &an->win[k];
-        const float *b = dummy_pos(model, TRAIL_B - tb->type), *e = tt ? dummy_pos(model, TRAIL_T - tt->type) : 0;
-        if (!b || !e)
-            continue;
         float a[3], c[3];
-        bones_world(p, clip, t, bone);
-        const M34 *f = weapon_frame(bone);
-        m34_apply(f, b, a);
-        m34_apply(f, e, c);
+        bones_world(p, clip, t, at->bone);
+        weapon_world(model, at, an->key, t);
+        if (!tt || !weapon_point(model, TRAIL_B - tb->type, a) || !weapon_point(model, TRAIL_T - tt->type, c))
+            continue;
         trail_sample(a, c);
         break;
     }

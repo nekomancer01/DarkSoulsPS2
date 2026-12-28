@@ -578,7 +578,7 @@ def type_model(game, model, files, dds, shared=None, lods=(LOD_INTACT, LOD_BROKE
                         n = V["normal"][vi]
                         nrm[vi] = tuple(sum(R[r][c] * n[c] for c in range(3)) for r in range(3))
                 mm = dict(m, verts=dict(V, pos=pos, normal=nrm))
-            mb.add(F, None, mm, (fs[0], False, idx, fs[3]), ti, (128, 128, 128), rigid=(skb, False), bits=bits,
+            mb.add(F, None, mm, (fs[0], False, idx, fs[3]), ti, (128, 128, 128), rigid=skb, bits=bits,
                    spec=obj_spec(dds, m))
     out = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"export_objects_{os.getpid()}_{model}.bin")
     own = mb.textures
@@ -677,7 +677,7 @@ def anim_type_model(game, model, files, dds, shared_tex):
                     m2 = dict(m, verts=dict(V, pos=pos, normal=nrm))
                 else:
                     m2 = m
-                mb.add(F, None, m2, (fs[0], False, idx, fs[3]), ti, (128, 128, 128), rigid=(skb, False),
+                mb.add(F, None, m2, (fs[0], False, idx, fs[3]), ti, (128, 128, 128), rigid=skb,
                        spec=obj_spec(dds, m))
         tris = len(mb.tris)
         if tris <= ANIM_MAX_TRIS:

@@ -10,10 +10,23 @@ import os, struct, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gamedata, souls, havok_anim, havok_ragdoll, weapon_moves
-from gamedata import FLOAT, INT, S8, S16, Ptr, Struct
+from gamedata import FLOAT, INT, S8, S16, U8, Ptr, Struct
 
 WARRIOR = 3000
-WEAPON_BONE = "R_Weapon"
+# Where a weapon is attached: a dummy poly of c0000.flver per wepmotionCategory, hand and hold (exe 0x141372cb0, rows of
+# 8 bytes: left away / one-handed / two-handed, right the same; accessors FUN_1405330a0 / 0e0 / 120; row = category - 19
+# for 20..48, else row 0). FUN_140206590 puts the weapon there each frame by the hold style (ChrAsm+8: 1 both in hand; 3
+# the right two-handed, the left away on the back or the hip; 2 the mirror; 0 both away). Live DSR (2026-12-27, 12 left
+# weapons in both grips): these points
+ATTACH_ROW = {  # category (0: every other): (left away, one-handed, two-handed), (right ...)
+    0: ((30, 21, 21), (30, 20, 24)), **{c: ((31, 21, 24), (30, 20, 24)) for c in (*range(20, 25), *range(27, 32), 33, 34)},
+    **{c: ((36, 21, 24), (35, 20, 24)) for c in (25, 26, 32)}, 35: ((36, 21, 24), (37, 20, 24)),
+    **{c: ((38, 21, 24), (37, 20, 24)) for c in range(36, 41)}, 41: ((50, 21, 24), (49, 20, 24)),
+    42: ((28, 27, 27), (29, 20, 20)), 43: ((52, 21, 24), (51, 20, 24)), 44: ((40, 19, 21), (40, 18, 21)),
+    45: ((40, 21, 21), (40, 20, 21)), 46: ((39, 21, 24), (41, 20, 24)), 47: ((34, 23, 25), (33, 22, 25)),
+    48: ((48, 23, 25), (47, 22, 25))}
+ATTACH_CAT0, ATTACH_ROWS = 19, 30
+QUIVER_DUMMY = 42  # the ammo models, arrows and bolts alike (FUN_140533160; live DSR)
 DUMMY_NPC = 206000  # NpcParam: Depths ghoul (sword) - HP 203, def_phys 71, no poise: the debug dummy target
 GRAPH_ROWS = (100, 150, 113, 102, 110, 111, 112)  # CalcCorrectGraph rows used besides the weapon's correctType: 100 = max HP
 # 102 = base defence from the stat sums of FUN_1402dc850 (FUN_1402dbda0, src/chrstat.c), 110 / 111 / 112 = poison /
@@ -38,6 +51,9 @@ ATKROW = Struct("AtkRow", [("id", INT), ("phys_corr", INT), ("sa_corr", INT), ("
                 "atkAttribute (1 slash, 2 blow, 3 thrust, else untyped), atkMag / Fire / ThunCorrection, "
                 "hitStopTime, knockbackDist, hitSourceType (0 the weapon's dummy polys, 1 the body's); base: atkPhys / "
                 "Mag / Fire / Thun (a bullet's own attack: the Dragonslayer Spear's lightning), stam: atkStam")
+ATTACH = Struct("WeaponAttach", [("id", S16), ("bone", S16), ("f", FLOAT, 12)],
+                "a point a weapon is attached to: the dummy poly, its skeleton bone, and an exported weapon model's frame "
+                "in that bone's space (an M34: rotation rows, translation)")
 BODYDUMMY = Struct("BodyDummy", [("id", S16), ("bone", S16), ("p", FLOAT, 3)],
                    "a dummy poly of the player's body (c0000.flver), sorted by id (the first of an id): the skeleton bone "
                    "it follows (-1 the character's placement) and its position in that bone's bind space")
@@ -95,16 +111,19 @@ RECORD = Struct("CombatData", [
     ("wep_atk_phys", INT), ("wep_correct_str", FLOAT), ("wep_correct_dex", FLOAT), ("wep_req_str", INT),
     ("wep_req_dex", INT), ("wep_poise_dmg", INT), ("graph_weapon", FLOAT, 15)] +
     [(f"graph_{rid}", FLOAT, 15) for rid in GRAPH_ROWS] + [
-    ("sk_bones", INT), ("sk_r_weapon", INT), ("sk_parent", Ptr(S8)), ("dummy_hp", INT), ("dummy_def_phys", INT),
+    ("sk_bones", INT), ("sk_parent", Ptr(S8)), ("dummy_hp", INT), ("dummy_def_phys", INT),
     ("dummy_radius", FLOAT), ("dummy_height", FLOAT), ("dummy_poise", INT), ("graphs", Ptr(GRAPH)), ("ngraphs", INT),
     ("sk_spine", INT), ("throws", Ptr(THROW)), ("nthrows", INT), ("knock_rows", KNOCK, 2),
     ("trail_time", FLOAT), ("trail_rgba", INT, 4), ("behaviors", Ptr(BEHAV)), ("nbehaviors", INT),
-    ("sk_l_weapon", INT), ("body_dummies", Ptr(BODYDUMMY)), ("nbody_dummies", INT), ("rag", Ptr(RAG)), ("nrag", INT)],
+    ("body_dummies", Ptr(BODYDUMMY)), ("nbody_dummies", INT), ("rag", Ptr(RAG)), ("nrag", INT),
+    ("attach", Ptr(ATTACH)), ("nattach", INT), ("attach_row", U8, ATTACH_ROWS * 6),
+    ("attach_quiver", INT)],
     "Warrior stats + start equip weight, the start weapon's values (before the first chrstat recalc), CalcCorrectGraph "
     "rows (stageMaxVal[5], stageMaxGrowVal[5], adjPt_maxGrowVal[5]; graph_weapon = the weapon's correctType), c0000 "
     f"skeleton, debug dummy (NpcParam {DUMMY_NPC}), every CalcCorrectGraph row a weapon correctType names (sorted by "
     "id), the weapon trail's FFX tracer values (lifetime s, colour 0..0x80), the common BehaviorParam_PC rows, the "
-    "body's dummy polys (the kick's foot: AtkParam_Pc hitSourceType 1)")
+    "body's dummy polys (the kick's foot: AtkParam_Pc hitSourceType 1), the weapons' attach points; attach_row: indices into attach, "
+    "[row][right, left][away, one-handed, two-handed], row = wepmotionCategory - ATTACH_CAT0, 0 out of range; attach_quiver: the quivers'")
 
 
 def behavior_value(beh, k):
@@ -214,8 +233,8 @@ def tracer(game, fx_ids):
 
 def HEADER():
     names = ["PL_VIT", "PL_STR", "PL_DEX", "PL_END", "PL_EQUIP_WEIGHT", "WEP_ATK_PHYS", "WEP_CORRECT_STR",
-             "WEP_CORRECT_DEX", "WEP_REQ_STR", "WEP_REQ_DEX", "WEP_POISE_DMG", "SK_BONES", "SK_R_WEAPON",
-             "DUMMY_HP", "DUMMY_DEF_PHYS", "DUMMY_RADIUS", "DUMMY_HEIGHT", "DUMMY_POISE", "SK_SPINE", "SK_L_WEAPON"]
+             "WEP_CORRECT_DEX", "WEP_REQ_STR", "WEP_REQ_DEX", "WEP_POISE_DMG", "SK_BONES",
+             "DUMMY_HP", "DUMMY_DEF_PHYS", "DUMMY_RADIUS", "DUMMY_HEIGHT", "DUMMY_POISE", "SK_SPINE"]
     macros = [f"#define {m} (combat_data->{m.lower()})" for m in names]
     macros += ["#define NGRAPHS (combat_data->ngraphs)", "#define NTHROWS (combat_data->nthrows)",
                "#define NBEHAVIORS (combat_data->nbehaviors)",
@@ -223,8 +242,9 @@ def HEADER():
     macros += [f"#define {a} (combat_data->{a})" for a in
                ["graph_weapon"] + [f"graph_{rid}" for rid in GRAPH_ROWS] + ["sk_parent", "graphs", "throws", "knock_rows",
                 "trail_time", "trail_rgba", "behaviors", "body_dummies"]]
-    return gamedata.header("combat", [HIT, ATKROW, BODYDUMMY, RAG, GRAPH, THROW, KNOCK, BEHAV, BULLET, SPROW, VARROWS, RECORD], RECORD,
-                           ([f"#define SK_BONES_MAX {SK_BONES_MAX}  /* cap for arrays sized by the skeleton */"], macros))
+    return gamedata.header("combat", [HIT, ATKROW, ATTACH, BODYDUMMY, RAG, GRAPH, THROW, KNOCK, BEHAV, BULLET, SPROW, VARROWS, RECORD], RECORD,
+                           ([f"#define SK_BONES_MAX {SK_BONES_MAX}  /* cap for arrays sized by the skeleton */",
+                            f"#define ATTACH_CAT0 {ATTACH_CAT0}", f"#define ATTACH_ROWS {ATTACH_ROWS}"], macros))
 
 
 def body_dummies(game, names):
@@ -252,6 +272,40 @@ def body_dummies(game, names):
             continue  # (a bone the skeleton lacks)
         out[ref] = {"id": ref, "bone": bone, "p": [round(c, 4) for c in p]}
     return [out[k] for k in sorted(out)]
+
+
+def weapon_attach(game, names):
+    """(WeaponAttach values, attach_row, attach_quiver) of ATTACH_ROW. DSR draws the weapon in the dummy poly's frame (FLVER dummy +0x10
+    forward = Z, +0x20 up = Y), which follows its attach bone"""
+    import export_model
+    files = {souls.basename(n): d for _, n, d in souls.bnd3(souls.read(f"{game}/chr/c0000.chrbnd.dcx"))}
+    fb = files["c0000.flver"]
+    F = souls.flver(fb)
+    bw = export_model.bind_world(F["bones"])
+    cross = lambda a, b: [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]  # noqa: E731
+    unit = lambda v: [c / sum(k * k for k in v) ** 0.5 for c in v]  # noqa: E731
+    at = {}
+    for i in range(struct.unpack_from("<i", fb, 0x14)[0]):
+        o = 0x80 + 0x40 * i
+        ref, parent = struct.unpack_from("<hh", fb, o + 0x1C)
+        if ref in at:
+            continue
+        attach = struct.unpack_from("<h", fb, o + 0x2C)[0]
+        if attach < 0 or F["bones"][attach][0] not in names:
+            continue
+        o3 = export_model.bone_to_model(F["bones"], parent, (0.0, 0.0, 0.0))
+        p, z, up = (export_model.bone_to_model(F["bones"], parent, struct.unpack_from("<3f", fb, o + k))
+                    for k in (0, 0x10, 0x20))
+        z, up = unit([a - b for a, b in zip(z, o3)]), [a - b for a, b in zip(up, o3)]
+        x = unit(cross(up, z))
+        t0, q0 = bw[attach]
+        x, y, z = (export_model.to_local(((0.0, 0.0, 0.0), q0), v) for v in (x, cross(z, x), z))
+        t = export_model.to_local((t0, q0), p)
+        at[ref] = {"id": ref, "bone": names.index(F["bones"][attach][0]),
+                   "f": [round(c, 5) for r in range(3) for c in (x[r], y[r], z[r])] + [round(c, 5) for c in t]}
+    ids = sorted({d for row in ATTACH_ROW.values() for side in row for d in side} | {QUIVER_DUMMY})
+    rows = [ATTACH_ROW.get(r + ATTACH_CAT0 if r else 0, ATTACH_ROW[0]) for r in range(ATTACH_ROWS)]
+    return [at[k] for k in ids], [ids.index(d) for left, right in rows for d in (*right, *left)], ids.index(QUIVER_DUMMY)
 
 
 def player_rag(game, names, parents, ref):
@@ -304,7 +358,6 @@ def main():
     chr_dir = os.path.join(game, "chr")
     anibnd = {souls.basename(n): d for _, n, d in souls.bnd3(souls.read(f"{chr_dir}/c0000.anibnd.dcx"))}
     names, parents, sk_ref = havok_anim.skeleton(anibnd["Skeleton.hkx"])
-    wbone = names.index(WEAPON_BONE)
 
     beh = P["BehaviorParam_PC"]
     inv = weapon_moves.Inventory(game)
@@ -332,8 +385,7 @@ def main():
         "wep_correct_str": round(wep["correctStrength"], 1), "wep_correct_dex": round(wep["correctAgility"], 1),
         "wep_req_str": wep.get("properStrength", 0), "wep_req_dex": wep.get("properAgility", 0),
         "wep_poise_dmg": wep["saWeaponDamage"], "graph_weapon": [g6(v) for v in graph_row(P, wep["correctType"])],
-        "sk_bones": len(parents), "sk_r_weapon": wbone, "sk_l_weapon": names.index("L_Weapon"),
-        "sk_parent": list(parents),
+        "sk_bones": len(parents), "sk_parent": list(parents),
         "dummy_hp": npc["hp"], "dummy_def_phys": npc["def_phys"], "dummy_radius": r3(npc["hitRadius"]),
         "dummy_height": r3(npc["hitHeight"]), "dummy_poise": npc["superArmorDurability"]}
     for rid in GRAPH_ROWS:
@@ -363,10 +415,12 @@ def main():
     value["trail_time"], value["trail_rgba"] = trail_time, trail_rgba
     value["body_dummies"] = body_dummies(game, names)
     value["nbody_dummies"] = len(value["body_dummies"])
+    value["attach"], value["attach_row"], value["attach_quiver"] = weapon_attach(game, names)
+    value["nattach"] = len(value["attach"])
     value["rag"] = player_rag(game, names, parents, sk_ref)
     value["nrag"] = len(value["rag"])
     n = gamedata.write(out, "combat", RECORD, value)
-    print(f"{out}: weight {weight:.1f}, {len(rows)} common behaviour rows, R_Weapon bone {wbone}, {n} B")
+    print(f"{out}: weight {weight:.1f}, {len(rows)} common behaviour rows, {n} B")
 
 
 if __name__ == "__main__":

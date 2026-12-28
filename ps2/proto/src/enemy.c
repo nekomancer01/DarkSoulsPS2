@@ -820,7 +820,7 @@ static ChrType *load_type(GSGLOBAL *gs, const char *name, const char *dir)
 /* a TAE flag window over the action's last step (act_prev_t, act_t], DSR's event test (FUN_140444780: start <= t_now
  * and t_prev < end), as the player's (player.c in_window_range, TECH_DEBT esd-18): on through the step its end falls
  * in. 1e-4 s on both sides: the float clock's sum lands a hair off a window edge on the frame grid. (The attack sweeps
- * keep the point test: DSR's hit record is not a flag, see attack_sweeps) */
+ * have their own: DSR's hit record is not a flag, see hit_live) */
 static int in_window(const Enemy *e, int type)
 {
     if (e->act < 0 || !e->act_info)

@@ -427,9 +427,8 @@ void bullet_draw(void)
             x[0] /= xl, x[2] /= xl;
             const float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
             const float *s = u->row.model_scale;
-            /* (weapons.pak's meshes are flipped 180 deg about Z as DS1 holds weapons: x and y negated back) */
-            float w[1][12] = {{-x[0] * s[0], -y[0] * s[1], z[0] * s[2], -x[1] * s[0], -y[1] * s[1], z[1] * s[2],
-                               -x[2] * s[0], -y[2] * s[1], z[2] * s[2], u->pos[0], u->pos[1], u->pos[2]}};
+            float w[1][12] = {{x[0] * s[0], y[0] * s[1], z[0] * s[2], x[1] * s[0], y[1] * s[1], z[1] * s[2],
+                               x[2] * s[0], y[2] * s[1], z[2] * s[2], u->pos[0], u->pos[1], u->pos[2]}};
             mdl_draw_world(wm, (const float (*)[12])w, v3(u->pos[0], u->pos[1], u->pos[2]), 0);
         }
         /* (its model not resident yet: nothing; live DSR's arrow is a speck, its streak the tracer above) */
