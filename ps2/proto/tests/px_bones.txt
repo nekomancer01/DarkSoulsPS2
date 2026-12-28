@@ -1,0 +1,16 @@
+# A big creature's ragdoll bodies block the player (enemy-29): the Burg's c3460 (NpcParam useRagdoll: its proxy on
+# Havok layer 5, which the player's passes through; its ragdoll bodies on layer 11, which stop it). Live DSR (shelf
+# enematk takes/px/bw3460, AI off, from +z): the player stopped on its bodies, 101 manifold points on them. Here from
+# +x, where the port's bodies span what DSR's did (x 5.66 .. 7.28 against 5.85 .. 7.32; along z the port's idle pose
+# stands 1 m back of DSR's): stopped by them at x 7.53 (2026-12-25); through its proxy alone the walk would end
+# within 0.5 m of the centre, x 7.11 or less.
+option nodemo
+option god
+ai 0
+wait 3
+spawn 11.61 17.75 23.56 -1.5708
+wait 6
+approach 6.61,23.56 0.5 1
+ev expect x > 7.3
+ev expect x < 8.6
+end

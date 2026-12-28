@@ -52,13 +52,12 @@ def setup(vu, rng, tris, cull, zero, split=False):
         vu.wq(top + 2, sun + [0], True)
     ts.put_lights(vu, [(vu.Lv, sun)])  # Polaris 2.2 PR 3: the sun from the LIGHT block
     vu.mem[top][2], vu.mem[top][3] = U(POW[k][0]), U(POW[k][1])
-    ms = []
-    for i in range(tris * 3):
-        a = top + 9 + 4 * i + 3
+    for c in sorted(set(vu.corners)):  # m / f per vertex (whichever layout: indexed, its corners share it)
         m, s = (0, 0) if zero else (rng.choice([0, 0.85, rng.random()]), rng.choice([0, 1, rng.random()]))
         f = s * m + 0.04 * s * s * (1 - m)
-        vu.mem[a][2], vu.mem[a][3] = round(m * 255), round(f * 255)
-        ms.append((round(m * 255) / 255, round(f * 255) / 255))
+        for a in {a for a, k in zip(vu.corner, vu.corners) if k == c}:
+            vu.mem[a + 3][2], vu.mem[a + 3][3] = round(m * 255), round(f * 255)
+    ms = [(vu.mem[a + 3][2] / 255, vu.mem[a + 3][3] / 255) for a in vu.corner]
     return dict(Ls=Ls, Up=Up, Vc=Vc, Hc=Hc, eu=eu, ed=ed, si=si, amb=amb, sun=sun, k=k), k1, ms
 
 
@@ -69,7 +68,7 @@ def references(vu0, sp, k1, ms, tris):
     model, exact = [], []
     a_, b_ = POW[sp['k']]
     for i in range(tris * 3):
-        a = gen.SKIN_IN + 9 + 4 * i
+        a = vu0.corner[i]
         pa, pb, nm = vu0.mem[a], vu0.mem[a + 1], vu0.mem[a + 2]
         A = [m4(8 + pa[3] + k) for k in range(4)]
         B = [m4(8 + pb[3] + k) for k in range(4)]

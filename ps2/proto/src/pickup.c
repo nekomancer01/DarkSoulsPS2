@@ -101,11 +101,14 @@ int pickup_action(Player *p)
 }
 
 /* ---- pickup anim ---- */
-/* The pickup anim is not traced in the exe (TECH_DEBT item-2). 8000 (ObjActParam row 0, the generic ObjAct) is a lever
- * pull (Ame's playtest 2026-11-17). a00 7503, an event-layer anim of the player ESD (c1_3(3, 7503, ...)), is the one
- * c0000 anim that starts standing, crouches and reaches the right hand to the floor (R_Hand 0.18 m above the feet, the
- * left at 0.41, pelvis 0.49 at its lowest; 2.5 s): ASSUMED the item pickup */
-#define PICKUP_ANIM 7503
+/* a00 7520: the ground pickup (TECH_DEBT item-2). The exe never names it (the ESD plays it through the special-request
+ * states 216-218, c1_3(3, f251() ...)), but the c0000 TAE does: 7520 and 7522 are the only a00 anims with the item
+ * acquisition flags (ChrActionFlag 81 close-button disable 0-0.53 s, 80 cancel queue from 0.43 s, 75 cancel possible
+ * from 0.53 s; DSAnimStudio's DS1 template). 7520 stays upright (pelvis 0.82 m), the right hand goes forward then up
+ * with the item, 1.83 s (DSR cancels it from 0.43 s: a standing swipe, the user's playthrough). 7522 is the kneeling
+ * reach after a chest's lid anim 7521 (ObjActParam row 110): not played yet, a chest's ObjAct plays 7521 only.
+ * Until 2026-11-30 this was 7503, a kneel to the floor: the Orange Guidance Soapstone's use anim (goodsUseAnim 8). */
+#define PICKUP_ANIM 7520
 void pickup_anim(Player *p)
 {
     if (p && !player_event_anim_playing(p) && player_event_anim(p, PICKUP_ANIM) <= 0)

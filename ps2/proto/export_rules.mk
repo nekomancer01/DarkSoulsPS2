@@ -6,7 +6,7 @@ $(PVS_BAKE): ../../tools/pvs_bake.c ../../tools/pvs_gpu.c ../../tools/pvs_gpu.h 
 	gcc $(PVS_CFLAGS) -fopenmp -o $@ ../../tools/pvs_bake.c src/chunk.c $(if $(PVS_BAKE_GPU_OK),-DPVS_GPU ../../tools/pvs_gpu.c -lEGL -lOpenGL) -lm
 
 # player model (shared): tools/export_model.py
-$(G)/model.bin: $(TS)/export_model.py.sum $(TS)/resample.py.sum $(TS)/havok_anim.py.sum $(TS)/souls.py.sum
+$(G)/model.bin: $(TS)/export_model.py.sum $(TS)/weapon_moves.py.sum $(TS)/resample.py.sum $(TS)/havok_anim.py.sum $(TS)/souls.py.sum $(TS)/anim_vr.py.sum
 	@mkdir -p $(@D)
 	$(PY) -I ../../tools/stepcache.py $(BUILD) 'player model' $(G)/model.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_model.py "$(GAME)" $(G)/model.bin
 
@@ -16,12 +16,12 @@ $(G)/esd.bin: $(TS)/export_esd.py.sum $(TS)/esd.py.sum $(TS)/souls.py.sum
 	python3 -I ../../tools/stepcache.py $(BUILD) 'player ESD' $(G)/esd.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_esd.py "$(GAME)" $(G)/esd.bin
 
 # player values (shared): tools/export_player.py
-$(G)/player.gd: $(TS)/export_player.py.sum $(TS)/gamedata.py.sum $(TS)/havok_anim.py.sum $(TS)/souls.py.sum
+$(G)/player.gd: $(TS)/export_player.py.sum $(TS)/weapon_moves.py.sum $(TS)/gamedata.py.sum $(TS)/havok_anim.py.sum $(TS)/souls.py.sum
 	@mkdir -p $(@D)
 	python3 -I ../../tools/stepcache.py $(BUILD) 'player values' $(G)/player.gd :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_player.py "$(GAME)" $(G)/player.gd
 
 # combat values (shared): tools/export_combat.py
-$(G)/combat.gd: $(TS)/export_combat.py.sum $(TS)/export_effects.py.sum $(TS)/ffx.py.sum $(TS)/gamedata.py.sum $(TS)/havok_anim.py.sum $(TS)/souls.py.sum
+$(G)/combat.gd: $(TS)/export_combat.py.sum $(TS)/havok_ragdoll.py.sum $(TS)/weapon_moves.py.sum $(TS)/export_effects.py.sum $(TS)/export_model.py.sum $(TS)/ffx.py.sum $(TS)/gamedata.py.sum $(TS)/havok_anim.py.sum $(TS)/resample.py.sum $(TS)/souls.py.sum
 	@mkdir -p $(@D)
 	python3 -I ../../tools/stepcache.py $(BUILD) 'combat values' $(G)/combat.gd :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_combat.py "$(GAME)" $(G)/combat.gd
 
@@ -34,6 +34,11 @@ $(G)/progress.gd: $(TS)/export_progress.py.sum $(TS)/gamedata.py.sum $(TS)/param
 $(D)/c0000.pak: $(G)/model.bin $(G)/esd.bin $(G)/player.gd $(G)/combat.gd $(G)/progress.gd $(TS)/pack.py.sum $(TS)/native/lz4pack.c.sum
 	@mkdir -p $(@D)
 	python3 -I ../../tools/pack.py $(D)/c0000.pak model.bin=$(G)/model.bin esd.bin=$(G)/esd.bin player.gd=$(G)/player.gd combat.gd=$(G)/combat.gd progress.gd=$(G)/progress.gd
+
+# weapons (shared): tools/export_weapons.py
+$(D)/weapons.pak: src/weapres.h $(TS)/export_weapons.py.sum $(TS)/export_model.py.sum $(TS)/export_player.py.sum $(TS)/export_combat.py.sum $(TS)/havok_ragdoll.py.sum $(TS)/weapon_moves.py.sum $(TS)/anim_vr.py.sum $(TS)/gamedata.py.sum $(TS)/chunkfile.py.sum $(TS)/pack.py.sum $(TS)/native/lz4pack.c.sum $(TS)/resample.py.sum $(TS)/havok_anim.py.sum $(TS)/souls.py.sum $(TS)/export_effects.py.sum $(TS)/ffx.py.sum $(TS)/material.py.sum $(TS)/dsr_light.py.sum $(TS)/srcsum.py.sum $(TS)/area.py.sum
+	@mkdir -p $(@D)
+	python3 -I ../../tools/stepcache.py $(BUILD) 'weapons' $(D)/weapons.pak :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_weapons.py "$(GAME)" $(D)/weapons.pak
 
 # menu (shared): tools/export_menu.py
 $(G)/menu.bin: $(TS)/chunkfile.py.sum $(TS)/export_menu.py.sum $(TS)/resample.py.sum $(TS)/octree.py.sum $(TS)/souls.py.sum
@@ -89,7 +94,7 @@ $(D)/menu.pak: $(G)/menu.bin $(G)/items/items.bin $(G)/items/itemx.bin $(G)/item
 	python3 -I ../../tools/pack.py $(D)/menu.pak menu.bin=$(G)/menu.bin items.bin=$(G)/items/items.bin itemx.bin=$(G)/items/itemx.bin desc.bin=raw:$(G)/items/desc.bin icons.bin=raw:$(G)/items/icons.bin $(foreach n,$(SCREEN_NAMES),scr_$(n).bin=$(G)/screens/scr_$(n).bin) loading.bin=$(G)/loading.bin shine.bin=$(G)/shine.bin help.bin=$(G)/help.bin
 
 # objects (area): tools/export_objects.py
-$(A)/objects.bin: $(TS)/chunkfile.py.sum $(TS)/export_objects.py.sum $(TS)/material.py.sum $(TS)/resample.py.sum $(TS)/export_model.py.sum $(TS)/souls.py.sum $(TS)/export_chr.py.sum $(TS)/emevd.py.sum $(TS)/havok_anim.py.sum $(TS)/horizon.py.sum $(TS)/native/meshopt/simplifier.cpp.sum $(AREA_SIG)
+$(A)/objects.bin: $(TS)/chunkfile.py.sum $(TS)/export_objects.py.sum $(TS)/material.py.sum $(TS)/resample.py.sum $(TS)/export_model.py.sum $(TS)/souls.py.sum $(TS)/export_chr.py.sum $(TS)/emevd.py.sum $(TS)/havok_anim.py.sum $(TS)/horizon.py.sum $(TS)/native/meshopt/simplifier.cpp.sum $(TS)/vu1layout.py.sum $(TS)/vu1/layout.py.sum $(AREA_SIG)
 	@mkdir -p $(@D)
 	$(PY) -I ../../tools/stepcache.py $(BUILD) 'objects' $(A)/objects.bin $(A)/objects.bin.static $(A)/objects.bin.anim :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_objects.py "$(GAME)" $(A)/objects.bin $(MAP)
 $(A)/objects.bin.static: $(A)/objects.bin
@@ -158,9 +163,9 @@ $(AREA_DATA)/common.pak: $(G)/enemyCommon.esd.bin $(A)/ai_common.lua0 $(TS)/pack
 	python3 -I ../../tools/pack.py $(AREA_DATA)/common.pak esd.bin=$(G)/enemyCommon.esd.bin ai.lua0=$(A)/ai_common.lua0
 
 # c#### (chr): tools/export_chr.py
-$(A)/c%/chr.bin: $(TS)/export_chr.py.sum $(TS)/resample.py.sum $(TS)/export_model.py.sum $(TS)/havok_anim.py.sum $(TS)/havok_ragdoll.py.sum $(TS)/lua50.py.sum $(TS)/souls.py.sum $(AREA_SIG) $(A)/.chr_bones
+$(A)/c%/chr.bin: $(TS)/export_chr.py.sum $(TS)/anim_vr.py.sum $(TS)/resample.py.sum $(TS)/export_model.py.sum $(TS)/havok_anim.py.sum $(TS)/havok_ragdoll.py.sum $(TS)/lua50.py.sum $(TS)/souls.py.sum $(AREA_SIG) $(A)/.chr_knobs
 	@mkdir -p $(@D)
-	$(PY) -I ../../tools/stepcache.py $(BUILD) 'c$*' $(A)/c$*/chr.bin $(A)/c$*/model.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_chr.py "$(GAME)" c$* $(MAP) $(A)/c$* $(or $(LOD_c$*),1) $(or $(TEX_c$*),64) $(CHR_BONES)
+	$(PY) -I ../../tools/stepcache.py $(BUILD) 'c$*' $(A)/c$*/chr.bin $(A)/c$*/model.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_chr.py "$(GAME)" c$* $(MAP) $(A)/c$* $(CHR_LOD0_M) $(CHR_LOD1_M) $(or $(TEX_c$*),64) $(CHR_BONES)
 $(A)/c%/model.bin: $(A)/c%/chr.bin
 	@test -f $@ || { echo "$@ missing: re-export chr.bin"; rm -f $<; exit 1; }
 .PRECIOUS: $(A)/c%/chr.bin $(A)/c%/model.bin
@@ -229,9 +234,9 @@ $(G)/world_manifest.md: $(G)/world_manifest.json
 	@test -f $@ || { echo "$@ missing: re-export world_manifest.json"; rm -f $<; exit 1; }
 
 # world budget (world): tools/world_budget.py
-$(G)/world_budget.json: $(A)/map.bin.cells.json $(foreach d,$(PVS_WITH),$(d)/map.bin.cells.json) $(D)/world.pak $(A)/maptab.bin $(foreach d,$(PVS_WITH),$(d)/maptab.bin) src/world_i.h src/wplan.c src/residency.h $(TS)/chunkfile.py.sum $(TS)/world_budget.py.sum $(TS)/residency.py.sum
+$(G)/world_budget.json: $(A)/map.bin.cells.json $(foreach d,$(PVS_WITH),$(d)/map.bin.cells.json) $(D)/world.pak $(A)/maptab.bin $(foreach d,$(PVS_WITH),$(d)/maptab.bin) src/world_i.h src/wplan.c src/residency.h $(A)/fx.bin $(A)/objects.bin $(A)/events.bin $(A)/ai_map.lua0 $(foreach d,$(PVS_WITH),$(d)/fx.bin $(d)/objects.bin $(d)/events.bin $(d)/ai_map.lua0) $(TS)/chunkfile.py.sum $(TS)/world_budget.py.sum $(TS)/residency.py.sum
 	@mkdir -p $(@D)
-	MAP='$(MAP)' $(PY) -I ../../tools/stepcache.py $(BUILD) 'world budget' $(G)/world_budget.json :: $^ ::  :: MAP BUMP_BAKE MAP_CHUNKS :: ../../tools/world_budget.py $(G)/world_budget.json $(PVS_PEERS) $(WORLD_BUDGET_ARGS)
+	MAP='$(MAP)' $(PY) -I ../../tools/stepcache.py $(BUILD) 'world budget' $(G)/world_budget.json :: $^ :: $(foreach d,$(PVS_PEERS),$(d)/maptex.bin) :: MAP BUMP_BAKE MAP_CHUNKS :: ../../tools/world_budget.py $(G)/world_budget.json $(PVS_PEERS) $(WORLD_BUDGET_ARGS)
 
 # coverage scan (world): tools/scan/scan.py
 $(BUILD)/scan/files.json: src/lua0.c src/player_esd.c src/enemy.c src/esd_env_move.c ../../tools/scan/known.tsv $(patsubst ../../tools/%,$(TS)/%.sum,$(wildcard ../../tools/scan/*.py)) $(TS)/souls.py.sum $(TS)/emevd.py.sum $(TS)/esd.py.sum $(TS)/ffx.py.sum $(TS)/havok_anim.py.sum $(TS)/havok_collision.py.sum $(TS)/havok_ragdoll.py.sum $(TS)/lua50.py.sum $(TS)/fev.py.sum $(TS)/fsb4.py.sum $(TS)/material.py.sum $(TS)/mapgather.py.sum $(TS)/export_emevd.py.sum $(TS)/export_effects.py.sum

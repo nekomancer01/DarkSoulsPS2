@@ -14,6 +14,7 @@
 #include "items.h"
 #include "menu.h"
 #include "chunk.h"
+#include "combat.h"
 
 static void slots_init(void);  /* the HUD slots' icon textures (below) */
 
@@ -453,6 +454,71 @@ void hud_boss_bar(int slot, int entity, int name)
 
 int hud_boss_bar_entity(int slot) { return slot >= 0 && slot < 2 ? boss_ent[slot] : -1; }
 
+/* The lock-on marker: menu.drb dialog F20_LockCursor, its one sprite drawn additively (flag 0x200) on the lock point,
+ * the target's dummy 220 (player_lock_target). Its DRB animations, keys in DRB frames (1/60 s), linear between keys
+ * (ASSUMED: the keys' INTP curves read as straight lines): F20_lockon when a lock starts, scale 80 / 250 / 50 / 100 %
+ * at frames 0 / 15 / 25 / 30 and alpha 0 / 0xB4 / 0xFF / 0xFF; F20_lockout when it ends, scale 100 -> 20 % and alpha
+ * 0xFF -> 0 over 11 frames, on the target it left. Live DSR (2026-12-10, a Firelink hollow at 6 m, the screen grabbed
+ * every 3 frames): the marker swells to its largest about 15 frames after the lock, is smallest about 10 frames later
+ * and steady from about 30; after R3 it shrinks away within about 11 frames; a switch moves it to the new target at
+ * its steady size (no F20_lockon); steady, it is as bright as the texture (the animation's alpha replaces the
+ * sprite's own 0xB4) and 41-42 px across in a 945 px tall 16:9 UI (the exported size: 46 / 102 of the sprite). The
+ * alpha keys are blended as key^(1/2.2) (DSR blends the UI in linear light: YOU DIED below) */
+typedef struct { float t, v; } LockKey;
+static const LockKey lk_on_s[] = {{0, 80}, {15, 250}, {25, 50}, {30, 100}};
+static const LockKey lk_on_a[] = {{0, 0}, {15, 0xB4}, {25, 0xFF}, {30, 0xFF}};
+static const LockKey lk_out_s[] = {{0, 100}, {11, 20}};
+static const LockKey lk_out_a[] = {{0, 0xFF}, {11, 0}};
+
+static float lock_key(const LockKey *k, int n, float t)
+{
+    if (t <= k[0].t)
+        return k[0].v;
+    for (int i = 1; i < n; i++)
+        if (t < k[i].t)
+            return k[i - 1].v + (k[i].v - k[i - 1].v) * (t - k[i - 1].t) / (k[i].t - k[i - 1].t);
+    return k[n - 1].v;
+}
+
+static struct {
+    int mode;              /* 0 none, 1 locked (F20_lockon, then steady), 2 F20_lockout */
+    float t;               /* DRB frames into the animation */
+    const CombatChr *tgt;  /* the target (lock-out: the one it left) */
+    int pt;
+    float at[3];           /* its lock point, last seen */
+} lkm;
+
+static void lock_marker(const Player *p, float dt)
+{
+    if (p->lock) {
+        if (lkm.mode != 1)
+            lkm.mode = 1, lkm.t = 0;  /* a new lock (a switch keeps the animation going) */
+        lkm.tgt = p->lock, lkm.pt = p->lock_pt;
+        player_lock_target(p, lkm.at);
+    } else if (lkm.mode == 1) {
+        lkm.mode = 2, lkm.t = 0;
+    }
+    if (lkm.mode == 2 && combat_lock_alive(lkm.tgt) && !combat_lock_point(lkm.tgt, lkm.pt, lkm.at))
+        lkm.at[0] = lkm.tgt->pos[0], lkm.at[1] = lkm.tgt->pos[1] + COMBAT_LOCK_Y, lkm.at[2] = lkm.tgt->pos[2];
+    if (!lkm.mode)
+        return;
+    const float s = (lkm.mode == 1 ? lock_key(lk_on_s, 4, lkm.t) : lock_key(lk_out_s, 2, lkm.t)) / 100;
+    const float a = (lkm.mode == 1 ? lock_key(lk_on_a, 4, lkm.t) : lock_key(lk_out_a, 2, lkm.t)) / 255;
+    lkm.t += dt * 60;
+    if (lkm.mode == 2 && lkm.t > 11)
+        lkm.mode = 0;
+    const V3 v = r_view(v3(lkm.at[0], lkm.at[1], lkm.at[2]));
+    if (v.z < 0.1f || a <= 0)
+        return;
+    float sc[3];
+    r_view_to_screen(&v, sc);
+    const HudRect *e = &lay[HUD_LOCK];
+    const float cx = sc[0] * 640 / R_SCREEN_W, w = e->w * s, h = e->h * s;
+    gs_primalpha(gs, GS_ALPHA_ADD);
+    hud_sprite(e->sprite, cx - w / 2, sc[1] - h / 2, w, h, 0x80, 0x80, 0x80, (int)(0x80 * powf(a, 1 / 2.2f)));
+    gs_primalpha(gs, GS_ALPHA_MIX);
+}
+
 /* ASSUMED layout (TECH_DEBT event-18): DSR's FrpgMenuDlgBossGauge sprites are not exported, so a plain bar centred
  * near the bottom, slot 1 above slot 0, the name id over it */
 static void boss_bars(void)
@@ -481,6 +547,7 @@ void hud_draw(const Player *p, float dt)
     return;
 #endif
     hud_begin();
+    lock_marker(p, dt);
     bar(HUD_BAR_BG_HP, HUD_PLATE_HP, HUD_FILL_HP, HUD_FRAME_HP, HUD_END_HP, p->hp, p->hp_max, HP_CAP,
         0xC0, 0x28, 0x20);
     bar(HUD_BAR_BG_SP, HUD_PLATE_SP, HUD_FILL_SP, HUD_FRAME_SP, HUD_END_SP, p->stamina, p->stamina_max, SP_CAP,

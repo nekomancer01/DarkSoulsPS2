@@ -45,7 +45,7 @@ def strip_comments(text):
 def tested_names():
     """name -> files whose preprocessor conditions test it, for names the sources do not define outright."""
     tested, outright, guarded_default = {}, set(), set()
-    for path in sorted(glob.glob(os.path.join(SRC, '*.[ch]'))):
+    for path in sorted(glob.glob(os.path.join(SRC, '*.[ch]')) + glob.glob(os.path.join(SRC, '*.inc'))):  # (.inc: colcache.inc)
         name = os.path.basename(path)
         if path == HEADER:
             continue

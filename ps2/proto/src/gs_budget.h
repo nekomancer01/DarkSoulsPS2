@@ -25,7 +25,9 @@
 #define GSB_CHR_PLAYER_KB 520  /* the player's textures 485 (488 in pages): never evicted; + its silhouette target and Z 32 (shadow.c) */
 #define GSB_CHR_KB 168         /* enemies and NPCs: 58 at the VRAM low, about 150 at the heap low, 180-184 at Firelink (2.7);
                                * peak 166 over 565 ISO runs (TECH_DEBT world-24, 2026-11-24), 140 logged on the Burg ISO routes and golden
-                               * routes 2026-11-28: 16 KB to FX (zero-refusals plan) */
+                               * routes 2026-11-28: 16 KB to FX (zero-refusals plan). Since 2026-12-23 it holds only the
+                               * types drawn lately (model.c mdl_tex_keep: textures in EE RAM, placed when drawn, idle sets
+                               * reclaimed): at most 159 KB on iso_burg_walls, no refusal */
 #define GSB_OBJ_KB 528         /* objects and breakables: 528 at the VRAM low, 362 at the heap low (16 to the silhouette) */
 #define GSB_FX_KB 368          /* effect textures: 311 / 285; 345 on the golden taurus route (2.7 census: 8 from WORLD, 24 from FREE);
                                * + 16 from CHR: block 11 (m12_00) asked 1 KB past 352 ("gs vram refused fx", effects off there);

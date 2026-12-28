@@ -55,13 +55,9 @@ int esd_env_move(EsdCtx *c, int id, const float *args, int nargs, float *out)
         *out = me->new_hit && me->guard_hit && me->guard_broken ? 4 : level >= 0 && level < 12 ? cls[guard][level] : 0;
         return 1;
     }
-    case F_DAMAGE_DIR: {
-        /* from the hit reactions' poses (a00 2004-2007 = 2004 + f222): 2007 leans back (hit from the front) = 3, 2006
-         * leans forward (from behind) = 2, 2004 / 2005 lean sideways = 0 / 1 (which side is which: ASSUMED) */
-        float a = me->hit_dir;
-        *out = a > -0.785f && a < 0.785f ? 3 : a >= 2.356f || a <= -2.356f ? 2 : a > 0 ? 0 : 1;
+    case F_DAMAGE_DIR:  /* (combat_damage_dir: live DSR's a00 2000 + f222 for each side) */
+        *out = combat_damage_dir(me->hit_dir);
         return 1;
-    }
     case F_CAN_FALL:
         /* the proxy +0x6D / +0x1B4 term is not modelled */
         *out = p->airborne && !(p->ctx_a0 & 0x2000);
@@ -70,7 +66,8 @@ int esd_env_move(EsdCtx *c, int id, const float *args, int nargs, float *out)
         *out = p->airborne ? p->fall_y0 - p->pos.y : p->land_h;
         return 1;
     case F_EQUIP_LOAD:
-        /* max load ASSUMED 40 + END (FUN_1402e19b0 not decoded); Warrior 21.4 / 52 -> 41 */
+        /* max load 40 + END (FUN_1402e19b0: 1.0 x END + 40, constants read live; the rings' factor FUN_140403d80 not
+         * modelled); Warrior 21.4 / 52 -> 41 */
         *out = chr_stats.valid ? (int)(chr_stats.equip_weight / chr_stats.equip_max * 100)
                                : (int)(PL_EQUIP_WEIGHT / (40.0f + PL_END) * 100);
         return 1;

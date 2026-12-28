@@ -34,6 +34,8 @@ void r_camera_basis(V3 *eye, V3 *right, V3 *up, V3 *fwd, float *focal, float *fo
 void r_camera_override(const V3 *basis, float focal, float focal_y);
 /* 0 = outside the frustum, 1 = entirely inside the near plane and guard band (VU1-safe), 2 = needs clipping */
 int r_box_classify(const float *mn, const float *mx);
+/* The view's vertical field of view (rad; 0: the follow camera's 43 deg, the default): the bow's aim camera narrows it */
+void r_camera_fov(float fov_y);
 /* Camera at eye looking at target (y up) */
 void r_camera(V3 eye, V3 target);
 /* Box of half-extents h, centred at local offset c inside the frame (pos, rot); colour rgb 0-255 */
@@ -79,6 +81,8 @@ void r_ground(float size, float cell);
  * allocation's blocks back (the same w / h / psm / n it was made with) once the GS no longer reads them (callers free
  * between frames: the last frame's chains and gsKit queue are done before the next frame's updates run). */
 u32 r_vram_tex(GSGLOBAL *gs, int w, int h, int psm, GsOwner o);
+/* GS blocks r_vram_tex (or r_vram_clut: 16 x 16) charges for such a texture */
+int r_vram_blocks(int w, int h, int psm);
 u32 r_vram_clut(GSGLOBAL *gs, int clut_psm, GsOwner o);
 u32 r_vram_lin(GSGLOBAL *gs, int n, GsOwner o);
 void r_vram_free_tex(u32 vram, int w, int h, int psm);

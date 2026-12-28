@@ -2,33 +2,27 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef COMBAT_DATA_H
 #define COMBAT_DATA_H
-#define COMBAT_LAYOUT 0xb62fd71bu
+#define COMBAT_LAYOUT 0x1d1084bfu
 
 #include <stddef.h>
 
 #define SK_BONES_MAX 256  /* cap for arrays sized by the skeleton */
+#define ATTACH_CAT0 19
+#define ATTACH_ROWS 30
 
-/* weapon dummy polys in R_Weapon bone space */
-typedef struct {
-    short id;
-    float p[3];
-} DummyPoly;
-_Static_assert(sizeof(DummyPoly) == 16 && offsetof(DummyPoly, id) == 0 && offsetof(DummyPoly, p) == 4, "DummyPoly layout differs from tools/gamedata.py");
-
-/* radius, dummy poly 1, dummy poly 2; a sphere when both are the same */
+/* radius, dummy poly 1, dummy poly 2 (a sphere when both are the same), AtkParam hit<n>_hitType (0 the blade, 2 the hilt / handle; the attack's core takes either) */
 typedef struct {
     float r;
     short dp1;
     short dp2;
+    signed char type;
+    signed char pad[3];
 } AtkHit;
-_Static_assert(sizeof(AtkHit) == 8 && offsetof(AtkHit, r) == 0 && offsetof(AtkHit, dp1) == 4 && offsetof(AtkHit, dp2) == 6, "AtkHit layout differs from tools/gamedata.py");
+_Static_assert(sizeof(AtkHit) == 12 && offsetof(AtkHit, r) == 0 && offsetof(AtkHit, dp1) == 4 && offsetof(AtkHit, dp2) == 6 && offsetof(AtkHit, type) == 8 && offsetof(AtkHit, pad) == 9, "AtkHit layout differs from tools/gamedata.py");
 
-/* AttackBehavior window: anim id, start, end, AtkParam_Pc row, atkPhysCorrection, atkSuperArmorCorrection, dmgLevel, hit shapes, atkAttribute (1 slash, 2 blow, 3 thrust, else untyped), atkMag / Fire / ThunCorrection, hitStopTime, knockbackDist */
+/* AtkParam_Pc row, sorted by id: atkPhysCorrection, atkSuperArmorCorrection, dmgLevel, hit shapes, atkAttribute (1 slash, 2 blow, 3 thrust, else untyped), atkMag / Fire / ThunCorrection, hitStopTime, knockbackDist, hitSourceType (0 the weapon's dummy polys, 1 the body's); base: atkPhys / Mag / Fire / Thun (a bullet's own attack: the Dragonslayer Spear's lightning), stam: atkStam */
 typedef struct {
-    int anim;
-    float start;
-    float end;
-    int atk_param;
+    int id;
     int phys_corr;
     int sa_corr;
     int dmg_level;
@@ -40,8 +34,51 @@ typedef struct {
     int thun_corr;
     float hit_stop;
     float knock;
-} AtkWindow;
-_Static_assert(sizeof(AtkWindow) == 88 && offsetof(AtkWindow, anim) == 0 && offsetof(AtkWindow, start) == 4 && offsetof(AtkWindow, end) == 8 && offsetof(AtkWindow, atk_param) == 12 && offsetof(AtkWindow, phys_corr) == 16 && offsetof(AtkWindow, sa_corr) == 20 && offsetof(AtkWindow, dmg_level) == 24 && offsetof(AtkWindow, nhit) == 28 && offsetof(AtkWindow, hit) == 32 && offsetof(AtkWindow, attr) == 64 && offsetof(AtkWindow, mag_corr) == 68 && offsetof(AtkWindow, fire_corr) == 72 && offsetof(AtkWindow, thun_corr) == 76 && offsetof(AtkWindow, hit_stop) == 80 && offsetof(AtkWindow, knock) == 84, "AtkWindow layout differs from tools/gamedata.py");
+    int src;
+    int base[4];
+    int stam;
+} AtkRow;
+_Static_assert(sizeof(AtkRow) == 116 && offsetof(AtkRow, id) == 0 && offsetof(AtkRow, phys_corr) == 4 && offsetof(AtkRow, sa_corr) == 8 && offsetof(AtkRow, dmg_level) == 12 && offsetof(AtkRow, nhit) == 16 && offsetof(AtkRow, hit) == 20 && offsetof(AtkRow, attr) == 68 && offsetof(AtkRow, mag_corr) == 72 && offsetof(AtkRow, fire_corr) == 76 && offsetof(AtkRow, thun_corr) == 80 && offsetof(AtkRow, hit_stop) == 84 && offsetof(AtkRow, knock) == 88 && offsetof(AtkRow, src) == 92 && offsetof(AtkRow, base) == 96 && offsetof(AtkRow, stam) == 112, "AtkRow layout differs from tools/gamedata.py");
+
+/* a point a weapon is attached to: the dummy poly, its skeleton bone, and an exported weapon model's frame in that bone's space (an M34: rotation rows, translation) */
+typedef struct {
+    short id;
+    short bone;
+    float f[12];
+} WeaponAttach;
+_Static_assert(sizeof(WeaponAttach) == 52 && offsetof(WeaponAttach, id) == 0 && offsetof(WeaponAttach, bone) == 2 && offsetof(WeaponAttach, f) == 4, "WeaponAttach layout differs from tools/gamedata.py");
+
+/* a dummy poly of the player's body (c0000.flver), sorted by id (the first of an id): the skeleton bone it follows (-1 the character's placement) and its position in that bone's bind space */
+typedef struct {
+    short id;
+    short bone;
+    float p[3];
+} BodyDummy;
+_Static_assert(sizeof(BodyDummy) == 16 && offsetof(BodyDummy, id) == 0 && offsetof(BodyDummy, bone) == 2 && offsetof(BodyDummy, p) == 4, "BodyDummy layout differs from tools/gamedata.py");
+
+/* one of c0000.hkx's ragdoll bodies, laid out as src/ragdoll.h's RagBody (export_chr.py ragdoll_blob): the player's hit capsules, on its drawn pose (DSR casts an enemy's attack shapes against them) */
+typedef struct {
+    short bone;
+    short parent;
+    float a[3];
+    float b[3];
+    float ba[3];
+    float bb[3];
+    float radius;
+    float mass;
+    float q[4];
+    float t[3];
+    float piv_c[3];
+    float piv_p[3];
+    float axis_c[3];
+    float axis_p[3];
+    float cone;
+    float twist_min;
+    float twist_max;
+    short part;
+    short pad;
+} PlayerRag;
+_Static_assert(sizeof(PlayerRag) == 152 && offsetof(PlayerRag, bone) == 0 && offsetof(PlayerRag, parent) == 2 && offsetof(PlayerRag, a) == 4 && offsetof(PlayerRag, b) == 16 && offsetof(PlayerRag, ba) == 28 && offsetof(PlayerRag, bb) == 40 && offsetof(PlayerRag, radius) == 52 && offsetof(PlayerRag, mass) == 56 && offsetof(PlayerRag, q) == 60 && offsetof(PlayerRag, t) == 76 && offsetof(PlayerRag, piv_c) == 88 && offsetof(PlayerRag, piv_p) == 100 && offsetof(PlayerRag, axis_c) == 112 && offsetof(PlayerRag, axis_p) == 124 && offsetof(PlayerRag, cone) == 136 && offsetof(PlayerRag, twist_min) == 140 && offsetof(PlayerRag, twist_max) == 144 && offsetof(PlayerRag, part) == 148 && offsetof(PlayerRag, pad) == 150, "PlayerRag layout differs from tools/gamedata.py");
 
 /* CalcCorrectGraph row: id, stageMaxVal[5], stageMaxGrowVal[5], adjPt_maxGrowVal[5] */
 typedef struct {
@@ -50,7 +87,7 @@ typedef struct {
 } GraphRow;
 _Static_assert(sizeof(GraphRow) == 64 && offsetof(GraphRow, id) == 0 && offsetof(GraphRow, g) == 4, "GraphRow layout differs from tools/gamedata.py");
 
-/* ThrowParam row of the player (AtkChrId 0): DefChrId (0 = any), Dist, DiffAngMin / Max (deg, between the two facings), throwType (0 backstab, 8 riposte), atkAnimId (on the right weapon's motion), defAnimId, atkPhysCorrection of the atk anim's ThrowAttackBehavior (TAE 304) and its time */
+/* ThrowParam row of the player (AtkChrId 0): DefChrId (0 = any), Dist, DiffAngMin / Max (deg, between the two facings), throwType (0 backstab, 8 riposte), atkAnimId (on the right weapon's motion), defAnimId */
 typedef struct {
     int def_chr;
     float dist;
@@ -59,10 +96,8 @@ typedef struct {
     int type;
     int atk_anim;
     int def_anim;
-    int corr;
-    float hit_t;
 } ThrowRow;
-_Static_assert(sizeof(ThrowRow) == 36 && offsetof(ThrowRow, def_chr) == 0 && offsetof(ThrowRow, dist) == 4 && offsetof(ThrowRow, ang_min) == 8 && offsetof(ThrowRow, ang_max) == 12 && offsetof(ThrowRow, type) == 16 && offsetof(ThrowRow, atk_anim) == 20 && offsetof(ThrowRow, def_anim) == 24 && offsetof(ThrowRow, corr) == 28 && offsetof(ThrowRow, hit_t) == 32, "ThrowRow layout differs from tools/gamedata.py");
+_Static_assert(sizeof(ThrowRow) == 28 && offsetof(ThrowRow, def_chr) == 0 && offsetof(ThrowRow, dist) == 4 && offsetof(ThrowRow, ang_min) == 8 && offsetof(ThrowRow, ang_max) == 12 && offsetof(ThrowRow, type) == 16 && offsetof(ThrowRow, atk_anim) == 20 && offsetof(ThrowRow, def_anim) == 24, "ThrowRow layout differs from tools/gamedata.py");
 
 /* KnockBackParam row: keep-speed and slow-down time (s) per reaction size, in the order of KNOCK_KINDS */
 typedef struct {
@@ -71,17 +106,88 @@ typedef struct {
 } KnockRow;
 _Static_assert(sizeof(KnockRow) == 64 && offsetof(KnockRow, cont) == 0 && offsetof(KnockRow, dec) == 32, "KnockRow layout differs from tools/gamedata.py");
 
-/* weapon trail window (TAE SpawnFFX_Blade of the right weapon): anim id, start, end, blade base / tip dummy polys (src/trail.c) */
+/* BehaviorParam_PC row, sorted by id: 100000000 + behaviorVariationId x 1000 + BehaviorJudgeID (a common row: the judge alone); refId (AtkParam_Pc row, or Bullet row for refType 1), stamina, refType, mp (a weapon special's durability cost: live DSR, the Drake Sword's 30 per shockwave) */
 typedef struct {
-    int anim;
-    float start;
-    float end;
-    short base;
-    short tip;
-} TrailWindow;
-_Static_assert(sizeof(TrailWindow) == 16 && offsetof(TrailWindow, anim) == 0 && offsetof(TrailWindow, start) == 4 && offsetof(TrailWindow, end) == 8 && offsetof(TrailWindow, base) == 12 && offsetof(TrailWindow, tip) == 14, "TrailWindow layout differs from tools/gamedata.py");
+    int id;
+    int ref_id;
+    short stamina;
+    short ref_type;
+    short mp;
+    short pad;
+} BehaviorRow;
+_Static_assert(sizeof(BehaviorRow) == 16 && offsetof(BehaviorRow, id) == 0 && offsetof(BehaviorRow, ref_id) == 4 && offsetof(BehaviorRow, stamina) == 8 && offsetof(BehaviorRow, ref_type) == 10 && offsetof(BehaviorRow, mp) == 12 && offsetof(BehaviorRow, pad) == 14, "BehaviorRow layout differs from tools/gamedata.py");
 
-/* Warrior stats + start equip weight, Longsword values, CalcCorrectGraph rows (stageMaxVal[5], stageMaxGrowVal[5], adjPt_maxGrowVal[5]; graph_weapon = the weapon's correctType), c0000 skeleton, debug dummy (NpcParam 206000), every CalcCorrectGraph row a weapon correctType names (sorted by id), the weapon trail windows and the trail's FFX tracer values (lifetime s, colour 0..0x80) */
+/* Bullet row, sorted by id: atkId_Bullet (AtkParam_Pc), sfxId_Bullet / Hit, life (s, -1 endless), dist (m: past it the out-of-range gravity / accel), gravityIn / OutRange, initVellocity, accelIn / OutRange, max / minVellocity, accelTime, hitRadius, hitRadiusMax (-1 = hitRadius), spreadTime, dmgHitRecordLifeTime (s a target stays hit, <= 0 for good), spEffectIDForShooter, HitBulletID (the bullet it spawns, -1 none), spEffectId0, numShoot, shootAngle, shootAngleInterval, shootAngleXZ (deg above the horizontal), lockShootLimitAng, launchConditionType, FollowType, EmittePosType, isPenetrate, isPenetrateMap, isHitBothTeam, isUseSharedHitList, attachEffectType; model: the weapons.pak model its sfxId_Bullet effect draws (10000 + the effect model's id: the arrow, the bolt; 0 none) and its scale; its tracer (FFX action 40): TrailMaxTime (s, 0 none), Scale1Y / Scale2Y (the width at the head / the tail, x BULLET_TRAIL_W in src/bullet.c), colour 0..0x80 */
+typedef struct {
+    int id;
+    int atk;
+    int sfx;
+    int sfx_hit;
+    float life;
+    float dist;
+    float grav_in;
+    float grav_out;
+    float v0;
+    float acc_in;
+    float acc_out;
+    float vmax;
+    float vmin;
+    float acc_time;
+    float r0;
+    float r1;
+    float spread;
+    float rehit;
+    int sp_shooter;
+    int child;
+    int sp;
+    short num;
+    short ang;
+    short ang_iv;
+    short pitch;
+    short lock_ang;
+    short launch;
+    signed char follow;
+    signed char emit;
+    signed char pen;
+    signed char pen_map;
+    signed char both;
+    signed char shared;
+    signed char attach;
+    signed char pad;
+    int model;
+    float model_scale[3];
+    float tr_time;
+    float tr_w[2];
+    int tr_rgba[4];
+} BulletRow;
+_Static_assert(sizeof(BulletRow) == 148 && offsetof(BulletRow, id) == 0 && offsetof(BulletRow, atk) == 4 && offsetof(BulletRow, sfx) == 8 && offsetof(BulletRow, sfx_hit) == 12 && offsetof(BulletRow, life) == 16 && offsetof(BulletRow, dist) == 20 && offsetof(BulletRow, grav_in) == 24 && offsetof(BulletRow, grav_out) == 28 && offsetof(BulletRow, v0) == 32 && offsetof(BulletRow, acc_in) == 36 && offsetof(BulletRow, acc_out) == 40 && offsetof(BulletRow, vmax) == 44 && offsetof(BulletRow, vmin) == 48 && offsetof(BulletRow, acc_time) == 52 && offsetof(BulletRow, r0) == 56 && offsetof(BulletRow, r1) == 60 && offsetof(BulletRow, spread) == 64 && offsetof(BulletRow, rehit) == 68 && offsetof(BulletRow, sp_shooter) == 72 && offsetof(BulletRow, child) == 76 && offsetof(BulletRow, sp) == 80 && offsetof(BulletRow, num) == 84 && offsetof(BulletRow, ang) == 86 && offsetof(BulletRow, ang_iv) == 88 && offsetof(BulletRow, pitch) == 90 && offsetof(BulletRow, lock_ang) == 92 && offsetof(BulletRow, launch) == 94 && offsetof(BulletRow, follow) == 96 && offsetof(BulletRow, emit) == 97 && offsetof(BulletRow, pen) == 98 && offsetof(BulletRow, pen_map) == 99 && offsetof(BulletRow, both) == 100 && offsetof(BulletRow, shared) == 101 && offsetof(BulletRow, attach) == 102 && offsetof(BulletRow, pad) == 103 && offsetof(BulletRow, model) == 104 && offsetof(BulletRow, model_scale) == 108 && offsetof(BulletRow, tr_time) == 120 && offsetof(BulletRow, tr_w) == 124 && offsetof(BulletRow, tr_rgba) == 132, "BulletRow layout differs from tools/gamedata.py");
+
+/* SpEffectParam row a weapon special's bullet puts on (spEffectIDForShooter / spEffectId0), sorted by id: effectEndurance (s, -1 for good), physics / magic / fire / thunderAttackPowerRate, defFlickPower, stateInfo, effectTarget flags (1 self, 2 friend, 4 enemy), dmgLv_S .. dmgLv_Breath at [1..11] (the damage level that level n is replaced by, 0 kept) */
+typedef struct {
+    int id;
+    float time;
+    float atk_rate[4];
+    int flick;
+    int state;
+    int targets;
+    signed char dmg_lv[12];
+} SpRow;
+_Static_assert(sizeof(SpRow) == 48 && offsetof(SpRow, id) == 0 && offsetof(SpRow, time) == 4 && offsetof(SpRow, atk_rate) == 8 && offsetof(SpRow, flick) == 24 && offsetof(SpRow, state) == 28 && offsetof(SpRow, targets) == 32 && offsetof(SpRow, dmg_lv) == 36, "SpRow layout differs from tools/gamedata.py");
+
+/* a behaviorVariationId's rows (weapons.pak v<variation> chunk VROW, tools/export_weapons.py: a gamedata blob of this header's layout): its BehaviorParam_PC rows, the AtkParam_Pc rows they name, the Bullet rows its refType-1 rows name with the bullets those spawn (HitBulletID), whose AtkParam_Pc rows are in atk too, and the SpEffectParam rows the bullets put on */
+typedef struct {
+    const BehaviorRow *rows;
+    int nrows;
+    const AtkRow *atk;
+    int natk;
+    const BulletRow *bullets;
+    int nbullets;
+    const SpRow *sp;
+    int nsp;
+} VariationRows;
+_Static_assert(sizeof(VariationRows) == 32 && offsetof(VariationRows, rows) == 0 && offsetof(VariationRows, nrows) == 4 && offsetof(VariationRows, atk) == 8 && offsetof(VariationRows, natk) == 12 && offsetof(VariationRows, bullets) == 16 && offsetof(VariationRows, nbullets) == 20 && offsetof(VariationRows, sp) == 24 && offsetof(VariationRows, nsp) == 28, "VariationRows layout differs from tools/gamedata.py");
+
+/* Warrior stats + start equip weight, the start weapon's values (before the first chrstat recalc), CalcCorrectGraph rows (stageMaxVal[5], stageMaxGrowVal[5], adjPt_maxGrowVal[5]; graph_weapon = the weapon's correctType), c0000 skeleton, debug dummy (NpcParam 206000), every CalcCorrectGraph row a weapon correctType names (sorted by id), the weapon trail's FFX tracer values (lifetime s, colour 0..0x80), the common BehaviorParam_PC rows, the body's dummy polys (the kick's foot: AtkParam_Pc hitSourceType 1), the weapons' attach points; attach_row: indices into attach, [row][right, left][away, one-handed, two-handed], row = wepmotionCategory - ATTACH_CAT0, 0 out of range; attach_quiver: the quivers' */
 typedef struct {
     int pl_vit;
     int pl_str;
@@ -103,12 +209,7 @@ typedef struct {
     float graph_111[15];
     float graph_112[15];
     int sk_bones;
-    int sk_r_weapon;
     const signed char *sk_parent;
-    const DummyPoly *wep_dummy;
-    int wep_dummies;
-    const AtkWindow *atk_windows;
-    int natk_windows;
     int dummy_hp;
     int dummy_def_phys;
     float dummy_radius;
@@ -120,12 +221,20 @@ typedef struct {
     const ThrowRow *throws;
     int nthrows;
     KnockRow knock_rows[2];
-    const TrailWindow *trails;
-    int ntrails;
     float trail_time;
     int trail_rgba[4];
+    const BehaviorRow *behaviors;
+    int nbehaviors;
+    const BodyDummy *body_dummies;
+    int nbody_dummies;
+    const PlayerRag *rag;
+    int nrag;
+    const WeaponAttach *attach;
+    int nattach;
+    unsigned char attach_row[180];
+    int attach_quiver;
 } CombatData;
-_Static_assert(sizeof(CombatData) == 748 && offsetof(CombatData, pl_vit) == 0 && offsetof(CombatData, pl_str) == 4 && offsetof(CombatData, pl_dex) == 8 && offsetof(CombatData, pl_end) == 12 && offsetof(CombatData, pl_equip_weight) == 16 && offsetof(CombatData, wep_atk_phys) == 20 && offsetof(CombatData, wep_correct_str) == 24 && offsetof(CombatData, wep_correct_dex) == 28 && offsetof(CombatData, wep_req_str) == 32 && offsetof(CombatData, wep_req_dex) == 36 && offsetof(CombatData, wep_poise_dmg) == 40 && offsetof(CombatData, graph_weapon) == 44 && offsetof(CombatData, graph_100) == 104 && offsetof(CombatData, graph_150) == 164 && offsetof(CombatData, graph_113) == 224 && offsetof(CombatData, graph_102) == 284 && offsetof(CombatData, graph_110) == 344 && offsetof(CombatData, graph_111) == 404 && offsetof(CombatData, graph_112) == 464 && offsetof(CombatData, sk_bones) == 524 && offsetof(CombatData, sk_r_weapon) == 528 && offsetof(CombatData, sk_parent) == 532 && offsetof(CombatData, wep_dummy) == 536 && offsetof(CombatData, wep_dummies) == 540 && offsetof(CombatData, atk_windows) == 544 && offsetof(CombatData, natk_windows) == 548 && offsetof(CombatData, dummy_hp) == 552 && offsetof(CombatData, dummy_def_phys) == 556 && offsetof(CombatData, dummy_radius) == 560 && offsetof(CombatData, dummy_height) == 564 && offsetof(CombatData, dummy_poise) == 568 && offsetof(CombatData, graphs) == 572 && offsetof(CombatData, ngraphs) == 576 && offsetof(CombatData, sk_spine) == 580 && offsetof(CombatData, throws) == 584 && offsetof(CombatData, nthrows) == 588 && offsetof(CombatData, knock_rows) == 592 && offsetof(CombatData, trails) == 720 && offsetof(CombatData, ntrails) == 724 && offsetof(CombatData, trail_time) == 728 && offsetof(CombatData, trail_rgba) == 732, "CombatData layout differs from tools/gamedata.py");
+_Static_assert(sizeof(CombatData) == 936 && offsetof(CombatData, pl_vit) == 0 && offsetof(CombatData, pl_str) == 4 && offsetof(CombatData, pl_dex) == 8 && offsetof(CombatData, pl_end) == 12 && offsetof(CombatData, pl_equip_weight) == 16 && offsetof(CombatData, wep_atk_phys) == 20 && offsetof(CombatData, wep_correct_str) == 24 && offsetof(CombatData, wep_correct_dex) == 28 && offsetof(CombatData, wep_req_str) == 32 && offsetof(CombatData, wep_req_dex) == 36 && offsetof(CombatData, wep_poise_dmg) == 40 && offsetof(CombatData, graph_weapon) == 44 && offsetof(CombatData, graph_100) == 104 && offsetof(CombatData, graph_150) == 164 && offsetof(CombatData, graph_113) == 224 && offsetof(CombatData, graph_102) == 284 && offsetof(CombatData, graph_110) == 344 && offsetof(CombatData, graph_111) == 404 && offsetof(CombatData, graph_112) == 464 && offsetof(CombatData, sk_bones) == 524 && offsetof(CombatData, sk_parent) == 528 && offsetof(CombatData, dummy_hp) == 532 && offsetof(CombatData, dummy_def_phys) == 536 && offsetof(CombatData, dummy_radius) == 540 && offsetof(CombatData, dummy_height) == 544 && offsetof(CombatData, dummy_poise) == 548 && offsetof(CombatData, graphs) == 552 && offsetof(CombatData, ngraphs) == 556 && offsetof(CombatData, sk_spine) == 560 && offsetof(CombatData, throws) == 564 && offsetof(CombatData, nthrows) == 568 && offsetof(CombatData, knock_rows) == 572 && offsetof(CombatData, trail_time) == 700 && offsetof(CombatData, trail_rgba) == 704 && offsetof(CombatData, behaviors) == 720 && offsetof(CombatData, nbehaviors) == 724 && offsetof(CombatData, body_dummies) == 728 && offsetof(CombatData, nbody_dummies) == 732 && offsetof(CombatData, rag) == 736 && offsetof(CombatData, nrag) == 740 && offsetof(CombatData, attach) == 744 && offsetof(CombatData, nattach) == 748 && offsetof(CombatData, attach_row) == 752 && offsetof(CombatData, attach_quiver) == 932, "CombatData layout differs from tools/gamedata.py");
 
 extern const CombatData *combat_data;  /* NULL until gamedata_init() */
 #define PL_VIT (combat_data->pl_vit)
@@ -140,18 +249,17 @@ extern const CombatData *combat_data;  /* NULL until gamedata_init() */
 #define WEP_REQ_DEX (combat_data->wep_req_dex)
 #define WEP_POISE_DMG (combat_data->wep_poise_dmg)
 #define SK_BONES (combat_data->sk_bones)
-#define SK_R_WEAPON (combat_data->sk_r_weapon)
-#define WEP_DUMMIES (combat_data->wep_dummies)
 #define DUMMY_HP (combat_data->dummy_hp)
 #define DUMMY_DEF_PHYS (combat_data->dummy_def_phys)
 #define DUMMY_RADIUS (combat_data->dummy_radius)
 #define DUMMY_HEIGHT (combat_data->dummy_height)
 #define DUMMY_POISE (combat_data->dummy_poise)
 #define SK_SPINE (combat_data->sk_spine)
-#define ATK_WINDOWS (combat_data->natk_windows)
 #define NGRAPHS (combat_data->ngraphs)
 #define NTHROWS (combat_data->nthrows)
-#define NTRAILS (combat_data->ntrails)
+#define NBEHAVIORS (combat_data->nbehaviors)
+#define NBODY_DUMMIES (combat_data->nbody_dummies)
+#define NPLAYER_RAG (combat_data->nrag)
 #define graph_weapon (combat_data->graph_weapon)
 #define graph_100 (combat_data->graph_100)
 #define graph_150 (combat_data->graph_150)
@@ -161,13 +269,12 @@ extern const CombatData *combat_data;  /* NULL until gamedata_init() */
 #define graph_111 (combat_data->graph_111)
 #define graph_112 (combat_data->graph_112)
 #define sk_parent (combat_data->sk_parent)
-#define wep_dummy (combat_data->wep_dummy)
-#define atk_windows (combat_data->atk_windows)
 #define graphs (combat_data->graphs)
 #define throws (combat_data->throws)
 #define knock_rows (combat_data->knock_rows)
-#define trails (combat_data->trails)
 #define trail_time (combat_data->trail_time)
 #define trail_rgba (combat_data->trail_rgba)
+#define behaviors (combat_data->behaviors)
+#define body_dummies (combat_data->body_dummies)
 
 #endif

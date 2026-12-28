@@ -34,7 +34,7 @@ typedef struct {
     u8 tab, sub;
     u16 weight, dur, x0, x1, x2, x3;
     s16 st[16];
-    u32 x4;   /* weapon: saWeaponDamage | attack type bits << 16 (WT_*) */
+    u32 x4;   /* weapon: saWeaponDamage | attack type bits << 16 (WT_*) | guardLevel << 24 | isLuckCorrect << 28 */
 } ItemRow;
 /* itemx.bin weapon attack type bits (x4 >> 16): isNormal / Slash / Blow / ThrustAttackType */
 #define WT_NORMAL 1
@@ -46,6 +46,37 @@ typedef struct {
     u32 id;
     u16 atk[4], cor[4];
 } ItemReinforce;
+
+/* items.bin WEPN row (export_items.py): per base weapon, what the anim resolver, combat and the bow / ammo rules
+ * need */
+typedef struct {
+    u32 row;                                 /* EquipParamWeapon base row (id % 1000 == 0) */
+    u8 motion, one_hand, both_hand, sp_atk;  /* wepmotionCategory, wepmotionOneHandId / BothHandId, spAtkcategory */
+    u16 variation;                           /* behaviorVariationId */
+    u8 category, flags;                      /* weaponCategory (10 bow, 11 crossbow, 13 arrow, 14 bolt); WF_* */
+    s8 bow_dist;                             /* bowDistRate (-1 non-bows) */
+    u8 guard_motion;                         /* guardmotionCategory (ESD f278) */
+    u16 model;                               /* equipModelId: the WP_A_<model> part */
+    u16 dur_max;                             /* durabilityMax */
+    u8 dur_div;                              /* isDurabilityDivergence: the hands whose special R2 spends durability
+                                              * (ESD f312: 1 right, 2 left, 3 two-handed, 4 right / two-handed, 5
+                                              * right / left, 6 left / two-handed, 7 any; 0 none) */
+    u8 weight_rate;                          /* weaponWeightRate x 100 (0 / 70 / 100): the input of an attack's TAE
+                                              * 300 cancel ramps (player_esd.c cancel_ramps) */
+    u8 throw_rate;                           /* throwAtkRate: a backstab / riposte deals (100 + it) % (the Dagger
+                                              * 31, the Rapier 20; most weapons 0) */
+    u8 pad[3];
+} ItemWeapon;
+#define ITEM_FISTS 900000  /* EquipParamWeapon "Fists": the weapon DSR gives an empty hand */
+#define WF_DRAGONSLAYER 1  /* isDragonSlayer: greatbows / great arrows (an ammo fits a bow when the two match) */
+#define WF_ARROW_SLOTS 2   /* arrowSlotEquipable: the weapon shoots from the arrow slots */
+#define WF_BOLT_SLOTS 4    /* boltSlotEquipable: from the bolt slots */
+#define WF_GUARD 8         /* enableGuard: L1 guards with it in the left hand (else L1 attacks with it) */
+#define WF_PARRY 16        /* enableParry: L2 parries with it in the left hand (else L2 attacks with it) */
+#define WF_CAST 32         /* enableMagic / Sorcery / Miracle / VowMagic: a catalyst / talisman / flame */
+const ItemWeapon *item_weapon(u32 id);  /* a weapon id's base row (NULL: not a weapon / no WEPN in items.bin) */
+int item_weapon_count(void);            /* the WEPN rows (every base weapon of the game, ammunition too) */
+const ItemWeapon *item_weapon_at(int i);  /* the i-th of them, by row id (NULL out of range) */
 
 int items_init(void);              /* boot: items.bin from menu.pak; 0 when missing (every item then stacks to 99) */
 int item_max(u32 id);              /* stack size: goods maxNum, ammunition 99, else 1 (each weapon / armour / ring

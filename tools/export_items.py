@@ -12,8 +12,15 @@ into menu.pak:
   items.bin   'ITEM', resident (src/items.c, boot): what the inventory needs on a pickup
       GOOD v1 {u32 row; u16 maxNum; u8 goodsType; u8 flags} sorted by row  (flags: 1 isConsume, 2 isDrop,
               4 isDeposit, 8 isOnlyOne, 16 isEquip)
-      AMMO v1 {u32 weapon row; u16 stack max; u16 0} sorted by row (arrowSlotEquipable / boltSlotEquipable rows)
+      AMMO v1 {u32 weapon row; u16 stack max; u16 0} sorted by row (weaponCategory 13 arrows / 14 bolts)
       ICMP v1 {u32 item id (category | row); u16 icon id; u16 0} sorted by id: the HUD slots' icons (src/hud.c)
+      WEPN v3 {u32 base weapon row; u8 wepmotionCategory, OneHandId, BothHandId, spAtkcategory; u16
+              behaviorVariationId; u8 weaponCategory, flags (1 isDragonSlayer, 2 arrowSlotEquipable, 4
+              boltSlotEquipable, 8 enableGuard, 16 enableParry, 32 any of enableMagic / Sorcery / Miracle /
+              VowMagic); s8 bowDistRate; u8 guardmotionCategory; u16 equipModelId; u16 durabilityMax; u8
+              isDurabilityDivergence (the hands whose special spends durability: ESD f312); u8 weaponWeightRate x 100;
+              u8 throwAtkRate; 3 pad} sorted by row,
+              base rows only (items.h ItemWeapon)
   itemx.bin   'ITMX', loaded while a menu is open (src/items.c items_detail_load)
       ROWS v1 72 B per row, sorted by id (category | param row; weapons at level 0):
               u32 id, u32 sortId, u32 name offset (into NAME), u32 text offset (into desc.bin's TEXT),
@@ -25,7 +32,7 @@ into menu.pak:
                     Agility / Magic / Faith, phys / mag / fire / thun GuardCutRate; x2 reinforceTypeId, x3 correctType
                     (CalcCorrectGraph row of its stat scaling), x4 saWeaponDamage (poise damage) | atkAttribute
                     types << 16 (bit 0 normal, 1 slash, 2 blow, 3 thrust: isNormal/Slash/Blow/ThrustAttackType) |
-                    guardLevel << 24
+                    guardLevel << 24 | isLuckCorrect << 28 (the attack scales with humanity: FUN_1402dae50)
         protector:  sub protectorCategory, x1 slot 0 head / 1 body / 2 arms / 3 legs, st: defense physics, blow
                     (strike), slash, thrust, magic, fire, thunder, resist poison, disease (toxic), blood, curse,
                     saDurability (poise)
@@ -111,7 +118,9 @@ def build(game):
                 (4 if f["bothHandEquipable"] else 0) | (8 if f["arrowSlotEquipable"] else 0) | \
                 (16 if f["boltSlotEquipable"] else 0) | (32 if f["enableMagic"] else 0) | \
                 (64 if f["enableSorcery"] else 0) | (128 if f["enableMiracle"] else 0)
-        tab = TAB_AMMO if f["arrowSlotEquipable"] or f["boltSlotEquipable"] else TAB_WEAPON
+        # ammunition is weaponCategory 13 (arrows) / 14 (bolts): arrowSlotEquipable / boltSlotEquipable are set on the
+        # bows / crossbows (the weapons that use those slots), never on the arrows / bolts themselves
+        tab = TAB_AMMO if f["weaponCategory"] in (13, 14) else TAB_WEAPON
         st = [f["attackBasePhysics"], f["attackBaseMagic"], f["attackBaseFire"], f["attackBaseThunder"],
               f["correctStrength"], f["correctAgility"], f["correctMagic"], f["correctFaith"],
               f["properStrength"], f["properAgility"], f["properMagic"], f["properFaith"],
@@ -121,7 +130,8 @@ def build(game):
         name, hlp, desc = text("Weapon", i, i - i % 1000)
         rows.append((CAT_WEAPON | i, f["sortId"], name, hlp, desc, f["iconId"], tab, f["weaponCategory"],
                      f["weight"], f["durabilityMax"], f["staminaGuardDef"], slots, st, f["reinforceTypeId"],
-                     f["correctType"], (f["saWeaponDamage"] & 0xFFFF) | (types << 16) | ((f["guardLevel"] & 0xF) << 24)))
+                     f["correctType"], (f["saWeaponDamage"] & 0xFFFF) | (types << 16) | ((f["guardLevel"] & 0xF) << 24) |
+                     ((1 if f["isLuckCorrect"] else 0) << 28)))
     for i, (_, f) in sorted(P["EquipParamProtector"].items()):
         slot = 0 if f["headEquip"] else 1 if f["bodyEquip"] else 2 if f["armEquip"] else 3
         st = [f["defensePhysics"], f["defenseBlow"], f["defenseSlash"], f["defenseThrust"], f["defenseMagic"],
@@ -159,14 +169,35 @@ def build(game):
     # items.bin
     goods = [(i, f) for i, (_, f) in sorted(P["EquipParamGoods"].items())]
     ammo = [(i, 99) for i, (_, f) in sorted(P["EquipParamWeapon"].items())
-            if f["arrowSlotEquipable"] or f["boltSlotEquipable"]]  # ASSUMED (TECH_DEBT inv-2): DS1 stacks ammo to 99
+            if f["weaponCategory"] in (13, 14)]  # ASSUMED (TECH_DEBT inv-2): DS1 stacks ammo to 99
+    # per base weapon (infusions / upgrades share these): the motion sets the anim resolver needs at run time
+    # (FUN_140325f70: spAtkcategory set, else wepmotionCategory set; the locomotion set wepmotionOneHandId /
+    # BothHandId), the variation (BehaviorParam_PC ids), weapon category, the bow / ammo flags (isDragonSlayer: a
+    # greatbow takes only great arrows), bowDistRate, the guard set (ESD f278) and the weapon model (WP_A_<model>)
+    wepn = []
+    for i, (_, f) in sorted(P["EquipParamWeapon"].items()):
+        if i % 1000:
+            continue
+        cast = f["enableMagic"] or f["enableSorcery"] or f["enableMiracle"] or f["enableVowMagic"]
+        flags = (1 if f["isDragonSlayer"] else 0) | (2 if f["arrowSlotEquipable"] else 0) | \
+            (4 if f["boltSlotEquipable"] else 0) | (8 if f["enableGuard"] else 0) | \
+            (16 if f["enableParry"] else 0) | (32 if cast else 0)
+        wepn.append(struct.pack("<I4BHBBbBHHBBBxxx", i, f["wepmotionCategory"] & 0xFF, f["wepmotionOneHandId"] & 0xFF,
+                                f["wepmotionBothHandId"] & 0xFF, f["spAtkcategory"] & 0xFF,
+                                f["behaviorVariationId"] & 0xFFFF, f["weaponCategory"] & 0xFF, flags,
+                                max(-128, min(127, f["bowDistRate"])), f["guardmotionCategory"] & 0xFF,
+                                f["equipModelId"] & 0xFFFF, max(0, f["durabilityMax"]) & 0xFFFF,
+                                f["isDurabilityDivergence"] & 0xFF,
+                                max(0, min(255, round(f["weaponWeightRate"] * 100))),
+                                f["throwAtkRate"]))
     # the HUD's quick slots need each equipped item's icon while itemx.bin is not loaded: (id, icon) of every row
     icon_tab = sorted((r[0], r[5] & 0xFFFF) for r in rows if 0 <= r[5] < 0xFFFF)
     items = chunkfile.pack(b"ITEM", [
         (b"GOOD", 1, b"".join(struct.pack("<IHBB", i, min(f["maxNum"], 0xFFFF), f["goodsType"], goods_flags(f))
                               for i, f in goods)),
         (b"AMMO", 1, b"".join(struct.pack("<IHH", i, m, 0) for i, m in ammo)),
-        (b"ICMP", 1, b"".join(struct.pack("<IHH", i, ic, 0) for i, ic in icon_tab))])
+        (b"ICMP", 1, b"".join(struct.pack("<IHH", i, ic, 0) for i, ic in icon_tab)),
+        (b"WEPN", 3, b"".join(wepn))])
 
     # itemx.bin + desc.bin
     names, name_of = bytearray(), {}

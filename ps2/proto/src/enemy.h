@@ -70,9 +70,6 @@ void enemy_status(char *buf, int n);
 int enemy_view(int index, V3 *pos, float *height, float *yaw);
 /* EE RAM free (sbrk headroom + malloc free list), for the HUD / load messages */
 unsigned enemy_ram_free(void);
-/* the capsule pushes of the enemies on the player since the player last moved (CHR_PUSH_WEIGHT; player_move.c zeroes
- * it) */
-extern float enemy_player_push[2];
 /* EMEVD (src/event.c), by MSB entity id: placement index (-1 = not in the roster) with position, dead, HP ratio and
  * whether it is updated (enabled and near); enable / disable (not updated, drawn or hit) per cause bit (1 enable
  * state, 2 backread removed: off while either is set), kill (HP 0, death anim) */
@@ -83,6 +80,9 @@ int enemy_entity_msg(int entity, int msg);  /* EMEVD 4[08] */
 int enemy_entity_warp(int entity, const float pos[3], float yaw);  /* EMEVD 2004[41] on a character */  /* s, 0 = not placed / the anim is not in its chr.bin */
 int enemy_entity_kill(int entity, int award);
 int enemy_kill_near(V3 p, float r);  /* test hook: enemies within r die (ragdoll tests) */
+int enemy_set_hp_near(V3 p, float r, int hp);  /* test hook: enemies within r get hp (damage tests) */
+int enemy_act_near(V3 p, float r, int anim);   /* test hook (chract): the nearest within r starts action anim now */
+int enemy_warp_near(const float at[3], const float to[3], int set_yaw, float yaw, int fall);  /* chrwarp / chrdrop */
 /* A hit of hp from the player (test scripts: "ev chr ID damage HP"); 1 if it has such a character */
 int enemy_entity_damage(int entity, int hp);
 /* ev_chr.c: its record for that entity was created (placed characters read it from then on) */
@@ -90,6 +90,15 @@ struct EvChr;
 void enemy_entity_bind(int entity, struct EvChr *c);
 /* Totals for the HUD: enemies updated / drawn this frame */
 extern int enemy_active, enemy_drawn;
+/* test scripts' "ai 0": every character's logic off, as DSR's debug flag ChrDbg AllNoUpdateAI (they stand where they
+ * are, their ESD still runs): a still lock-on target for the comparison takes */
+extern int enemy_ai_all_off;
+/* the enemies' capsules for the player's proxy (px_chars): the ones alive in combat range, where they stand (DSR
+ * updates them before the player, which sees this frame's places: the port's player runs first and sees the last
+ * frame's, enemy-29) */
+#include "pxproxy.h"
+int enemy_px_chars(PxChar *out, int max);
+int enemy_px_bodies(const PxBody **out);  /* the big creatures' ragdoll bodies the proxies see (px_bodies) */
 
 /* combat_throw_hook: start the enemy side of a player backstab / riposte (ThrowParam), see enemy.c */
 #include "combat.h"

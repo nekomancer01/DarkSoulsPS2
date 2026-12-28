@@ -5,7 +5,11 @@ attack hit capsules). Packed by tools/pack.py into data/c####.pak.
 Variants: every MSB enemy part of this model in the map (tools/area.py enemy_parts) gives an (NpcParam, ThinkParam)
 pair; each keeps its own HP, defence, turn rate, capsule, model masks and think values (perception, distances, the
 GetExcelParam table the AI scripts read).
-Model: the chrbnd FLVER at one LOD. Textures from the chrbnd tpf, the external chr/c####.chrtpfbdt (chrtpfbhd in the
+Model: the chrbnd FLVER's LOD face sets drawn within the switch distances [lod0 m] / [lod1 m] (DSR swaps them by
+camera distance: NpcParam.defaultLodParamId -> LodBank lv01_BorderDist / lv12_BorderDist; enemy.c picks per draw).
+LOD k's triangle groups get flag bit LOD_SHIFT + k and enemy.c hides the levels it does not draw (mdl_hide); a mesh
+whose face set is the same at every exported level is written once, without a level bit. Levels no distance reaches
+are not exported (lod0 m 0: LOD0 never drawn). Textures from the chrbnd tpf, the external chr/c####.chrtpfbdt (chrtpfbhd in the
 chrbnd) and NpcParam.normalChangeTexChrId's chrbnd; at most TEX_MAX px (VRAM: every type stays resident).
 Meshes named "#NN#..." are equipment variants shown only when a variant's NpcParam modelDispMaskNN is set: such a
 mesh's triangle group gets flag bit 8 + NN, and enemy.c hides the bits its variant does not show (mdl_hide). Meshes
@@ -15,15 +19,17 @@ children (their local transforms multiplied in per frame), keeping the hierarchy
 ragdoll body uses, then, above [max bones] (default 61 = one window; up to 255: u8 bone ids in model.bin vertices and
 compact anims), the ones carrying the least vertex weight. A model over 61 bones draws through per-batch bone windows
 (model.c, TECH_DEBT char-7); ps2/proto/Makefile CHR_BONES sets [max bones]: more bones cost RAM (anims, poses).
-Animations: the ESD essentials (ANIMS) + every anim id the variants' battle / logic scripts name as a constant
-(Lua chunks of script/<map>.luabnd), plus the NpcParam.animIdOffset versions (a01_ = 10000 + id, a02_ = 20000 + id)
+Animations: the ESD essentials (ANIMS) + every anim id the variants' battle / logic scripts can play (script_anims:
+the constants of their Lua chunks in script/<map>.luabnd, of the aiCommon functions they call, and of the default acts
+they leave to Common_Battle_Activate), plus the NpcParam.animIdOffset versions (a01_ = 10000 + id, a02_ = 20000 + id)
 for variants that use them.
 
 chr.bin (little-endian):
-  header  "DSRC", u32 version 13, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
+  header  "DSRC", u32 version 18, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
           u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone: it and its descendants
           are the guard pose layer; -1 none; parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
-          the bodies: horizontal distance from the root axis and height, radius included)                    (64 B)
+          the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks,
+          f32 lod_m[2] (camera distance up to which LOD0 / LOD1 are drawn, LOD2 beyond: [lod0 m] [lod1 m]) (80 B)
   variant i32 npc, think, hp, logic, battle, anim_offset; u32 show_bits;
           f32 radius, height, turn deg/s, def_phys, poise (superArmorDurability),
           f32 eye_dist, eye_ang_x, eye_ang_y, ear_dist, ear_cut, near, mid, far, out, sight_forget, sound_forget (s),
@@ -31,7 +37,14 @@ chr.bin (little-endian):
           i32 team_type, f32 excel[24] (AI_EXCEL_THINK_PARAM_TYPE__*),
           f32 def_mag, def_fire, def_thunder (NpcParam), f32 def_slash, def_blow, def_thrust (NpcParam % adjustments of
           def_phys against typed attacks), f32 nose_dist, ear_ang_x, ear_ang_y (deg), i32 skip_arrival_visible_check
-          (NpcThinkParam nose_dist, ear_angX, ear_angY, skipArrivalVisibleCheck)                          (256 B)
+          (NpcThinkParam nose_dist, ear_angX, ear_angY, skipArrivalVisibleCheck), f32 weight (NpcParam, kg),
+          f32 lock_dist (NpcParam lockDist, m: the lock-on's extra radius), u16 atk_rate[4] (x1000: physics,
+          magic, fire, thunder AttackPowerRate of the NpcParam spEffectID0..7 rows, multiplied)            (272 B)
+          hp and the four defences are those rows' maxHpRate / <element>DiffenceRate times NpcParam's (npc_scaling);
+          f32 part_rate[10] (by damage part id: 0 = 1, 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
+          partsDamageRate7 / 8), i32 parts_type (NpcParam partsDamageType)                                (316 B)
+          i32 turn_anim[5] (MoveParam turnL, trunR, largeTurnL, largeTurnR, 606), f32 turn_thr (deg), u8 turn_keep,
+          turn_wait, move_type, chr_layer (the proxy's Havok layer), undulate (deg), 3 pad                (348 B)
   anim    i32 id, f32 length s, u32 first window, u32 windows, u32 first root sample, u32 root samples,
           i32 first root height (-1 none: only anims with an IGNORE_GRAVITY window that move up or down)    (28 B)
   window  i16 type (ChrActionFlag id, -1 = attack hit, 10000 + id = TAE 231 event message), i16 bone A, i16 bone B, i16 damage level (AtkParam
@@ -52,13 +65,16 @@ chr.bin (little-endian):
           f32 axis_child[3], axis_parent[3] (the joint's twist axis in each body's frame),
           f32 cone (max angle between the two twist axes, rad), twist_min, twist_max (rad)                 (148 B)
   height  f32 root y at 30 fps from the anim start, one per root sample of the anims that have one
-Usage: export_chr.py <game dir> <chr id e.g. c2900> <map id> <out dir> [lod 0/1/2] [tex max px] [max bones]"""
+  lock    the lock-on points: the FLVER's dummy polys 220-227 (LockTgtManImp's candidates, one per dummy), i16 skeleton
+          bone, i16 dummy id, f32 pos[3] in the bone's space                                               (16 B)
+Usage: export_chr.py <game dir> <chr id e.g. c2900> <map id> <out dir> [lod0 m] [lod1 m] [tex max px] [max bones]"""
 import math, os, struct, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import souls
 import havok_anim as ha
 import havok_ragdoll
+import anim_vr
 import lua50
 import resample  # Image.resize with a fixed pass order (TECH_DEBT build-7)
 import export_model
@@ -76,13 +92,19 @@ SCRIPT_ANIM = [(3000, 3999), (700, 799), (6000, 6999), (9900, 9999)]
 # 27 IGNORE_GRAVITY (export_player.py): inside it the root motion's height moves the character (the Taurus Demon's
 # 9061 jump down from its tower, 11.5 m; its 3008 jump attack);
 # 12: the ragdoll takes over (ASSUMED from where it sits: only in the deaths 22xx, ladder falls 16xx and thrown deaths
-# 25xx, near the moment the body reaches the ground; TECH_DEBT enemy-17)
-FLAGS = (5, 7, 8, 11, 12, 23, 24, 27, 79, 86)
+# 25xx, near the moment the body reaches the ground; TECH_DEBT enemy-17);
+# 42 the attack's core: a hit while it is open takes FUN_1402d9660's x1.125, as the player's (live, TECH_DEBT enemy-28)
+FLAGS = (5, 7, 8, 11, 12, 23, 24, 27, 42, 79, 86)
 EVENT_MSG = 10000  # window type of a TAE 231 event message: 10000 + its id (enemy.c W_EVENT_MSG)
-LODS = {0: 0x0, 1: 0x1000000, 2: 0x2000000}
+LODS = {0: 0x0, 1: 0x1000000, 2: 0x2000000}  # FLVER face set flags
+LOD_SHIFT = 24  # group flag bit of LOD k: 1 << (24 + k) (model.h MDL_LOD; bits 8-23 the #NN# masks, 28-31 spec k)
 PALETTE = 61  # bones one VU1 window holds (vu1.c palette room); above it the unused bones are folded
 MAX_SKELETON = 255  # u8 bone ids (model.bin vertices, compact anims): the highest [max bones]
 MAX_ANIMS = 64  # model.c table
+# enemy clips' VR error budget (mm at a bone's reach; the player's and the weapon sets' stay at export_model.VR_MM 2.5):
+# 10 mm costs a type's clips about 30 % less than 2.5 (c2540: 222 -> 154 KB before the chord blocks), the attack shapes
+# ride the hand / weapon bones within 1 cm of DSR's curve at the frames and half frames (TECH_DEBT enemy-15)
+ENEMY_VR_MM = 10.0
 # GetExcelParam index -> NpcThinkParam field (ai_define.lua AI_EXCEL_THINK_PARAM_TYPE__*); None = derived below
 EXCEL = [None, "maxBackhomeDist", "backhomeDist", "backhomeBattleDist", "nonBattleActLife", "BattleStartDist", None,
          "idAttackCannotMove", "battleGoalID", "BackHome_LookTargetTime", "BackHome_LookTargetDist",
@@ -134,22 +156,93 @@ def dummies(b):
     return out
 
 
-def script_anims(game, map_id, goal_ids):
-    """Anim ids named as numeric constants in the Lua chunks of these battle / logic goal ids (NNNNNN_battle.lua,
-    NNNNNN_logic.lua in the map's luabnd and aiCommon)"""
-    names = {f"{g:06d}_battle.lua" for g in goal_ids} | {f"{g:06d}_logic.lua" for g in goal_ids}
-    out = set()
+# aiCommon's shared AI functions (common_battle_func.lua: Common_Battle_Activate and its default acts defAct01..20, the
+# HumanCommon_* combos; common_func*.lua: the approach / step helpers)
+COMMON_LUA = ("common_battle_func.lua", "common_func.lua", "common_func2.lua", "common_logic_func.lua")
 
-    def walk(f):
-        for v in f.k:
+
+def _lname(f, r, pc):
+    """the name of the r-th local active at pc (Lua 5.0 debug info), or None"""
+    act = [l for l in f.locals if l[1] <= pc < l[2]]
+    return act[r][0] if r < len(act) else None
+
+
+def _protos(f):
+    yield f
+    for s in f.p:
+        yield from _protos(s)
+
+
+def _globals_defined(top):
+    """global name -> proto for the functions a chunk's main defines (CLOSURE rA n; SETGLOBAL rA name)"""
+    out, held = {}, {}
+    for f in _protos(top):
+        for ins in f.code:
+            op, a, b, c, bx, _ = lua50.decode(ins)
+            if lua50.OPS[op] == "CLOSURE":
+                held[a] = f.p[bx]
+            elif lua50.OPS[op] == "SETGLOBAL" and a in held:
+                out[f.k[bx]] = held.pop(a)
+    return out
+
+
+def _default_acts(top):
+    """Common_Battle_Activate's acts a battle script leaves to aiCommon's defaults: the act numbers it gives odds
+    (actPerArr[n] = v > 0) but no function of its own (actFuncArr[n] = REGIST_FUNC(...)): those run defActNN"""
+    odds, own = set(), set()
+    for f in _protos(top):
+        for pc, ins in enumerate(f.code):
+            op, a, b, c, bx, _ = lua50.decode(ins)
+            if lua50.OPS[op] != "SETTABLE" or b < lua50.MAXSTACK:
+                continue
+            key = f.k[b - lua50.MAXSTACK]
+            if not isinstance(key, float):
+                continue
+            name = _lname(f, a, pc)
+            if name == "actFuncArr":
+                own.add(int(key))
+            elif name == "actPerArr" and c >= lua50.MAXSTACK and isinstance(f.k[c - lua50.MAXSTACK], float) and \
+                    f.k[c - lua50.MAXSTACK] > 0:
+                odds.add(int(key))
+    return sorted(odds - own)
+
+
+def _anim_consts(f, common, out, seen):
+    """anim ids named as constants in f, its nested functions and the aiCommon functions it calls, transitively"""
+    for g in _protos(f):
+        for v in g.k:
             if isinstance(v, float) and v == int(v) and any(lo <= v <= hi for lo, hi in SCRIPT_ANIM):
                 out.add(int(v))
-        for s in f.p:
-            walk(s)
+        for ins in g.code:
+            op, a, b, c, bx, _ = lua50.decode(ins)
+            if lua50.OPS[op] == "GETGLOBAL" and f"{g.k[bx]}" in common and g.k[bx] not in seen:
+                seen.add(g.k[bx])
+                _anim_consts(common[g.k[bx]], common, out, seen)
+
+
+def script_anims(game, map_id, goal_ids):
+    """Anim ids the battle / logic goals of these ids can play (NNNNNN_battle.lua, NNNNNN_logic.lua in the map's
+    luabnd and aiCommon): the constants of their Lua chunks, of the aiCommon functions they call (Approach_Act,
+    HumanCommon_ActAfter_* ...) and of the default acts they leave to Common_Battle_Activate (defActNN: the hollows'
+    act 1 / 2 are defAct01's 3000 and defAct02's HumanCommon_Approach_and_ComboAtk 3000 -> 3001 -> 3002, their most
+    common attacks live, TECH_DEBT enemy-27)"""
+    names = {f"{g:06d}_battle.lua" for g in goal_ids} | {f"{g:06d}_logic.lua" for g in goal_ids}
+    chunks, common = [], {}
     for arc in (f"{game}/script/{map_id}.luabnd.dcx", f"{game}/script/aiCommon.luabnd.dcx"):
         for _, n, d in souls.bnd3(souls.read(arc)):
-            if souls.basename(n) in names and d[:5] == b"\x1bLuaP":
-                walk(lua50.load(d))
+            if d[:5] != b"\x1bLuaP":
+                continue
+            if souls.basename(n) in names:
+                chunks.append(lua50.load(d))
+            elif souls.basename(n) in COMMON_LUA:
+                common.update(_globals_defined(lua50.load(d)))
+    out = set()
+    for top in chunks:
+        seen = {"Common_Battle_Activate"}  # (it names every defActNN: the defaults the script uses come below)
+        _anim_consts(top, common, out, seen)
+        for n in _default_acts(top):
+            if f"defAct{n:02d}" in common:
+                _anim_consts(common[f"defAct{n:02d}"], common, out, seen)
     return out
 
 
@@ -180,10 +273,10 @@ def qt_mul(a, b):
     return ha.qmul(qa, qb), (ta[0] + r[0], ta[1] + r[1], ta[2] + r[2])
 
 
-RAG_BODY = 148
+RAG_BODY = 152
 
 
-def ragdoll_blob(rag, names, full_names, full_parents, full_world):
+def ragdoll_blob(rag, names, full_names, full_parents, full_world, parts=None):
     """chr.bin ragdoll section (format above) + (reach, top). Each body follows the exported bone it maps to (or its
     nearest kept ancestor); bind frames from the anibnd skeleton, which the hkx bodies match (checked on c2510)."""
     if not rag:
@@ -205,11 +298,12 @@ def ragdoll_blob(rag, names, full_names, full_parents, full_world):
             top = max(top, p[1] + b["radius"])
         q = ha.qmul(export_model.qconj(bw[1]), bq)
         j = parent_of.get(k)
-        out += struct.pack("<2h6f6f2f4f3f3f3f3f3f3f", bone, j["parent"] if j else -1,
+        out += struct.pack("<2h6f6f2f4f3f3f3f3f3f3f2h", bone, j["parent"] if j else -1,
                            *to_local(bw, wa), *to_local(bw, wb), *b["a"], *b["b"], b["radius"], b["mass"], *q, *to_local(bw, bt),
                            *(j["pivot_child"] if j else (0, 0, 0)), *(j["pivot_parent"] if j else (0, 0, 0)),
                            *(j["axis_child"] if j else (1, 0, 0)), *(j["axis_parent"] if j else (1, 0, 0)),
-                           j["cone"] if j else 0, j["twist_min"] if j else 0, j["twist_max"] if j else 0)
+                           j["cone"] if j else 0, j["twist_min"] if j else 0, j["twist_max"] if j else 0,
+                           parts[k] if parts else 0, 0)
     assert len(out) == RAG_BODY * len(rag["bodies"]), len(out)
     return out, reach, top
 
@@ -286,6 +380,23 @@ def append_compact_anims(path, nbones, anims):
     print(f"  compact anims: {len(blob) - anim_off} bytes for {len(anims)}")
 
 
+def append_vr_anims(path, sk, anims):
+    """Replace model.bin's (empty) anim section by VR clip entries at the end of the file (tools/anim_vr.py; model.c
+    reads them as it does the player's): every track within ENEMY_VR_MM at the frames and the half frames
+    DSR's 60 Hz sampler sees, at 30 fps where a track needs it. anims: [(id, poses per frame, poses at the half
+    frames)]. Before (TECH_DEBT enemy-15): the compact layout at 15 fps, the same bytes per frame for every moving
+    bone and fast swings off the spline between its keys"""
+    blob = bytearray(open(path, "rb").read())
+    blob += b"\0" * (-len(blob) % 16)
+    anim_off = len(blob)
+    for aid, baked, half in anims:
+        blob += anim_vr.encode(aid, baked, sk, ENEMY_VR_MM, half)
+    struct.pack_into("<I", blob, 16, len(anims))
+    struct.pack_into("<I", blob, 44, anim_off)
+    open(path, "wb").write(blob)
+    print(f"  VR anims: {len(blob) - anim_off} bytes for {len(anims)}")
+
+
 def event_anims(game, map_id, entities):
     """Anim ids the map's events play on these character entities: 2003[18] Force Animation Playback and 2004[09]
     Set Special Animation(s) (waiting, damage, cancel, death, return), with literal targets and through
@@ -329,6 +440,44 @@ def event_anims(game, map_id, entities):
     return out
 
 
+def turn_set(P, npc):
+    """EnemyTurnAnim's settings for an NpcParam row (FUN_14037F7B0 / FUN_14039E8B0 / FUN_14039E0F0): the MoveParam row
+    moveAnimId's turnL, trunR, largeTurnL, largeTurnR (-1: none), 606, the threshold 5 deg (35 for moveType 4), and
+    the flags moveType 4 (+0x34: a playing turn anim may be replaced), isMoveAnimWait (+0x35: a turn anim hands over to
+    the plain turn 90 % through), moveType (9: another controller class, FUN_14039C2D0, not decoded)"""
+    mv = P["MoveParam"].get(npc["moveAnimId"])
+    f = mv[1] if mv else {}
+    t = npc["moveType"]
+    # then the character's Havok collision layer (enemy.c chr_layer: 5 with NpcParam useRagdoll, the big creatures,
+    # else 2: FrpgCollisionFilter, LIVE) and with NpcParam isUnduration its maxUndurationAng (deg; enemy.c undulate: the
+    # body leans to the ground; 0: it does not)
+    return (f.get("turnL", -1), f.get("trunR", -1), f.get("largeTurnL", -1), f.get("largeTurnR", -1), 606,
+            35.0 if t == 4 else 5.0, int(t == 4), int(npc.get("isMoveAnimWait", 0)), t, 5 if npc.get("useRagdoll") else 2,
+            min(255, int(npc.get("maxUndurationAng", 0))) if npc.get("isUnduration") else 0, 0, 0, 0)
+
+
+def npc_scaling(P, npc):
+    """The NpcParam's resident SpEffects (spEffectID0..7: the area tiers 7000-7011, the 7100 elite rate ...) multiplied:
+    (hp rate, [def rate phys, mag, fire, thun], [atk rate phys, mag, fire, thun]). DSR applies the attack rates to an
+    NPC's AtkParam_Npc attack (FUN_1402db190: atkPhys x the attack record's rate + its additive; live, a Firelink
+    hollow (NpcParam 254000, SpEffect 7002) hit the player with 110 x 1.125 = 123.75). The HP and defence rates are
+    the same rows' (ASSUMED: unmeasured above x1)"""
+    S = P["SpEffectParam"]
+    f32 = lambda x: struct.unpack("<f", struct.pack("<f", x))[0]  # noqa: E731  (the exe's float products)
+    hp, dfn, atk = 1.0, [1.0] * 4, [1.0] * 4
+    for k in range(8):
+        sid = npc.get(f"spEffectID{k}", 0)
+        if sid <= 0 or sid not in S:
+            continue
+        r = S[sid][1]
+        for e, el in enumerate(("physics", "magic", "fire", "thunder")):
+            assert not r.get(f"{el}AttackPower") and not r.get(f"{el}Diffence"), f"SpEffect {sid}: additive power"
+            atk[e] *= r[f"{el}AttackPowerRate"]
+            dfn[e] *= r[f"{el}DiffenceRate"]
+        hp = f32(hp * r["maxHpRate"])
+    return hp, dfn, atk
+
+
 def think_values(think, npc):
     ex = [0.0] * 24
     for i, f in enumerate(EXCEL):
@@ -360,9 +509,11 @@ def status_of(P, a):
 
 def main():
     game, cid, map_id, out_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-    lod = LODS[int(sys.argv[5]) if len(sys.argv) > 5 else 1]
-    tex_max = int(sys.argv[6]) if len(sys.argv) > 6 else 128
-    max_bones = max(PALETTE, min(MAX_SKELETON, int(sys.argv[7]) if len(sys.argv) > 7 else PALETTE))
+    lod_m = (float(sys.argv[5]) if len(sys.argv) > 5 else 0.0, float(sys.argv[6]) if len(sys.argv) > 6 else 25.0)
+    # the levels some distance draws: LOD0 within lod_m[0], LOD1 from there to lod_m[1], LOD2 beyond
+    levels = [k for k, on in ((0, lod_m[0] > 0), (1, lod_m[1] > lod_m[0]), (2, True)) if on]
+    tex_max = int(sys.argv[7]) if len(sys.argv) > 7 else 128
+    max_bones = max(PALETTE, min(MAX_SKELETON, int(sys.argv[8]) if len(sys.argv) > 8 else PALETTE))
     chr_dir = os.path.join(game, "chr")
     P = souls.game_params(game)
     msb = souls.read(f"{game}/map/MapStudio/{map_id}.msb")
@@ -404,13 +555,20 @@ def main():
                 if nn not in shown_nn or nn > 15:
                     continue
                 bits = 1 << (8 + nn)
-            fs = [f for f in m["facesets"] if f[0] == lod] or [f for f in m["facesets"] if not f[0] & 0x80000000]
-            if not fs:
+            # each level's face set (a mesh without one: its first plain face set), the levels sharing one face set
+            # merged; one shared by every level is drawn at all distances (no level bit)
+            plain = [f for f in m["facesets"] if not f[0] & 0x80000000]
+            if not plain:
                 continue
+            by_fs = {}
+            for k in levels:
+                f = next((f for f in m["facesets"] if f[0] == LODS[k]), plain[0])
+                by_fs.setdefault(id(f), [f, 0])[1] |= 1 << (LOD_SHIFT + k)
             d = tex.get(m["diffuse"])
             col = (souls.dds_average(d) if d else None) or (160, 150, 130)
-            mb.add(F, bw, m, fs[0], mb.texture(m["diffuse"], d), col, bits=bits,
-                   spec=tex.get(m["diffuse"] + "_s"))  # metal / specular per vertex (export_model.spec_terms)
+            for f, lb in by_fs.values():
+                mb.add(F, bw, m, f, mb.texture(m["diffuse"], d), col, bits=bits | (lb if len(by_fs) > 1 else 0),
+                       spec=tex.get(m["diffuse"] + "_s"))  # metal / specular per vertex (export_model.spec_terms)
             shown += 1
         return mb, shown
     mb, shown = build(sk_index)
@@ -419,11 +577,13 @@ def main():
     for r, pos, parent, attach in dummies(fb):
         dmy_by_ref.setdefault(r, (pos, parent, attach))
 
-    def dmy_local(ref_id):
-        """Dummy poly -> (skeleton bone, position in that bone's space)"""
-        if ref_id not in dmy_by_ref:
+    def dmy_local(ref_id, by_ref=None):
+        """Dummy poly -> (skeleton bone, position in that bone's space); by_ref: another table than the first of an
+        id's"""
+        by_ref = by_ref or dmy_by_ref
+        if ref_id not in by_ref:
             return 0, (0.0, 0.0, 0.0)
-        pos, parent, attach = dmy_by_ref[ref_id]
+        pos, parent, attach = by_ref[ref_id]
         world = pos
         if 0 <= parent < len(bw):
             t, q = bw[parent]
@@ -442,10 +602,15 @@ def main():
     throw_anims = {f["defAnimId"] for _, f in P["ThrowParam"].values()
                    if f["AtkChrId"] == 0 and f["DefChrId"] in (chr_num, 0) and f["defAnimId"] > 0}
     ev_anims = event_anims(game, map_id, entities) if entities else set()
-    # MAX_ANIMS keeps the first ones: the essentials and the events' anims before the script constants
-    want = sorted(set(ANIMS) | throw_anims | script_anims(game, map_id, goal_ids) | ev_anims |
+    # the turn-in-place anims (EnemyTurnAnim, FUN_14039E8B0: MoveParam turnL / trunR / largeTurnL / largeTurnR of the
+    # NpcParam's moveAnimId row, and 606, FUN_14039E8B0's fixed alternative to the large turns), kept with the essentials
+    turn_anims = {a for _, _, npc, _ in variants for a in turn_set(P, npc)[:5] if a > 0}
+    # MAX_ANIMS keeps the first ones: the essentials and the events' anims, then the script constants (attacks, throws),
+    # the turn anims last (a type over the cap loses those first: turn_step falls back to the plain turn without them;
+    # ranked with the essentials they had pushed the Burg hollows' 9000 / 9010 and other types' attacks out)
+    want = sorted(set(ANIMS) | turn_anims | throw_anims | script_anims(game, map_id, goal_ids) | ev_anims |
                   {t["callHelp_CallActionId"] for _, _, _, t in variants if t["callHelp_CallActionId"] > 0},
-                  key=lambda a: (a not in ANIMS and a not in ev_anims, a))
+                  key=lambda a: (0 if a in ANIMS or a in ev_anims else 2 if a in turn_anims else 1, a))
     offsets = sorted({npc["animIdOffset"] for _, _, npc, _ in variants if npc["animIdOffset"] > 0})
     ids = []
     for aid in want:
@@ -459,6 +624,9 @@ def main():
         first = sorted(k for k in anibnd if k.endswith(".hkx") and k.lower() != "skeleton.hkx")
         if first:
             ids.insert(0, (first[0][:3], int(first[0][4:8]), 0))
+    if len(ids) > MAX_ANIMS:  # (said, not silent: an anim the AI asks for may be among them)
+        print(f"  c{chr_num:04d}: {len(ids)} anims over the {MAX_ANIMS} of model.c's table, left out: "
+              f"{[i[2] for i in ids[MAX_ANIMS:]]}")
     ids = ids[:MAX_ANIMS]
     tae_name = next((k for k in anibnd if k.endswith(".tae")), None)
     tae = souls.tae(anibnd[tae_name]) if tae_name else {}
@@ -501,9 +669,12 @@ def main():
     for pre, aid, full in ids:
         key = f"{pre}_{aid:04d}.hkx"
         nf, fps, baked = bake(anibnd, pre, aid, ref_full)
+        # (the half frames: what DSR's 60 Hz sampler sees between two frames, the VR encoder's check: anim_vr.py)
+        half = bake(anibnd, pre, aid, ref_full, [f + 0.5 for f in range(nf - 1)])[2] if nf > 1 else None
         if fold:
             baked = [fold(pose) for pose in baked]
-        anims.append((full, baked))
+            half = half and [fold(pose) for pose in half]
+        anims.append((full, baked, half))
         root = souls.root_motion(anibnd[key])
         x0, _, z0, w0 = root[0] if root else (0, 0, 0, 0)
         first_root = len(roots)
@@ -526,6 +697,11 @@ def main():
                 # Message: the Taurus Demon's 3008 / 3009 jump attacks send 710 / 700, m10_01 event 11015386 aligns it)
                 windows.append((EVENT_MSG + p[0], 0, 0, 0, 0, s, e, 0, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0,
                                 0, (0, 0, 0, 0, 0, 0), 0.0, 0.0))
+            elif etype == 224 and p:  # the turn speed (deg/s) while it lasts (FUN_14033FD90 case 0xE0 ->
+                # [ChrCtrl+0x48]+0x98; -1 outside: NpcParam turnVellocity): its value in the phys field (enemy.c W_TURN_SPEED)
+                spd = struct.unpack("<f", struct.pack("<I", p[0] & 0xFFFFFFFF))[0]
+                windows.append((-2, 0, 0, 0, 0, s, e, spd, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
+                                (0, 0, 0, 0, 0, 0), 0.0, 0.0))
             elif etype == 1:  # AttackBehavior: AttackType, AttackIndex, BehaviorJudgeID
                 b = beh.get(200000000 + npc0["behaviorVariationId"] * 1000 + p[2])
                 a = atk.get(b[1]["refId"]) if b and b[1]["refId"] >= 0 else None
@@ -545,36 +721,60 @@ def main():
 
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
-    append_compact_anims(os.path.join(out_dir, "model.bin"), len(names), anims)
-    HDR, VAR, WIN = 64, 272, 116
+    append_vr_anims(os.path.join(out_dir, "model.bin"), anim_vr.Skeleton(names, parents, ref), anims)
+    HDR, VAR, WIN = 80, 348, 116
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
     win_off = anim_off + 28 * len(info)
     root_off = win_off + WIN * len(windows)
     rag_off = root_off + 12 * len(roots)
-    rag_blob, reach, top = ragdoll_blob(rag, names, full_names, full_parents, full_world)
+    rag_blob, reach, top = ragdoll_blob(rag, names, full_names, full_parents, full_world,
+                                        havok_ragdoll.hit_parts(rag, chrbnd.get(f"{cid}.hkxpwv")))
     hide_bits = 0
     var_blob = b""
     for npc_id, tid, npc, t in variants:
         show = sum(1 << (8 + k) for k in range(16) if npc.get(f"modelDispMask{k}", 0))
         hide_bits |= show
-        v = struct.pack("<6iI5f11f4i2fi", npc_id, tid, npc["hp"], t["logicId"], t["battleGoalID"], npc["animIdOffset"],
-                        show, npc["hitRadius"], npc["hitHeight"], npc["turnVellocity"], npc["def_phys"],
+        hp_rate, def_rate, atk_rate = npc_scaling(P, npc)
+        v = struct.pack("<6iI5f11f4i2fi", npc_id, tid, int(struct.unpack("<f", struct.pack("<f", npc["hp"] * hp_rate))[0]), t["logicId"], t["battleGoalID"],
+                        npc["animIdOffset"], show, npc["hitRadius"], npc["hitHeight"], npc["turnVellocity"],
+                        npc["def_phys"] * def_rate[0],
                         npc["superArmorDurability"], t["eye_dist"], t["eye_angX"], t["eye_angY"], t["ear_dist"],
                         t["ear_soundcut_dist"], t["nearDist"], t["midDist"], t["farDist"], t["outDist"],
                         t["SightTargetForgetTime"] / FORGET_FPS, t["SoundTargetForgetTime"] / FORGET_FPS,
                         t["goalAction_ToCaution"], t["goalID_ToCaution"], t["goalAction_ToFind"], t["goalID_ToFind"],
                         t["callHelp_CallValidRange"], t["callHelp_CallValidMinDistTarget"], npc["teamType"])
         v += struct.pack("<24f", *think_values(t, npc))
-        v += struct.pack("<9fi", npc["def_mag"], npc["def_fire"], npc["def_thunder"], npc["def_slash"], npc["def_blow"],
+        v += struct.pack("<9fi", npc["def_mag"] * def_rate[1], npc["def_fire"] * def_rate[2],
+                         npc["def_thunder"] * def_rate[3], npc["def_slash"], npc["def_blow"],
                          npc["def_thrust"], t["nose_dist"], t["ear_angX"], t["ear_angY"], t["skipArrivalVisibleCheck"])
-        v += struct.pack("<f3i", npc["weight"], 0, 0, 0)  # NpcParam weight (kg): the capsule push share (enemy.c)
+        # NpcParam weight (kg): the capsule push share (enemy.c); lockDist (m): the lock-on's extra radius (combat.c)
+        v += struct.pack("<2f4H", npc["weight"], npc["lockDist"], *(round(r * 1000) for r in atk_rate))
+        # the damage parts' rates by part id 0..9 (FUN_14052e560: 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
+        # partsDamageRate7 / 8) and partsDamageType (0: a hit in an attack's core is x1.125, the rates unused: FUN_14034b250)
+        prates = [1.0] + [npc[f"partsDamageRate{k}"] for k in range(1, 7)] + [npc["weakPartsDamageRate"],
+                                                                            npc["partsDamageRate7"], npc["partsDamageRate8"]]
+        v += struct.pack("<10fi", *prates, npc["partsDamageType"])
+        # the turn-in-place controller (enemy.c turn_step): its anims, the angle it starts a turn anim past (deg), and
+        # NpcParam moveType 4's flag +0x34 / isMoveAnimWait's +0x35
+        v += struct.pack("<5if8B", *turn_set(P, npc))
         assert len(v) == VAR, len(v)
         var_blob += v
     spine = next((i for i, n in enumerate(names) if "spine" in n.lower()), -1)
     assert all(p < i for i, p in enumerate(parents)), f"{cid}: a parent after its child (enemy.c guard layer)"
-    hdr = struct.pack("<4s9Ii3I2f", b"DSRC", 13, len(info), len(windows), len(variants), anim_off, win_off, root_off,
-                      var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top)
+    # the lock-on points (FUN_140810180: one per dummy poly 220-227 the model has, every one of a repeated id; 228 is
+    # the camera's push-out sphere, not a point), after the root heights
+    locks = []
+    for r, pos, parent, attach in sorted((d for d in dummies(fb) if 220 <= d[0] <= 227), key=lambda d: d[0]):
+        dmy_by_ref_one = {r: (pos, parent, attach)}
+        locks.append((*dmy_local(r, dmy_by_ref_one), r))
+    if len(locks) > 8:
+        print(f"{cid}: {len(locks)} lock points, the first 8 kept (enemy.c COMBAT_LOCK_PTS)")
+        locks = locks[:8]
+    lock_off = rag_off + len(rag_blob) + 4 * len(roots_y)
+    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 18, len(info), len(windows), len(variants), anim_off, win_off, root_off,
+                      var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top, lock_off,
+                      len(locks), *lod_m)
     assert len(hdr) == HDR
     body = var_blob + b"".join(struct.pack("<if4Ii", *i) for i in info)
     body += b"".join(struct.pack("<4hi5f6ffi3ffi2i4f2f", t, ba, bb, lvl, arow, s, e, dmg, rad, poise, *pa, *pb, rate,
@@ -584,6 +784,8 @@ def main():
     body += b"".join(struct.pack("<3f", *r) for r in roots)
     body += rag_blob
     body += b"".join(struct.pack("<f", y) for y in roots_y)  # root heights: at rag_off + rag bodies * 148
+    body += b"".join(struct.pack("<2h3f", bone, r, *pos) for bone, pos, r in locks)
+    assert HDR + len(body) == lock_off + 16 * len(locks)
     with open(os.path.join(out_dir, "chr.bin"), "wb") as f:
         f.write(hdr + body)
     print(f"{cid}: {len(variants)} variants {[(n, t) for n, t, _, _ in variants]}, {shown} meshes, {len(mb.tris)} tris, "

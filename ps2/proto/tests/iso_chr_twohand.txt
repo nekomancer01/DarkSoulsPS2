@@ -1,6 +1,7 @@
-# Two-handing (PR I): Triangle requests hold style 3 (f104), group 1 goes 200 -> 203 (a00 90 / 30) and c1_104(3)
-# sets it ("player: hold style 3"); R1 then plays the two-handed a23 4000; Triangle again goes back (186 -> 189,
-# c1_104(1)). Boot the ISO:
+# Two-handing (PR I): Triangle requests hold style 3 (f104), group 1 goes 200 (anim 90: the shield put away, its TAE 32
+# sets the style, "player: hold style 3") -> 203 (anim 30); R1 then plays the two-handed a23 4000; Triangle again goes
+# back once: 186 (anim 42, TAE 32: "player: hold style 1") -> 189 (anim 85) -> 0 (before 2026-12-27 the log showed
+# 186 -> 189 twice). Boot the ISO:
 #   tools/test-run.py build/proto.sym.elf ps2/proto/tests/iso_chr_twohand.txt <out> --iso build/proto.iso --timeout 600
 option hud
 option nodemo

@@ -1,7 +1,7 @@
 """Export the Warrior's real model and animations for the PS2 prototype.
 
-Mesh: Hard Leather set (EquipParamProtector 210000-213000, equipModelId 9360) + Longsword (WP_A_0201), FLVER LOD2 face
-sets, skinned to the c0000 Havok skeleton with the two strongest bone weights. Colour per mesh = average of its DXT1
+Mesh: Hard Leather set (EquipParamProtector 210000-213000, equipModelId 9360), FLVER LOD2 face sets, skinned to the
+c0000 Havok skeleton with the two strongest bone weights (the weapons: tools/export_weapons.py). Colour per mesh = average of its DXT1
 diffuse texture. Animations: hkaSplineCompressedAnimation decoded and baked at 30 fps, local bone transforms.
 
 Textures: each mesh's DXT1 diffuse, largest mip <= 256 px (width >= 128 for PSMT8 uploads), quantized to 256
@@ -25,11 +25,12 @@ import math, os, re, struct, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import souls
+import weapon_moves
 import havok_anim as ha
+import anim_vr
 import resample  # Image.resize with a fixed pass order (TECH_DEBT build-7)
 
 PARTS = ["HD_M_9360", "BD_M_9360", "AM_M_9360", "LG_M_9360"]
-WEAPON, WEAPON_BONE = "WP_A_0201", "R_Weapon"
 SKIN = (176, 132, 108)  # flat colour for a mesh whose diffuse is found nowhere (none in the Warrior's set)
 # Bare-skin meshes (material "体", Ps_Body[DSB].mtd) reference BD_M_body / FC_M_face, which are not in the parts' own
 # TPFs but in the loose shared parts/Common_Body.tpf (with their _n/_s/_t maps; _t is plain white)
@@ -46,6 +47,8 @@ CLASS_ROW = 3000  # CharaInitParam: the Warrior's starting equipment (helm / arm
 FACE_TEX = "FG_m_face_org_d"
 HEAD_LOD = {"FG_A_0000": 0x01000000}  # face at LOD1 (639 + 337 tris; LOD2 loses the lips and eyelids); others LOD2
 HEAD_TEX_MAX = {"FC_M_face": 128, "FG_eye": 128}  # back of head / eyes: small on screen, VRAM
+HEAD_TEX_H = {"FG_eye": 16}  # squashed to this height: an eye is 2-3 px on screen; its 14 KB pay for the quivers' and
+# the flying arrow's (export_weapons.py)
 # Group flag bits for DSR's hide rule: a mesh whose material starts with #NN# is hidden while a worn protector has
 # EquipParamProtector invisibleFlagNN. The armour / gauntlets / leggings are fixed, so their flags drop meshes here;
 # the helmet can come off at runtime (model.c hide mask)
@@ -72,76 +75,20 @@ def spec_terms(sp, uv):
     g = [px[4 * (((y + dy) % h) * w + (x + dx) % w) + 1] for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
     return round(sum(g) / 9), 255
 TEX_MAX = 256
-# (TAE file prefix, anim id, archive): the same anims as export_player.py's ANIMS, plus idle first (the item anims
-# are appended here but sit after BACKSTAB there; lookups go by anim id, so the order does not matter)
-# medium / heavy walk run dash, the large turn, the quick turns (run 640, dash 610), the standing clip after a stop
-# (804: player_draw.c STOP_STAND)
-MOVE_ANIMS = (300, 550, 760, 310, 560, 770, 620, 640, 610, 804)
-# Item use by goodsUseAnim (group 1 states 1-23: Estus 7585-7588, the other goods' anims, 7510 = nothing to use)
-ITEM_ANIMS = (7585, 7586, 7587, 7588, 7510, 7500, 7501, 7502, 7530, 7540, 7550, 7560, 7561, 7562, 7570, 7571, 7580,
-              6212, 6412)
-ANIMS = [("a00", 0, "c0000_a00_lo"), ("a00", 200, "c0000_a00_lo"), ("a00", 500, "c0000_a00_lo"),
-         ("a00", 510, "c0000_a00_lo"), ("a00", 700, "c0000_a00_lo"), ("a23", 3000, "c0000_a2x"),
-         ("a23", 3001, "c0000_a2x"), ("a23", 3002, "c0000_a2x"), ("a00", 680, "c0000_a00_lo"),
-         ("a00", 900, "c0000_a00_lo"), ("a00", 6065, "c0000_a00_md"), ("a00", 6066, "c0000_a00_md"),
-         ("a00", 6067, "c0000_a00_md"), ("a00", 1550, "c0000_a00_lo"), ("a00", 1500, "c0000_a00_lo"),
-         ("a00", 1750, "c0000_a00_lo"), ("a00", 1755, "c0000_a00_lo"), ("a00", 1760, "c0000_a00_lo"),
-         ("a00", 1580, "c0000_a00_lo"), ("a00", 1790, "c0000_a00_lo"),
-         ("a00", 6070, "c0000_a00_md"),
-         ("a00", 6170, "c0000_a00_md"), ("a00", 6073, "c0000_a00_md"), ("a00", 6173, "c0000_a00_md"), ("a23", 3500, "c0000_a2x"), ("a23", 3900, "c0000_a2x"), ("a23", 3800, "c0000_a2x"), ("a23", 3801, "c0000_a2x"), ("a00", 2000, "c0000_a00_lo"), ("a00", 2001, "c0000_a00_lo"), ("a00", 2002, "c0000_a00_lo"), ("a00", 2003, "c0000_a00_lo"), ("a00", 2004, "c0000_a00_lo"), ("a00", 2005, "c0000_a00_lo"), ("a00", 2006, "c0000_a00_lo"), ("a00", 2007, "c0000_a00_lo"),
-         ("a00", 100, "c0000_a00_lo"), ("a00", 101, "c0000_a00_lo"), ("a00", 106, "c0000_a00_lo"),
-         ("a00", 116, "c0000_a00_lo"),
-         # guard set and R2 (export_player.py, PR B)
-         ("a00", 1, "c0000_a00_lo"), ("a00", 210, "c0000_a00_lo"), ("a00", 520, "c0000_a00_lo"),
-         ("a00", 515, "c0000_a00_lo"), ("a00", 140, "c0000_a00_lo"), ("a00", 141, "c0000_a00_lo"),
-         ("a00", 142, "c0000_a00_lo"), ("a23", 3300, "c0000_a2x"), ("a23", 3301, "c0000_a2x"),
-         ("a23", 3310, "c0000_a2x"),
-         # kick, jumping attack, plunge landing, shield parry (export_player.py, PR C)
-         ("a23", 3100, "c0000_a2x"), ("a23", 3600, "c0000_a2x"), ("a23", 3810, "c0000_a2x"),
-         ("a48", 5100, "c0000_a4x"),
-         ("a23", 3400, "c0000_a2x"), ("a23", 3201, "c0000_a2x")] + [
-         ("a00", 80, "c0000_a00_lo"),
-         ("a00", 81, "c0000_a00_lo"), ("a00", 86, "c0000_a00_lo"), ("a00", 85, "c0000_a00_lo")] + [
-         ("a23", aid, "c0000_a2x") for aid in (4000, 4001, 4002, 4100, 4300, 4301, 4310, 4600)] + [
-         ("a00", aid, "c0000_a00_lo") for aid in (701, 702, 703, 710, 711, 712, 713, 720, 721, 722, 723, 730, 731, 732,
-                                                  733, 690, 695, 696, 201, 202, 203, 501, 502, 503)] + [
-         # the walk through a boss fog wall (export_player.py EVENT_FOG_WALK, EMEVD 2003[18] 7410): missing here until
-         # 2026-11-17, so the model had no such anim and the walk drew the bind pose (Ame's play report, T-pose at the
-         # Taurus fog), compact
-         ("a00", 7410, "c0000_a00_md")] + [
-         # bonfire (export_player.py): stored compact (COMPACT) - 11 anims, 37 s; full 30 fps poses would be ~1.1 MB
-         ("a00", aid, "c0000_a00_md") for aid in (7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721, 7722)] + [
-         ("a00", 7503, "c0000_a00_md")] + [  # item pickup (export_player.py PICKUP), compact
-         # item use by goodsUseAnim (export_player.py ESTUS_* / ITEM_*), compact
-         ("a00", aid, "c0000_a00_md") for aid in ITEM_ANIMS] + [
-         ("a00", 511, "c0000_a00_lo"),  # dash stop (export_player.py DASH_STOP, TECH_DEBT gameplay-14), compact
-         ("a00", 761, "c0000_a00_lo")] + [  # the medium / heavy dash stop (export_player.py DASH_STOP_M), compact
-         # the medium / heavy movement sets' walk / run / dash loops, the large and the quick turn (export_player.py
-         # WALK_M .. DASH_TURN)
-         ("a00", aid, "c0000_a00_lo") for aid in MOVE_ANIMS] + [
-         # the two-handed movement set (export_player.py WALK_2H ..), keyed 100000 + id in the model (a10 shares a00's
-         # ids; stored at 30 fps: the keys 100000 + id are not in COMPACT)
-         ("a10", aid, "c0000_a1x") for aid in (200, 500, 510, 300, 550, 760, 310, 560)]
-# Anims written in the compact layout (export_chr.append_compact_anims: 15 fps, only the bones that move; model.c reads
-# both kinds): long, slow anims whose poses interpolate well
-COMPACT = {7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721, 7722}
-COMPACT |= {7503}  # item pickup
-COMPACT |= {7410}  # fog-wall walk
-COMPACT |= {511, 761}  # dash stops
-# The medium / heavy loops and the turns compact too, as the other added movement anims (resident in c0000.pak). Their
-# poses at 15 fps: TECH_DEBT char-22
-COMPACT |= set(MOVE_ANIMS)
-# The guard set, R2, kick, jumping attack, plunge landing and parry (PRs #216 / #218) as well: at full 30 fps they
-# made model.bin 0.97 MB bigger and boot RAM free 1 MB smaller (22.95 -> 21.94 MB)
-COMPACT |= {1, 210, 515, 520, 140, 141, 142, 3300, 3301, 3310, 3100, 3600, 3810, 5100, 3400, 3201}  # + throws (#219)
-COMPACT |= {701, 702, 703, 710, 711, 712, 713, 720, 721, 722, 723, 730, 731, 732, 733, 690, 695, 696, 201, 202, 203,
-            501, 502, 503, 80, 81, 86, 85, 4000, 4001, 4002,
-            4100, 4300, 4301, 4310, 4600}  # lock-on rolls / steps / strafes, weapon switch
-COMPACT |= set(ITEM_ANIMS)  # item use
+VR_MM = 2.5  # a VR clip's error budget (export_weapons.VR_MM, the weapon sets')
+# The player's anims: tools/weapon_moves.py (every move resolved for the carried weapons; export_player.py has the same
+# list), each clip once under its key (a00 ids bare, any other set set * 10000 + id). Clips stored in the compact layout
+# (export_chr.append_compact_anims: 15 fps, only the bones that move; model.c reads both kinds) unless the move's layout
+# is F (weapon_moves.MOVES): long, slow anims interpolate well at 15 fps; the guard set, R2, kick, jumping attack,
+# plunge landing and parry (PRs #216 / #218) at full 30 fps made model.bin 0.97 MB bigger and boot RAM free 1 MB
+# smaller (22.95 -> 21.94 MB); the medium / heavy loops and the turns: TECH_DEBT char-22. Layout V: the weapon sets'
+# VR encoding (tools/anim_vr.py), every track within VR_MM at the frames and the half frames DSR's 60 Hz samples:
+# the rolls and steps of the other movement sets, whose feet move faster than 15 fps follows (a00 690's right foot
+# 0.24 m off the spline between keys, live DSR's drawn skeleton: skel/load)
 
 
-def bake(files, prefix, aid, ref):
-    nf, fps, t2b, frames = ha.animation(files[f"{prefix}_{aid:04d}.hkx"])
+def bake(files, prefix, aid, ref, at=None):
+    nf, fps, t2b, frames = ha.animation(files[f"{prefix}_{aid:04d}.hkx"], at)
     baked = []
     for row in frames:
         pose = [(r[1], r[0]) for r in ref]  # (q, t) reference pose for bones without a track
@@ -173,6 +120,18 @@ def to_local(bw, p):
     """World point -> bone space of bind transform bw"""
     t, q = bw
     return ha.qrot(qconj(q), (p[0] - t[0], p[1] - t[1], p[2] - t[2]))
+
+
+def bone_to_model(bones, bone, p):
+    """A FLVER dummy's position (relative to its parent bone) in model space, by the bones' bind (souls.flver bones:
+    (name, parent, t, q, s)); the Longsword's dummies hang off its root bone (identity bind), the shields' off a
+    bone away from the origin, the body's off origin holder nodes (Model_Dmy)"""
+    while bone >= 0:
+        _, parent, t, q = bones[bone][:4]
+        r = ha.qrot(q, p)
+        p = (r[0] + t[0], r[1] + t[1], r[2] + t[2])
+        bone = parent
+    return p
 
 
 class MeshBuilder:
@@ -214,7 +173,7 @@ class MeshBuilder:
         return 0, -1
 
     def add(self, F, bw, m, faceset, ti, col, rigid=None, uv=None, bits=0, spec=None):
-        """rigid = (skeleton bone, flip): every vertex on that bone, flipped 180 deg about Z (DS1 right-hand weapons);
+        """rigid: the bone every vertex goes on as it is (no bind pose);
         uv: per-vertex UVs instead of the mesh's first set; bits: group flag bits (HIDE_*); spec: the mesh's _s map
         (DDS) for the specular terms (spec_terms)"""
         V = m["verts"]
@@ -230,11 +189,9 @@ class MeshBuilder:
             for vi in tri:
                 if vi not in remap:
                     p, n = V["pos"][vi], V["normal"][vi] if V["normal"] else (0, 1, 0)
-                    if rigid:
-                        if rigid[1]:
-                            p, n = (-p[0], -p[1], p[2]), (-n[0], -n[1], n[2])
-                        infl = [(rigid[0], 1.0)]
-                        local = {rigid[0]: (p, n)}
+                    if rigid is not None:
+                        infl = [(rigid, 1.0)]
+                        local = {rigid: (p, n)}
                     else:
                         infl, fb_of = {}, {}
                         for bi, w in zip(V["bone_idx"][vi], V["bone_w"][vi]):
@@ -270,9 +227,41 @@ class MeshBuilder:
                 self.tri_uv.append([(0, 0)] * 3)
 
 
+def skin_bytes(blob, nte=None):
+    """EE RAM of the VU1 skin packets src/model.c builds for this model.bin at load: skin_plan's indexed batches (per
+    group, <= SKIN_TRIS triangles over <= SKIN_VERTS vertices, a corner's vertex keyed by its number and, textured, its
+    st) at vu1_skin_packet's sizes. nte: texture entries the batches are built for (mdl_load_tex: the pack's shared
+    list) instead of the header's. Models over one bone window (MDL_WIN_BONES) cut batches at window ends too: not
+    counted (objects stay far under it)."""
+    from vu1layout import L
+    _, bones, nv, nt, _, ntex, ng, _, _, vo, to, _, _, go, uo = struct.unpack_from("<4s6I8I", blob)
+    nte = ntex if nte is None else nte
+    ms = any(blob[vo + 36 * i + 33] or blob[vo + 36 * i + 34] for i in range(nv))  # (metal, spec: model.c Vertex)
+    tris = struct.unpack_from(f"<{3 * nt}H", blob, to)
+    total = 0
+    for g in range(ng):
+        tex, first, count, _ = struct.unpack_from("<iIII", blob, go + 16 * g)
+        textured = 0 <= tex < nte
+        key = (lambda c: (tris[c], blob[uo + 8 * c:uo + 8 * c + 8])) if textured else (lambda c: tris[c])
+        t, end = first, first + count
+        while t < end:
+            seen, n = set(), 0
+            while n < L.SKIN_TRIS and t < end:
+                new = {key(3 * t + k) for k in range(3)} - seen
+                if len(seen) + len(new) > L.SKIN_VERTS:
+                    break
+                seen |= new
+                n, t = n + 1, t + 1
+            v = (len(seen) + 2) // 3 * 3
+            q16, q8 = (v * 8 + 15) // 16, (v * 4 + 15) // 16
+            total += 16 * (3 * (1 + q16) + ((1 + q8) if ms else 0) + 1 + (q16 if textured else q8) + 1 +
+                           (n * 3 + 15) // 16)
+    return total
+
+
 def compact_anim(aid, baked, nbones, fps=15):
     """One anim in the compact layout (same as export_chr.append_compact_anims): u32 id, u32 frames | 1 << 31, u8 fps,
-    rotated bones, translated bones, pad, their bone ids (padded to 4), base pose PackedBone[bones], then per frame
+    rotated bones, translated bones, 1 when the last key is a 30 fps frame after the one before it, their bone ids (padded to 4), base pose PackedBone[bones], then per frame
     q s16x4 of the rotated bones and t s16x3 of the translated ones (padded to 4). Bones that never leave the first
     frame's quantized value use the base pose."""
     q16 = lambda c: int(round(max(-1, min(1, c)) * 32767))
@@ -285,7 +274,7 @@ def compact_anim(aid, baked, nbones, fps=15):
     t = [[tuple(t16(c) for c in pose[b][1]) for pose in frames] for b in range(nbones)]
     rot = [b for b in range(nbones) if any(abs(x - y) > 2 for f in q[b] for x, y in zip(f, q[b][0]))]
     tra = [b for b in range(nbones) if any(abs(x - y) > 2 for f in t[b] for x, y in zip(f, t[b][0]))]
-    head = struct.pack("<II4B", aid, len(frames) | 1 << 31, fps, len(rot), len(tra), 0) + bytes(rot) + bytes(tra)
+    head = struct.pack("<II4B", aid, len(frames) | 1 << 31, fps, len(rot), len(tra), (len(baked) - 1) % step) + bytes(rot) + bytes(tra)
     head += b"\0" * (-len(head) % 4)
     base = b"".join(struct.pack("<4h3hh", *q[b][0], *t[b][0], 0) for b in range(nbones))
     body = bytearray()
@@ -296,8 +285,12 @@ def compact_anim(aid, baked, nbones, fps=15):
     return head + base + bytes(body)
 
 
-def write_model(out, names, parents, ref, mb, anims):
-    """model.bin (layout in the module docstring); anims = [(id, [pose per frame: [(q, t) per bone]])]"""
+def write_model(out, names, parents, ref, mb, anims, compact=frozenset(), vr=None):
+    """model.bin (layout in the module docstring); anims = [(id, [pose per frame: [(q, t) per bone]])], the ids in
+    `compact` in the compact layout, those in `vr` ({id: the poses at the half frames}) VR-encoded (tools/anim_vr.py,
+    VR_MM: the weapon sets' encoding, src/model.c reads it in model.bin too)"""
+    vr = vr or {}
+    sk = anim_vr.Skeleton(names, parents, ref) if vr else None
     verts, tris, tri_tex, tri_uv, textures = mb.verts, mb.tris, mb.tri_tex, mb.tri_uv, mb.textures
 
     def qt(q, t):
@@ -311,8 +304,17 @@ def write_model(out, names, parents, ref, mb, anims):
     sec["ref"] = len(blob) + HDR
     blob += b"".join(qt(r[1], r[0]) for r in ref)
     sec["verts"] = len(blob) + HDR
+    # vertices identical once packed (the FLVER repeats some across meshes and seams) are written once: model.c's
+    # indexed skin batches then hold them once (every corner still reads the same bytes; 2026-12-22: 1.02 -> 0.82
+    # vertices per triangle over the 75 enemy types)
+    first, packed, remap = {}, [], []
     for pa, pb, na, ba, bb, wa, col, ms in verts:  # normals clamped: c5350's FLVER has components just over 1
-        blob += struct.pack("<6f3b8B1x", *pa, *pb, *(max(-127, min(127, int(round(c * 127)))) for c in na), ba, bb, wa, *col, *ms)
+        b = struct.pack("<6f3b8B1x", *pa, *pb, *(max(-127, min(127, int(round(c * 127)))) for c in na), ba, bb, wa, *col, *ms)
+        remap.append(first.setdefault(b, len(packed)))
+        if remap[-1] == len(packed):
+            packed.append(b)
+    blob += b"".join(packed)
+    tris = [tuple(remap[v] for v in t) for t in tris]
     order = sorted(range(len(tris)), key=lambda i: tri_tex[i])
     groups = []
     for n, i in enumerate(order):
@@ -323,7 +325,10 @@ def write_model(out, names, parents, ref, mb, anims):
     blob += b"".join(struct.pack("<3H", *tris[i]) for i in order) + b"\0" * (2 * (len(tris) * 3 % 2))
     sec["anims"] = len(blob) + HDR
     for aid, baked in anims:
-        if aid in COMPACT:
+        if aid in vr:
+            blob += anim_vr.encode(aid, baked, sk, VR_MM, vr[aid])
+            continue
+        if aid in compact:
             blob += compact_anim(aid, baked, len(parents))
             continue
         blob += struct.pack("<II", aid, len(baked)) + b"".join(qt(q, t) for pose in baked for q, t in pose)
@@ -346,12 +351,12 @@ def write_model(out, names, parents, ref, mb, anims):
     blob += b"".join(struct.pack("<iIII", *g) for g in groups)
     sec["uvs"] = len(blob) + HDR
     blob += b"".join(struct.pack("<6f", *(c for uv in tri_uv[i] for c in uv)) for i in order)
-    header = struct.pack("<4s6I8I", b"DSRM", len(names), len(verts), len(tris), len(anims), len(textures),
+    header = struct.pack("<4s6I8I", b"DSRM", len(names), len(packed), len(tris), len(anims), len(textures),
                          len(groups), sec["parents"], sec["ref"], sec["verts"], sec["tris"], sec["anims"],
                          sec["textures"], sec["groups"], sec["uvs"])
     with open(out, "wb") as f:
         f.write(header + blob)
-    print(f"{len(names)} bones, {len(verts)} verts, {len(tris)} tris, {len(anims)} anims, "
+    print(f"{len(names)} bones, {len(packed)} verts ({len(verts)} before merging), {len(tris)} tris, {len(anims)} anims, "
           f"{len(textures)} textures {[(t[0], t[1]) for t in textures]}, {len(groups)} groups, {len(header) + len(blob)} bytes")
 
 
@@ -383,7 +388,7 @@ def main():
         return (HIDE_HELMET if part.startswith("HD_") else 0) | (HIDE_UNDER_HELM if nn in hidden["Helm"] else 0)
 
     print(f"hide flags: helm {sorted(hidden['Helm'])}, armour/gauntlets/leggings {sorted(always)}")
-    for part in PARTS + [WEAPON]:
+    for part in PARTS:  # (the weapons are their own models in weapons.pak: tools/export_weapons.py)
         files = {souls.basename(n): d for _, n, d in souls.bnd3(souls.read(f"{parts_dir}/{part}.partsbnd.dcx"))}
         F = souls.flver(files[f"{part}.flver"])
         tex = souls.tpf(files[f"{part}.tpf"])
@@ -399,21 +404,25 @@ def main():
             col = (souls.dds_average(d) if d else None) or SKIN
             ti = mb.texture(m["diffuse"], d)
             spec = tex.get(m["diffuse"] + "_s") or common.get(m["diffuse"] + "_s")
-            if part == WEAPON:
-                col = tuple(min(255, int(c * 2.2)) for c in col)  # the averaged blade reads too dark unlit
-            # DS1/DSR right-hand weapons are flipped backwards (180 deg about X) and sideways (about Y), i.e. 180 deg
-            # about Z: DSAnimStudio NewChrAsm.cs, isOldGame -> rback/rside
-            mb.add(F, bw, m, fs[0], ti, col, (sk_index[WEAPON_BONE], True) if part == WEAPON else None, bits=bits,
-                   spec=spec)
+            mb.add(F, bw, m, fs[0], ti, col, None, bits=bits, spec=spec)
     add_head(game, parts_dir, params, mb, common, hide_bits)
 
-    anims = []
-    for prefix, aid, archive in ANIMS:
-        files = {souls.basename(n): d for _, n, d in souls.bnd3(souls.read(f"{chr_dir}/{archive}.anibnd.dcx"))}
+    anims, compact, vr = [], set(), {}
+    inv = weapon_moves.Inventory(game)
+    entries = weapon_moves.exports(inv, params)[0]
+    vr_clips = {e["clip"] for e in entries if e["vr"]}
+    for (s, aid), full in weapon_moves.clips(entries):  # (a00; the rest: weapons.pak)
+        prefix = f"a{s:02d}"
+        files = {f"{prefix}_{aid:04d}.hkx": inv.hkx(s, aid)}
         nf, fps, baked = bake(files, prefix, aid, ref)
-        anims.append((100000 + aid if prefix == "a10" else aid, baked))
-        print(f"{prefix}_{aid:04d}: {nf} frames @ {fps:.0f} fps")
-    write_model(out, names, parents, ref, mb, anims)
+        k = weapon_moves.key(s, aid)
+        anims.append((k, baked))
+        if (s, aid) in vr_clips:  # (its half frames: the spline between frames, checked by the encoder)
+            vr[k] = bake(files, prefix, aid, ref, [f + 0.5 for f in range(nf - 1)])[2] if nf > 1 else None
+        elif not full:
+            compact.add(k)
+        print(f"{prefix}_{aid:04d}: {nf} frames @ {fps:.0f} fps{'' if full else ', VR' if k in vr else ', compact'}")
+    write_model(out, names, parents, ref, mb, anims, compact, vr)
     if preview:
         render_preview(preview, parents, mb.verts, mb.tris, anims)
 
@@ -429,6 +438,10 @@ def add_head(game, parts_dir, params, mb, common, hide_bits):
     def image(name, dds, tint=None):
         dec = souls.dds_decode_rgba(dds, HEAD_TEX_MAX.get(name, TEX_MAX))
         w, h, px = dec
+        if name in HEAD_TEX_H:
+            from PIL import Image
+            h = HEAD_TEX_H[name]
+            px = resample.resize(Image.frombytes("RGBA", dec[:2], bytes(px)), (w, h), Image.BILINEAR).tobytes()
         if tint:  # ASSUMED Ps_Hair g_useHairColor: grey hair texture x hairColor / 255
             px = bytearray(px)
             for i in range(0, len(px), 4):

@@ -36,6 +36,7 @@
 #include "hud.h"
 #include "menu.h"
 #include "items.h"
+#include "weapres.h"
 #include "lpass.h" /* "logic: pass ms" breakdown (Burg plan B6) */
 #include "prof.h"  /* PROF_* hooks: empty except in make PROFILE=1 (tools-hwperf) */
 #include "hitch.h"  /* per-frame worst case, hitches, churn, RAM over time ("hitch:" EE log lines) */
@@ -83,11 +84,6 @@ static void pad_setup(void)
     pad_ok = 1;
 }
 
-static float axis(unsigned char v)
-{
-    return input_axis((v - 128) / 127.0f);
-}
-
 /* Returns 1 if the pad produced any input this frame */
 static int pad_input(Input *in, unsigned short *prev)
 {
@@ -105,11 +101,13 @@ static int pad_input(Input *in, unsigned short *prev)
     unsigned short btn = 0xFFFF ^ st.btns;
     in->raw_x = fmaxf(-1, (st.ljoy_h - 128) / 127.0f), in->raw_y = fminf(1, -(st.ljoy_v - 128) / 127.0f);
     input_move(in->raw_x, in->raw_y, &in->mx, &in->my);
-    in->cx = axis(st.rjoy_h);
-    in->cy = axis(st.rjoy_v);
+    in->cx = fmaxf(-1, (st.rjoy_h - 128) / 127.0f);  /* (as read: the camera's own dead zone, cam_input.c) */
+    in->cy = fmaxf(-1, (st.rjoy_v - 128) / 127.0f);
     /* the d-pad as in DSR: left / right switch the hand's weapon, down cycles the quick items, up the spells */
     in->dpad = ((btn & PAD_UP) && !(*prev & PAD_UP) ? 1 : 0) | ((btn & PAD_DOWN) && !(*prev & PAD_DOWN) ? 2 : 0) |
                ((btn & PAD_LEFT) && !(*prev & PAD_LEFT) ? 4 : 0) | ((btn & PAD_RIGHT) && !(*prev & PAD_RIGHT) ? 8 : 0);
+    in->dpad_held = (btn & PAD_UP ? 1 : 0) | (btn & PAD_DOWN ? 2 : 0) | (btn & PAD_LEFT ? 4 : 0) |
+                    (btn & PAD_RIGHT ? 8 : 0);
     in->r1 = (btn & PAD_R1) && !(*prev & PAD_R1);
     in->circle = (btn & PAD_CIRCLE) != 0;
     in->r1_held = (btn & PAD_R1) != 0, in->r2_held = (btn & PAD_R2) != 0;
@@ -120,7 +118,7 @@ static int pad_input(Input *in, unsigned short *prev)
     if ((btn & PAD_CROSS) && !(*prev & PAD_CROSS))
         event_action();  /* DSR's action button (ObjActs, treasures, fog walls: src/event.c) */
     *prev = btn;
-    return btn || in->mx || in->my || in->cx || in->cy;
+    return btn || in->mx || in->my || input_axis(in->cx) || input_axis(in->cy);
 }
 
 /* F9: Z-only clear at the start of the map chain (PATH2, no gsKit queue / DMA wait): the sky dome covers every pixel,
@@ -434,6 +432,7 @@ int main(int argc, char **argv)
     if (vram_free >= 0 && model_compact(model_blob, model_size))  /* R2: verts / tris / UVs / pixels now live in the
                                                                      * VU1 streams and VRAM */
         printf("DSRPROTO player model compacted: RAM free %u -> %u\n", ram_before, ram_free());
+    weapres_init(gs);  /* the equipped weapons from weapons.pak: their meshes and hit dummies (src/weapres.c) */
     /* map.bin: a chunk file whose payload is the exporter's map (src/mapfile.h) */
     const void *map_pay = map_blob ? mapf_payload(map_blob, map_size, "map.bin", MAPF_MAP, NULL) : NULL;
     int map_ok = (world ? world_boot_map() : map_pay && map_init((void *)map_pay)) && map_upload(gs) == 0;

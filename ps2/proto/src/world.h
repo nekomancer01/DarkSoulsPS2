@@ -47,6 +47,8 @@ void world_update(const float *feet, float dt);
  * (and no loaded floor is a short drop below), so the player stays where it is instead of stepping or falling in. The
  * block is then wanted; after WORLD_HOLD_S of holding the frame waits for it (loading screen). 0 without a world. */
 int world_hold(const float *feet);
+/* the same test for another character (an enemy's proxy over a block still loading): no hold, no state changed */
+int world_wait(const float *feet);
 /* 1 when nothing the feet want is still loading (no lite set reading, every wanted block on): what a warp's settle
  * waits for. Read only; the Lab (lab/lab_main.c) steps world_update until it holds, so its reads never lag. */
 int world_settled(const float *feet);

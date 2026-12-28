@@ -18,13 +18,16 @@ dg.bin: a chunk file (tools/chunkfile.py, file id 'DGRP'; src/drawgrp.c reads it
            and the runtime applies the mask of the part under the player to every block of the group; 0 = the
            block's own sets only)
   PMSK v1  P x u32[4]  distinct draw-group sets of the exported pieces / objects (index 0 = all-ones: shown always)
-  CMSK v1  C x u32[4]  distinct DrawGroups of the area's collision parts
+  CMSK v1  C x u32[4]  distinct DrawGroups of the area's collision parts (with CLCM: distinct (DrawGroups, LockCamParam
+           ids) pairs, so two entries can hold the same groups)
   CHDG v1  N x u8      piece mask per chunk, in bump.bin's global chunk order (resident chunks, then near chunks)
   TRDG v1  T x u8      collision mask per collision.bin triangle (export_collision.area_collision order)
   CHRS v1  E x {f32 x, y, z; u32 piece mask}  every enemy part of the MSB
   ENTS v1  S x s32     entity ids of the pieces / objects events switch on / off (export_map.py EVENT_PARTS,
            TECH_DEBT event-5), ascending
   CHEN v1  N x u8      per chunk: 1 + index into those ids, 0 = no switched part
+  CLCM v1  C x s16[2]  per collision mask: the MSB part's LockCamParamID 1 / 2 (-1 none; the camera's and the lock-on's
+           row while the player stands on it: src/drawgrp.c dg_floor_lockcam). Optional: a dg.bin without it reads -1
 (before Polaris 3.3: one 'DGM3' blob of the same sections behind a 32-byte header, padded to 4 bytes between them)
 Read back with read() below."""
 import glob, os, struct, sys
@@ -93,14 +96,16 @@ def write(path, table, chunk_dg, M, coll_subs, chunk_ent=None):
     """chunk_dg: piece mask index per chunk (global order); coll_subs: export_collision.area_collision(...)[0];
     chunk_ent: entity id per chunk (0 none), same order."""
     parts = {p["name"]: p for p in M["parts"] if p["type"] == 5}
-    cidx, cmasks, tri = {}, [], []
+    cidx, cmasks, lcams, tri = {}, [], [], []
     for s in coll_subs:
         p = parts.get(s["part"])
         g = tuple(p["draw_groups"]) if p else ALL
-        if g not in cidx:
-            cidx[g] = len(cmasks)
+        lc = tuple(p["lock_cam_ids"]) if p else (-1, -1)
+        if (g, lc) not in cidx:
+            cidx[(g, lc)] = len(cmasks)
             cmasks.append(g)
-        tri += [cidx[g]] * len(s["tris"])
+            lcams.append(lc)
+        tri += [cidx[(g, lc)]] * len(s["tris"])
     chars = [(p["pos"], table.add(p["draw_groups"])) for p in M["parts"] if p["type"] == 2]
     ents = sorted({e for e in chunk_ent or () if e})
     assert len(table.masks) < 256 and len(cmasks) < 256 and len(ents) < 256, "dg.bin indices are u8"
@@ -114,13 +119,14 @@ def write(path, table, chunk_dg, M, coll_subs, chunk_ent=None):
         (b"TRDG", 1, bytes(tri)),
         (b"CHRS", 1, b"".join(struct.pack("<3fI", *pos, g) for pos, g in chars)),
         (b"ENTS", 1, struct.pack(f"<{len(ents)}i", *ents)),
-        (b"CHEN", 1, bytes(eidx.get(e, 0) for e in (chunk_ent or [0] * len(chunk_dg))))])
+        (b"CHEN", 1, bytes(eidx.get(e, 0) for e in (chunk_ent or [0] * len(chunk_dg)))),
+        (b"CLCM", 1, b"".join(struct.pack("<2h", *lc) for lc in lcams))])
     return len(table.masks), len(cmasks), n, len(ents)
 
 
 class Dg:
     """dg.bin read back (read()): area, pieces / colls (lists of 4-tuples), chunk_dg / tri_dg / chunk_ent (bytes),
-    chars [(x, y, z, piece mask)], ents [entity ids]"""
+    chars [(x, y, z, piece mask)], ents [entity ids], lockcam [(id1, id2)] per coll"""
 
     def __init__(self, f):
         self.npieces, self.ncolls, self.nchunks, self.ntris, _e, _s, self.area = struct.unpack("<7I", f.get(b"DHDR", 1))
@@ -131,6 +137,9 @@ class Dg:
         ch, en = f.get(b"CHRS", 1), f.get(b"ENTS", 1)
         self.chars = [struct.unpack_from("<3fI", ch, 16 * i) for i in range(len(ch) // 16)]
         self.ents = list(struct.unpack(f"<{len(en) // 4}i", en))
+        lc = f.opt(b"CLCM", 1)
+        self.lockcam = ([struct.unpack_from("<2h", lc, 4 * i) for i in range(len(lc) // 4)] if lc
+                        else [(-1, -1)] * self.ncolls)
 
 
 def read(path):

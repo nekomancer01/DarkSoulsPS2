@@ -15,7 +15,7 @@ enum {
     HUD_DIED_TEXT, HUD_LIT_BG, HUD_LIT_GRAD0, HUD_LIT_GRAD1, HUD_LIT_BAR, HUD_LIT_TEXT, HUD_REV_TEXT,
     HUD_HUM_BG, HUD_HUM_RING1, HUD_HUM_RING0,
     HUD_HUM_NUM,                   /* + d: units digit d (humanNum_0d); + 10 + d: tens digit d (humanNum_1d) */
-    HUD_HUM_STONE = HUD_HUM_NUM + 20, HUD_MENU_PANEL, HUD_MENU_RULE,
+    HUD_HUM_STONE = HUD_HUM_NUM + 20, HUD_LOCK, HUD_MENU_PANEL, HUD_MENU_RULE,
     HUD_LAYOUT_COUNT
 };
 /* menu.bin strings: the Warrior's kit (CharaInitParam 3000 + Estus), then menu words from the FMGs */

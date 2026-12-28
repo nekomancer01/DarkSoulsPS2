@@ -30,7 +30,7 @@
 #define VU1L_BONE_WIN 8
 #define VU1L_BONE_QW 4
 #define VU1L_BONE_MAX 40
-#define VU1L_SKIN_TRIS 27
+#define VU1L_SKIN_TRIS 72
 #define VU1L_SKIN_IN 168
 #define VU1L_SKIN_IN_SIZE 333
 #define VU1L_SKIN_OUT0 834
@@ -41,7 +41,8 @@
 #define VU1L_SKIN_DRAW_QW 5
 #define VU1L_LIGHT 980
 #define VU1L_LIGHT_QW 6
-#define VU1L_SKIN_CLIP_TRIS 12
+#define VU1L_SKIN_VB 81
+#define VU1L_SKIN_VERTS 63
 #define VU1L_FX_SC 8
 #define VU1L_FX_SC_QW 5
 #define VU1L_FX_MK 13

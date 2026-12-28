@@ -578,20 +578,14 @@ static void settle(const float *feet)
            mapstream_stats.tex_kb);
 }
 
-int world_hold(const float *feet)
+/* the blocks (and collision tiles) a character with no floor under feet waits for; changes nothing */
+static WMask hold_mask(const float *feet)
 {
-    if (w_cur < 0)
-        return 0;
     ColHit h;
     if (col_floor(feet[0], feet[2], feet[1] + 1.0f, feet[1] - WORLD_HOLD_DROP, COL_SOLID, &h))
         return 0;
     WMask m = 0;
     /* COL_TILES: no floor and a collision tile around the feet still to come: held as for a block (its block is on) */
-    if (tile_gone_on) {  /* (a tile that did not come in a hold's loading screen: no second hold at that spot) */
-        float dx = feet[0] - tile_gone[0], dy = feet[1] - tile_gone[1], dz = feet[2] - tile_gone[2];
-        if (dx * dx + dy * dy + dz * dz > WORLD_TILE_GONE_R * WORLD_TILE_GONE_R)
-            tile_gone_on = 0;
-    }
     if (!tile_gone_on && coltile_under(feet))
         for (int i = 1; i < w_nblk; i++)
             if (w_rt[i].state == W_ON && w_rt[i].col_full && box_d(&w_tab[i], feet) <= 0.0f)
@@ -600,10 +594,26 @@ int world_hold(const float *feet)
         if (w_rt[i].open && w_rt[i].state != W_ON && !(w_hold_gone >> i & 1) && box_d(&w_tab[i], feet) <= 0.0f &&
             feet[1] >= w_tab[i].y0 - WORLD_Y_MARGIN && feet[1] <= w_tab[i].y1 + WORLD_Y_MARGIN)
             m |= WBIT(i);
+    return m;
+}
+
+int world_hold(const float *feet)
+{
+    ColHit h;
+    if (w_cur < 0 || col_floor(feet[0], feet[2], feet[1] + 1.0f, feet[1] - WORLD_HOLD_DROP, COL_SOLID, &h))
+        return 0;
+    if (tile_gone_on) {  /* (a tile that did not come in a hold's loading screen: no second hold at that spot) */
+        float dx = feet[0] - tile_gone[0], dy = feet[1] - tile_gone[1], dz = feet[2] - tile_gone[2];
+        if (dx * dx + dy * dy + dz * dz > WORLD_TILE_GONE_R * WORLD_TILE_GONE_R)
+            tile_gone_on = 0;
+    }
+    const WMask m = hold_mask(feet);
     w_hold_m |= m;
     world_stats.holds += m != 0;
     return m != 0;
 }
+
+int world_wait(const float *feet) { return w_cur >= 0 && hold_mask(feet) != 0; }
 
 void world_update(const float *feet, float dt)
 {

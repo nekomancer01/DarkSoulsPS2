@@ -101,8 +101,9 @@ def player_census(game):
     tpl = souls.tae_template(tpl_path) if os.path.exists(tpl_path) else {}
     if not tpl:
         print("player: no DSAnimStudio template (ext/DSAnimStudio): event types listed by number only")
-    import export_combat
-    want = {(t, a) for t, a in export_combat.ATTACK_ANIMS}
+    import weapon_moves
+    _, sets, _ = weapon_moves.exports(weapon_moves.Inventory(game), souls.game_params(game))
+    want = {(f"a{s:02d}", e["aid"]) for s, ents in sets.items() for e in ents}
     spawn = collections.Counter()
     ids = collections.Counter()
     for _, n, d in entries:

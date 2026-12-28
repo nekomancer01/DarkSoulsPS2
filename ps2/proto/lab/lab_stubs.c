@@ -36,6 +36,7 @@ void snd_anim(unsigned owner, int model, int anim, float t, const float pos[3])
 {
     (void)owner, (void)model, (void)anim, (void)t, (void)pos, LAB_COUNT("snd_anim (sound from simulate)");
 }
+void snd_anim_carry(unsigned owner, int from, int to) { (void)owner, (void)from, (void)to; }
 /* map: the navmesh floor is the fallback where collision has none; the Lab has collision only (counted when asked) */
 int map_floor(float x, float z, float y, float *out_y) { (void)x, (void)z, (void)y, (void)out_y, LAB_READBACK("map_floor (navmesh floor fallback)"); return 0; }
 /* the area's spawn point, from its map.bin header as map.c reads it (the first two fields of map_i.h's Header) */
@@ -92,16 +93,25 @@ int mapstream_owns(const void *p) { (void)p; return 1; }  /* (so callers free th
 int mapstream_in_items(const void *p) { (void)p; return 0; }
 int mapstream_ready(void) { return 1; }
 void mem_release(void *p) { free(p); }
-/* paged animation reads (model.c): synchronous here */
-static int last_res;
+/* paged animation reads (model.c), weapon entries (weapres.c), world blocks: synchronous here; each request its own
+ * ticket and result (callers poll a later frame, after other reads: one shared result answered a weapon read with a
+ * world block's size) */
+#define LAB_TICKETS 64
+static int last_res, req_res[LAB_TICKETS + 1], req_next;
 int pack_req_read(Pack *p, unsigned offset, void *dst, unsigned bytes)
 {
     extern int lab_pack_read(Pack *p, unsigned offset, void *dst, unsigned bytes);
     last_res = lab_pack_read(p, offset, dst, bytes);
-    return 1;
+    req_next = req_next % LAB_TICKETS + 1;
+    req_res[req_next] = last_res;
+    return req_next;
 }
 int pack_req_read_first(Pack *p, unsigned offset, void *dst, unsigned bytes) { return pack_req_read(p, offset, dst, bytes); }
-int pack_req_done(int t, int *result) { (void)t, *result = last_res; return 1; }
+int pack_req_done(int t, int *result)
+{
+    *result = t >= 1 && t <= LAB_TICKETS ? req_res[t] : last_res;
+    return 1;
+}
 void pack_req_cancel(int t) { (void)t; }
 /* every read here completes at once, so nothing is ever in flight: gone now, as pack.c answers a request not yet sent */
 int pack_req_cancel_async(int t) { (void)t; return 1; }
@@ -134,13 +144,21 @@ u32 r_vram_tex(GSGLOBAL *gs, int w, int h, int psm, GsOwner o) { (void)gs, (void
 u32 r_vram_clut(GSGLOBAL *gs, int clut_psm, GsOwner o) { (void)gs, (void)clut_psm, (void)o; return 256; }
 void r_vram_free_clut(u32 vram, int clut_psm) { (void)vram, (void)clut_psm; }
 void r_vram_free_tex(u32 vram, int w, int h, int psm) { (void)vram, (void)w, (void)h, (void)psm; }
+int r_vram_blocks(int w, int h, int psm) { (void)w, (void)h, (void)psm; return 1; }
+void gs_vram_reclaimer(GsOwner o, GsReclaim fn) { (void)o, (void)fn; }
+unsigned gs_vram_blocks(GsOwner o) { (void)o; return 0; }
+unsigned gs_vram_room(GsOwner o) { (void)o; return ~0u; }
+int vu1_upload_tex(u32 tbp, int psm, int w, int h, const void *pix, int bytes)
+{
+    (void)tbp, (void)psm, (void)w, (void)h, (void)pix, (void)bytes;
+    return 1;
+}
 void g2d_tex_upload(GSGLOBAL *gs, GSTEXTURE *t) { (void)gs, (void)t; }
 void dmaKit_wait_fast(void) {}
-void vu1_skin_add_pkt(GSTEXTURE *t, int st, int cull, int tris, const float *tint, const void *pa, const void *pb,
-                      const void *nrm, const void *st_or_col, int spec_k, const void *ms, const void *pkt, int pkt_bytes)
+void vu1_skin_add_pkt(GSTEXTURE *t, int st, int cull, int tris, const float *tint, int spec_k, int ms,
+                      const void *pkt, int pkt_bytes)
 {
-    (void)t, (void)st, (void)cull, (void)tris, (void)tint, (void)pa, (void)pb, (void)nrm, (void)st_or_col, (void)spec_k,
-        (void)ms, (void)pkt, (void)pkt_bytes;
+    (void)t, (void)st, (void)cull, (void)tris, (void)tint, (void)spec_k, (void)ms, (void)pkt, (void)pkt_bytes;
 }
 void vu1_skin_begin(const void *palette, int bones, const unsigned char *win, int nwin) { (void)palette, (void)bones, (void)win, (void)nwin; }
 void vu1_skin_light(const float amb[3], const float sun[3]) { (void)amb, (void)sun; }
@@ -148,12 +166,13 @@ void vu1_skin_lights(const float sun_dir[3], int np, const float (*dir)[3], cons
 {
     (void)sun_dir, (void)np, (void)dir, (void)col;
 }
-/* the skin streams' layout as vu1.c builds it (model.c fills the streams; the VIF codes are left zero here) */
-int vu1_skin_packet(void *buf, int tris, int textured, int ms, void *streams[5])
+/* the skin streams' layout as vu1.c builds it (model.c fills the streams; the VIF codes are left zero here): five
+ * vertex streams of `verts` entries, then the triangle stream (u8 x3 per triangle) */
+int vu1_skin_packet(void *buf, int tris, int verts, int textured, int ms, void *streams[6])
 {
-    int n = tris * 3, q16 = (n * 8 + 15) / 16, q8 = (n * 4 + 15) / 16, at = 0;
+    int n = verts, q16 = (n * 8 + 15) / 16, q8 = (n * 4 + 15) / 16, at = 0;
     u32 *w = buf;
-    for (int s = 0; s < 5; s++) {
+    for (int s = 0; s < 6; s++) {
         if (s == 3 && !ms) {
             if (streams)
                 streams[3] = NULL;
@@ -161,7 +180,7 @@ int vu1_skin_packet(void *buf, int tris, int textured, int ms, void *streams[5])
         }
         if (w && streams)
             streams[s] = w + at * 4 + 4;
-        at += 1 + (s == 3 || (s == 4 && !textured) ? q8 : q16);
+        at += 1 + (s == 5 ? (tris * 3 + 15) / 16 : s == 3 || (s == 4 && !textured) ? q8 : q16);
     }
     return at * 16;
 }

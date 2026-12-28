@@ -29,7 +29,7 @@ enum { ST_VIT, ST_ATT, ST_END, ST_STR, ST_DEX, ST_RES, ST_INT, ST_FAI, ST_COUNT 
 typedef struct {
     u32 id;      /* ITEM_* | param row */
     u16 num;     /* stack count */
-    u16 dur;     /* durability (weapons / armour), 0 = not tracked yet */
+    u16 wear;    /* durability spent (weapons / armour): durabilityMax - wear is DSR's entry +0x14; 0 = as new */
 } InvItem;
 
 /* Saved as is (save.c, SAVE_VERSION): append fields at the end only, and bump the version for any other change */
@@ -60,7 +60,10 @@ typedef struct {
 
 extern Progress prog;
 
-void progress_new_game(void);           /* CharaInitParam start values, empty flags are flags.c's */
+void progress_new_game(void);
+#if START_ALL_WEAPONS
+void progress_test_loadout(void);  /* switches.h START_ALL_WEAPONS: every weapon in the inventory */
+#endif           /* CharaInitParam start values, empty flags are flags.c's */
 void progress_add_souls(int n);         /* clamps at 0 and 999999999 */
 void progress_add_humanity(int n);      /* clamps at 0 and 99 */
 /* An enemy died (enemy.c, FUN_14032f900): its placement's souls (NpcParam getSoul), humanity points and zone

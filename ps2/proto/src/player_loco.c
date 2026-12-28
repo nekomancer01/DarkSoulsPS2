@@ -60,7 +60,10 @@ float loop_len(int anim) { return (anims[anim].nroot - 1) / 30.0f; }
 
 void turn_toward(Player *p, float target, float dt)
 {
-    float d = wrap(target - p->yaw), step = (p->gait == 0 ? TURN_WALK : TURN_OTHER) * dt;
+    /* (locked on, TurnAnim turns at TURN_OTHER walking too: live DSR lk_lockmove_walk90, R3 mid-walk swings the facing
+     * to the target at 12 deg a frame) */
+    float d = wrap(target - p->yaw),
+          step = (p->gait == 0 && !p->lock && !p->lock_keep && !p->aim ? TURN_WALK : TURN_OTHER) * dt;
     p->yaw = wrap(p->yaw + (d > step ? step : d < -step ? -step : d));
 }
 
@@ -115,30 +118,61 @@ int move_set(void)
     return r <= 0.25f ? 0 : r <= 0.5f ? 1 : r <= 1.0f ? 2 : 3;
 }
 
+/* The position inside the load class (PlayerIns vt+0x580 FUN_1403608a0 -> FUN_1402e1a70(equip weight, max load)):
+ * r = weight / max; r / 0.25 light, (r - 0.25) / 0.25 medium, (r - 0.5) / 0.5 heavy, 0 overloaded (constants read
+ * from the exe: 0x141A2B580 0.25, 0x141A2B444 0.5). The input of the rolls' and steps' TAE 300 cancel ramps: the
+ * lighter inside its class, the earlier the roll can be left */
+float load_class_pos(void)
+{
+    float r = !chr_stats.valid || chr_stats.equip_max <= 0 ? PL_EQUIP_WEIGHT / (40.0f + PL_END)
+                                                             : chr_stats.equip_weight / chr_stats.equip_max;
+    float v = r > 1 ? 0 : r > 0.5f ? (r - 0.5f) / 0.5f : r > 0.25f ? (r - 0.25f) / 0.25f : r / 0.25f;
+    return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
 /* The locomotion loops of each movement set (MoveParam walkF / dashF / superDash of rows 0 / 5 / 10; row 15 has no
- * run or dash: it walks the heavy walk) and the gait of a loop (ESD f219: 1 walk, 2 run, 3 dash) */
+ * run or dash: it walks the heavy walk) and the gait of a loop (ESD f219: 1 walk, 2 run, 3 dash). As a00's anims:
+ * DSR plays the ids from the weapon's locomotion set (FUN_140325f70 weaponSel 2: two-handing the Longsword, a10; live
+ * DSR, the two-handed run is key 100500 and lk_2h_walk_90 / lk_2h_run_90 play 100203 / 100503), LOCO_ANIM /
+ * STRAFE_ANIM / loco_clip; where that set has no such id, a00's (a10 has no heavy dash 770 in the port) */
 const int loco_anim[4][3] = {{ANIM_WALK, ANIM_RUN, ANIM_DASH}, {ANIM_WALK_M, ANIM_RUN_M, ANIM_DASH_M},
                                     {ANIM_WALK_H, ANIM_RUN_H, ANIM_DASH_H}, {ANIM_WALK_H, ANIM_WALK_H, ANIM_WALK_H}};
 
-/* two-handing plays the a10 set (export_player.py WALK_2H ..; a10 has no heavy dash: a00's 770) */
-const int loco_anim_2h[4][3] = {{ANIM_WALK_2H, ANIM_RUN_2H, ANIM_DASH_2H},
-                                       {ANIM_WALK_M_2H, ANIM_RUN_M_2H, ANIM_DASH_M_2H},
-                                       {ANIM_WALK_H_2H, ANIM_RUN_H_2H, ANIM_DASH_H},
-                                       {ANIM_WALK_H_2H, ANIM_WALK_H_2H, ANIM_WALK_H_2H}};
+/* locked on, the directional loops per movement set (MoveParam rows 0 / 5 / 10 / 15 walkF / B / L / R and
+ * dashF / B / L / R; the overloaded row walks only) */
+const int strafe_anim[4][2][4] = {
+    {{ANIM_WALK, ANIM_WALK_B, ANIM_WALK_L, ANIM_WALK_R}, {ANIM_RUN, ANIM_RUN_B, ANIM_RUN_L, ANIM_RUN_R}},
+    {{ANIM_WALK_M, ANIM_WALK_M_B, ANIM_WALK_M_L, ANIM_WALK_M_R},
+     {ANIM_RUN_M, ANIM_RUN_M_B, ANIM_RUN_M_L, ANIM_RUN_M_R}},
+    {{ANIM_WALK_H, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R},
+     {ANIM_RUN_H, ANIM_RUN_H_B, ANIM_RUN_H_L, ANIM_RUN_H_R}},
+    {{ANIM_WALK_H, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R},
+     {ANIM_WALK_H, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R}}};
+
+int is_side_strafe(int a)
+{
+    a = anim_base(a);
+    for (int s = 0; s < 3; s++)
+        for (int g = 0; g < 2; g++)
+            if (a == strafe_anim[s][g][2] || a == strafe_anim[s][g][3])
+                return 1;
+    return 0;
+}
 
 int loco_gait(int a)
 {
+    a = anim_base(a);
     for (int s = 0; s < 3; s++)
         for (int g = 0; g < 3; g++)
-            if (loco_anim[s][g] == a || loco_anim_2h[s][g] == a)
+            if (loco_anim[s][g] == a)
                 return g + 1;
     return 1;  /* (not a loop of the sets: the lock-on strafes walk / run B / L / R, which f219 counts as walking) */
 }
 
 /* The dash stop by movement set: the light set's a00 511, the medium and heavy sets' 761 (live DSR's anim pool: the
  * dashes 760 and 770 both fade into it, there is no 771; it holds regen to 1.333 s against 511's 1.0, its move cancel
- * from 0.8 s). The overloaded set does not dash */
-int dash_stop_anim(void) { return move_set() >= 1 ? ANIM_DASH_STOP_M : ANIM_DASH_STOP; }
+ * from 0.8 s), from the locomotion set. The overloaded set does not dash */
+int dash_stop_anim(const Player *p) { return loco_clip(p, move_set() >= 1 ? ANIM_DASH_STOP_M : ANIM_DASH_STOP); }
 
 int player_move_set(void)
 {
@@ -192,8 +226,8 @@ void lb_push(Player *p, int kind, int anim, float t, int now)
 {
     const float blend = lb_blend_of(kind, anim);
     struct LocoClip *m = lb_main(p);
-    if (kind == 0)  /* a stop's standing clip: a00 804 for the pose (player_draw STOP_STAND) */
-        p->stand_stop = 1, p->stand_t = 0;
+    if (kind == 0)  /* a stop's standing clip: a00 804 for the pose (player_draw STOP_STAND), or a run strafe's own */
+        p->stand_stop = 1, p->stand_t = 0, p->stop_anim = anim;
     if (!m && p->nlb == 0) {  /* standing at full weight: it becomes a clip, fading out */
         p->lb[0] = (struct LocoClip){.kind = 0, .anim = -1, .w = 1};
         p->nlb = 1;
@@ -224,6 +258,10 @@ void lb_step(Player *p, float dt, float *dx, float *dz, int act)
         steps = 1;
     const float sub = dt / steps;
     *dx = *dz = 0;
+    /* (a held action moves on only under a moving loop: into standing DSR stops dead, live cv_crow_125_jump) */
+    int looping = 0;
+    for (int i = 0; i < p->nlb; i++)
+        looping |= p->lb[i].kind == 1 && !p->lb[i].out;
     for (int s = 0; s < steps; s++) {
         float sx = 0, sz = 0, wsum = 0;
         for (int i = 0; i < p->nlb; i++) {
@@ -240,20 +278,36 @@ void lb_step(Player *p, float dt, float *dx, float *dz, int act)
                     loop_step(c->anim, c->t, sub, &f, &d);
                 else if (c->kind == 3)  /* (the guard's lowering: weight, no motion) */
                     f = d = 0;
+                else if (c->kind == 0 && c->anim >= 0) {  /* a run strafe's stop clip: its root motion, facing frame */
+                    float f0, s0, f1, s1;
+                    root_at(c->anim, c->t, &f0, &s0), root_at(c->anim, c->t + sub, &f1, &s1);
+                    f = f1 - f0, d = s1 - s0;
+                }
+                else if (c->kind == 2 && c->held) {  /* (DSR's pool: the action's time stays where the ESD left it
+                                                      * while it fades, the motion going on at its last frame's) */
+                    if (looping) {
+                        float f0, s0, f1, s1;
+                        root_at(c->anim, c->t - sub, &f0, &s0), root_at(c->anim, c->t, &f1, &s1);
+                        f = f1 - f0, d = s1 - s0;
+                    }
+                }
                 else if (c->kind == 2) {
                     float f0, s0, f1, s1;
                     root_at(c->anim, c->t, &f0, &s0), root_at(c->anim, c->t + sub, &f1, &s1);
                     f = f1 - f0, d = s1 - s0;
                 }
-                c->t += sub;
+                if (!(c->kind == 2 && c->held))
+                    c->t += sub;
             }
             const float u = c->blend > 0 ? c->e / c->blend : 1;
             c->w = c->out ? c->w0 * (1 - smooth01(u)) : smooth01(u);
-            if (c->kind == 1 && p->strafe < 2)
+            if (c->kind == 1 && !IS_SIDE_STRAFE(c->anim))
                 d = 0;
             if (act && c->out)  /* (under an ESD action the fading clips move nothing: pool byte +0x7C 0, live) */
                 continue;
-            const float y = c->kind == 2 ? c->ya : p->yaw, sy = sinf(y), cy = cosf(y);
+            /* (every clip's motion turns by the Master twist: locked on, a loop moves along the stick) */
+            const float y = (c->kind == 2 ? c->ya : p->yaw) + p->twist, sy = sinf(y),
+                        cy = cosf(y);
             sx += c->w * (sy * f + cy * d), sz += c->w * (cy * f - sy * d), wsum += c->w;
         }
         wsum = wsum > LB_WMIN ? wsum : LB_WMIN;
@@ -264,7 +318,8 @@ void lb_step(Player *p, float dt, float *dx, float *dz, int act)
             if (!(p->lb[i].out && !p->lb[i].fresh && p->lb[i].e >= p->lb[i].blend))
                 p->lb[n++] = p->lb[i];
         p->nlb = n;
-        if (n == 1 && p->lb[0].kind == 0 && !p->lb[0].out && p->lb[0].e >= p->lb[0].blend)
+        if (n == 1 && p->lb[0].kind == 0 && !p->lb[0].out && p->lb[0].e >= p->lb[0].blend &&
+            (p->lb[0].anim < 0 || p->lb[0].t >= loop_len(p->lb[0].anim)))  /* (a stop clip: its motion to its end) */
             p->nlb = 0;
     }
 }
@@ -273,6 +328,11 @@ void lb_step(Player *p, float dt, float *dx, float *dz, int act)
 void lb_sync(Player *p)
 {
     struct LocoClip *m = lb_main(p);
-    if (m && m->kind == 1)
-        p->loco_t = m->t;
+    if (!m || m->kind != 1)
+        return;
+    p->loco_t = m->t;
+    /* a guard loop over it (a00 210 / 520 / 515) runs at its time (live pool: 210 starts at 200's time and keeps it) */
+    const int g = anim_base(p->ovl_anim);
+    if (p->ovl_anim >= 0 && (g == ANIM_GUARD_WALK || g == ANIM_GUARD_RUN || g == ANIM_GUARD_DASH))
+        p->ovl_t = m->t;
 }
