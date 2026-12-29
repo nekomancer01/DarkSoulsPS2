@@ -5,10 +5,11 @@ the port differs. The sister of `notes/CAMERA.md` and `notes/MOVEMENT.md`. Facts
 decompiled code and no game images. Gaps in the port are listed at the end; each should have a row in
 `notes/TECH_DEBT.md`.
 
-Evidence labels: **LIVE** measured in DSR, offline, 2026-12-28. **DATA** read from DSR's params, maps or event scripts.
+Evidence labels: **LIVE** measured in DSR, offline, 2026-12-28 and 29. **DATA** read from DSR's params, maps or event scripts.
 **DERIVED** a rule fitted to LIVE results. **OPEN** not known yet.
 
-The code: `src/menu.c` (screens and input), `src/drb.c` (layouts, their art, icons), `src/items.c` (a card per item: stats,
+The code: `src/menu.c` (screens and input), `src/itemuse.c` (which options an item has, its question, the start of a use),
+`src/pickup.c` (drops, the item box, the prompt line), `src/drb.c` (layouts, their art, icons), `src/items.c` (a card per item: stats,
 name, help line, icon), `src/progress.c` (inventory), `src/bonfire.c`, `src/frame.c` (who gets the pad).
 
 ## 1. The game keeps running
@@ -33,7 +34,9 @@ name, help line, icon), `src/progress.c` (inventory), `src/bonfire.c`, `src/fram
 ## 2. Which options an item has
 
 The option list always has the same four entries: Use Item, Drop, Change Order, Reset Order. An unavailable entry is
-struck through and choosing it does nothing. LIVE.
+struck through; the cursor can stand on it and choosing it does nothing. LIVE.
+
+The list opens on the entry last chosen, whatever the item or tab, for as long as the inventory stays open. LIVE.
 
 **Do not keep a list of items.** Every answer comes from the item's row in `EquipParamGoods` plus the player's state.
 
@@ -82,19 +85,53 @@ the region where it works. DATA. The whole game has two:
   orb itself); the Silver Pendant and the Black Separation Crystal are available. LIVE.
 - Whether item 116 can be obtained in a normal game: OPEN.
 
-## 4. Using, dropping, ordering (all LIVE)
+## 4. Using, dropping, ordering (LIVE unless marked)
 
-- **Use** closes the whole menu. Items with a question show it in a small box at the bottom. The cursor starts on YES
-  from the menu and on NO from a quick slot, except the Black Separation Crystal, which starts on NO from the menu too. Circle there closes everything.
-- **Drop** asks "Drop item. Specify quantity." from 01, OK / CANCEL, starting on CANCEL. The inventory stays open. It
-  leaves a real pickup on the ground.
-- **Change Order**: pick an item, then its new place. **Reset Order**: asks first, starting on CANCEL.
+**Use**
+
+- It closes the whole menu and plays the item's own motion, as from the quick slot, also while running.
+- Items that can be eaten several at a time first ask "Use item. Specify quantity.", starting on OK, even with one held:
+  `goodsUseAnim` 9, `goodsType` 0 and no question (the soul items 400-409, Humanity 500, Twin Humanities 501). Three
+  Humanity take one motion and give three.
+- Items with a question (`yesNoDialogMessageId`) show it as YES / NO at the bottom of the screen, starting on YES from the
+  menu and from a quick slot. The character still moves and the camera turns; no other button does anything, Start
+  included. After it closes, another question opens only 0.7 to 0.8 s later.
+- An item that cannot be used, used from a quick slot, plays 7510 (a shake of the head) and stays.
+
+**Drop**
+
+- Things that stack ask "Drop item. Specify quantity.", from 01; weapons, armour and rings "Drop item". OK / CANCEL,
+  starting on CANCEL.
+- In a quantity box up adds one, down takes one, past the ends it wraps; held it repeats as a list does.
+- The inventory stays open on the same row. About 0.5 s after OK the item lies where the character is by then.
+- What lies there shows its kind (effect files, DATA): a sword and shield for weapons and ammunition (99042), armour
+  (99041), a ring (99040), a bag for goods (99044). It turns once in 3 s and rises and sinks 0.1 m, in a faint orange
+  glow with sparks.
+- Durability is kept. Drops share DSR's list of 30 with what enemies leave, the oldest going first. They survive a bonfire
+  rest, not a death or quitting.
+
+**Order**
+
+- Every item carries an order number: `sortId` x 4096 plus the index of its record (DERIVED), so a list is in `sortId`
+  order and equal ones follow the free records. Change Order moves one number to its new place and shifts those between;
+  the order stays after closing the menu. Reset Order puts every tab back.
+- Change Order: pick an item, then its place; the rows other than the two are darkened, the tabs are out of reach. Then
+  another can be picked. Circle goes one step back.
+- Reset Order asks "Reset item order?", OK / CANCEL, starting on CANCEL.
+
+**Picking up**
+
+- Reach is 1.40 to 1.425 m, whichever way the character faces. The nearest one is taken.
+- The item box stays until its OK (Cross), through walking, rolling and the Start menu. The next pickup comes in at the
+  bottom, the others move up.
+- With the box up and another action in reach, the prompt line shows the action and "Toggle" (Triangle), which chooses
+  whether Cross is the action or the box's OK.
 
 ## 5. What the menu remembers (all LIVE)
 
 | Action | What is kept |
 |---|---|
-| Changing tab inside the inventory | Each tab keeps its cursor and scroll position |
+| Changing tab inside the inventory | Each tab keeps its scroll position. The cursor keeps its place on the screen; a tab with fewer rows moves it up, and it stays there |
 | Circle back to the bar | The bar stays on that screen's icon; the screen itself is reset |
 | L1 / R1 to another screen and back | The screen is reset (checked on Equipment) |
 | Closing the menu (Start) | Nothing |
@@ -173,10 +210,9 @@ With a full screen open some map textures are drawn a level softer; the screen c
 
 | DSR | Port | Debt |
 |---|---|---|
-| Rules of section 2 | Use and Drop only, nothing struck out; equipped items can be dropped | menu-10 |
-| Drop asks how many and leaves a pickup | Deletes one | menu-10 |
-| Some items ask before use | None does | menu-10 |
-| Change Order / Reset Order | Missing | menu-2 |
+| An item's use does something | Only Humanity, soul items and Estus have their effect; the others play their motion and are used up | inv-3 |
+| Rule 7 of section 2 (Black Separation Crystal in another world) | Never usable: there are no other worlds yet | menu-10 |
+| At 4:3 the menus cover the top three quarters of the screen | Stretched over the whole height, for legible text | menu-3 |
 | Seal, Square to unequip, comparison colours, a detail page per kind | Missing; a "(Remove)" row instead | menu-9 |
 | Current durability, base attack in lists | Always full durability, total attack | menu-9 |
 | Gesture icons | Not exported | menu-9 |

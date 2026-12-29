@@ -73,7 +73,7 @@ static unsigned fx_gov_acc;/* Polaris 2.6 fallbacks (each 1 by default; 0 = the 
 typedef struct {
     char magic[4];
     u32 version, n_tex, n_sys, n_eff, n_inst, n_light, n_ref;
-    u32 off_tex, off_sys, off_eff, off_inst, off_light, off_ref, pad[2];
+    u32 off_tex, off_sys, off_eff, off_inst, off_light, off_ref, off_model, pad;
 } FxHeader;
 
 typedef struct { u16 w, h, fpr, nframes; u32 pix, clut; } FxTex;
@@ -185,6 +185,13 @@ static int cur_set;
 static struct { int set, inst; float t; } bursts[FX_BURSTS];  /* bursts emitting (t > 0) */
 static u8 *shine_on;          /* per FX_SHINE instance: 0 free, 1 placed, 2 placed and near enough to emit */
 static FxInst *shine_inst;    /* FX_SHINE's instances, writable (their positions move) */
+/* What a player's dropped item shows (export_effects.drop_models): effect DROP_EFF + k of the shine set has model k */
+#define DROP_EFF 2
+#define DROP_VERTS 512
+typedef struct { u16 v0, nv, i0, ni; float glow; } DropModel;
+typedef struct { s16 x, y, z; u8 u, v; } DropVert;
+static struct { u32 n; const DropModel *m; const DropVert *v; const u16 *i; } drops;
+static float *shine_t;        /* per instance: s since it was placed */
 
 /* the globals above describe set k */
 static void bind(int k)
@@ -838,7 +845,7 @@ void fx_update(float dt, V3 eye)
         for (u32 ii = 0; ii < h->n_inst; ii++) {
             if (!shine_on[ii])
                 continue;
-            shine_on[ii] = 1;
+            shine_on[ii] = 1, shine_t[ii] += dt;
             float dx = shine_inst[ii].pos[0] - eye.x, dy = shine_inst[ii].pos[1] - eye.y, dz = shine_inst[ii].pos[2] - eye.z;
             float d = dx * dx + dy * dy + dz * dz;
             if (nb == SHINE_ACTIVE && d >= best[nb - 1])
@@ -1041,6 +1048,7 @@ void fx_kick(void)
     vb.chain = 0;
 }
 
+static void drop_draw(void);
 void fx_draw(void)
 {
     bind(0);
@@ -1272,6 +1280,8 @@ void fx_draw(void)
     }
     bind(0);
     vu_flush();
+    if (shine_on && drops.n)
+        drop_draw();
     fx_stats.drawn = drawn + vu_drawn;
     fx_stats.batches = batches + vu_batches;
     fx_stats.vu1 = vu_drawn;
@@ -1282,6 +1292,59 @@ void fx_draw(void)
     unsigned t1 = ticks();
     fx_stats.ms_draw = (t1 - t0) / 294912.0f;
     fx_stats.ms += fx_stats.ms_draw;
+}
+
+/* The dropped items' models (live DSR 2026-12-29, effects 99040 .. 99044): additive, turning once every 3 s, rising
+ * 0.1 m and sinking back in the same time, in a faint glow. The way round is ASSUMED */
+static void drop_draw(void)
+{
+    static V3 vw[DROP_VERTS];
+    static float vs[DROP_VERTS][3];
+    static u8 in[DROP_VERTS];
+    static u8 uv[FX_BATCH * 6][2];
+    static float sc[FX_BATCH * 6][3];
+    const FxSet *f = &fset[FX_SHINE];
+    GSTEXTURE *t = f->gtex ? &f->gtex[f->hdr->n_tex - 1] : NULL;
+    for (u32 ii = 0; t && ii < f->hdr->n_inst; ii++) {
+        const int k = (int)shine_inst[ii].eff - DROP_EFF;
+        if (shine_on[ii] != 2 || k < 0 || k >= (int)drops.n || drops.m[k].nv > DROP_VERTS)
+            continue;
+        const DropModel *m = &drops.m[k];
+        const float *p = shine_inst[ii].pos, ph = fmodf(shine_t[ii], 3.0f) / 3.0f;
+        const float a = ph * 2 * (float)M_PI, cs = cosf(a) / 4096, sn = sinf(a) / 4096;
+        const float up = p[1] + 0.1f * (ph < 0.5f ? 2 * ph : 2 - 2 * ph);
+        V3 mid = r_view(v3(p[0], p[1] + 0.25f, p[2]));
+        if (mid.z < R_NEAR - 1 || mid.z > FX_RANGE)
+            continue;
+        /* the glow: 0.75 .. 1 of its light, every 0.2 s */
+        const float g = 128 * (0.753f + 0.247f * (1 - fabsf(fmodf(shine_t[ii], 0.2f) / 0.1f - 1))), h = m->glow;
+        ClipVert q[4];
+        for (int j = 0; j < 4; j++) {
+            const int r = j == 1 || j == 2, b = j >= 2;
+            q[j] = (ClipVert){mid.x + (r ? h : -h), mid.y + (b ? -h : h), mid.z, 64.5f + (r ? 31 : 0), 96.5f + (b ? 31 : 0),
+                              g, g, g, 128};
+        }
+        r_tri_clip(t, &q[0], &q[1], &q[2], 0, R_BLEND | R_ADD);
+        r_tri_clip(t, &q[0], &q[2], &q[3], 0, R_BLEND | R_ADD);
+        const DropVert *v = drops.v + m->v0;
+        for (int j = 0; j < m->nv; j++) {
+            vw[j] = r_view(v3(p[0] + v[j].x * cs + v[j].z * sn, up + v[j].y / 4096.0f, p[2] - v[j].x * sn + v[j].z * cs));
+            if ((in[j] = vw[j].z > R_NEAR + 0.05f && r_point_inside(&vw[j])))
+                r_view_to_screen(&vw[j], vs[j]);
+        }
+        int nv = 0;
+        for (const u16 *i = drops.i + m->i0, *e = i + m->ni; i < e; i += 3) {
+            /* a corner nearer than the near plane or past the guard band (far outside the screen): not worth clipping */
+            if (!in[i[0]] || !in[i[1]] || !in[i[2]] || r_backface(vs[i[0]], vs[i[1]], vs[i[2]]))
+                continue;
+            for (int j = 0; j < 3; j++, nv++)
+                uv[nv][0] = v[i[j]].u, uv[nv][1] = v[i[j]].v, memcpy(sc[nv], vs[i[j]], sizeof sc[nv]);
+            if (nv == FX_BATCH * 6)
+                r_tri_add(t, nv, (const u8 (*)[2])uv, (const float (*)[3])sc), nv = 0;
+        }
+        if (nv)
+            r_tri_add(t, nv, (const u8 (*)[2])uv, (const float (*)[3])sc);
+    }
 }
 
 void fx_char_light(V3 pos, float amb[3])
@@ -1363,8 +1426,9 @@ int fx_shine_init(GSGLOBAL *gs, const void *blob, unsigned size)
             keep = tex[i].clut < keep ? tex[i].clut : keep, keep = tex[i].pix < keep ? tex[i].pix : keep;
         u8 *t = memalign(16, keep);
         shine_on = calloc(hdr->n_inst ? hdr->n_inst : 1, 1);
-        if (!t || !shine_on) {
-            free(t), free(shine_on), shine_on = NULL;
+        shine_t = calloc(hdr->n_inst ? hdr->n_inst : 1, sizeof *shine_t);
+        if (!t || !shine_on || !shine_t) {
+            free(t), free(shine_on), free(shine_t), shine_on = NULL, shine_t = NULL;
             free_tex();
             r = 0;
         } else {
@@ -1374,6 +1438,13 @@ int fx_shine_init(GSGLOBAL *gs, const void *blob, unsigned size)
             eff = (const FxEff *)(t + hdr->off_eff), ref = (const FxRef *)(t + hdr->off_ref);
             shine_inst = (FxInst *)(t + hdr->off_inst), inst = shine_inst;
             light = (const FxLight *)(t + hdr->off_light);
+            if (hdr->off_model) {
+                drops.n = *(const u32 *)(t + hdr->off_model);
+                drops.m = (const DropModel *)(t + hdr->off_model + 4);
+                drops.v = (const DropVert *)(drops.m + drops.n);
+                const DropModel *l = &drops.m[drops.n - 1];
+                drops.i = (const u16 *)(drops.v + l->v0 + l->nv);
+            }
         }
     }
     if (!r)
@@ -1390,7 +1461,7 @@ int fx_shine_add(int effect, const float pos[3])
     for (u32 ii = 0; shine_on && ii < h->n_inst; ii++)
         if (!shine_on[ii] && shine_inst[ii].eff == effect) {
             memcpy(shine_inst[ii].pos, pos, sizeof shine_inst[ii].pos);
-            shine_on[ii] = 1;
+            shine_on[ii] = 1, shine_t[ii] = 0;
             return ii;
         }
     return -1;

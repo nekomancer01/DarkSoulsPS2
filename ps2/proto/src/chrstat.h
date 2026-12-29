@@ -32,7 +32,7 @@ typedef struct {
     /* the selected quick item (chr_quick; Estus = goods 201's row): id, goodsUseAnim (ESD f231), HP healed,
      * humanity (st 11) and souls (st 9 / 10) given, consumed on use */
     unsigned item_id;
-    int item_anim, item_heal, item_hum, item_souls, item_consume;
+    int item_anim, item_heal, item_hum, item_souls, item_consume, item_n;  /* n: how many this use takes */
     /* both slots of each hand and all five quick slots, so the d-pad can switch without a recalc */
     ChrWep wep[2][2];
     int hum_at;                   /* the humanity the isLuckCorrect weapons' ratings were computed at (chrstat_humanity) */
@@ -49,6 +49,9 @@ extern int chr_two_hand;         /* the right weapon held in both hands (ESD hol
 void chrstat_select(void);       /* copy the selected slots of the snapshot into the active fields */
 int chrstat_switch_hand(int h);  /* toggle hand h's weapon slot; 1 if it changed */
 int chrstat_cycle_quick(void);   /* next quick slot holding an item; 1 if it changed */
+/* The item the next use takes, n of it, instead of the quick slot's (the menu's Use Item; 0: the quick slot's again);
+ * 0 while its card is not in memory */
+int chrstat_use_item(unsigned id, int n);
 
 /* From prog + the worn items' cards; returns 0 (snapshot unchanged) while one is not in memory */
 int chrstat_recalc(void);

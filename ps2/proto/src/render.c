@@ -431,6 +431,36 @@ void r_tri_list(GSTEXTURE *t, int mode, int nv, const ClipVert *v, const float (
     tri_list(t, mode, nv, v, s);
 }
 
+void r_tri_add(GSTEXTURE *t, int nv, const u8 (*uv)[2], const float (*s)[3])
+{
+    u64 *p = g2d_raw(1 + 7 + 1 + nv + 1 + 2);
+    if (!p)
+        return;
+    u32 tw = 0, th = 0;
+    while ((1u << tw) < t->Width)
+        tw++;
+    while ((1u << th) < t->Height)
+        th++;
+    const u64 zbuf = gs_zbuf(gs, 0);
+    *p++ = GIF_SET_TAG(7, 0, 0, 0, 0, 1), *p++ = 0xE;
+    *p++ = GS_SETREG_TEX0(t->Vram / 256, (t->Width + 127) / 128 * 2, t->PSM, tw, th, 1, 0, t->VramClut / 256,
+                          t->ClutPSM, 0, 0, 1), *p++ = GSR_TEX0;
+    *p++ = GS_TEX1_LINEAR, *p++ = GSR_TEX1;
+    *p++ = GS_TEST_ZGE, *p++ = GSR_TEST;
+    *p++ = GS_ALPHA_ADD, *p++ = GSR_ALPHA;
+    *p++ = zbuf | (1ull << 32), *p++ = GSR_ZBUF;
+    *p++ = GS_SETREG_RGBAQ(0x80, 0x80, 0x80, 0x80, 0x3F800000), *p++ = GS_RGBAQ;
+    *p++ = 0x153, *p++ = GS_PRIM;  /* triangles, textured, blended, UV */
+    *p++ = GIF_SET_TAG(nv, 0, 0, 0, 1, 2), *p++ = GS_XYZ2 << 4 | GS_UV;  /* REGLIST */
+    for (int i = 0; i < nv; i++) {
+        *p++ = (u64)(uv[i][0] * 16 + 8) | (u64)(uv[i][1] * 16 + 8) << 16;
+        *p++ = (u64)gsKit_float_to_int_x(gs, s[i][0]) | (u64)gsKit_float_to_int_y(gs, s[i][1]) << 16 | (u64)(u32)s[i][2] << 32;
+    }
+    *p++ = GIF_SET_TAG(2, 1, 0, 0, 0, 1), *p++ = 0xE;
+    *p++ = gs->PrimAlpha, *p++ = GSR_ALPHA;
+    *p++ = zbuf, *p++ = GSR_ZBUF;
+}
+
 void r_tri_clip(GSTEXTURE *t, const ClipVert *a, const ClipVert *b, const ClipVert *c, int cull, int mode)
 {
     ClipVert buf[2][12];

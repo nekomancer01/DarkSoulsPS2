@@ -1,4 +1,4 @@
-/* Start-button menu: the Warrior's equipment, inventory and status with DSR's names and icons (read-only) */
+/* Start-button menu: equipment, inventory, status and system with DSR's layouts, names and icons */
 #ifndef MENU_H
 #define MENU_H
 
@@ -12,5 +12,8 @@ int menu_update(unsigned short pressed, unsigned short held, float dt);
 void menu_filter_input(Input *in, int seated, int menu);
 void menu_draw(const Player *p);
 int menu_open(void);  /* 1 while any menu screen is up */
+/* Test runner: "go ITEM" puts the inventory's cursor on an item, "at MODE ITEM ROW" checks the screen (menu.c
+ * MODE_NAMES), the item under the cursor and its place in the tab, "qty N" the quantity box, "ask N" an item's question */
+void menu_test_cmd(const char *cmd);
 
 #endif

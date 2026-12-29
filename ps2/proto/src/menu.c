@@ -3,7 +3,8 @@
  *
  * Screens (menu.drb dialog names): R00 the icon bar Start opens (Inventory, Equipment, Status, System), I02
  * Equipment (slot grid I02-00, item pick list + detail I02-02, character columns R02-0x), I01 Inventory (eight tabs,
- * four-row list, detail, use / drop popup I01-01, yes / no F05), R02 Status, I06 System. The game keeps
+ * four-row list, detail, option list I01-01), R02 Status, I06 System; the boxes R03-02 (a question, OK / CANCEL) and
+ * R03-03 (how many) over them. The game keeps
  * running behind them, as in DSR. Text fills three ways: <?tags?> inside FMG strings (tag_text), text elements with
  * no string by their element name (text_param_vitality ...), and anonymous values (text_param3) by the label text on
  * their row (label_value: "HP", "Equip Load", "Poise" ...). */
@@ -20,8 +21,14 @@
 #include "combat_data.h"
 #include "chrstat.h"
 #include "save.h"
+#include "itemuse.h"
+#include "pickup.h"
 
-enum { M_CLOSED, M_BAR, M_EQUIP, M_PICK, M_INV, M_POPUP, M_CONFIRM, M_STATUS, M_SYSTEM, M_SYS_CONFIRM };
+enum { M_CLOSED, M_BAR, M_EQUIP, M_PICK, M_INV, M_POPUP, M_QTY, M_CONFIRM, M_MOVE, M_PLACE, M_STATUS, M_SYSTEM,
+       M_SYS_CONFIRM };
+#define IS_INV(m) ((m) >= M_INV && (m) <= M_PLACE)
+/* the option list's entries (I01-01 button0_0 .. 3_0) */
+enum { OPT_USE, OPT_DROP, OPT_MOVE, OPT_RESET, OPT_N };
 /* R00 icon order (icon_inventory, icon_equip, icon_status, icon_qwc) */
 enum { BAR_INV, BAR_EQUIP, BAR_STATUS, BAR_SYSTEM, BAR_N };
 /* the bar's help line (R04-02 text_help0) and lineHelp on the bar: Single_line_help_ 10001 .. 10004 */
@@ -36,9 +43,12 @@ static int eq_sel;                 /* I02 slot cursor: index into EQ_CELLS */
 static int pick_sel, pick_top, pick_n;
 static u32 pick_ids[LIST_MAX + 1];  /* 0 = remove */
 static int inv_tab, inv_n, popup_sel, confirm_sel, sys_sel, status_page;
-static struct { int sel, top; } tab_at[TAB_COUNT];  /* each tab keeps its place while the inventory is open */
-#define inv_sel tab_at[inv_tab].sel
-#define inv_top tab_at[inv_tab].top
+static int qty;                    /* M_QTY: how many, of popup_sel's use or drop */
+static int move_from;              /* M_PLACE: the row being moved */
+/* Each tab keeps the row its list starts at while the inventory is open; the cursor's place on the screen is shared by
+ * them all, and a tab with fewer rows moves it up for good (live DSR 2026-12-29) */
+static int inv_sel, tab_top[TAB_COUNT];
+#define inv_top tab_top[inv_tab]
 static u16 inv_list[LIST_MAX];      /* prog.inv indices of the tab, DSR order */
 static int scroll_dir = 1, scroll_still;  /* where the list last went, frames since: the rows to have ready (prefetch) */
 static const Player *player;
@@ -90,7 +100,7 @@ static const char *screen_of(int m)
     switch (m) {
     case M_BAR: return "R00";
     case M_EQUIP: case M_PICK: return "I02";
-    case M_INV: case M_POPUP: case M_CONFIRM: return "I01";
+    case M_INV: case M_POPUP: case M_QTY: case M_CONFIRM: case M_MOVE: case M_PLACE: return "I01";
     case M_STATUS: return "R02";
     case M_SYSTEM: case M_SYS_CONFIRM: return "I06";
     default: return "";
@@ -98,6 +108,7 @@ static const char *screen_of(int m)
 }
 
 static void labels_build(void);
+static int move(int sel, int n, int d);
 static void set_mode(int m)
 {
     const char *want = screen_of(m);
@@ -118,22 +129,18 @@ static u32 shown(u32 id) { return id == (ITEM_GOODS | ESTUS_ID) && prog.estus > 
 
 static int by_sort(const void *a, const void *b)
 {
-    const InvItem *x = &prog.inv[*(const u16 *)a], *y = &prog.inv[*(const u16 *)b];
-    const int ox = item_order(x->id), oy = item_order(y->id);
-    if (ox != oy)
-        return ox - oy;
-    if (x->id != y->id)
-        return x->id < y->id ? -1 : 1;
-    return *(const u16 *)a - *(const u16 *)b;
+    const int i = *(const u16 *)a, j = *(const u16 *)b;
+    const u32 x = prog.inv_order[i], y = prog.inv_order[j];
+    return x != y ? (x < y ? -1 : 1) : i - j;
 }
 
-/* the tab's entries in DSR order (param sortId; ASSUMED: TECH_DEBT menu-2) */
+/* the tab's entries in DSR order (progress.h inv_order) */
 static void inv_build(void)
 {
     static u32 key;  /* the tab and what it was made from: made again only when one of them changed */
     u32 k = 0x811C9DC5u ^ (u32)inv_tab;
     for (int i = 0; i < prog.inv_count; i++)
-        k = (k ^ prog.inv[i].id) * 0x01000193u;
+        k = (k ^ prog.inv[i].id ^ prog.inv_order[i] << 3) * 0x01000193u;
     if (k == key && inv_n)
         goto clamp;
     key = k;
@@ -147,6 +154,14 @@ clamp:
         inv_sel = inv_n ? inv_n - 1 : 0;
     if (inv_top > inv_n - INV_ROWS)
         inv_top = inv_n > INV_ROWS ? inv_n - INV_ROWS : 0;
+}
+
+static void tab_go(int d)
+{
+    const int row = inv_sel - inv_top;
+    inv_tab = move(inv_tab, TAB_COUNT, d), scroll_dir = 1;
+    inv_sel = inv_top + row;
+    inv_build();
 }
 
 static void pick_build(int slot)
@@ -178,8 +193,7 @@ static u32 cursor_item(void)
     switch (mode) {
     case M_EQUIP: return equip_item(EQ_CELLS[eq_sel].slot);
     case M_PICK: return pick_ids[pick_sel];
-    case M_INV: case M_POPUP: case M_CONFIRM: return inv_n ? prog.inv[inv_list[inv_sel]].id : 0;
-    default: return 0;
+    default: return IS_INV(mode) && inv_n ? prog.inv[inv_list[inv_sel]].id : 0;
     }
 }
 
@@ -378,6 +392,8 @@ static const char *detail_text(unsigned h)
     return NULL;
 }
 
+static const char *const opt_help[OPT_N] = {"Use selected item", "Drop selected item", "Rearrange item order",
+                                            "Reset item order"};  /* Single_line_help_ 11007, 11004 .. 11006 */
 static const char *tag_text(int node, const char *tag, void *ctx)
 {
     (void)ctx;
@@ -396,19 +412,26 @@ static const char *tag_text(int node, const char *tag, void *ctx)
         switch (mode) {
         case M_BAR: return bar_help[bar_sel];
         case M_INV: return "Select an item to examine";                                     /* 11001 */
-        case M_POPUP: case M_CONFIRM: return popup_sel ? "Drop selected item" : "Use selected item"; /* 11004 / 11007 */
+        case M_POPUP: case M_QTY: case M_CONFIRM: return opt_help[popup_sel];
+        case M_MOVE: return "Select an item to move";                                       /* 11002 */
+        case M_PLACE: return "Select a new spot for selected item";                         /* 11003 */
         case M_EQUIP: case M_PICK: return "Select item to equip";                           /* 12000 */
         case M_STATUS: return "Check status";                                               /* 14000 */
+        case M_SYSTEM: case M_SYS_CONFIRM: if (sys_sel == 1) return "Save the game and return to Title Menu";
+            /* fall through */
         default: return "Change options";                                                   /* 16500 */
         }
     }
     if (!strcmp(tag, "keyGuide")) {
         switch (mode) {
-        case M_EQUIP: return HUD_S_CROSS "Enter " HUD_S_CIRCLE "Close " HUD_S_TRIANGLE "Toggle Status";
-        case M_PICK: return HUD_S_CROSS "Equip " HUD_S_CIRCLE "Close " HUD_S_TRIANGLE "Toggle Status";
-        case M_INV: return HUD_S_CROSS "Item Menu " HUD_S_CIRCLE "Close " HUD_S_TRIANGLE "Toggle Status";
-        case M_BAR: case M_POPUP: case M_CONFIRM: case M_SYSTEM: case M_SYS_CONFIRM: return HUD_S_CROSS "Enter " HUD_S_CIRCLE "Close";
-        default: return HUD_S_CIRCLE "Close";
+        case M_EQUIP: return "D-pad:Select " HUD_S_CROSS ":Enter " HUD_S_CIRCLE ":Close " HUD_S_TRIANGLE ":Toggle Status";
+        case M_PICK: return "D-pad:Select " HUD_S_CROSS ":Equip " HUD_S_CIRCLE ":Close " HUD_S_TRIANGLE ":Toggle Status";
+        case M_INV: return "D-pad:Select " HUD_S_CROSS ":Item Menu " HUD_S_CIRCLE ":Close " HUD_S_TRIANGLE ":Toggle Status";
+        case M_MOVE: case M_PLACE:
+            return "D-pad:Select " HUD_S_CROSS ":Enter " HUD_S_CIRCLE ":Cancel " HUD_S_TRIANGLE ":Toggle Status";
+        case M_BAR: case M_POPUP: case M_SYSTEM: return "D-pad:Select " HUD_S_CROSS ":Enter " HUD_S_CIRCLE ":Close";
+        case M_QTY: case M_CONFIRM: case M_SYS_CONFIRM: return "";  /* (none under a box: live DSR) */
+        default: return HUD_S_CIRCLE ":Close";
         }
     }
     if (!strcmp(tag, "pcName")) return "";  /* character names come with character creation (TECH_DEBT menu-5) */
@@ -542,8 +565,8 @@ static void enter(int bar)
 {
     static const int to[BAR_N] = {M_INV, M_EQUIP, M_STATUS, M_SYSTEM};
     bar_sel = bar;
-    memset(tab_at, 0, sizeof tab_at);
-    inv_tab = eq_sel = sys_sel = status_page = 0, scroll_dir = 1;
+    memset(tab_top, 0, sizeof tab_top);
+    inv_sel = inv_tab = eq_sel = sys_sel = status_page = popup_sel = 0, scroll_dir = 1;
     if (bar == BAR_INV)
         inv_build();
     set_mode(to[bar]);
@@ -586,16 +609,16 @@ static void prefetch(void)
     static int eq_was = -1;
     switch (mode) {
     case M_BAR:
-        inv_tab = 0;
+        inv_sel = inv_tab = 0;
         inv_build();
         want_rows(0, 2 * INV_ROWS);
         break;
-    case M_INV:
+    case M_INV: case M_MOVE: case M_PLACE:
         want_ahead(inv_top, INV_ROWS);
-        for (int d = -1; d <= 1 && scroll_still > 5; d += 2) {  /* the first few of a tab in list order: its lowest item_order, unsorted */
+        for (int d = -1; d <= 1 && scroll_still > 5 && mode == M_INV; d += 2) {  /* the first few of a tab in list order: its lowest item_order, unsorted */
             const int t = (inv_tab + d + TAB_COUNT) % TAB_COUNT;
             int low[INV_ROWS], n = 0;
-            for (int i = 0; i < prog.inv_count && !tab_at[t].sel; i++) {
+            for (int i = 0; i < prog.inv_count && !tab_top[t]; i++) {
                 if (item_tab(prog.inv[i].id) != t)
                     continue;
                 int j = n < INV_ROWS ? n++ : INV_ROWS;
@@ -645,6 +668,48 @@ void menu_filter_input(Input *in, int seated, int menu)
     in->circle_used = circle_used;
 }
 
+/* The option list on the item under the cursor: what can be chosen (the others are struck out, live DSR) */
+static int opt_open(int o)
+{
+    return o == OPT_USE ? item_usable(cursor_item()) : o == OPT_DROP ? item_droppable(inv_list[inv_sel]) : 1;
+}
+
+static void use(int n)
+{
+    const u32 id = cursor_item();
+    set_mode(M_CLOSED);  /* the whole menu goes, then the item asks or is used (live DSR) */
+    itemuse_menu(id, n);
+}
+
+static void drop(int n)
+{
+    const int i = inv_list[inv_sel];
+    const u32 id = prog.inv[i].id;
+    pickup_player_drop(id, n, inv_take(i, n));
+    equip_check();
+    mode = M_INV;  /* on the same row; the last of a kind gone, the next one is in it */
+    inv_build();
+}
+
+static void choose(int o)
+{
+    const u32 id = cursor_item();
+    if (!opt_open(o))
+        return;
+    qty = 1, confirm_sel = 1;  /* on CANCEL, but for a use */
+    switch (o) {
+    case OPT_USE:
+        if (item_goods_rules(id) & GR_MANY)
+            mode = M_QTY, confirm_sel = 0;
+        else
+            use(1);
+        break;
+    case OPT_DROP: mode = item_max(id) > 1 ? M_QTY : M_CONFIRM; break;
+    case OPT_MOVE: mode = M_MOVE; break;
+    case OPT_RESET: mode = M_CONFIRM; break;
+    }
+}
+
 static void menu_input(u16 hit)
 {
     const u16 back = hit & PAD_CIRCLE, ok = hit & PAD_CROSS;
@@ -652,7 +717,7 @@ static void menu_input(u16 hit)
         enter(move(bar_sel, BAR_N, hit & PAD_R1 ? 1 : -1));
         return;
     }
-    if ((mode == M_EQUIP || mode == M_PICK || mode == M_INV) && (hit & PAD_TRIANGLE))
+    if ((mode == M_EQUIP || mode == M_PICK || mode == M_INV || mode == M_MOVE || mode == M_PLACE) && (hit & PAD_TRIANGLE))
         status_page = (status_page + 1) % 3;
     switch (mode) {
     case M_BAR:
@@ -682,43 +747,41 @@ static void menu_input(u16 hit)
         if (back) mode = M_EQUIP;
         break;
     case M_INV:
-        if (hit & PAD_LEFT) inv_tab = move(inv_tab, TAB_COUNT, -1), scroll_dir = 1;
-        if (hit & PAD_RIGHT) inv_tab = move(inv_tab, TAB_COUNT, 1), scroll_dir = 1;
+        if (hit & PAD_LEFT) tab_go(-1);
+        if (hit & PAD_RIGHT) tab_go(1);
         inv_build();
         list_move(&inv_sel, &inv_top, inv_n, INV_ROWS, hit);
-        if (ok && inv_n) { popup_sel = 0; mode = M_POPUP; }
+        if (ok && inv_n) mode = M_POPUP;  /* on the entry last chosen, whatever the item (live DSR) */
         if (back) set_mode(M_BAR);
         break;
     case M_POPUP:
-        if (hit & PAD_UP) popup_sel = move(popup_sel, 2, -1);
-        if (hit & PAD_DOWN) popup_sel = move(popup_sel, 2, 1);
+        if (hit & PAD_UP) popup_sel = move(popup_sel, OPT_N, -1);
+        if (hit & PAD_DOWN) popup_sel = move(popup_sel, OPT_N, 1);
         if (back) mode = M_INV;
-        if (ok) {
-            u32 id = cursor_item();
-            if (popup_sel == 0) {  /* Use Item: closes the whole menu */
-                if (inv_use(id)) {
-                    set_mode(M_CLOSED);
-                    break;
-                }
-                say("Cannot use this item here");
-                mode = M_INV;
-            } else if (ITEM_CAT(id) == ITEM_GOODS && !(item_goods_flags(id) & IF_DROP)) {
-                say("Cannot discard this item");
-                mode = M_INV;
-            } else {
-                confirm_sel = 1;  /* on No, as DSR's Cancel */
-                mode = M_CONFIRM;
-            }
-        }
+        if (ok) choose(popup_sel);
+        break;
+    case M_QTY:
+        if (hit & PAD_UP) qty = 1 + move(qty - 1, prog.inv[inv_list[inv_sel]].num, 1);
+        if (hit & PAD_DOWN) qty = 1 + move(qty - 1, prog.inv[inv_list[inv_sel]].num, -1);
+        if (hit & (PAD_LEFT | PAD_RIGHT)) confirm_sel ^= 1;
+        if (back || (ok && confirm_sel)) mode = M_INV;  /* (past the option list: live DSR) */
+        else if (ok && popup_sel == OPT_USE) use(qty);
+        else if (ok) drop(qty);
         break;
     case M_CONFIRM:
         if (hit & (PAD_LEFT | PAD_RIGHT)) confirm_sel ^= 1;
-        if (back) mode = M_POPUP;
-        if (ok) {
-            if (!confirm_sel)
-                inv_discard(cursor_item(), 1);
-            mode = M_INV;
+        if (back || (ok && confirm_sel)) mode = M_INV;
+        else if (ok && popup_sel == OPT_DROP) drop(1);
+        else if (ok) { inv_order_reset(); mode = M_INV; inv_build(); }
+        break;
+    case M_MOVE: case M_PLACE:
+        list_move(&inv_sel, &inv_top, inv_n, INV_ROWS, hit);
+        if (back) mode = mode == M_PLACE ? M_MOVE : M_INV;
+        else if (ok && mode == M_MOVE) move_from = inv_sel, mode = M_PLACE;
+        else if (ok) {
+            inv_reorder(inv_list, move_from, inv_sel);
             inv_build();
+            mode = M_MOVE;  /* another one can follow (live DSR) */
         }
         break;
     case M_STATUS:
@@ -806,17 +869,24 @@ static void scroll_draw(int sb, int top, int shown, int n, int alpha)
     drb_draw_at(sb, t->x0, t->y0 + (h - th) * top / (n - shown), t->x1 - t->x0, th, alpha);
 }
 
-/* F05 yes / no: only the question box; F05-00's name plate (portrait, name, multiplayer record) is the talk variant */
-static void draw_yes_no(const char *question)
+/* A box in the middle of the screen: R03-02 a question, R03-03 how many (n > 0), both OK / CANCEL. DSR has the 1280 x
+ * 720 layout's box centred in its window */
+static void draw_box(const char *text, int n)
 {
-    int f = drb_find(node_of("F05"), "F05-00");
-    static const char *const plate[] = {"F22_BG", "Equip_frame_1", "Equip_frame_3", "object1", "text_name",
-                                        "text_param_name"};
-    for (unsigned k = 0; k < sizeof plate / sizeof plate[0]; k++)
-        show(f, plate[k], 0);
+    const int f = node_of(n ? "R03-03" : "R03-02");
+    const DrbNode *bg = drb_node(drb_child(f, "R03_bg"));
+    if (!bg)
+        return;
+    const float dx = 320 - (bg->x0 + bg->x1) / 2.0f, dy = 224 - (bg->y0 + bg->y1) / 2.0f;
     drb_place(drb_child(f, "cursor"), drb_child(f, confirm_sel ? "cursor_button0_1" : "cursor_button0_0"));
-    drb_draw(f, 0, 0, 0x80, tag_text, 0);
-    drb_text(drb_child(f, "text_question"), 0, 0, question, 0x80);
+    drb_draw(f, dx, dy, 0x80, NULL, 0);
+    drb_text(drb_child(f, "text_message"), dx, dy, text, 0x80);
+    drb_text(drb_child(f, "text_button0_0"), dx, dy, "OK", 0x80);      /* Menu_general_text 3000 / 3001 */
+    drb_text(drb_child(f, "text_button0_1"), dx, dy, "CANCEL", 0x80);
+    if (n) {
+        snprintf(vbuf, sizeof vbuf, "%02d", n);
+        drb_text(drb_child(f, "text_number"), dx, dy, vbuf, 0x80);
+    }
 }
 
 static void icon_at(u32 id, int node)
@@ -851,7 +921,7 @@ static void status_pages(int root)
 }
 
 /* one list row (list<r> of a data_list): the variant that fits the item kind */
-static void list_row(int list, u32 id)
+static void list_row(int list, u32 id, int out)  /* out: greyed out */
 {
     static const char *const kinds[] = {"list_item", "list_arms", "list_armor", "list_arrow", "list_magic"};
     int want = 0;
@@ -862,6 +932,7 @@ static void list_row(int list, u32 id)
     else if (tab == TAB_SPELL) want = 4;
     for (int k = 0; k < 5; k++)
         drb_show(drb_child(list, kinds[k]), k == want);
+    drb_show(drb_child(list, "grayout"), out);
     detail_id = id;
     drb_draw(list, 0, 0, 0x80, tag_text, 0);
 }
@@ -915,6 +986,9 @@ static void draw_equip(void)
             char nm[12];
             snprintf(nm, sizeof nm, "list%d", r);
             drb_show(drb_child(dl, nm), 0);
+            snprintf(nm, sizeof nm, "button%d_0", r);
+            int bn = drb_child(pick, nm);
+            show(bn, "grayout", 0), show(bn, "icon_owner0", 0);
         }
         for (int t = 0; t < 5; t++) {
             char nm[12];
@@ -936,7 +1010,7 @@ static void draw_equip(void)
                 continue;
             u32 id = pick_ids[k];
             if (id) {
-                list_row(ln, id);
+                list_row(ln, id, 0);
                 icon_at(id, drb_child(bn, "icon"));
             } else
                 drb_text(drb_child(ln, "text_param_name"), 0, 0, "(Remove)", 0x80);
@@ -957,12 +1031,13 @@ static void draw_inventory(void)
     show(root, "I01-01", 0);
     show(lst, "repository_tab_select", 0), show(lst, "repair_tab_select", 0), show(lst, "I01_arrow_test", 0);
     int tabs = drb_child(lst, "tab_select");
+    const int moving = mode == M_MOVE || mode == M_PLACE;  /* Change Order: the tabs are out of reach, dimmed */
     for (int t = 0; t < TAB_COUNT; t++) {
         char nm[20];
         snprintf(nm, sizeof nm, "tab_changeover_%d", t);
         show(tabs, nm, t == inv_tab);
         snprintf(nm, sizeof nm, "blackout0_%d", t);
-        show(tabs, nm, 0);
+        show(tabs, nm, moving);
     }
     int dl = drb_child(lst, "data_list");
     for (int r = 0; r < 4; r++) {
@@ -1003,26 +1078,24 @@ static void draw_inventory(void)
         detail_id = id;
         drb_draw(bn, 0, 0, 0x80, tag_text, 0);
         icon_at(id, drb_child(bn, "icon"));
-        list_row(ln, id);
+        list_row(ln, id, mode == M_PLACE && k != move_from && k != inv_sel);  /* (live DSR) */
     }
     /* the data_simple_* detail panels take the list's place in DSR (one or the other), so they stay hidden here */
     if (mode == M_POPUP) {
         int pop = drb_find(root, "I01-01");
         if (pop < 0)
             pop = node_of("I01-01");
-        show(pop, "grayout_drop00", 0), show(pop, "grayout_drop01", 0);
-        show(pop, "button2_0", 0), show(pop, "button3_0", 0);  /* Change Order / Reset Order: not yet (menu-2) */
+        show(pop, "grayout_drop00", !opt_open(OPT_USE)), show(pop, "grayout_drop01", !opt_open(OPT_DROP));
         char nm[12];
         snprintf(nm, sizeof nm, "cursor%d_0", popup_sel);
         drb_place(drb_child(pop, "cursor"), drb_child(pop, nm));
         drb_draw(pop, 0, 0, 0x80, tag_text, 0);
     }
-    if (mode == M_CONFIRM) {
-        char nb[64];
-        char q[96];
-        snprintf(q, sizeof q, "Discard %s?", item_name(cursor_item(), nb, sizeof nb));
-        draw_yes_no(q);
-    }
+    /* Dialogue_ 11000 .. 11003 */
+    if (mode == M_QTY)
+        draw_box(popup_sel == OPT_USE ? "Use item.\nSpecify quantity." : "Drop item.\nSpecify quantity.", qty);
+    else if (mode == M_CONFIRM)
+        draw_box(popup_sel == OPT_DROP ? "Drop item" : "Reset item order?", 0);
 }
 
 /* Status: DSR's R02 screen (reference capture 2026-11-03: title "Status", the three R02 columns side by side in
@@ -1057,7 +1130,7 @@ static void draw_system(void)
     drb_text(drb_child(lst, "button0_0"), 0, 0, "Options", 0x80);   /* Ingame_menu 115000 */
     drb_text(drb_child(lst, "button1_0"), 0, 0, "Quit Game", 0x80); /* Ingame_menu 115002 */
     if (mode == M_SYS_CONFIRM)
-        draw_yes_no("Quit game?");
+        draw_box("Are you sure you want to save the game\nand return to Title Menu?", 0);
 }
 
 void menu_draw(const Player *p)
@@ -1073,7 +1146,7 @@ void menu_draw(const Player *p)
     switch (mode) {
     case M_BAR: draw_bar(); break;
     case M_EQUIP: case M_PICK: draw_equip(); break;
-    case M_INV: case M_POPUP: case M_CONFIRM: draw_inventory(); break;
+    case M_INV: case M_POPUP: case M_QTY: case M_CONFIRM: case M_MOVE: case M_PLACE: draw_inventory(); break;
     case M_STATUS: draw_status(); break;
     case M_SYSTEM: case M_SYS_CONFIRM: draw_system(); break;
     }
@@ -1081,3 +1154,36 @@ void menu_draw(const Player *p)
 }
 
 int menu_open(void) { return mode != M_CLOSED; }
+
+void menu_test_cmd(const char *cmd)
+{
+    static const char *const MODE_NAMES[] = {"closed", "bar", "equip", "pick", "inv", "popup", "qty", "confirm", "move",
+                                             "place", "status", "system", "quit"};
+    char w[12];
+    unsigned long id;
+    int n;
+    if (sscanf(cmd, "go %li", (long *)&id) == 1) {
+        for (int t = 0; t < TAB_COUNT; t++) {
+            inv_tab = t, inv_sel = 0;
+            inv_build();
+            for (int k = 0; k < inv_n; k++)
+                if (prog.inv[inv_list[k]].id == id) {
+                    inv_sel = k, inv_top = k < INV_ROWS ? 0 : k - INV_ROWS + 1;
+                    return;
+                }
+        }
+        printf("TEST menu go %08lX: FAIL (not held)\n", id);
+    } else if (sscanf(cmd, "at %11s %li %d", w, (long *)&id, &n) == 3) {
+        const u32 at = cursor_item();
+        printf("TEST menu %s: %s (%s %08X %d)\n", cmd, !strcmp(w, MODE_NAMES[mode]) && at == id && inv_sel == n ? "PASS" :
+               "FAIL", MODE_NAMES[mode], (unsigned)at, inv_sel);
+    } else if (sscanf(cmd, "at %11s", w) == 1) {
+        printf("TEST menu %s: %s (%s)\n", cmd, !strcmp(w, MODE_NAMES[mode]) ? "PASS" : "FAIL", MODE_NAMES[mode]);
+    } else if (sscanf(cmd, "qty %d", &n) == 1) {
+        printf("TEST menu %s: %s (%d)\n", cmd, mode == M_QTY && qty == n ? "PASS" : "FAIL", qty);
+    } else if (sscanf(cmd, "ask %d", &n) == 1) {
+        printf("TEST menu %s: %s\n", cmd, itemuse_asking() == n ? "PASS" : "FAIL");
+    } else {
+        printf("TEST menu: FAIL, unknown command '%s'\n", cmd);
+    }
+}

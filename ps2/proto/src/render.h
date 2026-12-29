@@ -65,6 +65,8 @@ void r_tri_clip(GSTEXTURE *t, const ClipVert *a, const ClipVert *b, const ClipVe
 /* Unclipped triangle list in one GS packet (same registers as r_tri_clip): nv vertices (multiple of 3) whose view-space
  * points r_point_inside accepts, s = their r_view_to_screen outputs (fx.c batches particles through it) */
 void r_tri_list(GSTEXTURE *t, int mode, int nv, const ClipVert *v, const float (*s)[3]);
+/* The same for a small model that only adds its texels (1.0 of them, no fog, affine): uv in texels, a quarter of the bytes */
+void r_tri_add(GSTEXTURE *t, int nv, const u8 (*uv)[2], const float (*s)[3]);
 /* Fog for r_tri_clip: factor F = clamp(a * view z + b, fmin, fmax) (255 = none), FOGCOL rgb while drawing,
  * base_rgb restored after each packet (the map's normal fog colour, which the VU1 path also uses) */
 void r_set_fog(float a, float b, float fmin, float fmax, u32 rgb, u32 base_rgb);

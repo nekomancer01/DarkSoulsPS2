@@ -69,8 +69,8 @@ enum { HUD_BTN_CROSS = 1, HUD_BTN_CIRCLE, HUD_BTN_TRIANGLE, HUD_BTN_SQUARE };
 #define HUD_S_SQUARE "\x04"
 /* One button symbol, h px tall at x, y (alpha a, 0x80 opaque) */
 void hud_button(float x, float y, float h, int btn, int a);
-/* An action prompt as DSR's one-line help: button symbol + text in a box, centred at cx, top y */
-void hud_prompt(float cx, float y, int btn, const char *text);
+/* DSR's one-line help over the bottom of the screen: a line or two (b NULL), button symbols in them */
+void hud_prompt(const char *a, const char *b);
 /* menu.pak help.bin (kept): the one-line action prompts by Event_text id (export_menu.py --help); hud_help NULL if
  * missing. The HUD shows the prompt of the event action button in reach (event_stats.prompt, src/event.c). */
 void hud_help_init(const void *blob, unsigned size);

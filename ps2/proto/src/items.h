@@ -18,6 +18,17 @@ enum { GOODS_NORMAL = 0, GOODS_KEY = 1, GOODS_MATERIAL = 2, GOODS_HUMANITY = 4, 
 #define IF_DEPOSIT 4  /* isDeposit: fits the Bottomless Box */
 #define IF_ONLY_ONE 8 /* isOnlyOne */
 #define IF_EQUIP 16   /* isEquip: goes in a quick item slot */
+/* items.bin goods rules (export_items.py goods_rules): when Use Item is allowed, src/itemuse.c */
+#define GR_USE 1      /* it does something when used */
+#define GR_ONLINE 2   /* not offline */
+#define GR_LIVE 4     /* for a human, */
+#define GR_GRAY 8     /* a Hollow, */
+#define GR_WHITE 16   /* a white phantom, */
+#define GR_BLACK 32   /* a dark phantom */
+#define GR_HAND 64    /* not with the right hand bare */
+#define GR_VOW 128    /* for members of some covenants */
+#define GR_WORLD 256  /* only in another world (the Black Separation Crystal) */
+#define GR_MANY 512   /* the menu asks how many */
 /* weapon slot bits (item_slots, row x1) */
 #define WS_RIGHT 1
 #define WS_LEFT 2
@@ -93,6 +104,9 @@ int item_max(u32 id);              /* stack size: goods maxNum, ammunition 99, e
                                     * is its own entry, as in DSR's inventory) */
 int item_goods_type(u32 id);       /* goodsType of a goods id, -1 other */
 int item_goods_flags(u32 id);      /* IF_* of a goods id, 0 other */
+int item_goods_rules(u32 id);      /* GR_* of a goods id, 0 other */
+int item_goods_ask(u32 id);        /* the question asked before it is used (hud_help id), 0 none */
+int item_place(u32 id, const float pos[3]);  /* a goods id with places it works in: 1 pos is in one, 0 not; -1 no such */
 int item_tab(u32 id);              /* TAB_* from the id alone (goodsType / ammo row / category) */
 
 int item_order(u32 id);            /* place in the menus' lists: tab, then DSR's sortId, then id */

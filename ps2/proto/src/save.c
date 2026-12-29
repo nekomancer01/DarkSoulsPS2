@@ -2,6 +2,7 @@
 #define NEWLIB_PORT_AWARE  /* fio calls, as pack.c */
 #include <fileio.h>
 #include <math.h>
+#include <stddef.h>
 #include <libmc.h>
 #include <loadfile.h>
 #include <sifrpc.h>
@@ -268,6 +269,8 @@ int save_load(void)
     memcpy(&prog, buf + HDR, h[5] < sizeof prog ? h[5] : sizeof prog);
     if (prog.inv_count < 0 || prog.inv_count > INV_MAX)
         prog.inv_count = 0;
+    if (h[5] < offsetof(Progress, inv_order) + sizeof prog.inv_order)
+        inv_order_reset();  /* (from before the lists had an order of their own) */
     if (flags_load(buf + HDR + h[5], h[6]) < 0)
         printf("save: flag pages invalid\n");
     seq = h[4];

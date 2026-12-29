@@ -42,6 +42,7 @@ void vu1_hash_frame(int on);  /* vu1.c: the map chain content hash of this frame
 #include "testscript.h"
 #include "trail.h"
 #include "bullet.h"
+#include "itemuse.h"
 #include "pickup.h"
 #include "debug_hud.h"
 #include "world.h"
@@ -314,7 +315,9 @@ static void phase_input(Frame *f)
     MEM_LEGACY(UI) {
         items_step();
         seated = bonfire_input(pressed);
-        if (!seated)
+        if (!seated && itemuse_asking())  /* an item's YES / NO: Start does nothing meanwhile */
+            itemuse_input(pressed), menu = 1;
+        else if (!seated)
             menu = menu_update(pressed, f->prev | test_pad_held(), dt);
     }
     if (seated || menu)
@@ -322,6 +325,8 @@ static void phase_input(Frame *f)
     f->demo = f->idle > 5 && (f->b->test_opts & TEST_DEMO) && !test_active();  /* test-only ("option demo") */
     if (test_active() || f->demo)  /* test script (pad ignored), else the idle demo when a script asked for it */
         MEM_LEGACY(TEST) test_input(&f->in, pl, &f->cam_yaw, &f->cam_pitch, dt, f->demo);
+    if (!seated && !menu && f->in.triangle && pickup_toggle())  /* which prompt Cross answers */
+        f->in.triangle = 0;
     menu_filter_input(&f->in, seated, menu);
     if (seated || menu)  /* its Cross is not the world's action button (Rest, Pick up ...) */
         event_action_cancel();

@@ -14,7 +14,7 @@
 
 /* One item of a lot draw (src/event.c event_lot_roll): the item id (progress.h category | row), count, the get flag
  * its pickup sets (<= 0 none) */
-typedef struct { u32 item; s32 flag; u16 num; u8 rarity, pad; } PickItem;
+typedef struct { u32 item; s32 flag; u16 num, wear; u8 rarity, pad[3]; } PickItem;  /* wear: InvItem's */
 #define PICK_ITEMS 8  /* items per drop: one per row of a lot run (DSR's corpse lots have up to 4 rows) */
 
 /* Boot: the shine set from menu.pak (shine.bin, freed here once its textures are up) */
@@ -28,16 +28,26 @@ void pickup_got(u32 item, int num);
 void pickup_anim(Player *p);
 /* Enemy death (src/enemy.c, once per death): NpcParam npc's drop lot rolled, a drop at pos when it gave something */
 void pickup_enemy_drop(s32 npc, const float pos[3]);
-/* Action button (src/event.c use_action, after treasures): the nearest drop in reach taken; 1 if one was */
+/* The player drops n of an item from the menu: it lies where they are half a second later */
+void pickup_player_drop(u32 item, int n, int wear);
+/* How far an item on the ground is picked up from, any direction (live DSR 2026-12-29, 0.025 m steps: from 1.400 m, not
+ * from 1.425 m; the prompt shows from there too); its height ASSUMED within 2 m */
+#define PICKUP_REACH 1.4f
+/* Action button (src/event.c use_action, after treasures): the nearest drop in reach taken, of those at one spot the
+ * oldest; 1 if one was */
 int pickup_action(Player *p);
-/* Once a frame: the dialog's time */
+/* Action button, before anything else: the item get dialog's OK, 1 if it was that */
+int pickup_ok(void);
+/* Triangle with the dialog up and an action in reach: which of the two Cross does; 1 if it was that */
+int pickup_toggle(void);
+/* Once a frame: the pending drop, the dialog's screen (it stays until its OK) */
 void pickup_update(float dt);
 /* After the HUD: the item get dialog while it shows */
 void pickup_draw(void);
 /* The player the Pick up item prompt is checked for (main.c, once) */
 void pickup_prompt_player(Player *p);
 /* Tests ("pickup <cmd>"): drop NPC X Y Z (an enemy drop at a spot), droplot LOT X Y Z (a drop of any exported lot),
- * expect drops N, expect shines N, expect dialog N (rows shown),
+ * item ID N (a player's drop at their feet), expect drops N, expect shines N, expect dialog N (rows shown),
  * summary */
 void pickup_test_cmd(const char *cmd);
 

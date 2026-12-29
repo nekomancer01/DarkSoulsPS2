@@ -151,6 +151,7 @@ void frame_ui_request(void) {}
 void *ui_alloc(unsigned n) { return malloc(n); }
 void ui_free(void *p, unsigned n) { (void)n, free(p); }
 int menu_open(void) { return 0; }
+void menu_test_cmd(const char *cmd) { (void)cmd; }
 /* the dialog screens (drb.c): one open at a time, ready at once (the screen's load is the only wait the Lab leaves
  * out); nothing is drawn, so finding nodes fails and the item dialog's rows show nothing */
 static char drb_open_name[16];
@@ -176,8 +177,11 @@ int hud_boss_bar_entity(int slot) { (void)slot; return -1; }
 void hud_fill(float x, float y, float w, float h, int r, int g, int b, int a) { (void)x, (void)y, (void)w, (void)h, (void)r, (void)g, (void)b, (void)a; }
 void hud_layout(int layout, int a) { (void)layout, (void)a; }
 int hud_line_height(void) { return 16; }
-void hud_prompt(float cx, float y, int btn, const char *text) { (void)cx, (void)y, (void)btn, (void)text; }
+void hud_prompt(const char *a, const char *b) { (void)a, (void)b; }
 const char *hud_string(int s) { (void)s; return ""; }
+const char *hud_help(int id) { (void)id; return NULL; }
+void drb_draw_at(int node, float x, float y, float w, float h, int alpha) { (void)node, (void)x, (void)y, (void)w, (void)h, (void)alpha; }
+float hud_text_ex(float x, float y, const char *s, int r, int g, int b, int a, int align, float sx, float sy) { (void)y, (void)s, (void)r, (void)g, (void)b, (void)a, (void)align, (void)sx, (void)sy; return x; }
 float hud_text(float x, float y, const char *s, int r, int g, int b, int align) { (void)y, (void)s, (void)r, (void)g, (void)b, (void)align; return x; }
 float hud_text_width(const char *s) { (void)s; return 0; }
 

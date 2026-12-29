@@ -110,9 +110,66 @@ int inv_count(u32 id)
     return n;
 }
 
+/* A new entry's place in the lists: after the ones of its sortId that came before it (live DSR 2026-12-29: sortId x 4096
+ * + the record's number, a new record taking the lowest free one) */
+static u32 order_new(u32 id)
+{
+    static u8 used[INV_MAX];
+    memset(used, 0, sizeof used);
+    for (int i = 0; i < prog.inv_count; i++)
+        if ((prog.inv_order[i] & 0xFFF) < INV_MAX)
+            used[prog.inv_order[i] & 0xFFF] = 1;
+    u32 k = 0;
+    while (k < INV_MAX - 1 && used[k])
+        k++;
+    return (u32)item_order(id) << 12 | k;
+}
+
+static InvItem *inv_new(u32 id, int num)
+{
+    if (prog.inv_count == INV_MAX)
+        return NULL;
+    prog.inv_order[prog.inv_count] = order_new(id);
+    prog.inv[prog.inv_count] = (InvItem){id, num, 0};  /* wear 0: at its param's durabilityMax */
+    return &prog.inv[prog.inv_count++];
+}
+
+void inv_order_reset(void)
+{
+    for (int i = 0; i < prog.inv_count; i++)
+        prog.inv_order[i] = (u32)item_order(prog.inv[i].id) << 12 | i;
+    changes++;
+}
+
+void inv_reorder(const u16 *list, int from, int to)
+{
+    const int d = to > from ? 1 : -1;
+    const u32 at = prog.inv_order[list[to]];
+    for (int k = to; k != from; k -= d)  /* the ones between move up by one (live DSR) */
+        prog.inv_order[list[k]] = prog.inv_order[list[k - d]];
+    prog.inv_order[list[from]] = at;
+    changes++;
+}
+
+int inv_take(int i, int n)
+{
+    if (i < 0 || i >= prog.inv_count)
+        return 0;
+    const int wear = prog.inv[i].wear, rest = prog.inv_count - 1 - i;
+    changes++;
+    if (n < prog.inv[i].num) {
+        prog.inv[i].num -= n;
+        return wear;
+    }
+    memmove(&prog.inv[i], &prog.inv[i + 1], rest * sizeof prog.inv[0]);
+    memmove(&prog.inv_order[i], &prog.inv_order[i + 1], rest * sizeof prog.inv_order[0]);
+    prog.inv_count--;
+    return wear;
+}
+
 /* DSR's inventory: goods and ammunition stack in one entry up to their maxNum (items.c item_max), every weapon /
  * armour / ring is an entry of its own (durability per piece). More than a stack holds is lost here (DSR sends it to
- * the Bottomless Box: TECH_DEBT inv-1). The list stays in pickup order; the menus sort it (sortId) for display. */
+ * the Bottomless Box: TECH_DEBT inv-1). The list stays in pickup order; the menus sort it (inv_order) for display. */
 int inv_add(u32 id, int n)
 {
     int max = item_max(id);
@@ -122,11 +179,7 @@ int inv_add(u32 id, int n)
             if (prog.inv[i].id != id)
                 continue;
             int take = -n < prog.inv[i].num ? -n : prog.inv[i].num;
-            prog.inv[i].num -= take, n += take;
-            if (!prog.inv[i].num) {
-                memmove(&prog.inv[i], &prog.inv[i + 1], (prog.inv_count - 1 - i) * sizeof prog.inv[0]);
-                prog.inv_count--;
-            }
+            inv_take(i, take), n += take;
         }
         return inv_count(id);
     }
@@ -134,21 +187,24 @@ int inv_add(u32 id, int n)
         int i;
         for (i = 0; i < prog.inv_count && prog.inv[i].id != id; i++)
             ;
-        if (i == prog.inv_count) {
-            if (prog.inv_count == INV_MAX)
-                return -1;
-            prog.inv[prog.inv_count++] = (InvItem){id, 0, 0};
-        }
+        if (i == prog.inv_count && !inv_new(id, 0))
+            return -1;
         int c = prog.inv[i].num + n;
         prog.inv[i].num = c > max ? max : c;
         return prog.inv[i].num;
     }
-    for (; n > 0; n--) {
-        if (prog.inv_count == INV_MAX)
+    for (; n > 0; n--)
+        if (!inv_new(id, 1))
             return -1;
-        prog.inv[prog.inv_count++] = (InvItem){id, 1, 0};  /* wear 0: at its param's durabilityMax */
-    }
     return inv_count(id);
+}
+
+int inv_give(u32 id, int n, int wear)
+{
+    const int r = inv_add(id, n);
+    if (r > 0 && wear && item_max(id) <= 1)
+        prog.inv[prog.inv_count - 1].wear = wear;
+    return r;
 }
 
 /* equipment slot -> what fits (EquipParamWeapon slot flags, protector slot, rings, quick items) */
@@ -223,36 +279,16 @@ void equip_check(void)
     }
 }
 
-int inv_use(u32 id)
+/* The equipment slots hold param rows, not entries: of several alike, as many as there are slots with one, from the
+ * oldest, count as worn */
+int inv_worn(int i)
 {
-    const ItemRow *r = item_row(id);
-    int fl = item_goods_flags(id);
-    if (ITEM_CAT(id) != ITEM_GOODS || inv_count(id) <= 0)
-        return 0;
-    int done = 0;
-    if (r && r->st[11] < 0) {  /* humanity items: the refId SpEffect's heroPointDamage (FUN_140403550 sums it over the
-                                * active effects, the player loses that much); Darksign's loss (99) waits for its warp */
-        progress_add_humanity(-r->st[11]);
-        done = 1;
-    } else if (r && (r->st[9] || r->st[10])) {  /* soul items: SpEffectParam.soul of refId */
-        progress_add_souls((u16)r->st[9] | (int)(u16)r->st[10] << 16);
-        done = 1;
-    }
-    if (done && (fl & IF_CONSUME)) {
-        inv_add(id, -1);
-        equip_check();
-    }
-    changes++;
-    return done;
-}
-
-int inv_discard(u32 id, int n)
-{
-    if (!(ITEM_CAT(id) != ITEM_GOODS || (item_goods_flags(id) & IF_DROP)))
-        return 0;
-    inv_add(id, -n);
-    equip_check();
-    return 1;
+    int n = 0;
+    for (int k = 0; k < EQ_SLOTS; k++)
+        n += equip_item(k) == prog.inv[i].id;
+    for (int j = 0; j < i; j++)
+        n -= prog.inv[j].id == prog.inv[i].id;
+    return n > 0;
 }
 
 u32 progress_map_id(const char *a)
