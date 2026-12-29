@@ -61,8 +61,8 @@ run through the job queue, `tools/q [-m GB] <command>`, which waits for free RAM
 | `export_progress.py` | New-game progression state (progress.gd) from the starting class |
 | `export_loading.py` | DSR's loading screen for `src/loading.c` |
 | `export_menu.py` | HUD / menu assets |
-| `export_items.py` | Item database for the menus: stack sizes / kinds (items.bin), names, stats, reinforcement (itemx.bin), descriptions (desc.bin), 48 px icons (icons.bin) |
-| `export_screens.py` | DSR menu screens (scr_<name>.bin): menu.drb dialog trees at their own layout + a sprite atlas each (R00 bar, I02 Equipment, I01 Inventory, C01 Status, F04 System) |
+| `export_items.py` | Item database for the menus: stack sizes, kinds, list order, reinforcement (items.bin), a card per item with stats, name, help line and 32 px icon (cards.bin), long descriptions (desc.bin) |
+| `export_screens.py` | DSR menu screens (scr_<name>.bin): menu.drb dialog trees at their own layout (R00 bar, I01 Inventory, I02 Equipment, R02 Status, I06 System, F25 item get) and the art they share (scr_art.bin) |
 | `export_audio.py` | Sound packs data/snd/{main,mAA,cXXXX}.pak: FMOD banks as SPU2 ADPCM (resident / streamed), TAE sound cues, MSB sound emitters (src/sound.c); encoded samples cached in build/cache/snd (SND_CACHE=0 = off); per-sample SPU2 rates (SND_RATE_PICK=global = one rate) |
 | `audio_rate.py` | export_audio.py's rate pick: band_loss (share of a sample's energy above each candidate rate's Nyquist) and pick_rates (greedy per-sample downgrade by weighted loss per byte saved until the counted packs fit); test tools/ci/test_audio_rate.py |
 | `export_effects.py` | fx.bin: bonfire / MSB SFX particle systems, effect lights, textures; static lights for the map bake |

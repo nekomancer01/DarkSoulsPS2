@@ -14,7 +14,7 @@ and nowloading.tpf and stored at frame-buffer size (512 x 448: src/render.h R_HX
 cannot show; the 32 bonfire cells use their own CLUT (CLUT 1), everything else CLUT 0. The ASCII font is DSFont24 as
 the HUD's (tools/export_menu.py font). The hint table is read from the user's exe (tools/verify_game.py checks its
 build), names and descriptions from msg/ENGLISH/item.msgbnd (the *_name_ / *_long_desc_ FMGs), icon ids from the
-EquipParam banks: the icon pixels are icons.bin's (tools/export_items.py), read at run time.
+EquipParam banks: the icon is its card's (tools/export_items.py cards.bin), read at run time.
 
 Output loading.bin: a chunk file (tools/chunkfile.py, file id 'LOAD'; src/loading.c reads it in place), little-endian:
   LHDR v1 u16 atlas w, h; u32 sprites, nodes, anim steps, hints, string bytes; u16 font line height, u16 text line

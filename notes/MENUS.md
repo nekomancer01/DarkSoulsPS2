@@ -1,0 +1,187 @@
+# How the menus work, and how we know
+
+**What this is:** how DSR's Start menu, item options and bonfire menus behave, where each rule comes from, and where
+the port differs. The sister of `notes/CAMERA.md` and `notes/MOVEMENT.md`. Facts only (table fields, measurements), no
+decompiled code and no game images. Gaps in the port are listed at the end; each should have a row in
+`notes/TECH_DEBT.md`.
+
+Evidence labels: **LIVE** measured in DSR, offline, 2026-12-28. **DATA** read from DSR's params, maps or event scripts.
+**DERIVED** a rule fitted to LIVE results. **OPEN** not known yet.
+
+The code: `src/menu.c` (screens and input), `src/drb.c` (layouts, their art, icons), `src/items.c` (a card per item: stats,
+name, help line, icon), `src/progress.c` (inventory), `src/bonfire.c`, `src/frame.c` (who gets the pad).
+
+## 1. The game keeps running
+
+- With any Start menu screen open (bar, Equipment, its pick list, Inventory, its option list, the drop box, Status,
+  System) the left stick still moves the character at full running speed and the right stick still turns the camera.
+  LIVE: 3.0-3.6 m in 1 s in every screen, 3.1-3.3 m with no menu.
+- The whole sequence open, Equipment, pick list, choose, equip, close works without releasing the stick. LIVE.
+- The d-pad moves the cursor; the left stick does not. LIVE.
+- No button does anything to the character while a screen is open: R1, L1, R2, L2, Square, Triangle, R3 and L3 tried
+  on the bar, Equipment, Inventory and Status. LIVE.
+- Opening the menu lets go of what was held: a raised guard drops, a dash (5.2 m/s) falls back to a run (3.9) and
+  stamina recovers. LIVE.
+- A button still held when the menu closes acts then: L1 guards, R1 attacks at once, Circle with the stick dashes. The
+  Circle that closed the menu never rolls or steps back, held 0.03 to 0.30 s, with the stick or without; the same tap
+  without a menu does. LIVE.
+- The menu can be opened in the middle of an attack. A 9 m fall with damage and three enemy hits left it open; dying
+  closes it within 0.5 s. LIVE.
+- System's Quit Game is greyed out while in another world. LIVE.
+- The Start menu does not pause the world. At a bonfire the character is seated and does not move.
+
+## 2. Which options an item has
+
+The option list always has the same four entries: Use Item, Drop, Change Order, Reset Order. An unavailable entry is
+struck through and choosing it does nothing. LIVE.
+
+**Do not keep a list of items.** Every answer comes from the item's row in `EquipParamGoods` plus the player's state.
+
+### Drop
+
+| Kind | Rule |
+|---|---|
+| Goods (all kinds) | `isDrop` = 1 |
+| Weapons, ammunition, armour, rings | always, unless equipped |
+
+### Use
+
+Only goods can be used. All of these must hold:
+
+| # | Condition | Fields | Evidence |
+|---|---|---|---|
+| 1 | The item does something | `goodsUseAnim` is not 254, and one of: `refId` is not 0 or -1, `goodsUseAnim` is not 0, `opmeMenuType` is not 0 | DERIVED; matches every item tested. No key item, material or spell passes it |
+| 2 | Not an online item while offline | `disable_offline` = 0 | LIVE, 12 items |
+| 3 | The player's state allows it | `enable_live` (human), `enable_gray` (hollow), `enable_white` (white phantom), `enable_black` (dark phantom / invader) | `enable_gray` and `enable_black` LIVE; the other two DATA |
+| 4 | A weapon in the right hand, if it needs one | `isDisableHand` = 0, or the right hand is not bare | LIVE: resins, Repair Powder |
+| 5 | Its place, if it has one | section 3 | LIVE |
+| 6 | Its covenant, if it has one | `vowType0`-`15` | DATA. Only four items, all online: Red Eye Orb, Eye of Death, Blue Eye Orb, Dragon Eye |
+| 7 | Another world to leave (Black Separation Crystal) | `opmeMenuType` = 4 | struck out in the player's own world, available as an invader, and using it returns home: LIVE. With a summoned NPC phantom: OPEN |
+
+Without rules 5 and 7 this matched 47 of 49 consumables; the other two were the Black Eye Orb and the Black Separation
+Crystal, which are what those two rules are for.
+
+Other fields used by the menus: `goodsType` (tab), `sortId` (default order; matched on all 13 items checked), `isEquip`
+(can go in a quick slot), `isDeposit` (can go in the Bottomless Box), `maxNum`, `isConsume`, `isOnlyOne`,
+`yesNoDialogMessageId` (the question asked before use).
+
+## 3. Items tied to a place
+
+A map file can hold an NPC-invasion record (MSB event type 12). It names the item that starts it, the flag it sets and
+the region where it works. DATA. The whole game has two:
+
+| Item | Map | Region | Flag |
+|---|---|---|---|
+| 115 Black Eye Orb (Lautrec) | m15_01 Anor Londo | 1512100, sphere, 31 m, centre (485.0, 139.8, 255.0) | 11510700 |
+| 116 Black Eye Orb (Shiva) | m11_00 Painted World | 1102800, sphere, 5 m, centre (-22.75, 55.5, 893.3) | 11100700 |
+
+- Item 115: Use Item struck out at Firelink, and in Anor Londo 35.7 m from the centre; available at 28.0 and 27.2 m. LIVE.
+- Using it offline asks "Try invading world of the Fire Keeper's killer?", shows "Searching for world of the guilty",
+  loads, then "Invaded the world of Knight Lautrec the guilty". LIVE.
+- As an invader, items with `enable_black` = 0 are struck out (Humanity, Twin Humanities, Elizabeth's Mushroom, the
+  orb itself); the Silver Pendant and the Black Separation Crystal are available. LIVE.
+- Whether item 116 can be obtained in a normal game: OPEN.
+
+## 4. Using, dropping, ordering (all LIVE)
+
+- **Use** closes the whole menu. Items with a question show it in a small box at the bottom. The cursor starts on YES
+  from the menu and on NO from a quick slot, except the Black Separation Crystal, which starts on NO from the menu too. Circle there closes everything.
+- **Drop** asks "Drop item. Specify quantity." from 01, OK / CANCEL, starting on CANCEL. The inventory stays open. It
+  leaves a real pickup on the ground.
+- **Change Order**: pick an item, then its new place. **Reset Order**: asks first, starting on CANCEL.
+
+## 5. What the menu remembers (all LIVE)
+
+| Action | What is kept |
+|---|---|
+| Changing tab inside the inventory | Each tab keeps its cursor and scroll position |
+| Circle back to the bar | The bar stays on that screen's icon; the screen itself is reset |
+| L1 / R1 to another screen and back | The screen is reset (checked on Equipment) |
+| Closing the menu (Start) | Nothing |
+| Using an item, which closes the menu | Nothing |
+| Dropping an item | The inventory stays open at the same row; if the item is gone, the next one moves up into it |
+
+Reset means: the bar on Inventory, the inventory on its first tab and first item, Equipment on the first right hand slot.
+So the first rows shown after opening the menu are always the same ones.
+
+## 6. Moving the cursor (all LIVE)
+
+| Button | Bar | Inventory | Equipment | Status, System |
+|---|---|---|---|---|
+| D-pad left / right | next icon | next tab | next slot | - |
+| D-pad up / down | - | next row | next row of slots | next entry |
+| L1 / R1 | next icon | next screen | next screen | next screen |
+| L2 / R2 | - | four rows | four rows in the pick list | - |
+| Triangle | - | next status page (of 3) | next status page | - |
+| Square | - | detail page | unequip | - |
+
+- The four screens go round: Inventory, Equipment, Status, System, Inventory. Each opens reset (section 5).
+- A press at the end wraps to the other end: bar, tabs, lists, slots across and up / down. A held button stops there.
+- Held d-pad, L2 and R2 repeat: first after 0.3 s, then every 1/6 s, after 2 s about 30 a second. L1 / R1 do not.
+- L2 / R2 move the whole window four rows, the cursor staying on its row; they stop at the ends and never wrap.
+- The slots of the three Equipment rows do not line up. Up / down goes to the slot nearest across; between two equally
+  near ones, the right one (the third quick item slot goes down to the first bolt slot).
+
+## 7. Equipment (all LIVE)
+
+- Equipped items carry a red seal in lists. The pick list opens on the equipped item. There is no "Remove" row.
+- Square unequips. An empty hand reads "Fists".
+- The Ring of Favor and Protection (`isEquipOutBrake`, the only one) asks "This ring breaks when removed. OK to unequip
+  this ring?", starting on CANCEL, both when removed and when swapped.
+- Detail pages compare with what is equipped: better in blue, worse in red, unmet requirements in red. Weapons, armour,
+  ammunition and spells each have their own layout; goods, key items and rings show text.
+
+## 8. Bonfire (all LIVE)
+
+Full order: Leave, Level Up, Reinforce Weapon, Reinforce Armor, Repair Equipment, Attune Magic, Access Bottomless Box,
+Warp, Kindle, Reverse Hollowing. Some entries need a key item (smithboxes, Repairbox, Bottomless Box, Lordvessel). The
+cursor returns to Leave after a submenu.
+
+- **Reinforce**: before and after values, souls and materials held / needed, unaffordable rows dimmed, Square for the
+  full sheet, confirmation starting on CANCEL.
+- **Repair**: only damaged items, cost per row, confirmation starting on CANCEL.
+- **Attune Magic**: the slots on top, pick a slot then a spell, Square removes.
+- **Bottomless Box**: eight tabs, Held and Storage columns; the key item and spell tabs are empty.
+- **Warp**: a list of bonfires, confirmation starting on OK.
+
+## 9. How the port does it
+
+DSR keeps every menu texture, icon and text in memory. The PS2 cannot, and does not need to: what a menu shows next is
+nearly always one of a few things, because it always opens at the same place (section 5) and moves a row or a tab at a
+time.
+
+- **Cards.** Everything a row shows of an item (stats, name, help line, 32 x 32 icon in 16 colours) is one 704 B record
+  on the disc (`cards.bin`). 64 are in memory (44 KB): what is worn always, then what is on the screen, then what the
+  next presses can reach. Rows next to each other in a list are next to each other on the disc.
+- **Layouts and art.** The bar's file stays in memory (36 KB), so the bar shows in the frame Start is pressed. Behind it
+  the four screens' layouts and their one shared texture are read; going between screens then loads nothing. Choosing a
+  screen 4 frames after Start waits 11 frames, from about half a second on none.
+- **Video memory** is borrowed from the map: 40 KB for the bar, 312 KB once a full screen has been open.
+
+Measured in PCSX2, 2026-12-28, running about 25 m through the start of the Undead Burg with its hollows awake:
+
+| | Frame rate | Map batches not drawn | Map read from the disc |
+|---|---|---|---|
+| No menu | 29.7 | 0 | 4.6 MB |
+| Bar open | 29.6 | 0 | - |
+| Equipment open | 29.5 | 0 | 4.5 MB |
+| Every weapon in the inventory, the list held at full speed | 29.8 | 0 | 4.2 MB, 18 icons late |
+
+With a full screen open some map textures are drawn a level softer; the screen covers nearly all of them.
+
+## 10. Where the port differs
+
+| DSR | Port | Debt |
+|---|---|---|
+| Rules of section 2 | Use and Drop only, nothing struck out; equipped items can be dropped | menu-10 |
+| Drop asks how many and leaves a pickup | Deletes one | menu-10 |
+| Some items ask before use | None does | menu-10 |
+| Change Order / Reset Order | Missing | menu-2 |
+| Seal, Square to unequip, comparison colours, a detail page per kind | Missing; a "(Remove)" row instead | menu-9 |
+| Current durability, base attack in lists | Always full durability, total attack | menu-9 |
+| Gesture icons | Not exported | menu-9 |
+| The bonfire entries of section 8 | Not all present | menu-11 |
+
+## Not looked at
+
+Shops, NPC dialogue, the title screen, character creation, online play.

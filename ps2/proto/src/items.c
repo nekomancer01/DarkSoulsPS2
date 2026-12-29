@@ -12,34 +12,34 @@
 
 typedef struct { u32 row; u16 max; u8 type, flags; } Goods;
 typedef struct { u32 row; u16 max, pad; } Ammo;
+typedef struct { u32 id, card : 11, order : 11, tab : 3, slots : 5; } Idx;
 
-static Pack mp;               /* menu.pak, kept open for the raw entries (desc.bin, icons.bin) */
-static int mp_open;
+static Pack mp;               /* menu.pak, kept open for the raw entries (cards.bin) */
 static unsigned char *core;   /* items.bin */
 static const Goods *goods;
 static const Ammo *ammo;
-static int ngoods, nammo;
-static const ItemWeapon *wepn;  /* items.bin WEPN (optional): per base weapon row, sorted */
+static int ngoods, nammo, nidx, nrein;
+static const ItemWeapon *wepn;  /* items.bin WEPN: per base weapon row, sorted */
 static int nwepn;
-static unsigned desc_off, icons_off, icons_size;
-static unsigned char *icon_head; /* icons.bin's first bytes: its header and id table (icon_ids points into it) */
-static const u16 *icon_ids;   /* icons.bin's IDS chunk */
-static const u32 *icon_map;   /* items.bin: (u32 item id, u16 icon, u16 0) sorted by id */
-static int nicon_map;
-static int nicons, icon_bytes, icon_size, icons_data;
+static const Idx *idx;        /* items.bin IDX: every item, sorted by id */
+static const ItemReinforce *rein;
 
-/* itemx.bin while a menu is open */
-static PackJob xjob;
-static int xstate;            /* 0 none, 1 loading, 2 loaded, -1 failed */
-static unsigned char *xbuf;
-static unsigned xalloc;
-static void (*xrelease)(void *, unsigned);
-static const ItemRow *xrows;
-static const ItemReinforce *xrein;
-static const char *xnames;
-static int nx, nrein;
-
-static int reading;           /* the shared async slot (pack.c) carries this file's read */
+/* The cards in memory: whatever the player wears, what the menus show and are about to show (item_want), the rest by
+ * age. Whoever needs an item asks (item_row, item_cell) and gets NULL until its card is here; items_step turns a
+ * frame's asks into disc reads. */
+static ItemCard card[ITEM_CELLS] __attribute__((aligned(64)));
+static struct { s16 c; u8 state; unsigned last, gen; } cell[ITEM_CELLS];  /* card number; 0 empty, 1 reading, 2 here */
+static unsigned clock_, gens;
+static unsigned cards_off;    /* card 0's file offset in menu.pak, 0 without cards.bin */
+static int ncards, fails;
+#define WANTS 96
+static struct { s16 c; u8 now; } want[WANTS];  /* asked for since the last step; now: drawn this frame */
+static int nwant;
+/* A read is one run of the disc over neighbours in list order, the cards between them read and dropped: about 35 ms a
+ * request plus the seek whether it carries 1 card or 32 KB (PCSX2, 2026-12-28) */
+#define READS 3
+#define SPAN (32 * 1024 / (int)sizeof(ItemCard))
+static struct { int tk, n; unsigned bytes; u8 k[PACK_SEGS]; } rd[READS];
 
 /* bytes [0, n) of a raw entry at offset off into dst (64-byte aligned, n a multiple of 64) */
 static int read_head(unsigned off, void *dst, unsigned n)
@@ -60,59 +60,39 @@ int items_init(void)
         printf("items: no menu.pak\n");
         return 0;
     }
-    mp_open = 1;
-    unsigned size, n1, n2, n3;
+    unsigned size, n1, n2, n3, n4 = 0, n5 = 0;
     core = pack_load_static(&mp, "items.bin", &size);  /* boot lifetime (src/mem.h) */
     ChunkFile f;  /* items.bin: chunk file 'ITEM' (tools/export_items.py), read in place */
     if (chunk_open(&f, core, size, CHUNK_ID('I', 'T', 'E', 'M'), "items.bin")) {
         goods = chunk_get(&f, CHUNK_ID('G', 'O', 'O', 'D'), 1, &n1);
         ammo = chunk_get(&f, CHUNK_ID('A', 'M', 'M', 'O'), 1, &n2);
-        icon_map = chunk_get(&f, CHUNK_ID('I', 'C', 'M', 'P'), 1, &n3);
-        unsigned n4 = 0;
-        wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 3, &n4);  /* (older items.bin: none) */
-        nwepn = wepn ? n4 / sizeof(ItemWeapon) : 0;
+        idx = chunk_get(&f, CHUNK_ID('I', 'D', 'X', ' '), 2, &n3);
+        rein = chunk_get(&f, CHUNK_ID('R', 'E', 'I', 'N'), 1, &n5);
+        wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 3, &n4);
     }
-    if (!core || !goods || !ammo || !icon_map) {
+    if (!core || !goods || !ammo || !idx || !rein || !wepn) {
         printf("items: items.bin missing or bad\n");
         mem_release(core), core = 0;
-        goods = 0, ammo = 0, icon_map = 0;
+        goods = 0, ammo = 0, idx = 0, rein = 0, wepn = 0;
         return 0;
     }
-    ngoods = n1 / sizeof(Goods), nammo = n2 / sizeof(Ammo), nicon_map = n3 / 8;
-    unsigned dsize;
-    static u32 dh[16] __attribute__((aligned(64)));
-    if (!pack_entry_raw(&mp, "desc.bin", &desc_off, &dsize))
-        printf("items: desc.bin not stored raw\n");
-    else if (read_head(desc_off, dh, 64)) {  /* desc.bin 'DESC': the TEXT payload's offset; texts are read from it */
-        const void *t = chunk_open_part(&f, dh, 64, dsize, CHUNK_ID('D', 'E', 'S', 'C'), "desc.bin") ?
-                        chunk_get(&f, CHUNK_ID('T', 'E', 'X', 'T'), 1, NULL) : NULL;
-        desc_off = t ? desc_off + chunk_offset(&f, t) : 0;
-    } else
-        desc_off = 0;
-    if (pack_entry_raw(&mp, "icons.bin", &icons_off, &icons_size)) {
-        /* icons.bin 'ICON': the header and IHDR first, then the head again with the IDS table and CELL's header */
-        static u32 ih[16] __attribute__((aligned(64)));
-        const u32 *ihdr = NULL;
-        if (read_head(icons_off, ih, 64) && chunk_open_part(&f, ih, 64, icons_size, CHUNK_ID('I', 'C', 'O', 'N'), "icons.bin"))
-            ihdr = chunk_get(&f, CHUNK_ID('I', 'H', 'D', 'R'), 1, NULL);
-        unsigned hb = ihdr ? (64 + ihdr[0] * 2 + 64 + 63) & ~63u : 0, idb;
-        if (hb > icons_size)
-            hb = (icons_size + 63) & ~63u;
-        icon_head = hb ? memalign(64, hb) : NULL;
-        const void *cell;
-        if (icon_head && read_head(icons_off, icon_head, hb) &&
-            chunk_open_part(&f, icon_head, hb, icons_size, CHUNK_ID('I', 'C', 'O', 'N'), "icons.bin") &&
-            (icon_ids = chunk_get(&f, CHUNK_ID('I', 'D', 'S', ' '), 1, &idb)) &&
-            (cell = chunk_get(&f, CHUNK_ID('C', 'E', 'L', 'L'), 1, NULL)) && idb == 2 * ihdr[0]) {
-            nicons = ihdr[0], icon_bytes = ihdr[1], icon_size = ihdr[2];
-            icons_data = (int)chunk_offset(&f, cell);
-        } else {  /* (a silent 0 here hid every item icon for a day: say why) */
-            printf("items: icons.bin unreadable: no item icons\n");
-            free(icon_head), icon_head = NULL, icon_ids = NULL, nicons = 0;
-        }
+    ngoods = n1 / sizeof(Goods), nammo = n2 / sizeof(Ammo), nidx = n3 / sizeof(Idx);
+    nwepn = n4 / sizeof(ItemWeapon), nrein = n5 / sizeof(ItemReinforce);
+    for (int k = 0; k < ITEM_CELLS; k++)
+        cell[k].c = -1;
+    static u32 ch[32] __attribute__((aligned(64)));  /* cards.bin 'CARD': its header, CHDR and CARD's place */
+    unsigned off, csize;
+    if (pack_entry_raw(&mp, "cards.bin", &off, &csize) && read_head(off, ch, sizeof ch) &&
+        chunk_open_part(&f, ch, sizeof ch, csize, CHUNK_ID('C', 'A', 'R', 'D'), "cards.bin")) {
+        const u32 *h = chunk_get(&f, CHUNK_ID('C', 'H', 'D', 'R'), 1, NULL);
+        const void *c = chunk_get(&f, CHUNK_ID('C', 'A', 'R', 'D'), 1, NULL);
+        if (h && c && h[1] == sizeof(ItemCard) && h[2] == ITEM_ICON)
+            ncards = h[0], cards_off = off + chunk_offset(&f, c);
     }
-    printf("items: %d goods, %d ammo rows, %d icons (%d B each), resident %d B\n", ngoods, nammo, nicons, icon_bytes,
-           (int)size + (nicons * 2 + 63) / 64 * 64);
+    if (!cards_off)
+        printf("TEST error: items: cards.bin unreadable: no names, stats or icons\n");
+    printf("items: %d goods, %d ammo rows, %d cards (%d B each, %d KB kept), resident %d B\n", ngoods, nammo, ncards,
+           (int)sizeof(ItemCard), (int)(sizeof card >> 10), (int)size);
     return 1;
 }
 
@@ -211,76 +191,208 @@ int item_tab(u32 id)
     }
 }
 
-static void *(*xget_fn)(unsigned);
-static void *xget(unsigned n)
+static const Idx *find_idx(u32 id)
 {
-    void *p = xget_fn(n);
-    if (p)
-        xalloc = n;
-    return p;
-}
-
-int items_detail_step(void *(*alloc)(unsigned), void (*release)(void *, unsigned))
-{
-    if (xstate == 2 || xstate == -1)
-        return xstate == 2 ? 1 : -1;
-    if (!mp_open)
-        return xstate = -1;
-    if (!xstate) {
-        xget_fn = alloc, xrelease = release;
-        pack_job_start(&xjob, PACK_ROOT "menu.pak", "itemx.bin", xget, release);
-        xstate = 1;
-    }
-    int r = pack_job_step(&xjob);
-    if (!r)
-        return 0;
-    if (r < 0)
-        return xstate = -1;
-    xbuf = xjob.out;
-    ChunkFile f;  /* itemx.bin: chunk file 'ITMX', read in place */
-    unsigned n1, n2, n3;
-    if (chunk_open(&f, xbuf, xjob.raw, CHUNK_ID('I', 'T', 'M', 'X'), "itemx.bin")) {
-        xrows = chunk_get(&f, CHUNK_ID('R', 'O', 'W', 'S'), 1, &n1);
-        xrein = chunk_get(&f, CHUNK_ID('R', 'E', 'I', 'N'), 1, &n2);
-        xnames = chunk_get(&f, CHUNK_ID('N', 'A', 'M', 'E'), 1, &n3);
-    }
-    if (!xrows || !xrein || !xnames || n1 % sizeof(ItemRow)) {
-        printf("items: itemx.bin bad\n");
-        release(xbuf, xalloc), xbuf = 0, xrows = 0;
-        return xstate = -1;
-    }
-    nx = n1 / sizeof(ItemRow), nrein = n2 / sizeof(ItemReinforce);
-    xstate = 2;
-    return 1;
-}
-
-void items_detail_free(void)
-{
-    if (xstate == 1)
-        pack_job_cancel(&xjob);
-    if (xbuf && xrelease)
-        xrelease(xbuf, xalloc);
-    xbuf = 0, xrows = 0, nx = 0, xstate = 0;
-}
-
-int items_detail_ready(void) { return xstate == 2; }
-
-const ItemRow *item_row(u32 id)
-{
-    if (xstate != 2)
-        return 0;
-    u32 key = ITEM_BASE(id);
-    int lo = 0, hi = nx - 1;
+    id = ITEM_BASE(id);  /* a weapon's reinforcement level shares the base row */
+    int lo = 0, hi = nidx - 1;
     while (lo <= hi) {
         int m = (lo + hi) / 2;
-        if (xrows[m].id == key)
-            return &xrows[m];
-        if (xrows[m].id < key)
+        if (idx[m].id == id)
+            return &idx[m];
+        if (idx[m].id < id)
             lo = m + 1;
         else
             hi = m - 1;
     }
     return 0;
+}
+
+int item_order(u32 id)
+{
+    const Idx *x = find_idx(id);
+    return x ? (int)x->order : 0x7FFF;
+}
+
+int item_slots(u32 id)
+{
+    const Idx *x = find_idx(id);
+    return x ? (int)x->slots : -1;
+}
+
+static int cell_of(int c)
+{
+    for (int k = 0; k < ITEM_CELLS; k++)
+        if (cell[k].c == c)
+            return k;
+    return -1;
+}
+
+/* the cell that holds id's card, touched; else -1 with the card asked for */
+static int ask(u32 id, int now)
+{
+    const Idx *x = find_idx(id);
+    if (!x || !cards_off || x->card >= ncards)
+        return -1;
+    const int k = cell_of(x->card);
+    if (k >= 0) {
+        cell[k].last = clock_;
+        return cell[k].state == 2 ? k : -1;
+    }
+    int i = 0;
+    while (i < nwant && want[i].c != x->card)
+        i++;
+    if (i == nwant) {
+        if (nwant == WANTS)
+            return -1;
+        want[nwant].c = x->card, want[nwant++].now = 0;
+    }
+    want[i].now |= now;
+    return -1;
+}
+
+int item_want(u32 id) { return ask(id, 0) >= 0 || !find_idx(id); }
+
+const ItemRow *item_row(u32 id)
+{
+    const int k = ask(id, 1);
+    return k >= 0 ? &card[k].r : 0;
+}
+
+int item_cell(u32 id) { return ask(id, 1); }
+
+const ItemCard *item_cell_card(int k, unsigned *gen)
+{
+    if (k < 0 || k >= ITEM_CELLS || cell[k].state != 2)
+        return 0;
+    *gen = cell[k].gen;
+    return &card[k];
+}
+
+/* a cell to read into: an empty one, else the longest unused; none that was asked for since the last step */
+static int victim(void)
+{
+    int best = -1;
+    for (int k = 0; k < ITEM_CELLS; k++) {
+        if (cell[k].state == 1 || (cell[k].state == 2 && cell[k].last + 1 >= clock_))
+            continue;
+        if (!cell[k].state)
+            return k;
+        if (best < 0 || cell[k].last < cell[best].last)
+            best = k;
+    }
+    return best;
+}
+
+/* One read: the most urgent card asked for and its neighbours, as far as a run and its segments go. 0: nothing to do */
+static int read_start(int r)
+{
+    int p = -1;
+    for (int i = 0; i < nwant && (p < 0 || !want[p].now); i++)
+        if (cell_of(want[i].c) < 0 && (p < 0 || want[i].now))
+            p = i;
+    if (p < 0)
+        return 0;
+    const int first = want[p].now;
+    for (int i = 0; i < READS && !first; i++)  /* ahead of need: one read at a time, the asks of its wait go in the next */
+        if (rd[i].tk)
+            return 0;
+    int take[PACK_SEGS], n = 1, segs = 1, lo = want[p].c, hi = lo;
+    take[0] = lo;
+    for (;;) {  /* the nearest card asked for on either side */
+        int best = -1, bd = SPAN;
+        for (int i = 0; i < nwant; i++) {
+            const int c = want[i].c, d = c < lo ? lo - c : c > hi ? c - hi : SPAN;
+            if (d < bd && cell_of(c) < 0)
+                bd = d, best = c;
+        }
+        if (best < 0 || (best > hi ? best - lo : hi - best) >= SPAN || segs + (bd > 1 ? 2 : 1) > PACK_SEGS)
+            break;
+        segs += bd > 1 ? 2 : 1;
+        if (best > hi)
+            take[n++] = hi = best;
+        else {
+            memmove(take + 1, take, n++ * sizeof *take);
+            take[0] = lo = best;
+        }
+    }
+    PackSeg seg[PACK_SEGS];
+    int ns = 0, m = 0;
+    for (int i = 0; i < n; i++) {
+        const int k = victim();
+        if (k < 0)
+            break;  /* (the ones placed so far still make a run) */
+        if (i && take[i] > take[i - 1] + 1)
+            seg[ns++] = (PackSeg){NULL, (take[i] - take[i - 1] - 1) * sizeof(ItemCard)};
+        cell[k].c = take[i], cell[k].state = 1, cell[k].last = clock_;
+        rd[r].k[m++] = k;
+        seg[ns++] = (PackSeg){&card[k], sizeof(ItemCard)};
+    }
+    if (!m)
+        return 0;
+    rd[r].n = m, rd[r].bytes = (take[m - 1] - lo + 1) * sizeof(ItemCard);
+    rd[r].tk = pack_req_readv(&mp, cards_off + lo * sizeof(ItemCard), seg, ns, 1);  /* before the map's: with it streaming, those took 24 to 127 frames, these 4 to 7 (Burg, 2026-12-28) */
+    if (rd[r].tk > 0)
+        return 1;
+    rd[r].tk = 0;  /* every request slot taken: next frame */
+    for (int i = 0; i < m; i++)
+        cell[rd[r].k[i]].c = -1, cell[rd[r].k[i]].state = 0;
+    return 0;
+}
+
+static void read_collect(int r)
+{
+    int got;
+    if (!rd[r].tk || !pack_req_done(rd[r].tk, &got))
+        return;
+    rd[r].tk = 0;
+    const int good = got == (int)rd[r].bytes;
+    if (!good && !fails++)
+        printf("TEST error: items: cards.bin read %d of %u B\n", got, rd[r].bytes);
+    for (int i = 0; i < rd[r].n; i++) {
+        const int k = rd[r].k[i];
+        InvalidDCache(&card[k], (char *)&card[k + 1] - 1);
+        if (good)
+            cell[k].state = 2, cell[k].gen = ++gens;
+        else
+            cell[k].state = 0, cell[k].c = -1;
+    }
+}
+
+/* what the player wears (chrstat.c reads it, the Equipment screen opens on it) stays in memory */
+static int equipped(void)
+{
+    int n = ask(ITEM_WEAPON | ITEM_FISTS, 0) < 0;
+    for (int s = 0; s < EQ_SLOTS; s++) {
+        u32 id = equip_item(s);
+        if (id)
+            n += ask(id, 0) < 0 && find_idx(id);
+        if (id == (ITEM_GOODS | ESTUS_ID))
+            n += ask(id + 1, 0) < 0;
+    }
+    return cards_off ? n : 0;
+}
+
+void items_step(void)
+{
+    clock_++;
+    for (int r = 0; r < READS; r++)
+        read_collect(r);
+    equipped();
+    for (int r = 0; r < READS; r++)
+        if (!rd[r].tk && !read_start(r))
+            break;
+    nwant = 0;
+}
+
+int items_equipped(void) { return !equipped(); }
+
+int items_wait(u32 id)
+{
+    while (fails < 4 && (id ? ask(id, 1) < 0 && find_idx(id) && cards_off : !items_equipped())) {
+        items_step();
+        pack_pump();
+    }
+    return id ? ask(id, 1) >= 0 : items_equipped();
 }
 
 const ItemReinforce *item_reinforce(int type, int level)
@@ -289,9 +401,9 @@ const ItemReinforce *item_reinforce(int type, int level)
     int lo = 0, hi = nrein - 1;
     while (lo <= hi) {
         int m = (lo + hi) / 2;
-        if (xrein[m].id == key)
-            return &xrein[m];
-        if (xrein[m].id < key)
+        if (rein[m].id == key)
+            return &rein[m];
+        if (rein[m].id < key)
             lo = m + 1;
         else
             hi = m - 1;
@@ -301,111 +413,16 @@ const ItemReinforce *item_reinforce(int type, int level)
 
 const char *item_name(u32 id, char *buf, int n)
 {
-    const ItemRow *r = item_row(id);
-    if (!r) {
-        snprintf(buf, n, "%s", "");
-        return buf;
-    }
-    int lv = ITEM_LEVEL(id);
-    if (lv)
-        snprintf(buf, n, "%s+%d", xnames + r->name, lv);
+    const int k = ask(id, 1);
+    if (k >= 0 && ITEM_LEVEL(id))
+        snprintf(buf, n, "%s+%d", card[k].text, ITEM_LEVEL(id));
     else
-        snprintf(buf, n, "%s", xnames + r->name);
+        snprintf(buf, n, "%s", k >= 0 ? card[k].text : "");
     return buf;
 }
 
-/* desc.bin text of one row: a background read of the help line + description (both NUL-terminated) */
-static char *text_dst;
-static int text_bytes, text_help, text_state;  /* state 0 idle, 1 reading, 2 done, -1 failed */
-
-int item_text_request(u32 id, char *buf, int n)
+const char *item_help(u32 id)
 {
-    const ItemRow *r = item_row(id);
-    if (!r || !desc_off)
-        return -1;
-    int bytes = r->help_len + r->desc_len;
-    if (bytes > n || bytes <= 0)
-        return -1;
-    if (reading || !pack_read_async(&mp, desc_off + r->text, buf, bytes))
-        return 0;
-    reading = 1;
-    text_dst = buf, text_bytes = bytes, text_help = r->help_len, text_state = 1;
-    return 1;
-}
-
-int item_text_done(int *desc)
-{
-    if (text_state != 1)
-        return text_state == 2 ? 1 : text_state;
-    int r;
-    if (reading != 1 || !pack_async_done(&r))
-        return 0;
-    reading = 0;
-    InvalidDCache(text_dst, text_dst + text_bytes - 1);
-    text_state = r == text_bytes ? 2 : -1;
-    text_dst[text_bytes - 1] = 0;
-    *desc = text_help;
-    return text_state == 2 ? 1 : -1;
-}
-
-int item_icon_of(u32 id)
-{
-    id = ITEM_BASE(id);  /* a weapon's reinforcement level shares the base row's icon */
-    int lo = 0, hi = nicon_map - 1;
-    while (lo <= hi) {
-        int m = (lo + hi) / 2;
-        if (icon_map[2 * m] == id)
-            return (int)(icon_map[2 * m + 1] & 0xFFFF);
-        if (icon_map[2 * m] < id)
-            lo = m + 1;
-        else
-            hi = m - 1;
-    }
-    return -1;
-}
-
-int item_icon_index(int icon)
-{
-    int lo = 0, hi = nicons - 1;
-    while (lo <= hi) {
-        int m = (lo + hi) / 2;
-        if (icon_ids[m] == icon)
-            return m;
-        if (icon_ids[m] < icon)
-            lo = m + 1;
-        else
-            hi = m - 1;
-    }
-    return -1;
-}
-
-int item_icon_bytes(void) { return icon_bytes; }
-int item_icon_size(void) { return icon_size; }
-
-static void *icon_dst;
-int item_icon_read(int k, void *dst)
-{
-    /* a help-text read left behind by a menu closed mid-read (items_detail_free: nobody polls item_text_done any
-     * more) still holds the slot: collect it here so the HUD's icons are not locked out until the menu reopens.
-     * Its buffer is the menu's static one, so the late write is harmless; the reopened menu sees it failed. */
-    int r;
-    if (reading == 1 && xstate != 2 && pack_async_done(&r))
-        reading = 0, text_state = -1;
-    if (k < 0 || k >= nicons || reading)
-        return 0;
-    if (!pack_read_async(&mp, icons_off + icons_data + k * icon_bytes, dst, icon_bytes))
-        return 0;
-    reading = 2;
-    icon_dst = dst;
-    return 1;
-}
-
-int item_icon_done(void)
-{
-    int r;
-    if (reading != 2 || !pack_async_done(&r))
-        return 0;
-    reading = 0;
-    InvalidDCache(icon_dst, (char *)icon_dst + icon_bytes - 1);
-    return r == icon_bytes ? 1 : -1;
+    const int k = ask(id, 1);
+    return k >= 0 ? card[k].text + card[k].r.help_at : "";
 }

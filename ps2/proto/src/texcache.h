@@ -65,6 +65,7 @@ int tc_mip(int tex, const GSTEXTURE *t, float st_k, u64 *miptbp1, int *k);
  * phase (after the last frame's vu1_wait, before map_draw): nothing in flight then reads the lent range. Asking again
  * while lent returns the same range if it is big enough, else 0 (tc_unpin first). */
 u32 tc_pin(int bytes);
+u32 tc_pin_more(int bytes);  /* the borrower takes more: what it has stays at the end of the new range, untouched */
 void tc_unpin(void);
 /* End of the map's batches (stats) */
 void tc_end(void);

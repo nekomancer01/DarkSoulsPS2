@@ -158,11 +158,11 @@ int drb_child(int parent, const char *name) { (void)parent, (void)name; return -
 void drb_close(void) { drb_open_name[0] = 0; }
 void drb_draw(int node, float dx, float dy, int alpha, DrbTextFn fn, void *ctx) { (void)node, (void)dx, (void)dy, (void)alpha, (void)fn, (void)ctx; }
 int drb_find(int root, const char *path) { (void)root, (void)path; return -1; }
-int drb_icon(int icon, float x, float y, float w, float h, int alpha) { (void)icon, (void)x, (void)y, (void)w, (void)h, (void)alpha; return 0; }
+int drb_icon(u32 id, float x, float y, float w, float h, int alpha) { (void)id, (void)x, (void)y, (void)w, (void)h, (void)alpha; return 0; }
 const DrbNode *drb_node(int i) { (void)i; return NULL; }
-void drb_open(const char *screen, int rows)
+void drb_open(const char *screen)
 {
-    (void)rows, LAB_COUNT("drb_open (dialog screen: ready at once, nothing drawn)");
+    LAB_COUNT("drb_open (dialog screen: ready at once, nothing drawn)");
     snprintf(drb_open_name, sizeof drb_open_name, "%s", screen);
 }
 int drb_ready(void) { return drb_open_name[0] != 0; }

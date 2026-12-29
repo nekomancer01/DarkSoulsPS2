@@ -19,6 +19,7 @@
  *   circle 0|1              Circle held / released; r1: one R1 press
  *   pad b [b ...]           one press of pad buttons (start select cross circle square triangle up down left right
  *                           l1 r1 l2 r2) on the next frame, as main.c's pressed mask: Start menu, bonfire menu
+ *   padhold [b ...]         those buttons go down and stay down for the menus, until the next padhold (none: all up)
  *   tape FILE [cam]         one recorded Input per frame from FILE (option record's trace format, frame.c; word 6
  *                           bits 9-11: Cross / Start / Select presses, which only converters write); cam: each
  *                           frame's camera yaw / pitch from the tape too (the right stick ignored). The left stick
@@ -38,7 +39,7 @@
  *   souls n / item id n     set souls / add n of an item (id with category bits, progress.h ITEM_*, e.g. 0x400000C8)
  *   stat NAME n / equip SLOT id   set a stat (vit att end str dex res int fai) / an equip slot (progress.h EQ_* order,
  *                           param row id, -1 empty); both recompute chrstat as a level-up / equipment change does
- *                           (the script waits while itemx.bin is read, a step per frame; then "TEST stat HP ...")
+ *                           (the script waits while the items' cards are read; then "TEST stat HP ...")
  *   check flag id v | flags first last count | souls n | item id n | loaded 0|1 | near x y z r
  *                           "TEST check ... ok", or "TEST error check ..." (fails the run); near: the player within
  *                           r m of (x, y, z), so a walked route (approach gives up silently) really got there
@@ -99,6 +100,7 @@ int test_cam_held(void);  /* the script sets the camera each frame (cam, approac
 int test_input(Input *in, Player *pl, float *cam_yaw, float *cam_pitch, float dt, int demo);
 /* Buttons the script pressed ("pad") since the last call, as libpad PAD_* bits (main.c ORs them into its pressed mask) */
 unsigned short test_pad(void);
+unsigned short test_pad_held(void);  /* the ones a "padhold" keeps down */
 /* Compile-time check builds (make EE_DBGINFOFLAGS=-D..., notes/PORTING.md): fixed input and camera that replace the
  * script / pad. All are no-ops in a plain build.
  *   COL_TEST=n          collision / movement runs from the spawn (wall slide, ledge drops, stairs, plunge, R1 on the dummy)

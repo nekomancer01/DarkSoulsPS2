@@ -10,7 +10,7 @@
 #include "hud.h"
 
 /* pickup.c's item-get dialog (menu.drb F25) */
-static inline void ui_req_dialog_open(const char *screen, int rows) { frame_ui_request(), drb_open(screen, rows); }
+static inline void ui_req_dialog_open(const char *screen) { frame_ui_request(), drb_open(screen); }
 static inline int ui_req_dialog_step(void) { return frame_ui_request(), drb_step(); }
 static inline void ui_req_dialog_close(void) { frame_ui_request(), drb_close(); }
 /* event.c: the boss's health bar (EMEVD) */

@@ -11,6 +11,7 @@ typedef struct Input {
     float cx, cy;      /* right stick */
     int r1;            /* R1 pressed this frame */
     int circle;        /* Circle held */
+    int circle_used;   /* ... from a press a menu took (menu_filter_input): it can dash, not roll or step */
     /* held this frame (presses are found against the previous frame in player.c): R1, R2, L1, L2 */
     int r1_held, r2_held, l1_held, l2_held;
     int r3;            /* R3 pressed this frame: lock-on toggle */

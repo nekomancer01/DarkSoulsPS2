@@ -169,14 +169,14 @@ int equip_fits(int slot, u32 id)
 {
     if (slot < 0 || slot >= EQ_SLOTS || ITEM_CAT(id) != slot_cat(slot))
         return 0;
-    const ItemRow *r = item_row(id);
-    if (r) {
+    const int x1 = item_slots(id);
+    if (x1 >= 0) {
         switch (slot) {
-        case EQ_WEP_L1: case EQ_WEP_L2: if (!(r->x1 & WS_LEFT)) return 0; break;
-        case EQ_WEP_R1: case EQ_WEP_R2: if (!(r->x1 & WS_RIGHT)) return 0; break;
-        case EQ_ARROW: case EQ_ARROW2: if (!(r->x1 & WS_ARROW)) return 0; break;
-        case EQ_BOLT: case EQ_BOLT2: if (!(r->x1 & WS_BOLT)) return 0; break;
-        case EQ_HELM: case EQ_ARMOR: case EQ_GAUNT: case EQ_LEG: if (r->x1 != slot - EQ_HELM) return 0; break;
+        case EQ_WEP_L1: case EQ_WEP_L2: if (!(x1 & WS_LEFT)) return 0; break;
+        case EQ_WEP_R1: case EQ_WEP_R2: if (!(x1 & WS_RIGHT)) return 0; break;
+        case EQ_ARROW: case EQ_ARROW2: if (!(x1 & WS_ARROW)) return 0; break;
+        case EQ_BOLT: case EQ_BOLT2: if (!(x1 & WS_BOLT)) return 0; break;
+        case EQ_HELM: case EQ_ARMOR: case EQ_GAUNT: case EQ_LEG: if (x1 != slot - EQ_HELM) return 0; break;
         default: break;
         }
     }

@@ -34,6 +34,8 @@ void event_flush(void);
 void event_update(Player *pl, float dt);
 /* The action button went down this frame (pad Cross / test "ev action") */
 void event_action(void);
+/* ... and a menu took the press */
+void event_action_cancel(void);
 /* Push a vertical capsule (feet pos, radius r, height h) out of the enabled object colliders; 1 if it touched one */
 int event_push_player(float pos[3], float r, float h);
 /* Bonfire rest (src/ev_misc.c bonfires, A4 later): the temporary flags of every area are cleared, Restart-on-rest

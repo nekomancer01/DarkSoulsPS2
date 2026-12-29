@@ -74,6 +74,7 @@ static inline u64 gs_blt(u32 sbp, int sbw, int spsm, u32 dbp, int dbw, int dpsm)
     return GS_SETREG_BITBLTBUF(sbp, sbw, spsm, dbp, dbw, dpsm);
 }
 #define GS_TRXPOS_0 (GS_SETREG_TRXPOS(0, 0, 0, 0, 0))
+static inline u64 gs_trxpos(int x, int y) { return GS_SETREG_TRXPOS(0, 0, x, y, 0); }  /* a part of a texture */
 static inline u64 gs_trxreg(int w, int h) { return GS_SETREG_TRXREG(w, h); }
 #define GS_TRXDIR_HOST (GS_SETREG_TRXDIR(0))   /* host -> local (upload) */
 #define GS_TRXDIR_LOCAL (GS_SETREG_TRXDIR(2))  /* local -> local (copy) */

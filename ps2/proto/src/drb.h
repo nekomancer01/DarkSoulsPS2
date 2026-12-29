@@ -1,7 +1,8 @@
-/* DSR menu screens from menu.drb (tools/export_screens.py scr_<name>.bin in menu.pak): one screen at a time, its
- * dialog tree at DSR's own layout (640x448), its sprite atlas and an item icon cache in VRAM lent by the map texture
- * pool while it is open (texcache.c tc_pin), its memory from the near-cell arena (mapstream_alloc). menu.c drives the
- * screens; this file loads, uploads and draws them. Text uses the HUD font (hud.c). */
+/* DSR menu screens from menu.drb (tools/export_screens.py scr_<name>.bin in menu.pak): one shown at a time, its dialog
+ * tree at DSR's own layout (640x448). The Start menu's screens share their art, in VRAM lent by the map texture pool
+ * while the menu is open (texcache.c tc_pin), with a sheet of item icons; they are read behind the icon bar, so that
+ * going to any of them takes no wait. Memory from the near-cell arena (mapstream_alloc), the bar's kept for good.
+ * menu.c drives the screens; this file loads, uploads and draws them. Text uses the HUD font (hud.c). */
 #ifndef DRB_H
 #define DRB_H
 
@@ -29,12 +30,13 @@ void ui_set_pos(const float pos[3]);
 void *ui_alloc(unsigned n);
 void ui_free(void *p, unsigned n);
 
-/* Start loading screen `name` ("I02"); icons: item icon cache cells (0 none). Closes the open one. */
-void drb_open(const char *name, int icons);
-/* Once a frame in the update phase (before map_draw): load, borrow VRAM, upload. 1 when the screen can be drawn,
- * 0 still loading, -1 failed (logged). */
+/* Show screen `name` ("I02") in place of the open one, this frame if it is here. The Start menu's screens (R00, I01,
+ * I02, R02, I06) stay in memory once read, until drb_close; everything on a screen is at its default again. */
+void drb_open(const char *name);
+/* Once a frame in the update phase (before map_draw), open or not (closed it only fetches the bar, once): read, borrow
+ * VRAM, upload. 1 when the screen can be drawn, 0 not yet (or none open), -1 failed (logged). */
 int drb_step(void);
-void drb_close(void);
+void drb_close(void);  /* gives everything back but the bar's file */
 int drb_ready(void);
 const char *drb_screen(void);  /* name of the open screen, "" none */
 
@@ -59,16 +61,18 @@ void drb_place(int node, int at);
 void drb_draw_at(int node, float x, float y, float w, float h, int alpha);
 /* Text in a node's box with its colour / alignment (or override r, g, b >= 0) */
 void drb_text(int node, float dx, float dy, const char *s, int alpha);
-/* Item icon (EquipParam*.iconId) over x, y, w, h from the cache: requested in the background if missing (drawn once
- * it arrived); 0 when not drawn yet */
-int drb_icon(int icon, float x, float y, float w, float h, int alpha);
+/* Item id's icon over x, y, w, h, from its card (items.h); 0 when that is not in memory yet: drawn once it is */
+int drb_icon(u32 id, float x, float y, float w, float h, int alpha);
 
 /* Button names for the key guide tags (<?conclusion?> ...) */
 const char *drb_button_tag(const char *tag);
-/* PATH3 upload of a T8 / CT32 image to VRAM (the fixed chain above drb_tex_send: also the HUD's slot icons) */
+/* a card's icon to texel (x, y) of the T4 texture at vram, its 16 colours to the block clut: PATH3, channel idle */
+struct ItemCard;
+void drb_icon_send(const struct ItemCard *c, u32 vram, int tbw, int x, int y, u32 clut);
+/* PATH3 upload of a T8 / CT32 image to VRAM (the fixed chain above drb_tex_send) */
 void drb_tex_send(const void *mem, int w, int h, u32 vram, int psm, int tbw);
 
-typedef struct { int vram_kb, ram_kb, icons_loaded, icon_misses; } DrbStats;
+typedef struct { int vram_kb, ram_kb, icon_misses; } DrbStats;  /* misses: an icon not drawn, once a frame */
 extern DrbStats drb_stats;
 
 #endif

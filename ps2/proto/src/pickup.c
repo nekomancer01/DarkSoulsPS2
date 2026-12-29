@@ -124,7 +124,7 @@ void pickup_anim(Player *p)
  * timing is not decoded, TECH_DEBT item-3) */
 #define DIALOG_T 3.0f
 static struct { u32 item; int num; } rows[ROWS];
-static int nrows, opened, detail;
+static int nrows, opened;
 static float dlg_t;
 
 void pickup_got(u32 item, int num)
@@ -148,10 +148,8 @@ static void dialog_close(void)
 {
     if (opened && !menu_open() && !strcmp(drb_screen(), "F25")) {
         ui_req_dialog_close();
-        if (detail)
-            items_detail_free();
     }
-    opened = detail = 0, nrows = 0, dlg_t = 0;
+    opened = 0, nrows = 0, dlg_t = 0;
     pickup_stats.dialog_rows = 0;
 }
 
@@ -162,17 +160,16 @@ void pickup_update(float dt)
     if (!nrows)
         return;
     if (menu_open()) {  /* the Start menu took the screen (drb holds one at a time): the dialog is over */
-        opened = detail = 0, nrows = 0, dlg_t = 0;
+        opened = 0, nrows = 0, dlg_t = 0;
         pickup_stats.dialog_rows = 0;
         return;
     }
-    if (opened && drb_ready() && detail && (dlg_t -= dt) <= 0) {  /* its time runs once it shows (the screen and
-                                                                   * itemx.bin load from the disc first: ~1-4 s) */
+    if (opened && drb_ready() && (dlg_t -= dt) <= 0) {  /* its time runs once it shows (the screen loads first) */
         dialog_close();
         return;
     }
     if (!opened) {
-        ui_req_dialog_open("F25", ROWS);
+        ui_req_dialog_open("F25");
         opened = 1;
     }
     if (ui_req_dialog_step() < 0) {
@@ -180,8 +177,6 @@ void pickup_update(float dt)
         dialog_close();
         return;
     }
-    if (!detail)
-        detail = items_detail_step(ui_alloc, ui_free) > 0;
 }
 
 static int f25_name, f25_num;  /* text nodes of the row being drawn */
@@ -221,7 +216,7 @@ void pickup_draw(void)
         hud_prompt(320, 330, HUD_BTN_CROSS, hud_string(STR_PICKUP));
         hud_end();
     }
-    if (!nrows || !opened || !drb_ready() || !detail || menu_open())
+    if (!nrows || !opened || !drb_ready() || menu_open())
         return;
     int a = dlg_t < 0.25f ? (int)(0x80 * dlg_t / 0.25f) : 0x80;  /* fade out (ASSUMED) */
     hud_begin();
@@ -236,18 +231,17 @@ void pickup_draw(void)
         int line = drb_child(r, "F25_text_line_02");
         f25_name = drb_child(line, "text_name"), f25_num = drb_child(line, "text_num");
         drb_draw(r, 0, 0, a, row_text, &k);
-        const ItemRow *ir = item_row(rows[k].item);
         int ic = drb_child(line, "icon");
         static int logged;
         int shown = 0;
-        if (ir && ic >= 0) {
+        if (ic >= 0) {
             const DrbNode *n = drb_node(ic);
-            shown = drb_icon(ir->icon, n->x0, n->y0, n->x1 - n->x0, n->y1 - n->y0, a);
+            shown = drb_icon(rows[k].item, n->x0, n->y0, n->x1 - n->x0, n->y1 - n->y0, a);
         }
         if (logged != (int)rows[k].item + shown) {  /* once per item and state */
             logged = (int)rows[k].item + shown;
-            printf("pickup: dialog row %d item %08x icon %d node %d %s\n", k, (unsigned)rows[k].item, ir ? ir->icon : -1,
-                   ic, shown ? "drawn" : "not drawn yet");
+            printf("pickup: dialog row %d item %08x node %d %s\n", k, (unsigned)rows[k].item, ic,
+                   shown ? "drawn" : "not drawn yet");
         }
     }
     hud_end();

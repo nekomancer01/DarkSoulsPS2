@@ -1460,6 +1460,7 @@ void event_flush(void)
 }
 
 void event_action(void) { act_press = 1; }
+void event_action_cancel(void) { act_press = 0; }
 
 
 /* ObjActParam key (spQualifiedType 1 = a good in the inventory, either of the two; ASSUMED: other types unmet, TECH_DEBT

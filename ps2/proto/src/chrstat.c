@@ -158,7 +158,7 @@ static const float DEF_W[EL_COUNT][9] = {
 
 int chrstat_recalc(void)
 {
-    if (!items_detail_ready())
+    if (!items_equipped())
         return 0;
     ChrStats c;
     memset(&c, 0, sizeof c);
@@ -182,11 +182,11 @@ int chrstat_recalc(void)
         float x = 0;
         for (int i = 0; i < 9; i++)
             x += v[i] * DEF_W[e][i];
-        c.def[e] = (int)(combat_graph(graph_102, x) + 0.5f);
+        c.def[e] = c.def_own[e] = (int)(combat_graph(graph_102, x) + 0.5f);
     }
     for (int t = 0; t < 4; t++)
         c.def_typed[t] = c.def[EL_PHYS];
-    /* armour: itemx protector st = physics, blow, slash, thrust, magic, fire, thunder, resists, saDurability */
+    /* armour: card protector st = physics, blow, slash, thrust, magic, fire, thunder, resists, saDurability */
     static const int typed_st[4] = {-1, 2, 1, 3};  /* ATK_SLASH -> defenseSlash, ATK_BLOW -> defenseBlow, ... */
     for (int k = EQ_HELM; k <= EQ_LEG; k++) {
         const ItemRow *r = item_row(equip_item(k));
@@ -269,21 +269,14 @@ void chrstat_humanity(void)
     chrstat_select();
 }
 
-static void *boot_alloc(unsigned n) { return memalign(64, n); }
-static void boot_free(void *p, unsigned n) { (void)n; free(p); }
-
 void chrstat_boot(void)
 {
-    int r;
-    while (!(r = items_detail_step(boot_alloc, boot_free)))
-        ;
-    if (r > 0)
+    if (items_wait(0))
         chrstat_recalc();
-    items_detail_free();
     printf("chrstat: resist poison %.0f toxic %.0f bleed %.0f curse %.0f\n", chr_stats.resist[0], chr_stats.resist[1],
            chr_stats.resist[2], chr_stats.resist[3]);
     printf("chrstat: HP %d stamina %d load %.1f/%.0f def %.0f/%.0f/%.0f/%.0f poise %.0f AR R %.0f L %.0f%s\n",
            chr_stats.hp_max, chr_stats.stamina_max, chr_stats.equip_weight, chr_stats.equip_max, chr_stats.def[0],
            chr_stats.def[1], chr_stats.def[2], chr_stats.def[3], chr_stats.poise, chr_stats.ar[0][0],
-           chr_stats.ar[1][0], chr_stats.valid ? "" : " (itemx.bin missing: class start values)");
+           chr_stats.ar[1][0], chr_stats.valid ? "" : " (cards.bin missing: class start values)");
 }

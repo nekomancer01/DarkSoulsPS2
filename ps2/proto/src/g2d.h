@@ -36,6 +36,9 @@ void g2d_set_clamp(GSGLOBAL *gs, u8 mode);
 void g2d_prim_sprite(GSGLOBAL *gs, float x1, float y1, float x2, float y2, int z, u64 color);
 void g2d_prim_sprite_texture(GSGLOBAL *gs, const GSTEXTURE *t, float x1, float y1, float u1, float v1, float x2,
                              float y2, float u2, float v2, int z, u64 color);
+/* the same for an item icon (items.h ItemCard: 16 RGB5A1 colours): alpha bit set 0x80, clear 0x40, clear and black 0 */
+void g2d_prim_icon(GSGLOBAL *gs, const GSTEXTURE *t, float x1, float y1, float u1, float v1, float x2, float y2,
+                   float u2, float v2, int z, u64 color);
 void g2d_prim_triangle(GSGLOBAL *gs, float x1, float y1, float x2, float y2, float x3, float y3, int z, u64 color);
 void g2d_prim_quad(GSGLOBAL *gs, float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4, int z,
                    u64 color);
