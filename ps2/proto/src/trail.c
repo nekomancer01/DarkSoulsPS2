@@ -34,7 +34,7 @@ void trail_tick(float dt)
 
 void trail_sample(const float base[3], const float tip[3])
 {
-    if (!TRAIL || NTRAILS <= 0)
+    if (!TRAIL)
         return;
     int cut = !count || now - last > TRAIL_GAP;
     if (count && now == last)  /* a frozen frame (dt 0): replace, not add */
@@ -52,7 +52,7 @@ int trail_drawn(void) { return drawn; }
 void trail_draw(void)
 {
     drawn = 0;
-    if (!TRAIL || NTRAILS <= 0 || count < 2)
+    if (!TRAIL || count < 2)
         return;
     float life = trail_time > 0 ? trail_time : 0.3f;
     const int *c = trail_rgba;

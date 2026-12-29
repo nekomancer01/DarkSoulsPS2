@@ -70,8 +70,8 @@ class Make:
             return f"$({n})"
         if n == "CHR":
             return "c%" if target else "c$*"
-        if n in ("LOD", "TEX"):
-            return f"$(or $({n}_c$*),{1 if n == 'LOD' else 64})"
+        if n == "TEX":
+            return "$(or $(TEX_c$*),64)"
         return MAKE_NAME.get(n, f"$({n})")
 
     def s(self, text, target=False, quote_game=True):
@@ -262,9 +262,8 @@ def make_vars(r):
     for row in me.get("area", []):
         val = row["env"] if "when" not in row else f"$(if {m.cond(row['when'])},{row['env']})"
         out.append(f"MAPENV_{row['map']} += {val}")
-    for kind, var in (("lod", "LOD"), ("tex", "TEX")):
-        for c, v in r.get("chr", {}).get(kind, {}).items():
-            out.append(f"{var}_{c} = {v}")
+    for c, v in r.get("chr", {}).get("tex", {}).items():
+        out.append(f"TEX_{c} = {v}")
     for name, h in r.get("host", {}).items():
         var = name.upper()
         out.append(f"{var} = {m.s(h['out'], quote_game=False)}")
@@ -526,10 +525,10 @@ class Plan:
         """the chr steps of one area / block: one export + pack per enemy type"""
         chrs = run_list(self.r, "ENEMIES", c, self.run_tool)
         out = []
-        lod, tex = self.r.get("chr", {}).get("lod", {}), self.r.get("chr", {}).get("tex", {})
+        tex = self.r.get("chr", {}).get("tex", {})
         for ch in chrs:
             cc = Ctx(c)
-            cc.update(CHR=ch, LOD=lod.get(ch, "1"), TEX=tex.get(ch, "64"))
+            cc.update(CHR=ch, TEX=tex.get(ch, "64"))
             out += [self.instance(s, cc, inst or c["OUT"]) for s in self.r["step"] if s["scope"] == "chr"]
         return out
 

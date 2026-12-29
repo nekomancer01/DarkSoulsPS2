@@ -25,6 +25,8 @@
 #include "loading.h"
 #include "sound.h"
 #include "world.h"
+#include "bullet.h"
+#include "speffect.h"
 /* The frame's move goes through DSR's character proxy (pxproxy.c: the lift and its headroom cast, Havok's integrate
  * with its manifold, contact planes and simplex solver, the anti-tunnel cast, the ground sweep), one proxy update per
  * DSR frame (60 Hz: two per 30 Hz frame, the move split evenly). Fed DSR's own recorded proxy inputs, it gives a
@@ -66,6 +68,7 @@ int respawn_src;  /* this death's respawn point is a streaming source (world_sou
 
 void player_stand(Player *p)
 {
+    cam_snap();  /* (a spawn, a respawn: the camera starts behind the player, as DSR's after a load) */
     p->state = ST_IDLE;
     p->airborne = 0;
     p->vel = v3(0, 0, 0);
@@ -75,9 +78,11 @@ void player_stand(Player *p)
     p->nlb = 0, p->lb_act = -1, p->yaw_lag = 0, p->lag_fast = 0, p->quick_turn = 0, p->turning = 0;
     p->loco_pending = 0, p->loco_cut = 0, p->cam_prev_ok = 0, p->dash_t = 0, p->gait = p->gait_prev = -1;
     /* no guard raised, hit stop, lock-on, throw or knockback carried to the new spot */
-    p->ovl_anim = p->motion_mode = -1, p->guarding = 0, p->hitstop = 0, p->speed = 0, p->lock = 0, p->throw_cc = 0;
+    p->ovl_anim = p->motion_mode = -1, p->guarding = 0, p->hitstop = 0, p->speed = 0, p->throw_cc = 0;
+    p->lock = p->lock_keep = 0, p->lock_rel = 0;
+    p->strafe_cls = -1, p->strafe_a = 0, p->twist = p->twist_to = 0, p->twist_on = 0, p->lock_ref_on = 0;
     combat_player()->knock_v = 0;
-    p->roll_yaw_set = 0, p->stamina_due = 0, p->sync_b = -1, p->sync_w = 0, p->sync_rate = 1;
+    p->roll_yaw_set = 0, p->stamina_due = 0, p->stamina_paid = 0, p->sync_b = -1, p->sync_w = 0, p->sync_rate = 1;
     /* a Circle press from before the stand does nothing here: no armed backstep, roll or jump (a held Circle still
      * dashes) */
     p->step_armed = 0, p->step_fired = 1, p->jump_window = 0;
@@ -95,6 +100,9 @@ void respawn(Player *p)
                             * blocks load under it this frame (world.c settle) */
         save_request();    /* DSR autosaves on death; the next save_tick writes the respawn spot, full HP, deaths + 1 */
         bonfire_death(p);  /* bloodstain with the souls / humanity held */
+        bullet_clear();    /* the map reloads: no bullet flies on, no effect stays on anyone (ASSUMED: death ends the
+                            * weapon specials' effects, effectEndurance -1 included) */
+        sp_clear(0);
     }
     p->deaths += died;  /* HUD: deaths so far (kill-plane respawns keep HP and do not count) */
     V3 at = p->pos;
@@ -167,11 +175,6 @@ static void constrain_px(Player *p, V3 old)
     }
     const float dt = p->frame_dt;
     float dx = p->pos.x - old.x, dy = p->pos.y - old.y, dz = p->pos.z - old.z;
-    if (!p->airborne && p->state != ST_DEAD) {  /* heavy enemies push back (enemy.c CHR_PUSH_WEIGHT; DSR's character
-                                                 * interaction is not ported: TECH_DEBT) */
-        dx += clampf(enemy_player_push[0], -0.25f, 0.25f), dz += clampf(enemy_player_push[1], -0.25f, 0.25f);
-    }
-    enemy_player_push[0] = enemy_player_push[1] = 0;
     int n = (int)(dt * 60.0f + 0.5f);
     n = n < 1 ? 1 : n > 4 ? 4 : n;
     /* +0x1E4 is the TAE's type-27 ramp alone (FUN_14031FCA0: ctx+0x448). ChrActionFlag 27 (Ignore Gravity) is not a
@@ -185,12 +188,20 @@ static void constrain_px(Player *p, V3 old)
      * flags are applied: the last frame's (live DSR, two jumps: the bit on frames 85-90, the proxy's +0x1F2 on 86-91);
      * +0x1E4 is copied from ctx+0x448 in the same place, so it lags the same frame (the jump's air ramp and its end).
      * At 30 Hz the frame's first update takes the last frame's, the second this frame's */
+    static PxChar chars[MAX_ENEMIES];  /* the enemies' capsules: in the proxy's casts, as DSR's (enemy_px_chars) */
+    px_chars(chars, enemy_px_chars(chars, MAX_ENEMIES), -1, PX_LAYER_PLAYER);
+    const PxBody *bodies;
+    const int nb = enemy_px_bodies(&bodies);
+    px_bodies(bodies, nb);
+    pxp.bones_gate = nb > 0;  /* (the player: the still test every update while a big creature is near) */
     for (int k = 0; k < n; k++) {
         const float w[3] = {dx / n, dy / n, dz / n};
         const unsigned a0 = k == 0 ? a0_last : p->ctx_a0;
         const float gm = k == 0 ? gm_last : gm_now;
-        px_update(&pxp, w, 0, dt / n, 0, gm, (a0 & 0x1000u) ? PX_ST_1F2 : 0, COL_SOLID);
+        px_update(&pxp, w, 0, dt / n, 0, gm, (a0 & 0x1000u) ? PX_ST_1F2 : 0, COL_CHAR_PLAYER);
     }
+    px_chars(NULL, 0, -1, 0);
+    px_bodies(NULL, 0);
     a0_last = p->ctx_a0, gm_last = gm_now;
     if (!pxp.grounded && world_hold(pxp.feet)) {  /* over a world block still loading (src/world.c): wait there */
         pxp = before;

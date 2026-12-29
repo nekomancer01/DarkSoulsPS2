@@ -59,9 +59,16 @@ SKIN_KICK = 8
 SKIN_IN = BONE_WIN + BONE_QW * BONE_MAX  # 168 (61 bones: 252)
 SKIN_OUT_SIZE = 1 + 9 * SKIN_KICK
 SKIN_TOP = 980  # LIGHT (Polaris 2.2 PR 3; was SPEC 992): the skin pass's input double buffer and two output slots end below it
-# the most triangles a batch can take: 2 input buffers of 9 + 12 per triangle and 2 output slots between SKIN_IN and SKIN_TOP
-SKIN_TRIS = ((SKIN_TOP - SKIN_IN - 2 * SKIN_OUT_SIZE) // 2 - 9) // 12  # 27 (61 bones: 23)
-SKIN_IN_SIZE = 9 + 12 * SKIN_TRIS
+# 2 input buffers and 2 output slots between SKIN_IN and SKIN_TOP: 333 qw each (61 bones: 291)
+SKIN_IN_SIZE = (SKIN_TOP - SKIN_IN - 2 * SKIN_OUT_SIZE) // 2
+# Indexed batches (each vertex once per batch, model.c skin_plan): header 0-8, SKIN_TRIS triangle qwords at 9 (u8 x3
+# from a V3-8 unpack: 4 x the corners' vertex numbers), SKIN_VERTS vertices of 4 qwords at SKIN_VB. The u8 holds 4 x
+# a vertex number, so 63 vertices at most; SKIN_TRIS is what the buffer leaves after them (72 triangles; 61 bones: 48
+# triangles, 58 vertices). Whole-model packets measured 47.4 -> 18.9 MB over the 75 enemy types (110 -> 44 B per
+# triangle; 2026-12-22)
+SKIN_TRIS = max(48, SKIN_IN_SIZE - 9 - 4 * 63)
+SKIN_VB = 9 + SKIN_TRIS
+SKIN_VERTS = min(63, (SKIN_IN_SIZE - SKIN_VB) // 4)
 SKIN_OUT0 = SKIN_IN + 2 * SKIN_IN_SIZE
 SKIN_OUT1 = SKIN_OUT0 + SKIN_OUT_SIZE
 # Specular constant block (skin pass, written per draw by vu1_skin_begin; view space): 0-2 Mn_k = (Ls_k, 2 Up_k,
@@ -82,9 +89,11 @@ SKIN_DRAW_QW = 5
 # batches: diffuse D = sum_k colour_k max(n . L_k, 0) on the view-space normal (bone A rotation)
 LIGHT = 980
 LIGHT_QW = 6
-SKIN_CLIP_TRIS = 12
-SPOLYA = 9 + 12 * SKIN_CLIP_TRIS + 1
+# vu1skinclip (characters near the camera) takes whole indexed batches; vu1_skin_begin single-buffers its draws (VIF
+# OFFSET 0, FLUSHE before each batch), so its scratch lives in the other input buffer: TOPS-relative SPOLYA..
+SPOLYA = SKIN_IN_SIZE
 SPOLYB, SPV = SPOLYA + 27, SPOLYA + 54
+assert SPV + 32 + 5 <= 2 * SKIN_IN_SIZE
 
 # particles (effect chains: vu1fx; VIF BASE FX_IN, OFFSET FX_IN_QW)
 FX_SC = 8                            # 5 qw: sin / cos coefficients in .xy, motion series phi2 / phi1 in .zw (vu1_fx_begin)

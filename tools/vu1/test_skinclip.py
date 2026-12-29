@@ -33,12 +33,11 @@ def setup(vu, tris, rng, flat, cull, zrange):
                q([(a - b) / 2 for a, b in zip(eu, ed)]), q(si), q(amb), q(sun), q([(a - b) / 4 for a, b in zip(eu, ed)])]
         for i, qw in enumerate(blk):
             vu.wq(gen.SPEC + i, qw, True)
-        mf = []
-        for i in range(tris * 3):
-            a = top + 9 + 4 * i + 3
+        for c in sorted(set(vu.corners)):  # m / f per vertex (whichever layout: indexed, its corners share it)
             mm, ss = rng.choice([0, 0.85, rng.random()]), rng.choice([0, 1, rng.random()])
-            vu.mem[a][2], vu.mem[a][3] = round(mm * 255), round((ss * mm + 0.04 * ss * ss * (1 - mm)) * 255)
-            mf.append((vu.mem[a][2] / 255, vu.mem[a][3] / 255))
+            for a in {a for a, k in zip(vu.corner, vu.corners) if k == c}:
+                vu.mem[a + 3][2], vu.mem[a + 3][3] = round(mm * 255), round((ss * mm + 0.04 * ss * ss * (1 - mm)) * 255)
+        mf = [(vu.mem[a + 3][2] / 255, vu.mem[a + 3][3] / 255) for a in vu.corner]
         tint = (tint, dict(Ls=Ls, Up=Up, eu=eu, ed=ed, si=si, amb=amb, sun=sun, k=k, mf=mf))
     vu.wq(top + 8, ts.gif_tag(3, 1, 1, 0x1B, 0, 3) + [0x412, 0])
     for k, pl in enumerate(PLANES):
@@ -55,7 +54,7 @@ def reference(vu0, tint, tris, flat, cull):
     for t in range(tris):
         poly = []
         for v in range(3):
-            a = top + 9 + 4 * (3 * t + v)
+            a = vu0.corner[3 * t + v]
             pa, pb, nm = vu0.mem[a], vu0.mem[a + 1], vu0.mem[a + 2]
             A = [m(8 + pa[3] + k) for k in range(4)]
             B = [m(8 + pb[3] + k) for k in range(4)]
@@ -119,9 +118,10 @@ def reference(vu0, tint, tris, flat, cull):
     return out
 
 
-def main(seeds=12, tris=12):
+def main(seeds=12):
     bad = tot = 0
     for seed in range(seeds):
+        tris = (12, 40, gen.SKIN_TRIS)[seed % 3]  # whole indexed batches (vu1_skin_begin single-buffers these draws)
         flat, cull = seed % 2, (seed // 2) % 2
         zr = (-0.5, 4) if seed % 3 else (2, 20)
         vu = VU1(open(ts.SRC + 'vu1skinclip.vsm').read())
@@ -132,7 +132,8 @@ def main(seeds=12, tris=12):
         # the program may only kick from its input header (TOPS + 4) or the skin pass's two output slots, and must
         # leave constants, palette and the specular / plane blocks alone (regression: slot toggle used map slots)
         bad_kicks = [a for a in vu.kick_addrs if a not in (gen.SKIN_IN + 4, gen.SKIN_OUT0, gen.SKIN_OUT1)]
-        bad_mem = [a for a in list(range(0, gen.SKIN_IN)) + list(range(gen.SPEC, 1024)) if vu.mem[a] != snap.mem[a]]
+        bad_mem = [a for a in list(range(0, gen.SKIN_IN + gen.SKIN_IN_SIZE)) + list(range(gen.SPEC, 1024))
+                   if vu.mem[a] != snap.mem[a]]  # (its input buffer too: scratch lives in the other one)
         if bad_kicks or bad_mem:
             print('seed %d: kicks outside the slots %s, overwritten %s' % (seed, bad_kicks[:5], bad_mem[:8]))
             bad += 1

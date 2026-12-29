@@ -34,8 +34,9 @@
 volatile TestMailbox test_mb __attribute__((aligned(64))) = {.magic = 0x4D545354, .version = 2};
 int test_god;
 
-enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_BEHIND, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
-       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE };
+enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_BEHIND, C_FRONT, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
+       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE, C_AI,
+       C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY };
 
 /* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
  * read as a huge finite value), so a NaN marker would pass for the yaw, and wrap() (vmath.h) never ends on it */
@@ -115,16 +116,26 @@ static int parse(Prog *p, char *text)
         {"dpad", C_DPAD, 1},  /* dpad <1 up, 2 down, 4 left, 8 right>: one press */  /* one Square press: use the quick item */
         {"status", C_STATUS, 4},  /* status <0 poison .. 3 curse> <buildup> <hp per tick> <hp % at once> */  /* one R3 press: lock-on toggle */
         {"behind", C_BEHIND, 1},  /* behind <m>: the player that far behind the nearest living enemy, same facing */
-        {"hit", C_HIT, 2},  /* hit <physical attack> <stamina damage>: a parryable enemy hit from 1 m in front */   {"wait", C_WAIT, 1},   {"frames", C_FRAMES, 1},
+        {"front", C_FRONT, 1},  /* front <m>: the player that far in front of the nearest living enemy, facing it */
+        {"hit", C_HIT, 2},  /* hit <physical attack> <stamina damage>: a parryable enemy hit from 1 m in front */
+        {"hitlv", C_HITLV, 3},  /* hitlv <physical attack> <stamina damage> <AtkParam dmgLevel>: the same at that level */   {"wait", C_WAIT, 1},   {"frames", C_FRAMES, 1},
+        {"ai", C_AI, 1},  /* ai 0: every character's logic off (enemy_ai_all_off, DSR's ChrDbg AllNoUpdateAI) */
         {"approach", C_APPROACH, 3}, {"freeze", C_FREEZE, 1}, {"pitch", C_PITCH, 1}, {"stats", C_STATS, 0}, {"shot", C_SHOT, 0},
         {"log", C_LOG, 0}, {"loop", C_LOOP, 0}, {"end", C_END, 0},
         {"park", C_PARK, 0},  /* warm start (tools/warmstate.py): wait here for the next script from the host */
         {"kill", C_KILL, 0},
+        {"chrwarp", C_CHRWARP, 0},  /* chrwarp X0 Y0 Z0 X Y Z [YAW]: the enemy nearest (X0, Y0, Z0), within 6 m, moved to X Y Z */
+        {"chrdrop", C_CHRDROP, 0},  /* chrdrop X0 Y0 Z0 X Y Z [YAW]: as chrwarp, left in the air at X Y Z to fall */
+        {"chrkill", C_CHRKILL, 3},  /* chrkill X Y Z: the living enemy nearest it dies (within 0.5 m across) */
+        {"chrhp", C_CHRHP, 4},  /* chrhp X Y Z HP: the living enemy nearest it gets HP (damage tests: many hits) */
+        {"chry", C_CHRY, 4},  /* chry X Z MIN MAX: the living enemy nearest (X, MIN, Z), within 0.5 m across, stands in [MIN, MAX] */
+        {"chract", C_CHRACT, 4},  /* chract X Y Z ANIM: the living enemy there starts action ANIM (a DSR take's attack) */
         {"loadscreen", C_LOADSCR, 1},  /* the loading screen held open for n s (src/loading.c), for screenshots */
         {"pad", C_PAD, 0},  /* one press of the named buttons (menus, bonfire): test_pad() */  /* player HP below 0, as EMEVD's kill of the player (event.c OP_KILL): ESD death, respawn */
         /* game state (save.c save_test_cmd): event flags, souls, items, stats, equipment, checks, save / load */
-        {"flag", C_GAME, 0}, {"flags", C_GAME, 0}, {"souls", C_GAME, 0}, {"item", C_GAME, 0}, {"check", C_GAME, 0},
+        {"flag", C_GAME, 0}, {"flags", C_GAME, 0}, {"souls", C_GAME, 0}, {"humanity", C_GAME, 0}, {"item", C_GAME, 0}, {"check", C_GAME, 0},
         {"save", C_GAME, 0}, {"load", C_GAME, 0}, {"wipe", C_GAME, 0}, {"stat", C_GAME, 0}, {"equip", C_GAME, 0},
+        {"dur", C_GAME, 0},  /* dur ID n: the held weapon id at durability n (save.c) */
         /* EMEVD runtime (event.c event_test_cmd): action, expect flag / obj / hit / treasure / x / y / z, warp, trace */
         {"ev", C_EV, 0},
         /* world items (pickup.c pickup_test_cmd): drop NPC X Y Z, expect drops / dialog / shines N, summary */
@@ -134,6 +145,7 @@ static int parse(Prog *p, char *text)
     };
     int opts = 0, cap = 0, line = 0;
     memset(p, 0, sizeof *p);
+    enemy_ai_all_off = 0, player_lock_auto = 0;  /* ("ai 0" and "option autolock" hold for their own script only) */
     for (char *s = text; *s;) {
         char *e = s;
         while (*e && *e != '\n')
@@ -158,6 +170,8 @@ static int parse(Prog *p, char *text)
                       : !strcmp(rest, "holes") ? TEST_HOLES : !strcmp(rest, "demo") ? TEST_DEMO
                       : !strcmp(rest, "objafterfx") ? TEST_OBJ_AFTER_FX : 0;
                 skipmiss |= !strcmp(rest, "skipmiss");
+                if (!strncmp(rest, "autolock ", 9))
+                    player_lock_auto = atoi(rest + 9) != 0;  /* DSR's auto lock-on option (player.c) */
                 test_god |= !strcmp(rest, "god");
                 if (!strncmp(rest, "save ", 5))
                     save_select(rest + 5);  /* "option save mc|host [name]": saves on in this run (save.h) */
@@ -194,7 +208,8 @@ static int parse(Prog *p, char *text)
                     c->a[3] = c->op == C_SPAWN ? SPAWN_KEEP_YAW : NAN;  /* spawn without yaw keeps the facing */
                     if (c->op == C_CAM && !strcmp(rest, "off"))
                         c->op = C_CAMOFF;
-                    else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP || c->op == C_TAPE)
+                    else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP || c->op == C_TAPE
+                             || c->op == C_CHRWARP || c->op == C_CHRDROP)
                         c->text = dupstr(rest, len);
                     else if (c->op == C_GAME)  /* the whole line: 8-digit flag ids do not fit a float */
                         c->text = dupstr(s + used - strlen(word), rest + len - (s + used - strlen(word)));
@@ -266,6 +281,7 @@ int test_init(int argc, char **argv)
 
 int test_active(void) { return script.n && !script.done; }
 int test_frozen(void) { return frozen || shot_wait; }
+int test_cam_held(void) { return test_active() && script.cam_on; }
 
 /* Returns 0 when there is no collision floor under the point */
 static int teleport(Player *pl, float x, float y, float z, float yaw)
@@ -406,14 +422,15 @@ static void seg_reset(void)
 
 /* "tape FILE [cam]": one recorded Input per frame from FILE, a trace in option record's format (frame.c
  * record_frame: header DSRT version 2 / 3, then a record a frame: word 2-5 sticks, 6 the Input bits, 7 d-pad presses,
- * 8-9 camera yaw / pitch), resolved as the script's own path (host: unless it names a device). Word 6 bits 9-11 (not
- * written by the recorder) are Cross / Start / Select presses: Cross is DSR's action button (event_action, as
- * main.c's pad read), Start / Select go to main.c's pressed mask as "pad" does. With "cam" the camera takes each
- * frame's yaw / pitch from the tape and the right stick is ignored (a recording of DSR: its own camera, not the
- * port's, turned the stick into movement); without, the right stick turns the port's own camera. The script waits
- * on the tape, one record a frame, and goes on in the frame after the last. The tape gives input only: the recorded
- * dt and flags (frozen frames, a spawn or warp) are not replayed (option fixeddt for the recording's step), the
- * script's held input is replaced by the tape's, and with cam the camera stays where the tape left it. Tapes come
+ * 8-9 camera yaw / pitch; words 4-5, the right stick, as read since the follow camera scales it: earlier console
+ * recordings hold it through the old 0.18 axis dead zone), resolved as the script's own path (host: unless it names a
+ * device). Word 6 bits 9-11 (not written by the recorder) are Cross / Start / Select presses: Cross is DSR's action
+ * button (event_action, as main.c's pad read), Start / Select go to main.c's pressed mask as "pad" does. With "cam" the
+ * camera takes each frame's yaw / pitch from the tape and the right stick is ignored (a recording of DSR: its own
+ * camera, not the port's, turned the stick into movement); without, the right stick turns the port's own camera. The
+ * script waits on the tape, one record a frame, and goes on in the frame after the last. The tape gives input only: the
+ * recorded dt and flags (frozen frames, a spawn or warp) are not replayed (option fixeddt for the recording's step),
+ * the script's held input is replaced by the tape's, and with cam the camera stays where the tape left it. Tapes come
  * from option record (record NAME.trace: host:save/NAME.trace) or from a converter writing the same format. */
 typedef struct {
     unsigned char *data;
@@ -481,8 +498,8 @@ static int tape_frame(Prog *p, Input *mv, int cam)
         pad_pending |= PAD_SELECT;
     if (cam)
         p->cam_on = 1, p->cam_yaw = f[8], p->cam_pitch = f[9];
-    else  /* (the right stick is recorded after its dead zone; input_axis leaves it as it is) */
-        p->held.cx = input_axis(f[4]), p->held.cy = input_axis(f[5]);
+    else  /* (the right stick as read: the camera applies DSR's radial dead zone, cam_input.c) */
+        p->held.cx = f[4], p->held.cy = f[5];
     return 1;
 }
 
@@ -520,30 +537,37 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_LOCK: in->r3 = 1; break;
         case C_SQUARE: in->square = 1; break;
         case C_TRIANGLE: in->triangle = 1; break;
-        case C_DPAD: in->dpad = (int)c->a[0]; break;
+        case C_DPAD: in->dpad = in->dpad_held = (int)c->a[0]; break;
         case C_STATUS: status_test_add((int)c->a[0], (int)c->a[1], c->a[2], 1.0f, 10.0f, c->a[3]); break;                  /* one frame press */
         case C_L2: in->l2_held = 1; break;
-        case C_BEHIND: {
+        case C_BEHIND:
+        case C_FRONT: {
             float by = 0, pp[3] = {pl->pos.x, pl->pos.y, pl->pos.z};
             V3 bp;
+            const float d = c->op == C_FRONT ? -c->a[0] : c->a[0];
             if (enemy_nearest_live(pp, &bp, &by)) {
-                pl->pos = v3(bp.x - sinf(by) * c->a[0], bp.y, bp.z - cosf(by) * c->a[0]);
-                pl->yaw = by;
-                printf("TEST behind enemy at %.1f %.1f %.1f yaw %.2f\n", bp.x, bp.y, bp.z, by);
+                pl->pos = v3(bp.x - sinf(by) * d, bp.y, bp.z - cosf(by) * d);
+                pl->yaw = c->op == C_FRONT ? by + 3.14159265f : by;
+                printf("TEST %s enemy at %.1f %.1f %.1f yaw %.2f\n", c->op == C_FRONT ? "front of" : "behind", bp.x,
+                       bp.y, bp.z, by);
             } else {
-                printf("TEST error behind: no placed living enemy\n");
+                printf("TEST error %s: no placed living enemy\n", c->op == C_FRONT ? "front" : "behind");
             }
             break;
         }
-        case C_HIT: {
+        case C_HIT:
+        case C_HITLV: {
             static int win = 0x7F000000;
-            CombatAttack atk = {.team = TEAM_ENEMY, .phys = c->a[0], .atk_phys_rate = 1, .damage_level = 1,
+            CombatAttack atk = {.team = TEAM_ENEMY, .phys = c->a[0], .atk_phys_rate = 1,
+                                .damage_level = c->op == C_HITLV ? (int)c->a[2] : 1,
+                                .poise_dmg = c->op == C_HITLV ? 1000.0f : 0.0f,  /* (hitlv: through any poise) */
                                 .window = win++, .stam_dmg = c->a[1], .parryable = 1, .knock = 0.7f};
             atk.src_pos[0] = pl->pos.x + sinf(pl->yaw), atk.src_pos[1] = pl->pos.y, atk.src_pos[2] = pl->pos.z + cosf(pl->yaw);
             combat_apply(combat_player(), &atk);
             break;
         }
         case C_FREEZE: frozen = c->a[0] != 0; break;
+        case C_AI: enemy_ai_all_off = c->a[0] == 0; break;
         case C_STATS: seg_reset(); break;
         case C_LOG: printf("TEST log %s\n", c->text); break;
         case C_SND:
@@ -554,6 +578,49 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_EV: event_test_cmd(c->text); break;
         case C_PICKUP: pickup_test_cmd(c->text); break;
         case C_KILL: pl->hp = -1; break;
+        case C_CHRWARP:
+        case C_CHRDROP: {
+            float v[7];
+            const int got = sscanf(c->text, "%f %f %f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
+            if (got < 6 || !enemy_warp_near(v, v + 3, got == 7, got == 7 ? v[6] : 0, c->op == C_CHRDROP))
+                printf("TEST error %s: %s\n", c->op == C_CHRDROP ? "chrdrop" : "chrwarp", c->text);
+            break;
+        }
+        case C_CHRKILL: {  /* the enemy nearest across: moved there by chrwarp, its feet on the floor */
+            const float at[3] = {c->a[0], c->a[1], c->a[2]};
+            V3 e;
+            float ey;
+            if (!enemy_nearest_live(at, &e, &ey) || (e.x - at[0]) * (e.x - at[0]) + (e.z - at[2]) * (e.z - at[2]) > 0.25f ||
+                !enemy_kill_near(e, 0.1f))
+                printf("TEST error chrkill: none near %.2f %.2f %.2f\n", (double)at[0], (double)at[1], (double)at[2]);
+            break;
+        }
+        case C_CHRHP: {
+            const float at[3] = {c->a[0], c->a[1], c->a[2]};
+            V3 e;
+            float ey;
+            if (!enemy_nearest_live(at, &e, &ey) || (e.x - at[0]) * (e.x - at[0]) + (e.z - at[2]) * (e.z - at[2]) > 0.25f ||
+                !enemy_set_hp_near(e, 0.1f, (int)c->a[3]))
+                printf("TEST error chrhp: none near %.2f %.2f %.2f\n", (double)at[0], (double)at[1], (double)at[2]);
+            break;
+        }
+        case C_CHRY: {
+            const float at[3] = {c->a[0], c->a[2], c->a[1]};
+            V3 e;
+            float ey;
+            const int found = enemy_nearest_live(at, &e, &ey) &&
+                              (e.x - at[0]) * (e.x - at[0]) + (e.z - at[2]) * (e.z - at[2]) <= 0.25f;
+            const int ok = found && e.y >= c->a[2] && e.y <= c->a[3];
+            printf("TEST chr expect y %.4f %.4f in %.4f .. %.4f: %.4f %s\n", (double)at[0], (double)at[2],
+                   (double)c->a[2], (double)c->a[3], found ? (double)e.y : -999.0, ok ? "PASS" : "FAIL");
+            break;
+        }
+        case C_CHRACT: {
+            const V3 at = v3(c->a[0], c->a[1], c->a[2]);
+            if (!enemy_act_near(at, 0.5f, (int)c->a[3]))
+                printf("TEST error chract: none near %.2f %.2f %.2f\n", (double)at.x, (double)at.y, (double)at.z);
+            break;
+        }
         case C_LOADSCR: loading_show(c->a[0]); break;
         case C_TAPE: {
             char name[128] = "";
@@ -693,6 +760,7 @@ int test_input(Input *in, Player *pl, float *cam_yaw, float *cam_pitch, float dt
     *in = p->held;
     in->r1 = mv.r1, in->r1_held = mv.r1_held;
     in->r2_held |= mv.r2_held, in->l2_held |= mv.l2_held, in->r3 |= mv.r3, in->square |= mv.square, in->dpad |= mv.dpad, in->triangle |= mv.triangle;  /* one-frame presses (r2 / l2 commands) */
+    in->dpad_held |= mv.dpad_held;
     if (mv.my)  /* approach drives the stick itself */
         in->mx = mv.mx, in->my = mv.my, in->raw_x = mv.raw_x, in->raw_y = mv.raw_y;
     if (p->cam_on)
@@ -836,6 +904,15 @@ void test_build_input(Input *in, const Player *pl, float *cam_yaw, float *cam_pi
         *cam_yaw = tt > 7.0f && tt < 9.4f ? 5.1f + 3.14159f : 5.1f;
         *cam_pitch = 0.25f;
     }
+#endif
+}
+
+int test_build_cam(void)
+{
+#if defined(COL_TEST) || defined(CHAR_CLOSEUP) || defined(ESD_TEST)
+    return 1;
+#else
+    return 0;
 #endif
 }
 

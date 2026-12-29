@@ -178,8 +178,9 @@ Build-time variables that change what is exported are registered in `tools/switc
 
 `tools/recipe.toml` lists every export step once: its tool, arguments, environment, the files it writes, the files it
 reads, the `tools/` sources it runs and, for packs, the entries. It also holds every knob an export reads: the
-`?=` defaults (PVS bake settings, world split switches, `CHR_BONES`, ...), `DEFAULT_MAP`, the per-area map tuning
-(`[mapenv]`, formerly `MAPENV_<area>`) and the per-enemy-type LOD and texture caps (`[chr.lod]`, `[chr.tex]`).
+`?=` defaults (PVS bake settings, world split switches, `CHR_BONES`, the enemy LOD distances `CHR_LOD0_M` /
+`CHR_LOD1_M`, ...), `DEFAULT_MAP`, the per-area map tuning (`[mapenv]`, formerly `MAPENV_<area>`) and the
+per-enemy-type texture caps (`[chr.tex]`).
 `config.local.mk` and the make command line still override the knobs. Everything reads the recipe:
 
 - **make.** `ps2/proto/export_vars.mk` (knobs) and `export_rules.mk` (one rule per step) are generated from it and

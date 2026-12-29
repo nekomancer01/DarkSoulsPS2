@@ -30,11 +30,14 @@
 #include "lab.h"
 #include "pack.h"
 #include "player.h"
+#include "player_i.h"  /* player_draw_bones */
 #include "player_data.h"  /* the row's anim key and length */
 #include "gamedata.h"
 #include "items.h"
 #include "chrstat.h"
 #include "model.h"
+#include "weapres.h"
+#include "player_anims.h"
 #include "collision.h"
 #include "status.h"
 #include "combat.h"
@@ -151,6 +154,7 @@ static int boot(const char *root, const char *area, const char *script)
     pack_close(&pk);
     if (!model_init(model_blob))
         return printf("error model\n"), 0;
+    weapres_init(NULL);  /* the equipped weapons: their hit dummies (src/weapres.c) */
     /* main.c's boot of the area: the world table, the boot block's collision, breakables, events, world items, the
      * other blocks' types */
     int world = world_init(area);
@@ -172,6 +176,16 @@ static int boot(const char *root, const char *area, const char *script)
         world_boot_map(), world_stream_open();
     if (!col || !col_init(col))
         return printf("error collision %s\n", area), 0;
+    /* LAB_FEET_H=FILE: a feet-only collision.bin for col_floor_feet (h*: DSR's foot placement rays read it, the port's
+     * l*: TECH_DEBT char-23 / combat-15; tools/export_collision.py GAME FILE MAP h with AREA_BLOCK) */
+    if (getenv("LAB_FEET_H") && *getenv("LAB_FEET_H")) {
+        FILE *f = fopen(getenv("LAB_FEET_H"), "rb");
+        long n = f && !fseek(f, 0, SEEK_END) ? ftell(f) : -1;
+        void *b = n > 0 ? malloc(n) : NULL;
+        if (!b || fseek(f, 0, SEEK_SET) || fread(b, 1, n, f) != (size_t)n || !col_feet_load(b))
+            return printf("error feet collision %s\n", getenv("LAB_FEET_H")), 0;
+        fclose(f);
+    }
     dg_init(dgb, dg_size, map_chunk_count(), (unsigned)col_tris());  /* (main.c: the boot block's draw groups) */
     if (!lab_noenemies)  /* (main.c: "option noenemies" places no enemy roster) */
         enemy_init(NULL, enemy_blob, enemy_size, lua, (int)lua_size);
@@ -277,14 +291,14 @@ static void state_line(void)
         printf("rowcols frame x y z yaw esd0 esd1 anim src anim_t anim_len loco st st_max hp hp_max regen moveset load "
                "hold lock turning cond\n");
     int action = !(pl.state == ST_IDLE || pl.state == ST_MOVE) && pl.anim >= 0;
-    const AnimData *an = action ? &player_data->anims[pl.anim] : 0;
+    const AnimData *an = action ? &anim_tab[pl.anim] : 0;
     int load = chr_stats.valid && chr_stats.equip_max > 0
                    ? (int)(100 * chr_stats.equip_weight / chr_stats.equip_max + 0.5f)
                    : -1;
     printf("row %u %.4f %.4f %.4f %.4f %d %d %d %d %.4f %.4f %d %d %d %d %d %d %d %d %d %d %d", frame, pl.pos.x,
            pl.pos.y, pl.pos.z, pl.yaw, player_esd_state(0), player_esd_state(1), an ? an->key : -1,
            action ? pl.anim_src : 0, an ? pl.t : 0.0f, an ? an->length : 0.0f,
-           pl.state == ST_MOVE ? player_data->anims[pl.loco].key : -1, pl.stamina, pl.stamina_max, pl.hp, pl.hp_max,
+           pl.state == ST_MOVE ? anim_tab[pl.loco].key : -1, pl.stamina, pl.stamina_max, pl.hp, pl.hp_max,
            player_regen_pct(&pl), player_move_set(), load, pl.hold_style, pl.lock != 0, pl.turning);
     static const char tag[4] = {'T', 'L', 'E', 'B'};
     unsigned char t[REQ_SLOTS];
@@ -301,6 +315,48 @@ static void state_line(void)
             printf("-");
     }
     printf(" a0:%x a4:%x 1dc:%x\n", pl.ctx_a0, pl.ctx_a4, pl.ctx_1dc);
+}
+
+/* LAB_POSEDUMP=1: the drawn pose every frame (player_draw run in the Lab: the blend, the guard layer, the twist, the
+ * torso aim, the foot placement), for a bone-by-bone diff against the original game's drawn skeleton:
+ * "skel FRAME KEY T X Y Z YAW DROP N" (the playing action's anim key and time, -1 / 0 none; the placement with the drop,
+ * the drawn yaw, the drop; N bones) then each bone's model-space matrix, 12 floats (player_draw_bones: the position
+ * last) */
+static void skel_line(void)
+{
+    static int on = -1;
+    if (on < 0)
+        on = getenv("LAB_POSEDUMP") && *getenv("LAB_POSEDUMP") == '1';
+    /* the drawn pose every frame, as frame.c's: the hits and the bullet launch take its foot placement offset
+     * (player_draw_drop) */
+    player_draw(&pl);
+    if (!on)
+        return;
+    static float w[MAX_BONES][12];
+    float at[4];
+    const int n = player_draw_bones(w, at);
+    const int action = !(pl.state == ST_IDLE || pl.state == ST_MOVE) && pl.anim >= 0;
+    printf("skel %u %d %.4f %.4f %.4f %.4f %.4f %.4f %d", frame, action ? anim_tab[pl.anim].key : -1,
+           action ? pl.t : 0.0f, at[0], at[1], at[2], at[3], at[1] - pl.pos.y, n);
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < 12; j++)
+            printf(" %.4f", w[i][j]);
+    printf("\n");
+    /* what it blended: the state, the stand / stop clips, the upper-body layer, the locomotion clips (kind:key:t:w) */
+    printf("skelx %u state %d idle_t %.3f stand_stop %d stop_anim %d stand_t %.3f ovl %d %.3f blend %.3f nlb %d", frame,
+           (int)pl.state, pl.idle_t, pl.stand_stop, pl.stop_anim, pl.stand_t,
+           pl.ovl_anim >= 0 ? anim_tab[pl.ovl_anim].key : -1, pl.ovl_t, pl.pose_blend, pl.nlb);
+    for (int i = 0; i < pl.nlb; i++)
+        printf(" %d:%d:%.3f:%.3f", pl.lb[i].kind, pl.lb[i].kind ? anim_tab[pl.lb[i].anim].key : 0, pl.lb[i].t, pl.lb[i].w);
+    printf("\n");
+    /* the fade: "skelf FRAME W" then the from pose's and the target's bone positions (model space, 3 floats each) */
+    static float fr[MAX_BONES][12], tg[MAX_BONES][12];
+    printf("skelf %u %.4f", frame, player_draw_fade(fr, tg));
+    for (int i = 0; i < n; i++)
+        printf(" %.4f %.4f %.4f", fr[i][9], fr[i][10], fr[i][11]);
+    for (int i = 0; i < n; i++)
+        printf(" %.4f %.4f %.4f", tg[i][9], tg[i][10], tg[i][11]);
+    printf("\n");
 }
 
 static void stubs(void)
@@ -327,16 +383,33 @@ static void run_script(unsigned max_frames, int states)
             LAB_COUNT("pad (no menu open: no effect)");
         test_input(&in, &pl, &yaw, &pitch, dt, 0);
         cam_input(&pl, &in, &yaw, &pitch, dt);
+        {   /* LAB_CAM=1: the camera's yaw / pitch each frame (comparing the port's own camera with a recording's) */
+            static int cam = -1;
+            if (cam < 0)
+                cam = getenv("LAB_CAM") && *getenv("LAB_CAM") == '1';
+            if (cam)
+                printf("camrow %u %.4f %.4f\n", frame, yaw, pitch);
+        }
         test_mb.shot_ack = test_mb.shot_seq;  /* shots: nothing to capture, the host answers at once */
         if (!test_frozen()) {
             unsigned f = frame;
             step();
             frame = f;
+            if (getenv("LAB_CAM") && *getenv("LAB_CAM") == '1') {  /* (the camera this frame's follow placed) */
+                const V3 c = cam_shown();
+                printf("cameye %u %.4f %.4f %.4f\n", frame, c.x, c.y, c.z);
+                float lp[3];
+                if (pl.lock && player_lock_target(&pl, lp))  /* the lock target's lock point (DSR's lock byte) */
+                    printf("locktgt %u %.3f %.3f %.3f\n", frame, lp[0], lp[1], lp[2]);
+                float lc[6];
+                printf("lockcam %u row %d range %.3f\n", frame, player_lockcam(lc), pl.lock_range);
+            }
         } else {
             world_step(), lab_dg_step();  /* (frame.c: the world phase runs on frozen frames too) */
         }
         test_frame_end(&pl, dt, dt, 0, 0, 0, 0, 0);
         save_tick(&pl, dt);
+        skel_line();
         if (states) {  /* the frame's state line, as option record's .state log (lab.py run --state), and enemy rows */
             static char eb[1 << 16];
             state_line();
@@ -347,6 +420,7 @@ static void run_script(unsigned max_frames, int states)
     }
     if (test_active())
         printf("TEST error lab: still running after %u frames\n", max_frames);
+    weapres_report();
     printf("lab frames %u pos %.4f %.4f %.4f yaw %.4f state %s\n", frame, pl.pos.x, pl.pos.y, pl.pos.z, pl.yaw,
            player_state_name(&pl));
     stubs();
@@ -387,7 +461,7 @@ static void replay(const char *path)
         in.dpad = (int)u[7];
         yaw = x[8], pitch = x[9];
         if (u[10] & 1 || first)  /* moved since the last frame (a test spawn, a warp), or the start: as recorded */
-            pl.pos = v3(x[11], x[12], x[13]), pl.yaw = x[14];
+            pl.pos = v3(x[11], x[12], x[13]), pl.yaw = x[14], pl.stand_serial++;  /* (the console's player_stand) */
         lab_held = (u[10] & 4) != 0;  /* the console's world held the player (streaming): the Lab holds it the same */
         /* version 3: the camera as the console's simulate read it (cam_follow's own result is replaced) */
         lab_cam = h[1] >= 3 ? x + 15 : NULL;
@@ -395,6 +469,7 @@ static void replay(const char *path)
             step();
         else
             world_step(), lab_dg_step();
+        player_draw(&pl);  /* (frame.c draws every frame: the hits take its foot placement offset, player_draw_drop) */
         lab_held = 0;
         first = 0;
         frame = u[0];  /* (the .state log names the frame the input belongs to) */
@@ -432,7 +507,7 @@ int main(int argc, char **argv)
         if (!strcmp(cmd, "boot") && sscanf(rest, "%255s %31s", a, cmd) == 2)
             printf(boot(a, cmd, NULL) ? "ok\n" : "");
         else if (!strcmp(cmd, "spawn") && sscanf(rest, "%f %f %f %f", v, v + 1, v + 2, v + 3) == 4)
-            pl.pos = v3(v[0], v[1], v[2]), pl.yaw = v[3], printf("ok\n");
+            pl.pos = v3(v[0], v[1], v[2]), pl.yaw = v[3], pl.stand_serial++, printf("ok\n");  /* (feet afresh) */
         else if (!strcmp(cmd, "cam") && sscanf(rest, "%f %f", v, v + 1) == 2)
             yaw = v[0], pitch = v[1], printf("ok\n");
         else if (!strcmp(cmd, "stick") && sscanf(rest, "%f %f", v, v + 1) == 2)
@@ -445,7 +520,7 @@ int main(int argc, char **argv)
         else if (!strcmp(cmd, "step")) {
             int n = atoi(rest);
             for (int i = 0; i < (n > 0 ? n : 1); i++)
-                step();
+                step(), player_draw(&pl);  /* (as frame.c: the drawn pose after the simulate, every frame) */
             state_line();
         } else if (!strcmp(cmd, "replay") && sscanf(rest, "%255s", a) == 1)
             replay(a), printf("ok\n");

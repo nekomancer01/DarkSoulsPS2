@@ -302,6 +302,10 @@ int save_boot(int argc, char **argv, const char *boot_area)
     flags_init();
     progress_new_game();
     loaded = save_load();
+#if START_ALL_WEAPONS
+    if (loaded)  /* (a save from before: its inventory gets the test loadout too) */
+        progress_test_loadout();
+#endif
     if (!loaded)
         seen_flags = flags_changes(), seen_prog = progress_changes();
     printf("save: device %s, %s; resident %d B (flags %d, progress %d, buffer %d)\n",
@@ -596,6 +600,8 @@ int save_test_cmd(const char *line, const Player *pl)
         flag_range_set(a, b, c);
     else if (!strcmp(w, "souls") && sscanf(r, "%lu", &a) == 1)
         prog.souls = a, progress_touch();
+    else if (!strcmp(w, "humanity") && sscanf(r, "%lu", &a) == 1)  /* (the chaos weapons' attack scales with it) */
+        prog.humanity = a, progress_touch(), stat_recalc = 1;
     else if (!strcmp(w, "item") && sscanf(r, "%li %li", (long *)&a, (long *)&b) == 2)
         inv_add(a, (long)b);
     else if (!strcmp(w, "stat") && sscanf(r, "%15s %lu", what, &a) == 2) {
@@ -616,6 +622,15 @@ int save_test_cmd(const char *line, const Player *pl)
             return printf("TEST error equip slot %lu (0..%d)\n", a, EQ_SLOTS - 1), -1;
         prog.equip[a] = (s32)(long)b, progress_touch();
         stat_recalc = 1;
+    } else if (!strcmp(w, "dur") && sscanf(r, "%lu %lu", &a, &b) == 2) {
+        /* dur ID n: the first held entry of weapon id at durability n (its wear = durabilityMax - n) */
+        const ItemWeapon *iw = item_weapon(a);
+        int i = 0;
+        while (i < prog.inv_count && prog.inv[i].id != a)
+            i++;
+        if (!iw || i == prog.inv_count || b > iw->dur_max)
+            return printf("TEST error dur %lu %lu: no such weapon held, or over its durabilityMax\n", a, b), -1;
+        prog.inv[i].wear = (u16)(iw->dur_max - b), progress_touch();
     } else if (!strcmp(w, "save"))
         return save_write(pl) ? (printf("TEST error save failed (device %d)\n", device), -1) : 0;
     else if (!strcmp(w, "load"))
@@ -648,6 +663,13 @@ int save_test_cmd(const char *line, const Player *pl)
         }
         if (!strcmp(what, "souls") && sscanf(r, "%lu", &a) == 1)
             return check("souls", prog.souls, a);
+        if (!strcmp(what, "dur") && sscanf(r, "%lu %lu", &a, &b) == 2) {  /* check dur ID n */
+            const ItemWeapon *iw = item_weapon(a);
+            int i = 0;
+            while (i < prog.inv_count && prog.inv[i].id != a)
+                i++;
+            return check("dur", iw && i < prog.inv_count ? iw->dur_max - prog.inv[i].wear : -1, b);
+        }
         if (!strcmp(what, "item") && sscanf(r, "%li %lu", (long *)&a, &b) == 2)
             return check("item", inv_count(a), b);
         if (!strcmp(what, "estus") && sscanf(r, "%lu", &a) == 1)

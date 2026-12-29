@@ -6,6 +6,7 @@
  * 4-plane reductions). Static friction 0 / dynamic friction 1 (DSR's player proxy, read live) leave only the
  * projections: a plane removes the relative velocity's normal part. */
 #include <math.h>
+#include <stddef.h>
 #include "pxsolve.h"
 
 #define PX_EPS 1.1920929e-07f
@@ -27,11 +28,52 @@ static inline void cross3(const float *a, const float *b, float *o)
 static inline void cpy3(float *o, const float *a) { o[0] = a[0], o[1] = a[1], o[2] = a[2]; }
 
 /* one plane: the velocity relative to the plane loses its normal part */
+/* the planes' extra down static friction (hkpCharacterProxy +0xA4: 1 while ChrProxy+0x6D, else 0; FUN_1402BB020);
+ * static friction 0, extra up 0, dynamic 1 always (LIVE) */
+static float exdown;
+
+void px_solve_friction(float extra_down)
+{
+    exdown = extra_down;
+}
+
+/* one plane (FUN_140AC7B20): the relative velocity's normal part removed; with extra down friction a downward
+ * sliding along the plane sticks while it is no faster than the push into it, the plane's horizontal part kept */
 static void proj1(const PxPlane *p, const float *v, float *o)
 {
     float r[3] = {v[0] - p->v[0], v[1] - p->v[1], v[2] - p->v[2]};
-    float d = dot3(r, p->n);
-    o[0] = p->v[0] + r[0] - p->n[0] * d, o[1] = p->v[1] + r[1] - p->n[1] * d, o[2] = p->v[2] + r[2] - p->n[2] * d;
+    const float rn = dot3(r, p->n), rn2 = rn * rn, r2 = dot3(r, r);
+    float t[3] = {r[0] - p->n[0] * rn, r[1] - p->n[1] * rn, r[2] - p->n[2] * rn};
+    const float extra = t[1] <= 0 ? exdown : 0;  /* (t . up <= 0: extra down, else extra up) */
+    if (extra <= 0) {
+        if (r2 <= rn2) {  /* (static friction 0: (0 + 1) rn^2) */
+            cpy3(o, p->v);
+            return;
+        }
+    } else {
+        float hz[3] = {p->n[2], 0, -p->n[0]}, h = 0;  /* up x n: the plane's horizontal */
+        const float hh = dot3(hz, hz);
+        if (hh > PX_EPS) {
+            const float s = 1.0f / sqrtf(hh);
+            hz[0] *= s, hz[2] *= s;
+            h = dot3(hz, t);
+            if (h * h <= 0) {  /* (static friction 0) */
+                t[0] -= h * hz[0], t[1] -= h * hz[1], t[2] -= h * hz[2];
+                h = 0;
+            }
+        }
+        if ((r2 - h * h) - rn2 <= extra * extra * rn2) {
+            if (h == 0) {
+                cpy3(o, p->v);
+                return;
+            }
+            t[0] = h * hz[0], t[1] = h * hz[1], t[2] = h * hz[2];
+        }
+    }
+    if (extra <= 0)  /* (no friction acted: the plain projection, in its float order) */
+        o[0] = p->v[0] + r[0] - p->n[0] * rn, o[1] = p->v[1] + r[1] - p->n[1] * rn, o[2] = p->v[2] + r[2] - p->n[2] * rn;
+    else
+        o[0] = p->v[0] + t[0], o[1] = p->v[1] + t[1], o[2] = p->v[2] + t[2];  /* (dynamic friction 1: none) */
 }
 
 static inline int too_fast(const Ctx *c, const float *x)
@@ -59,6 +101,13 @@ static void proj2(Ctx *c, int ia, int ib, const float *v, float *o)
             part[i] = a->n[i] * al + b->n[i] * be + d[i] * h;
         if (!too_fast(c, part)) {
             float r[3] = {v[0] - part[0], v[1] - part[1], v[2] - part[2]}, t = dot3(r, d);
+            /* friction along the line (FUN_140AC7E50): the planes' frictions summed and halved (0.5,
+             * DAT_141A51290), the extra one by the line's slope; sticks while the line speed is under it */
+            const float extra = t * d[1] <= 0 ? exdown + exdown : 0, sf = extra * d[1] * 0.5f;
+            if (t * t <= (dot3(r, r) - t * t) * sf * sf) {
+                cpy3(o, part);
+                return;
+            }
             for (int i = 0; i < 3; i++)
                 o[i] = part[i] + d[i] * t;
             return;
@@ -198,6 +247,15 @@ static void solve_active(Ctx *c, int *act, int *n, const float *vin, float *o)
 int px_solve(const float vin[3], const PxPlane *planes, int np, float dt, float min_dt, float max_surface_speed,
              float pos[3], float vout[3], float *tout)
 {
+    return px_solve_touched(vin, planes, np, dt, min_dt, max_surface_speed, pos, vout, tout, NULL);
+}
+
+int px_solve_touched(const float vin[3], const PxPlane *planes, int np, float dt, float min_dt,
+                     float max_surface_speed, float pos[3], float vout[3], float *tout, unsigned char *touched)
+{
+    if (touched)
+        for (int i = 0; i < np && i < PX_MAX_PLANES; i++)
+            touched[i] = 0;
     if (np > PX_MAX_PLANES)
         return 0;
     Ctx c;
@@ -230,6 +288,8 @@ int px_solve(const float vin[3], const PxPlane *planes, int np, float dt, float 
         if (best_t > PX_MIN_STEP) {
             total += best_t, rem -= best_t;
             pos[0] += v[0] * best_t, pos[1] += v[1] * best_t, pos[2] += v[2] * best_t;
+            for (int k = 0; touched && k < na; k++)  /* (the active planes' surface time advances: touched) */
+                touched[act[k]] = 1;
             if (total > min_dt) {
                 cpy3(vout, v);
                 *tout = total;

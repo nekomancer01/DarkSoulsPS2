@@ -37,9 +37,11 @@ const short *mdl_parents(const Model *m);
 int mdl_compact(Model *m, unsigned blob_size);
 /* mdl_upload for a compacted model (mdl_compact): its textures from blob, the model.bin it was loaded from */
 int mdl_upload_from(Model *m, const void *blob, GSGLOBAL *gs, GsOwner o);
-/* Give the model's VRAM textures back (render.c r_vram_free_*, between frames) once nothing draws them: ntex = 0 */
+/* Give the model's VRAM textures back (render.c r_vram_free_*, between frames) once nothing draws them: ntex = 0
+ * (a kept set, mdl_tex_keep: the model lets go of it) */
 void mdl_free_textures(Model *m);
-/* Free a model (streams, mdl_compact block); its VRAM textures stay allocated */
+/* Free a model (streams, mdl_compact block); its VRAM textures stay allocated (a kept set: let go of, freed with its
+ * last model) */
 void mdl_free(Model *m);
 /* Free everything but the struct (which keeps the VRAM texture handles for mdl_share_textures); not drawable after */
 void mdl_strip(Model *m);
@@ -48,6 +50,28 @@ void mdl_strip(Model *m);
 int mdl_keep_te(Model *m);
 /* dst draws with src's VRAM textures (a reloaded copy of the same model) instead of uploading its own */
 void mdl_share_textures(Model *dst, const Model *src);
+/* Textures kept in EE RAM and put in VRAM only while drawn (enemies and NPCs, enemy.c): instead of mdl_upload, call
+ * before mdl_compact (the pixels and CT16 CLUTs are copied out of the blob into one block). A frame's first draw of the
+ * model places the set in GSO_CHR's row and queues its uploads in the character chain (vu1_upload_tex); a set not
+ * drawn for GS_RECLAIM_FRAMES gives its VRAM back when a drawn one needs the room, least recently drawn first. A set
+ * the row has no room for draws untextured that frame. name: for the log (8 chars). 0 if out of RAM */
+int mdl_tex_keep(Model *m, GSGLOBAL *gs, const char *name);
+/* dst draws with src's kept set (a twin of the same character from another block); the set lives while either does */
+void mdl_tex_keep_share(Model *dst, const Model *src);
+/* Once per frame before the draws of kept-set models (the LRU clock) */
+void mdl_tex_frame(void);
+/* The model's kept set in VRAM for this frame (its draws call it too; call near-first so the nearest get the room
+ * when the row runs short). 1 resident or no kept set, 0 drawn untextured this frame */
+int mdl_tex_want(Model *m);
+typedef struct {
+    int sets, resident;        /* kept sets / of them in VRAM now */
+    unsigned ram_kb, vram_kb;  /* their EE RAM, their VRAM now */
+    unsigned uploads, upload_kb, evictions, misses;  /* so far: sets placed (and KB queued), sets reclaimed, frames a
+                                                      * drawn set found no room (drawn untextured) */
+    unsigned max_frame_kb;     /* most KB queued in one frame */
+    unsigned frame_kb;         /* this frame */
+} MdlTexStats;
+extern MdlTexStats mdl_tex_stats;
 /* Room for n textures (more than a model's own MAX_TEX: a breakable texture set, objects.c); before mdl_upload. A model
  * sharing such a set (mdl_share_textures) draws from its array. 0 if out of memory */
 int mdl_tex_capacity(Model *m, int n);
@@ -58,6 +82,14 @@ void mdl_light_at(const float *p);
 int mdl_anim(const Model *m, int id);
 /* The Havok/TAE id of baked animation `anim` (sound cues, src/sound.c) */
 int mdl_anim_id(const Model *m, int anim);
+/* Clips kept outside the model's blob (the weapon sets weapres.c loads): a list of anim entries (model.bin's anim
+ * entry layouts: full, compact or VR) added to the model's anim table for mdl_anim / mdl_sample (the list stays where it
+ * is while added); *first = the first one's index (-1 none); returns how many. Removed ones leave dead entries (id -1)
+ * a later list of the same length reuses */
+int mdl_clips_add(Model *m, const void *clips, unsigned bytes, int *first);
+void mdl_clips_remove(Model *m, int first, int n);
+/* the clip list moved by delta bytes (weapres.c compacting its region): the entries follow it */
+void mdl_clips_rebase(Model *m, int first, int n, long delta);
 float mdl_anim_length(const Model *m, int anim);
 /* Local pose of an animation at time t (seconds, 30 fps samples, nlerp between frames); anim -1 = reference pose */
 void mdl_sample(const Model *m, int anim, float t, int loop, BoneLocal *out);
@@ -65,6 +97,8 @@ void mdl_sample(const Model *m, int anim, float t, int loop, BoneLocal *out);
 void mdl_blend(const Model *m, const BoneLocal *a, const BoneLocal *b, float k, BoneLocal *out);
 /* World 3x4 matrix per bone (rotation rows m[0..8], translation m[9..11]) for the pose placed at pos / yaw */
 void mdl_world(const Model *m, const BoneLocal *pose, V3 pos, float yaw, float (*world)[12]);
+/* one bone's world matrix of mdl_world (its chain only) */
+void mdl_bone_world(const Model *m, const BoneLocal *pose, V3 pos, float yaw, int bone, float out[12]);
 /* A bone-local point through a world matrix from mdl_world */
 V3 mdl_point(const float *world, const float *local);
 /* Skin and draw (into the current VU1 chain) at pos with facing yaw (model forward is -Z, game forward at yaw 0
@@ -76,6 +110,10 @@ void mdl_draw_world(const Model *m, const float (*world)[12], V3 pos, int tint);
  * export_model.py's DSR hide rule (EquipParamProtector invisibleFlag vs #NN# materials): */
 #define MDL_HIDE_HELMET 2      /* the helmet's own meshes */
 #define MDL_HIDE_UNDER_HELM 4  /* head meshes the worn helmet hides */
+/* enemy FLVER LOD k's groups (export_chr.py LOD_SHIFT; groups shared by every exported level carry none): enemy.c hides
+ * the levels it does not draw at the camera's distance */
+#define MDL_LOD(k) (1u << (24 + (k)))
+#define MDL_LOD_ALL (MDL_LOD(0) | MDL_LOD(1) | MDL_LOD(2))
 void mdl_hide(Model *m, unsigned bits);
 
 /* The player's model (player_draw.c): the same calls on the Warrior loaded by model_init */
@@ -92,5 +130,8 @@ void model_draw(const BoneLocal *pose, V3 pos, float yaw, int tint);
 void model_world(const BoneLocal *pose, V3 pos, float yaw, float (*world)[12]);
 /* Helm on (DSR hide rule for the head under it) or off (head, face and hair shown) */
 void model_helmet(int on);
+int model_clips_add(const void *clips, unsigned bytes, int *first);  /* mdl_clips_add on the player model */
+void model_clips_remove(int first, int n);
+void model_clips_rebase(int first, int n, long delta);
 
 #endif

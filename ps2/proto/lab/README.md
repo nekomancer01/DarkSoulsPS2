@@ -43,6 +43,18 @@ and the ESD request layer comes last (`cond`, see `state_line` in lab_main.c). U
 (`lab ROOT AREA SCRIPT`); leave it unset when driving the
 REPL through `tools/lab.py`'s Lab class, whose commands read each answer only up to the state line.
 
+## The drawn pose and the feet (combat-15)
+
+The Lab runs the player's drawn pose (`player_draw`) after every frame's simulate, as frame.c does: the melee hits
+and the bullet launch sit at its foot placement offset (`player_draw_drop`). `LAB_POSEDUMP=1` prints that pose each
+frame (`skel` lines, lab_main.c). For fidelity checks, one switch:
+
+- `LAB_FEET_H=FILE`: a feet-only collision.bin that only foot placement reads (`col_floor_feet`), for DSR's own
+  input to its foot solver, h* (the port's feet read l*: TECH_DEBT char-23). Where the file does not cover, the feet
+  read l*. A world block's h* set: `AREA_BLOCK=m10_01_00_00_w python3 tools/export_collision.py "" FILE m10_01_00_00 h`.
+- `LAB_BODIES=1`: per hit test the window frame, the player, its torso aim and drop, the cast shape, and the target's
+  hit capsules (ends, radius).
+
 ## Stubs: presentation and read-back
 
 Every stub counts its calls, in two lists (lab.h). Presentation stubs (`LAB_COUNT`: sound, render inputs, the loading

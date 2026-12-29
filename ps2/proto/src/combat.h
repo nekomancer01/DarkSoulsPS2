@@ -17,6 +17,15 @@ typedef struct CombatChr {
     /* optional finer hurtbox (enemies: the hkx ragdoll capsules, src/ragdoll.c): an attack capsule hits only when it
      * touches the vertical capsule widened to `reach` / raised to `top` AND hit_test says so */
     int (*hit_test)(struct CombatChr *c, const float a[3], const float b[3], float r);
+    unsigned hit_parts;    /* set by hit_test: the hit capsules (ragdoll bodies) the last accepted attack touched */
+    /* the first hit capsule a shape moving from (pa, pb) to (a, b) reaches (-1 none); hit_first: the last hit's */
+    int (*first_part)(struct CombatChr *c, const float pa[3], const float pb[3], const float a[3], const float b[3],
+                      float r);
+    int hit_first;
+    /* a hit in an attack's core (combat_cast, CombatAttack.core): the hit part's rate (>= 0: NpcParam
+     * partsDamageType) or -1 (FUN_1402d9660's x1.125); part_factor: the last hit's factor, for the log */
+    float (*part_rate)(struct CombatChr *c, int body);
+    float part_factor;
     void *owner;
     float reach, top;      /* bounds of the finer hurtbox around pos (0: the vertical capsule's) */
     int team;              /* attacks never hit their own team */
@@ -54,7 +63,17 @@ typedef struct CombatChr {
     int dead;              /* hp reached 0 (hp itself goes below 0 for the ESD's f1000() < 0 tests) */
     int new_hit;           /* a hit landed since the owner last cleared it (the player's: cleared in
                             * combat_player_frame, after its ESD saw it as f236) */
+    /* owner-set (optional): the lock-on points now, the model's dummy polys 220-227 on its posed skeleton (DSR's
+     * candidates, one per point); returns how many (at most COMBAT_LOCK_PTS). NULL: one, the feet + COMBAT_LOCK_Y */
+    int (*lock_points)(const struct CombatChr *c, float out[][3]);
+    float lock_dist;       /* owner-set: NpcParam lockDist (m), the lock-on's extra radius */
+    float fall;            /* owner-set: metres fallen since it last stood on the ground (0 grounded; lock-on) */
+    /* combat-set by the lock-on manager, per lock point: in range last frame, its line of sight blocked, the time to
+     * the next cast */
+    unsigned char lock_in[8], lock_blocked[8];
+    float lock_los_t[8];
 } CombatChr;
+#define COMBAT_LOCK_PTS 8
 
 /* An attack: what the attacker's TAE AttackBehavior window + BehaviorParam/AtkParam rows resolve to */
 typedef struct CombatAttack {
@@ -79,12 +98,23 @@ typedef struct CombatAttack {
      * 2 toxic, 3 bleed, 4 curse; buildup; and the effect when the meter fills */
     struct { int type, build; float hp, tick, time, rate; } st;
     float knock;           /* AtkParam knockbackDist (m) */
+    float prev_a[3], prev_b[3];  /* the hit shape's ends last frame (has_prev): DSR casts it from there to now */
+    int has_prev;
+    int hit_type;          /* the shape's AtkParam hit<n>_hitType (0 blade, 2 hilt / handle) */
+    int wframe, cast;      /* the window's 60 Hz frame of the hit test, and whether the shape was cast (not its first) */
+    int core;              /* the attack's ChrActionFlag 42 window was open at the hit test (FUN_1402d9660 p10) */
+    float core_rate;       /* the core's factor (combat_cast): x1.125, or the hit part's NpcParam rate */
 } CombatAttack;
 
 int combat_register(CombatChr *c);    /* returns a slot (>= 0) or -1 when full */
 void combat_unregister(CombatChr *c);
 /* Capsule from a to b with radius r (the attack's dummy-poly segment this frame); hits every registered hurtbox
  * of another team that it touches and that was not already hit in this window. Returns the number of hits. */
+/* DSR's hit test of one attack shape (FUN_1403c6850): the capsule a-b (radius r) cast with this orientation from
+ * last frame's centre (has_prev: the ends pa / pb; else no cast, its window's first frame) to now; each character it
+ * reaches is hit at its first contact (the hit capsule: its part's rate in the attack's core). Returns the hits */
+int combat_cast(const float pa[3], const float pb[3], int has_prev, const float a[3], const float b[3], float r,
+                const CombatAttack *atk);
 int combat_sweep(const float a[3], const float b[3], float r, const CombatAttack *atk);
 /* Called by every combat_sweep with the same capsule (breakable objects: main.c sets objects_sweep_hook), so any
  * attacker's weapon breaks them. NULL = none. */
@@ -100,16 +130,33 @@ void combat_update(float dt);
 
 /* The player's throws (backstab / riposte, ThrowParam): enemy.c finds a target and starts its side; the player
  * plays atk_anim (right weapon motion) and deals AR x corr / 100 to cc at hit_t */
-typedef struct { CombatChr *cc; int atk_anim; float hit_t, corr, yaw; } ThrowStart;
+typedef struct { CombatChr *cc; int atk_anim; float yaw; } ThrowStart;  /* (the damage: the atk anim's, player.c) */
 extern int (*combat_throw_hook)(const float pos[3], float yaw, ThrowStart *out);
 
-/* Lock-on (player.c): the enemy hurtbox nearest to the line of view (yaw) within range, NULL none; whether a target
- * is still registered and alive */
-CombatChr *combat_lock_pick(const float pos[3], float yaw, float range);
+/* Lock-on (player.c; combat.c has DSR's rules). The view the manager measures from: the player's chest and facing,
+ * the camera's eye and look direction (unit vectors), and the lock range (LockCamParam chrLockRangeMaxRadius,
+ * blended) */
+typedef struct LockView { float chest[3], facing[3], eye[3], fwd[3], range; } LockView;
+#define COMBAT_LOCK_Y 1.2f  /* a lock point above the feet without lock_points (the hollow's dummy 220, live 1.204 m) */
+/* One frame of DSR's lock-on manager: every candidate (a character's lock point) measured, its line of sight kept,
+ * the best eligible one returned (its point in *pt). cur / cur_pt: the lock target (locked) or last frame's best; hold:
+ * it wins while it is in range (locked, or R3's frame). *cur_state: 2 in range, 1 only inside the pick sphere, 0
+ * outside it (or gone). no_extra: lockDist counts for nothing (the re-pick after a lost target) */
+CombatChr *combat_lock_frame(const LockView *v, const CombatChr *cur, int cur_pt, int hold, int no_extra, float dt,
+                             int *cur_state, int *pt);
+/* The right stick's switch from cur's point: the in-range, visible candidate nearest on the screen along the stick
+ * (sx > 0 right, sy > 0 up), NULL none */
+CombatChr *combat_lock_switch(const LockView *v, const CombatChr *cur, int cur_pt, float sx, float sy, int *pt);
+/* Lock point pt of c now (the last one it has if pt is past them); 0 when c has none */
+int combat_lock_point(const CombatChr *c, int pt, float out[3]);
 int combat_lock_alive(const CombatChr *c);
+int combat_lockable(const CombatChr *c);
 
 /* Knockback this frame (owners move the character by it through their collision): x / z metres */
 void combat_knock_step(CombatChr *c, float dt, float out[2]);
+/* DSR's GetDamageDirection (ESD f222, ctx+0x1E8) of a hit at angle a (hit_dir: the attacker's bearing from the
+ * target's facing, rad): 2 front, 3 behind, 1 / 0 the sides */
+int combat_damage_dir(float a);
 
 /* Status hook (status.c): a hit with st.type set landed on t (called by combat_apply unless guarded / parried) */
 extern void (*combat_status_hook)(CombatChr *t, const CombatAttack *atk);
@@ -122,11 +169,28 @@ void combat_dummy_place(const float pos[3], float yaw);
 typedef struct { int damage, atk_param; float atk, def; int hp_after, level; } CombatLast;
 extern CombatLast combat_last;
 
-/* Formulas (exe; see combat.c): CalcCorrectGraph row lookup, player max HP (VIT), Longsword attack rating (STR/DEX),
- * defence-reduced damage, player fall damage as a fraction of max HP (0 under 5 m, 1 = lethal from 20 m) */
+/* Formulas (exe; see combat.c): CalcCorrectGraph row lookup, player max HP (VIT), the right weapon's attack rating
+ * (STR / DEX; the class start weapon's before the first chrstat recalc), defence-reduced damage, player fall damage
+ * as a fraction of max HP (0 under 5 m, 1 = lethal from 20 m) */
 float combat_graph(const float *row15, float x);
 int combat_player_hp_max(void);
 float combat_player_ar(void);
+/* A BehaviorParam_PC row's stamina and refId / refType: the variation's row of the judge (its weapons.pak entry,
+ * resident while an equipment slot holds such a weapon: weapres.c), or for variation < 0 the judge's common row
+ * (combat.gd); 0 / -1 when there is none (not loaded yet) */
+int combat_behavior_stamina(int variation, int judge);
+int combat_behavior_ref(int variation, int judge, int *ref_type);
+int combat_behavior_mp(int variation, int judge);  /* the row's mp: a weapon special's durability cost */
+/* combat_sweep against a hit list of the caller's (bit i: combat slot i, skipped once hit; set by its hits); *slots
+ * gets this sweep's hits (may be NULL) */
+int combat_sweep_list(const float a[3], const float b[3], float r, const CombatAttack *atk, unsigned *list,
+                      unsigned *slots);
+CombatChr *combat_chr(int slot);  /* the character registered in a slot (NULL none) */
+/* atkPhysCorrection of the AtkParam_Pc row a judge names for the weapon in a hand, -1 none (the throws) */
+int combat_hand_phys_corr(int hand, int judge);
+/* a throw's attack (backstab / riposte, player.c): every element of the hand's AR x its SpEffect rates x rate, with that
+ * judge's AtkParam_Pc corrections; 0 when the judge names no row */
+int combat_throw_attack(int hand, int judge, float rate, CombatAttack *atk);
 float combat_damage_f(float atk, float def);
 float combat_fall_rate(float h);
 
@@ -134,7 +198,7 @@ float combat_fall_rate(float h);
  * weapon's AtkParam hit capsules (dummy polys 100-110-120 on R_Weapon) during the TAE attack windows of anim_id at
  * time t. Returns the number of hits this frame. */
 struct Player;
-int combat_player_frame(struct Player *p, int anim_id, float t, float dt);
+int combat_player_frame(struct Player *p, int anim, float t, float dt);  /* anim: player_attack_anim */
 CombatChr *combat_player(void);
 extern float combat_hit_a[3], combat_hit_b[3];  /* the blade capsule this frame (debug drawing) */
 extern int combat_hit_active;

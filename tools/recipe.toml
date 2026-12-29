@@ -55,6 +55,12 @@ export = ["BUMP_BAKE", "MAP_CHUNKS"]
 # CHR_BONES: skeleton bones kept per character (TECH_DEBT char-7). 255: every skeleton whole, drawn through per-batch
 # bone windows (model.c); 61 folds bigger skeletons to 61 bones at export (the Makefile sizes MDL_MAX_BONES from it)
 CHR_BONES = "255"
+# CHR_LOD0_M / CHR_LOD1_M: camera distance (m) up to which enemies draw their FLVER LOD0 / LOD1, LOD2 beyond (DSR swaps
+# by distance too: LodBank lv01_BorderDist / lv12_BorderDist per NpcParam.defaultLodParamId, the Burg's types 10 / 25,
+# the default row 25 / 50). LOD0 0 = never drawn, not exported. Levels no distance reaches are not exported; both
+# levels drawn stay in RAM (export_chr.py, enemy.c)
+CHR_LOD0_M = "0"
+CHR_LOD1_M = "25"
 # BUMP_BAKE: normal-map relief baked into the diffuse texels at export (tools/export_normal.py bake_rgba); 0 = the
 # runtime CLUT relief pass (needs a re-export of the maps: the switch is not in the export stamps). Exported to every tool.
 BUMP_BAKE = "1"
@@ -198,18 +204,9 @@ env = "STREAM=1 SPAWN_K=0 EPS=0.000112 EPS_FAR=0.000446"
 map = "m11_00_00_00"
 env = "STREAM=1 SPAWN_K=0 EPS=0.000112 EPS_FAR=0.000446"
 
-# Per enemy type (export_chr.py): FLVER LOD (default 1; LOD2 for all but the two most common melee types: EE RAM, skin
-# streams) and texture height cap in px (default 64; width stays >= 128 for PSMT8: every type's textures stay in VRAM next
-# to the map's). ASSUMED: tuned on Firelink's types (TECH_DEBT build-6); new types take the defaults.
-[chr.lod]
-c1201 = "2"
-c2510 = "2"
-c2550 = "2"
-c2750 = "2"
-c2910 = "2"
-c3510 = "2"
-c5330 = "2"
-
+# Per enemy type (export_chr.py): texture height cap in px (default 64; width stays >= 128 for PSMT8: every type's
+# textures stay in VRAM next to the map's). ASSUMED: tuned on Firelink's types (TECH_DEBT build-6); new types take the
+# default. (The FLVER LOD is by distance for every type: CHR_LOD0_M / CHR_LOD1_M above.)
 [chr.tex]
 c2540 = "128"
 c2900 = "128"
@@ -241,7 +238,7 @@ tool = "export_model.py"
 queue = 12
 args = ["{GAME}", "{G}/model.bin"]
 out = ["{G}/model.bin"]
-tools = ["export_model.py", "resample.py", "havok_anim.py", "souls.py"]
+tools = ["export_model.py", "weapon_moves.py", "resample.py", "havok_anim.py", "souls.py", "anim_vr.py"]
 
 # The player's action logic: c0000.esd (state groups, conditions, bytecode) packed for src/esd.c
 [[step]]
@@ -260,7 +257,7 @@ scope = "shared"
 tool = "export_player.py"
 args = ["{GAME}", "{G}/player.gd"]
 out = ["{G}/player.gd"]
-tools = ["export_player.py", "gamedata.py", "havok_anim.py", "souls.py"]
+tools = ["export_player.py", "weapon_moves.py", "gamedata.py", "havok_anim.py", "souls.py"]
 
 # HP / damage core: stats, CalcCorrectGraph rows, weapon dummy polys, AtkParam windows, the debug dummy's NpcParam
 [[step]]
@@ -269,7 +266,8 @@ scope = "shared"
 tool = "export_combat.py"
 args = ["{GAME}", "{G}/combat.gd"]
 out = ["{G}/combat.gd"]
-tools = ["export_combat.py", "export_effects.py", "ffx.py", "gamedata.py", "havok_anim.py", "souls.py"]
+tools = ["export_combat.py", "havok_ragdoll.py", "weapon_moves.py", "export_effects.py", "export_model.py", "ffx.py", "gamedata.py", "havok_anim.py",
+         "resample.py", "souls.py"]
 
 # New-game progression (src/progress.c): CharaInitParam of the starting class
 [[step]]
@@ -290,6 +288,19 @@ out = ["{D}/c0000.pak"]
 entries = ["model.bin={G}/model.bin", "esd.bin={G}/esd.bin", "player.gd={G}/player.gd", "combat.gd={G}/combat.gd",
            "progress.gd={G}/progress.gd"]
 tools = ["pack.py", "native/lz4pack.c"]
+
+# Every weapon of the game, loaded when equipped (src/weapres.c): its mesh and hit dummies, raw for in-place reads
+[[step]]
+name = "weapons"
+scope = "shared"
+tool = "export_weapons.py"
+goal = true
+args = ["{GAME}", "{D}/weapons.pak"]
+out = ["{D}/weapons.pak"]
+inputs = ["{SRC}/weapres.h"]  # (WR_REGION_KB: the budget check fails the build when a loadout does not fit)
+tools = ["export_weapons.py", "export_model.py", "export_player.py", "export_combat.py", "havok_ragdoll.py", "weapon_moves.py",
+         "anim_vr.py", "gamedata.py", "chunkfile.py", "pack.py", "native/lz4pack.c", "resample.py", "havok_anim.py", "souls.py",
+         "export_effects.py", "ffx.py", "material.py", "dsr_light.py", "srcsum.py", "area.py"]  # (the bullets' models: the sfx bundles)
 
 # HUD and menus: DSR's menu sprites (menu.drb layout), DSFont24, item icons, English FMG text
 [[step]]
@@ -422,7 +433,7 @@ args = ["{GAME}", "{A}/objects.bin", "{MAP}"]
 out = ["{A}/objects.bin"]
 side = ["{A}/objects.bin.static", "{A}/objects.bin.anim"]
 tools = ["chunkfile.py", "export_objects.py", "material.py", "resample.py", "export_model.py", "souls.py", "export_chr.py", "emevd.py",
-         "havok_anim.py", "horizon.py", "native/meshopt/simplifier.cpp"]
+         "havok_anim.py", "horizon.py", "native/meshopt/simplifier.cpp", "vu1layout.py", "vu1/layout.py"]
 make = { deps = ["$(AREA_SIG)"] }
 
 # The map bake's static point lights (export_effects.static_lights), rewritten only when they change. The export runs
@@ -558,11 +569,11 @@ name = "{CHR}"
 scope = "chr"
 tool = "export_chr.py"
 queue = 12
-args = ["{GAME}", "{CHR}", "{MAP}", "{A}/{CHR}", "{LOD}", "{TEX}", "{CHR_BONES}"]
+args = ["{GAME}", "{CHR}", "{MAP}", "{A}/{CHR}", "{CHR_LOD0_M}", "{CHR_LOD1_M}", "{TEX}", "{CHR_BONES}"]
 out = ["{A}/{CHR}/chr.bin"]
 side = ["{A}/{CHR}/model.bin"]
-tools = ["export_chr.py", "resample.py", "export_model.py", "havok_anim.py", "havok_ragdoll.py", "lua50.py", "souls.py"]
-make = { deps = ["$(AREA_SIG)", "$(A)/.chr_bones"] }
+tools = ["export_chr.py", "anim_vr.py", "resample.py", "export_model.py", "havok_anim.py", "havok_ragdoll.py", "lua50.py", "souls.py"]
+make = { deps = ["$(AREA_SIG)", "$(A)/.chr_knobs"] }
 
 [[step]]
 name = "{CHR} pack"
@@ -815,9 +826,14 @@ queue = 12
 args = ["{G}/world_budget.json", "{PVS_PEERS}", "{WORLD_BUDGET_ARGS}"]
 env = { MAP = "{MAP}" }
 out = ["{G}/world_budget.json"]
+# (world_budget.py structural / lite_entries also size each block's objects.bin texture tail, fx.bin, events.bin, the map
+# AI and maptex.bin: inputs, or a cached run keeps the old pools when only those change, and the block report's --check
+# fails; seen 2026-12-22 when objects.bin shrank)
 inputs = ["{A}/map.bin.cells.json", { foreach = "PVS_WITH", as = "d", do = "{d}/map.bin.cells.json" }, "{D}/world.pak",
           "{A}/maptab.bin", { foreach = "PVS_WITH", as = "d", do = "{d}/maptab.bin" }, "{SRC}/world_i.h",
-          "{SRC}/wplan.c", "{SRC}/residency.h"]
+          "{SRC}/wplan.c", "{SRC}/residency.h", "{A}/fx.bin", "{A}/objects.bin", "{A}/events.bin", "{A}/ai_map.lua0",
+          { foreach = "PVS_WITH", as = "d", do = ["{d}/fx.bin", "{d}/objects.bin", "{d}/events.bin", "{d}/ai_map.lua0"] }]
+reads = [{ foreach = "PVS_PEERS", as = "d", do = ["{d}/maptex.bin"] }]
 tools = ["chunkfile.py", "world_budget.py", "residency.py"]
 
 # Coverage scan (Polaris 3.4, tools/scan): every reader over every file of the game, cached per file in build/scan;

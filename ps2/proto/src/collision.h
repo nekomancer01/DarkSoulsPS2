@@ -8,7 +8,20 @@
 #define COL_SOLID 0x1FFu              /* 0-8: solid to the player (8 = Normal) */
 #define COL_WATER ((1u << 9) | (1u << 16))
 #define COL_DEATH ((1u << 13) | (1u << 14) | (1u << 15)) /* death camera, lethal fall, kill plane */
-#define COL_CAMERA COL_SOLID          /* what the camera ray should stop at */
+/* DSR's map collision layers (FUN_1403E1FB0: an l* body's layer by HitFilterID; FrpgCollisionFilter's table, filled
+ * by FUN_14029F2B0, run in an emulator): HitFilterIDs 0-8, 10 and 24-31 put l* on layers 27 / 28, which the camera's
+ * casts (filter 0x24, layer 36) and the lock-on's sight ray (0x65, layer 37) both hit; 9 is layer 29, hit by the camera
+ * only; 11-23 by neither. The camera stops at 9 too (soulstruct's "Water_A"; at Firelink h7000B2, 264 near-level
+ * triangles over the whole map that only the camera meets: live DSR fc_wall300_up, the camera looking up stops on it
+ * 0.5 m above the upper level's floor) */
+#define COL_SIGHT (COL_SOLID | (1u << 10) | 0xFF000000u)
+#define COL_CAMERA (COL_SIGHT | (1u << 9))
+/* What blocks a character's proxy (px_update): FrpgCollisionFilter's rows for the player (layer 1) and the enemies (2,
+ * and the big ones' 5; read live 2026-12-24) against the map layers of FUN_1403E1FB0: l* of 0-8, 10, 24-31 (27 / 28)
+ * and of 22 (31) block every character; 11 and 19 (30: soulstruct's NPC-only walls, the h7500 models of most areas)
+ * block the enemies, not the player; 9, 12-18, 20, 21, 23 (29, 32, 34, 39) and every h* copy (26) block none */
+#define COL_CHAR_PLAYER (COL_SOLID | (1u << 10) | (1u << 22) | 0xFF000000u)
+#define COL_CHAR_ENEMY (COL_CHAR_PLAYER | (1u << 11) | (1u << 19))
 
 #define COL_WALKABLE_NY 0.7f /* normal.y at or above this is floor (about 45 degrees); below it is wall */
 
@@ -53,30 +66,25 @@ extern int col_contacts;
 int col_floor(float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
 /* The ground under a sphere of radius r lowered straight down at (x, z), its bottom from y_top to y_bottom: hit->y is
  * where its bottom rests, hit->n the contact normal (from the touched point to the centre: a slope's own normal on a
- * face, tilted on an edge). The shape of the proxy's ground sweep (FUN_1402BCB00), for placing a test spawn where the
- * sweep would hold it (testscript.c); the proxy's own sweep is pxproxy.c's cast */
+ * face, tilted on an edge). The shape of the proxy's ground sweep (FUN_1402BCB00): a warped enemy's ground (enemy.c
+ * enemy_floor) and a test spawn where the sweep would hold it (testscript.c); the characters' own is pxproxy.c's cast */
 int col_sphere_floor(float x, float z, float y_top, float y_bottom, float r, unsigned mask, ColHit *hit);
 /* col_floor in one world block's collision only (map.c: each block's draw groups follow its own part under the player) */
 int col_floor_block(int block, float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
+/* The feet's own collision (TECH_DEBT char-23 / combat-15: DSR's foot placement reads h*, the capsule l*): a whole
+ * collision.bin only foot placement reads (NULL: none). col_floor_feet is col_floor in that set where it covers (x, z)
+ * (hit->block -1), col_floor elsewhere or without one */
+int col_feet_load(const void *blob);
+int col_floor_feet(float x, float z, float y_top, float y_bottom, unsigned mask, ColHit *hit);
 
 /* Push a vertical capsule standing at feet `pos` out of non-floor triangles (normal.y < COL_WALKABLE_NY),
  * horizontally only, so the caller's move slides along walls. The capsule spans pos.y + step .. pos.y + height
  * (radius r, rounded ends): anything lower than `step` (stairs, kerbs) is left to col_floor.
  * Returns the number of contacts resolved (0 = was free). */
-/* The normal.y below which col_push_capsule / col_move treat a triangle as wall (default COL_WALKABLE_NY). (The
- * player moves through its own character proxy, pxproxy.c, with Havok's maxSlope; col_move is the enemies'.) */
+/* The normal.y below which col_push_capsule treats a triangle as wall (default COL_WALKABLE_NY). (The characters move
+ * through their character proxies, pxproxy.c, with Havok's maxSlope.) */
 extern float col_wall_ny;
 int col_push_capsule(float pos[3], float r, float height, float step, unsigned mask);
-
-/* Move feet `pos` by the horizontal (dx, dz) in substeps of at most r / 2, pushing out after each: tunnel-free wall
- * sliding. y is not changed. Returns 1 if any wall was touched. */
-int col_move(float pos[3], float dx, float dz, float r, float height, float step, unsigned mask);
-
-/* One walk step for a character: col_move, then the floor under the result within [y - step_down, y + step_up].
- * Returns 1 and sets pos[1] to the floor if there is one, 0 if not (x/z still moved, y unchanged: falling / ledge,
- * the caller decides). hit (may be NULL) gets the floor triangle. */
-int col_walk(float pos[3], float dx, float dz, float r, float height, float step_up, float step_down, unsigned mask,
-             ColHit *hit);
 
 /* Segment from -> to against triangles of `mask` (two-sided). Returns 1 with the nearest hit (hit->t in [0, 1]).
  * Camera: eye = from + (to - from) * max(0, t - margin / length). */
@@ -93,11 +101,22 @@ typedef struct {
 } ColTri;
 typedef int (*ColTriFn)(const ColTri *t, void *u);
 int col_each_tri(const float lo[3], const float hi[3], unsigned mask, ColTriFn fn, void *u);
+/* the proxy's candidate cache (lossless-collision): gather the triangles col_each_tri would visit for box G (kept in a
+ * ring: returns a handle for col_cache_select, 0 if not cacheable); then col_cache_each(C) visits exactly
+ * col_each_tri(C)'s triangles for any C inside the current gather's G (-1: not inside, walk the map) */
+unsigned col_cache_gather(const float lo[3], const float hi[3], unsigned mask);
+int col_cache_select(unsigned h);
+extern unsigned col_cache_gathers, col_cache_lost, col_cache_bytes;  /* (diagnostics so far: gathers, kept entries found
+                                                                     * expired, bytes kept) */
+int col_cache_covers(const float lo[3], const float hi[3], unsigned mask);
+int col_cache_each(const float lo[3], const float hi[3], unsigned mask, ColTriFn fn, void *u);
+void col_cache_drop(void);
+extern unsigned col_gen;  /* changes whenever the collision does (load, unload, triangle switches, pages) */
 
 /* Player capsule (NpcParam hitRadius / hitHeight) and step limits used by the prototype */
 #define COL_PLAYER_R 0.4f
 #define COL_PLAYER_H 1.5f
-#define COL_STEP_UP 0.6f
-#define COL_STEP_DOWN 1.2f
+/* The character proxy's ground sweep: a sphere of 0.8 x its lift sphere (DAT_1412B1A24; pxproxy.c PX_SWEEP_R) */
+#define COL_SWEEP_K 0.8f
 
 #endif

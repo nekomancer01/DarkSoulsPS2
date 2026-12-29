@@ -1,0 +1,33 @@
+# Bows (src/player_bow.c, src/bullet.c): the Longbow in the right hand, Standard Arrows in ammo slot 4 and Large
+# Arrows in slot 6. R1 first two-hands it (group 1 states 200 -> 203); each R1 then draws (65, a44 5500), holds (66)
+# and shoots (67, a44 4000), whose TAE 2 bullet event takes one arrow from the active slot. R2 swaps the right hand's
+# ammo to slot 6 (state 183, a00 95's TAE 33 SwitchWeapon slot 3); with none left there, R1 goes to state 61 (a00
+# 7510) and nothing leaves. Lab: python3 tools/lab.py run ps2/proto/tests/lab_bow.txt
+option noenemies
+wait 1
+equip 1 1201000
+equip 4 2000000
+equip 6 2001000
+item 2000000 3
+item 2001000 1
+wait 0.5
+r1
+wait 1.5
+r1
+wait 3
+check item 2000000 2
+r2
+wait 1.5
+r1
+wait 3
+check item 2001000 0
+check item 2000000 2
+r1
+wait 3
+check item 2000000 2
+r2
+wait 1.5
+r1
+wait 3
+check item 2000000 1
+end

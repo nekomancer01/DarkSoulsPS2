@@ -1,0 +1,31 @@
+# Characters do not push each other (enemy.c CHR_KEEP, TECH_DEBT char-15): the player and an enemy block each other's
+# moves at the two radii + keepDistance (0.4 + 0.4 + 0.05 = 0.85 m), the other unmoved. Live DSR in the lk_a rig
+# (Firelink, hollow A), ChrDbg AllNoMove off: the player running at idle hollow A stops 0.85 m from it; hollow A's
+# 3002 (root motion into the standing player) holds at 0.85 m and leaves the player where it stood until the hit.
+# Hollow A stands where DSR's character proxy's ground sweep holds it on Firelink's slope (enemy.c enemy_floor, TECH_DEBT
+# enemy-29): DSR's y there at 3002's 0.9 s is -49.2028 (the old point floor gave 3.8 cm lower).
+# Lab: python3 tools/lab.py run ps2/proto/tests/lab_push.txt
+option god
+ai 0
+wait 2
+spawn -28.9779 -49.2371 30.6577 -3.0020
+wait 2
+log RUN
+stick 0 1
+wait 2
+stick 0 0
+wait 0.5
+ev expect z > 25.70
+ev expect z < 25.76
+log ROOT
+chrwarp -29.791 -49.6203 24.882 -29.0056 -49.2449 30.5491 1.0249
+spawn -28.1768 -49.0646 31.1592 -3.0020
+wait 0.5
+chract -29.0056 -49.2449 30.5491 3002
+wait 0.9
+ev expect x > -28.1868
+ev expect x < -28.1668
+ev expect z > 31.1492
+ev expect z < 31.1692
+chry -28.9268 30.7593 -49.2150 -49.1900
+end

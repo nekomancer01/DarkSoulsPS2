@@ -111,6 +111,8 @@ void vu1_wait(void) {}
 void ot_wait(void) {}
 M3 m3_rot_y(float a) { float c = cosf(a), s = sinf(a); M3 r = {{c, 0, s, 0, 1, 0, -s, 0, c}}; return r; }
 void r_box(V3 pos, M3 rot, V3 c, V3 h, int r, int g, int b) { (void)pos, (void)rot, (void)c, (void)h, (void)r, (void)g, (void)b; }
+void r_line(V3 a, V3 b, int r, int g, int bl) { (void)a, (void)b, (void)r, (void)g, (void)bl; }
+void r_tri_clip(GSTEXTURE *t, const ClipVert *a, const ClipVert *b, const ClipVert *c, int cull, int mode) { (void)t, (void)a, (void)b, (void)c, (void)cull, (void)mode; }
 
 /* ---- the loading screen, effects, sound ---- */
 void loading_begin(void) { LAB_COUNT("loading_begin"); }

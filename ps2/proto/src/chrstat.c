@@ -11,6 +11,10 @@
  *   1 + graph(stat) / 100 x correct / 100 (graph = the weapon's correctType row); stat < requirement -> a penalty
  *   curve of t = (1 - stat / requirement) x 100 capped at 20 (0x141A2B5D4 / 0x141A2B5D8): ((t - 20)^2 k + 100 -
  *   400 k) / 100 with k = (20 - 100) / (1 - 20^2).
+ *   A weapon with isLuckCorrect (the chaos infusions, Quelaag's Furysword, the Chaos Blade ...) multiplies every
+ *   element by its humanity factor FUN_1402dae50: h = min(humanity, 99); 1 at 0, 1.05 + (h - 1) x 0.025 from 1,
+ *   1.1 + (h - 3) x 0.015714 from 3, 1.21 from 10 (0x1412C80AC 3, 0x1412B2328 10, 0x1412F1BDC 0.025, 0x1412E78A4 0.05,
+ *   0x141315978 0.015714, 0x141615C5C 0.1, 0x141315994 1.21).
  * PlayerGameData stat offsets used by those functions: +0x40 VIT, +0x48 ATT, +0x50 END (PORTING.md stamina recalc),
  * +0x58 STR, +0x60 DEX (FUN_1402d9cb0 physical pair), +0x68 INT, +0x70 FTH (its magic pair, correctMagic /
  * correctFaith), +0x84 humanity (FUN_1402dddd0 curse resist: min(x, 99) into graph 113), +0x88 RES (ASSUMED: the
@@ -111,6 +115,19 @@ static float combine(float a, float b)
     return (a - 1) + (b - 1) + 1;
 }
 
+/* FUN_1402dae50 (see the top) */
+static float humanity_factor(int hum)
+{
+    const float h = hum < 99 ? hum : 99;
+    if (h <= 0)
+        return 1;
+    if (h < 3)
+        return (h - 1) * 0.025f + 0.05f + 1;
+    if (h < 10)
+        return (h - 3) * 0.015714f + 0.1f + 1;
+    return 1.21f;
+}
+
 int chrstat_weapon_ar(unsigned id, float ar[EL_COUNT])
 {
     memset(ar, 0, EL_COUNT * sizeof *ar);
@@ -125,8 +142,9 @@ int chrstat_weapon_ar(unsigned id, float ar[EL_COUNT])
         c[k] = r->st[4 + k] * (rf ? rf->cor[k] / 1000.0f : 1);
     float phys = combine(stat_factor(s[ST_STR], r->st[8], c[0], g), stat_factor(s[ST_DEX], r->st[9], c[1], g));
     float mag = combine(stat_factor(s[ST_INT], r->st[10], c[2], g), stat_factor(s[ST_FAI], r->st[11], c[3], g));
+    const float hum = r->x4 >> 28 & 1 ? humanity_factor(prog.humanity) : 1;
     for (int k = 0; k < EL_COUNT; k++)
-        ar[k] = r->st[k] * (rf ? rf->atk[k] / 1000.0f : 1) * (k == EL_PHYS ? phys : mag);
+        ar[k] = r->st[k] * (rf ? rf->atk[k] / 1000.0f : 1) * (k == EL_PHYS ? phys : mag) * hum;
     return 1;
 }
 
@@ -182,11 +200,12 @@ int chrstat_recalc(void)
     /* both weapon slots of each hand (the active one is picked by chrstat_select) */
     for (int h = 0; h < 2; h++)
         for (int k = 0; k < 2; k++) {
-            u32 id = equip_item(h == HAND_R ? (k ? EQ_WEP_R2 : EQ_WEP_R1) : (k ? EQ_WEP_L2 : EQ_WEP_L1));
+            const u32 eq = equip_item(h == HAND_R ? (k ? EQ_WEP_R2 : EQ_WEP_R1) : (k ? EQ_WEP_L2 : EQ_WEP_L1));
+            const u32 id = eq ? eq : ITEM_WEAPON | ITEM_FISTS;  /* (an empty hand fights with Fists, as in DSR) */
             ChrWep *w = &c.wep[h][k];
-            w->id = id;
+            w->id = eq;
             chrstat_weapon_ar(id, w->ar);
-            /* two-handed: STR x 1.5 (ASSUMED: DS1's rule, capped at 99; the exe's adjustment was not found) */
+            /* two-handed: STR x 1.5 (FUN_1402db170: STR x 0x141A2B5D0 = 1.5; ASSUMED the cap at 99) */
             int str = prog.stats[ST_STR];
             prog.stats[ST_STR] = str * 3 / 2 > 99 ? 99 : str * 3 / 2;
             chrstat_weapon_ar(id, w->ar2h);
@@ -194,11 +213,20 @@ int chrstat_recalc(void)
             const ItemRow *r = id ? item_row(id) : 0;
             if (r) {
                 w->poise_dmg = r->x4 & 0xFFFF, w->types = (r->x4 >> 16) & 0xFF, w->guard_level = (r->x4 >> 24) & 0xF;
+                w->str_req = r->st[8];  /* properStrength (the heavy-weapon anims: player_weapon.c weapon_too_heavy) */
+                w->luck = r->x4 >> 28 & 1;
                 for (int e = 0; e < EL_COUNT; e++)
                     w->guard_cut[e] = r->st[12 + e];
                 w->guard_stab = r->x0;
             }
         }
+    /* the ammo slots: each one's attack (its correctType 0: the attack base) for a bow / crossbow shot (player_bow.c) */
+    for (int k = 0; k < 4; k++) {
+        const u32 id = equip_item(EQ_ARROW + k);
+        chrstat_weapon_ar(id, c.ammo_ar[k]);
+        const ItemRow *r = id ? item_row(id) : 0;
+        c.ammo_poise[k] = r ? (r->x4 & 0xFFFF) : 0;
+    }
     /* resistances (FUN_1402dddd0): poison graph 110 and toxic 111 at RES (PlayerGameData +0x88), bleed 112 at END
      * (+0x50), curse 113 at min(humanity, 99) (+0x84), each + the armour's resist (ASSUMED: plain sum) */
     c.resist[0] = (int)combat_graph(graph_110, s[ST_RES]), c.resist[1] = (int)combat_graph(graph_111, s[ST_RES]);
@@ -220,9 +248,25 @@ int chrstat_recalc(void)
         }
     }
     c.valid = 1;
+    c.hum_at = prog.humanity;
     chr_stats = c;
     chrstat_select();
     return 1;
+}
+
+void chrstat_humanity(void)
+{
+    ChrStats *c = &chr_stats;
+    if (!c->valid || prog.humanity == c->hum_at)
+        return;
+    /* every element of their rating carries humanity_factor once (chrstat_weapon_ar): the ratio moves it exactly */
+    const float k = humanity_factor(prog.humanity) / humanity_factor(c->hum_at);
+    for (int h = 0; h < 2; h++)
+        for (int s = 0; s < 2; s++)
+            for (int e = 0; c->wep[h][s].luck && e < EL_COUNT; e++)
+                c->wep[h][s].ar[e] *= k, c->wep[h][s].ar2h[e] *= k;
+    c->hum_at = prog.humanity;
+    chrstat_select();
 }
 
 static void *boot_alloc(unsigned n) { return memalign(64, n); }

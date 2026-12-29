@@ -31,15 +31,15 @@ export OUT SWITCHES_OUT
 if [ "$1" = --one ]; then
     i=$2 name=$3 args=$4 d=$OUT/v$2
     mkdir -p "$d"
-    # sources the switch reaches: files that name it, then (to a fixed point) files including a header in the set
-    set_=$(grep -lw "$name" src/*.c src/*.h | grep -v 'src/switches.h')
+    # sources the switch reaches: files that name it (src/*.inc too), then (to a fixed point) files including a header in the set
+    set_=$(grep -lw "$name" src/*.c src/*.h src/*.inc | grep -v 'src/switches.h')
     for d_ in $(echo "$args" | grep -o -- '-D[A-Za-z_][A-Za-z0-9_]*' | sed 's/^-D//'); do
-        set_="$set_ $(grep -lw "$d_" src/*.c src/*.h | grep -v 'src/switches.h')"
+        set_="$set_ $(grep -lw "$d_" src/*.c src/*.h src/*.inc | grep -v 'src/switches.h')"
     done
     set_=$(echo "$set_" | tr ' ' '\n' | sort -u)
     while :; do
         more=$set_
-        for h in $(echo "$set_" | grep '\.h$'); do
+        for h in $(echo "$set_" | grep -E '\.(h|inc)$'); do
             more="$more $(grep -l "#include \"$(basename "$h")\"" src/*.c src/*.h)"
         done
         more=$(echo "$more" | tr ' ' '\n' | grep . | sort -u)
