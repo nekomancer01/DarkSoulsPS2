@@ -9,7 +9,8 @@ Evidence labels: **LIVE** measured in DSR, offline, 2026-12-28 and 29. **DATA** 
 **DERIVED** a rule fitted to LIVE results. **OPEN** not known yet.
 
 The code: `src/menu.c` (screens and input), `src/itemuse.c` (which options an item has, its question, the start of a use),
-`src/itempage.c` (an item's numbers and their colours), `src/pickup.c` (drops, the item box, the prompt line), `src/drb.c` (layouts, their art, icons), `src/items.c` (a card per item: stats,
+`src/itempage.c` (an item's numbers and their colours), `src/menuhelp.c` (what the numbers mean), `src/portrait.c` (the
+character on the status screen), `src/gesture.c` (the gesture bar), `src/pickup.c` (drops, the item box, the prompt line), `src/drb.c` (layouts, their art, icons), `src/items.c` (a card per item: stats,
 name, help line, icon), `src/progress.c` (inventory), `src/restmenu.c` (the bonfire's screens), `src/bonfire.c` (resting,
 kindling), `src/frame.c` (who gets the pad).
 
@@ -289,7 +290,63 @@ One texture on three layers that drift down at different speeds.
 
 - **Attune Magic**: the slots on top, pick a slot then a spell, Square removes.
 
-## 9. How the port does it
+## 9. Explanations and the second status page (all LIVE)
+
+**Explanations (Select)**
+
+- They open on the status screen (33 rows on the first page, 10 on the second), on an item's page of numbers (weapons,
+  bows, catalysts, armour, spells and ammunition in the inventory; the same but spells in the pick list) and on Level Up's
+  pages. Not on the bar, rows of a list, a page of text, rings, goods, the equipment grid, System, Repair or the
+  bonfire's list and box. On Reinforce's sheets too, though their key guide does not say so.
+- They open and close at once. Everything, the world too, goes to 0.215 of its brightness except the row under the cursor,
+  which gets a frame and a brown tint. Its text stands right below, one or two lines: from the row's left edge, centred on
+  it or up to its right edge, by the third of the screen the row's middle is in.
+- They start on the first row each time. Down and Up go through the columns one after the other, and round the ends. Left
+  and Right go to the row nearest in height in the next column (of two as near, the upper one), and round. Held, they
+  repeat like a list's and stop at the end of the column.
+- An attack's type (slash, thrust ...) is a cell of its own beside the first row: Right from that row, Down from it to the
+  first row again. Down and Up pass it by, except on the ammunition page.
+- Circle goes back to the page. Start closes the whole menu. Nothing else does anything, Select too.
+
+**The second status page (Triangle, "Toggle Display")**
+
+- Name, sex, class, gift, physique, face, hair and its colour, then level, stats and humanity; the equipment as small
+  icons, without the attunement slots; and the character with what is worn and held, facing the viewer in a light of its
+  own. They breathe in the stance the right weapon has in one hand (a Zweihander on the shoulder), also while two-handing;
+  the shield is on the back then. Triangle goes back, and the first page is up again the next time.
+
+## 10. Gestures (all LIVE)
+
+**The bar (Select in the world)**
+
+- Seven gestures side by side. It is there at once, its texts fade in over 0.25 s. The cursor starts on the fourth.
+- The character can go on walking and turning, the buttons do nothing for them. The d-pad's Left and Right go round the
+  ends. Circle and Start close it, Start without opening its own menu.
+- Cross closes the bar and plays the gesture, out of a walk too. It blends in and out over 0.3 s. Attack, roll and guard
+  do not cut it short; the stick does near its end (Praise the Sun: 3.47 s, where its motion's own cancel window opens).
+- The bar can be opened again while a gesture plays.
+
+**The list (Triangle, "Select gesture to assign")**
+
+- The gestures known, in the order of the table, four rows at a time, a red seal on those on the bar. It opens on the
+  first row, at once. Up and Down go round the ends, L2 and R2 move one row and stop there.
+- Cross puts the gesture on the bar's slot and closes the list; one that is on the bar already changes places with it.
+  Circle goes back to the bar, Start closes both.
+
+| | Gesture | Good | Motion | | Gesture | Good | Motion |
+|---|---|---|---|---|---|---|---|
+| 1 | Point forward | 9001 | 6805 | 9 | Joy | 9004 | 6825 |
+| 2 | Point up | 9008 | 6802 | 10 | Shrug | 9005 | 6830 |
+| 3 | Point down | 9009 | 6803 | 11 | Look skyward | 9010 | 6804 |
+| 4 | Beckon | 9000 | 6800 | 12 | Well! What is it! | 9011 | 6806 |
+| 5 | Wave | 9006 | 6815 | 13 | Prostration | 9012 | 6807 |
+| 6 | Bow | 9003 | 6810 | 14 | Prayer | 9014 | 6809 |
+| 7 | Proper bow | 9013 | 6808 | 15 | Praise the Sun | 9007 | 6801 |
+| 8 | Hurrah! | 9002 | 6820 | | | | |
+
+A good's number less 9000 plus 22 is the request the player's state machine takes (states 257 to 271, DATA).
+
+## 11. How the port does it
 
 DSR keeps every menu texture, icon and text in memory. The PS2 cannot, and does not need to: what a menu shows next is
 nearly always one of a few things, because it always opens at the same place (section 5) and moves a row or a tab at a
@@ -304,6 +361,11 @@ time.
   the four screens' layouts and their one shared texture are read; going between screens then loads nothing. Choosing a
   screen 4 frames after Start waits 11 frames, from about half a second on none.
 - **Video memory** is borrowed from the map: 40 KB for the bar, 312 KB once a full screen has been open.
+- **Gestures.** The bar's file (76 KB) and the seven pictures on it stay in memory too, so it shows in the frame of the
+  press. The 15 motions stay on the disc (half a megabyte) and one is read when it is chosen, into the memory the
+  weapons' motions share.
+- **The character on the status screen** is drawn by the same programs as in the world, over the finished menu, into the
+  plate's part of the picture with that part's depth cleared.
 - **The bonfire's screens** come in the same way, with a shared texture of their own. The list's file is read when the
   prompt shows, so the list is there in the frame of the press.
 - **Dialogs in dialogs.** `menu.drb` stretches every sub-dialog from its own size to the box it is placed in. Most have
@@ -320,16 +382,15 @@ Measured in PCSX2, 2026-12-28, running about 25 m through the start of the Undea
 
 With a full screen open some map textures are drawn a level softer; the screen covers nearly all of them.
 
-## 10. Where the port differs
+## 12. Where the port differs
 
 | DSR | Port | Debt |
 |---|---|---|
 | An item's use does something | Only Humanity, soul items and Estus have their effect; the others play their motion and are used up | inv-3 |
 | Rule 7 of section 2 (Black Separation Crystal in another world) | Never usable: there are no other worlds yet | menu-10 |
 | At 4:3 the menus cover the top three quarters of the screen | Stretched over the whole height, for legible text | menu-3 |
-| Select explains the numbers of a page or of the status screen | Missing | menu-9 |
-| The status screen's second page (looks, equipment, the character) | Missing | menu-9 |
-| Select in the world opens the gesture bar | Missing, its icons are not exported | menu-9 |
+| The second status page shows the looks chosen for the character | Always the Warrior's of the prototype, no name | menu-5 |
+| Some gestures are taught by people one meets | Nobody teaches one yet; a new game knows the seven on the bar | menu-9 |
 | Rings change attack, stealth, regeneration, item discovery ... | Only what section 7 lists | items-2 |
 | Attune Magic at the bonfire | Listed with its key item, does nothing | menu-11 |
 | A warp can go to any of the 21 bonfires | Those whose map is in the build | menu-11 |

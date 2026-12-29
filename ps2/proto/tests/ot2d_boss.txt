@@ -4,7 +4,7 @@ option hud
 option nodemo
 wait 1
 wipe
-pad select
+pad l3 select
 spawn 52.41 16.86 -118.49 -1.5708
 cam -1.5708 0.3
 wait 2

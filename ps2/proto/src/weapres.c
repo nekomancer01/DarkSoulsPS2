@@ -75,6 +75,8 @@ static unsigned char page_used[WR_PAGES];
 static const HandRow *hand_rows;
 static int nhand;
 #define LEFT_PART 256  /* a K_SET key: the set's held-left part (weapons.pak l<set>) */
+#define ONE_ANIM 10000  /* ... from here on: a gesture's anim (g<id>) */
+static int gesture_anim;
 static unsigned char *index_buf;
 
 /* ---- the region: first fit over pages ---- */
@@ -191,6 +193,8 @@ static int wanted(int kind[], int key[], int req[], int max)
     static const unsigned char right[6] = {1, 0, 1, 1, 0, 0};
     int n = 0;
     for (int i = 0; i < 6; i++) {
+        if (i == 2 && gesture_anim && n < max)
+            kind[n] = K_SET, key[n] = ONE_ANIM + gesture_anim, req[n++] = REQ_SHOWN;
         for (int b = 0; i == 2 && b < 2 && n < max; b++)
             if (weapres_quiver_model(b) > 0)
                 kind[n] = K_MESH, key[n] = weapres_quiver_model(b), req[n++] = REQ_SHOWN;
@@ -236,6 +240,8 @@ static void entry_name(int kind, int key, char *name)
 {
     if (kind == K_MESH)
         sprintf(name, "m%04d", key);
+    else if (kind == K_SET && key >= ONE_ANIM)
+        sprintf(name, "g%04d", key - ONE_ANIM);
     else if (kind == K_SET)
         sprintf(name, "%c%03d", key >= LEFT_PART ? 'l' : 's', key % LEFT_PART);
     else
@@ -520,6 +526,14 @@ static int poll(WSlot *s)
     InvalidDCache(s->buf, s->buf + s->size - 1);
     ready(s);
     return 1;
+}
+
+void weapres_anim_want(int id) { gesture_anim = id; }
+
+int weapres_anim_ready(int id)
+{
+    const WSlot *s = find(K_SET, ONE_ANIM + id);
+    return s && s->state == WR_READY;
 }
 
 void weapres_update(const struct Player *p)

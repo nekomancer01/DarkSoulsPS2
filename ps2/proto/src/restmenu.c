@@ -5,6 +5,7 @@
 #include <string.h>
 #include "restmenu.h"
 #include "menu_i.h"
+#include "menuhelp.h"
 #include "hud.h"
 #include "items.h"
 #include "itempage.h"
@@ -87,6 +88,7 @@ void restmenu_close(void)
     if (restmenu_open())
         drb_close();
     mode = R_CLOSED, line_out = 0, box = BOX_NONE, menu_with = NULL;
+    help_close();
 }
 
 /* ---- Level Up ---- */
@@ -389,6 +391,21 @@ void restmenu_go(int what)
     screen(what == REST_REPAIR ? "S01" : "S02");
 }
 
+static const int LV_SLOT[4] = {EQ_WEP_R1, EQ_WEP_R2, EQ_WEP_L1, EQ_WEP_L2};  /* Level Up's pages 1 .. 4 */
+
+/* Select: what the numbers of Level Up or of an item's page mean (menuhelp.h). Reinforce's key guide does not name it, but it
+ * works there too (live DSR 2026-12-29) */
+static void explain(void)
+{
+    if (mode == R_LEVEL && !page)
+        help_open("C01-05");
+    else if (mode == R_LEVEL) {
+        const u32 id = equip_item(LV_SLOT[page - 1]);
+        help_open(help_layout(HELP_LEVEL, id ? id : ITEM_WEAPON | ITEM_FISTS));
+    } else if (mode == R_FORGE && page && inv_n)
+        help_open(help_layout(HELP_FORGE, cur_id()));
+}
+
 static int line_input(u16 hit)
 {
     if (line_sel >= 0 && (hit & (PAD_LEFT | PAD_RIGHT)))
@@ -434,6 +451,10 @@ int restmenu_update(u16 pressed, u16 held, float dt)
     chrstat_recalc();  /* what was raised, reinforced or repaired counts at once */
     if (box)
         ev = box_input(hit);
+    else if (help_on())
+        help_input(hit);
+    else if (hit & PAD_SELECT)
+        explain();
     else
         switch (mode) {
         case R_LIST:
@@ -490,7 +511,7 @@ static const char *common_text(int node, const char *tag, const char *help, cons
     if (tag && !strcmp(tag, "lineHelp"))
         return help;
     if (tag && !strcmp(tag, "keyGuide"))
-        return box ? "" : keys;  /* (none under a box: live DSR) */
+        return box ? "" : help_on() ? HELP_KEYS : keys;  /* (none under a box: live DSR) */
     return menu_tag_text(node, tag, 0);
 }
 
@@ -509,7 +530,6 @@ static const struct { const char *tag, *now; } LV_VALUE[] = {
     {"lvUpDefSAToughnessTotal", "defSAToughnessTotal"}, {"lvUpPcHeroic", "pcHeroic"}};
 
 /* the weapon pages: the weapon in slot page - 1; its panel's rows, below the row of its own that a bow or catalyst has */
-static const int LV_SLOT[4] = {EQ_WEP_R1, EQ_WEP_R2, EQ_WEP_L1, EQ_WEP_L2};
 static const char *level_weapon_text(int node, const char *tag)
 {
     static const char *const row[6] = {"text_param_attack_p", "text_param_attack_m", "text_param_attack_f",
@@ -590,7 +610,7 @@ static const char *level_text(int node, const char *tag, void *ctx)
     }
     return common_text(node, tag, "Select a parameter to boost",  /* Single_line_help_ 20000 */
                        "D-pad:Select/Change " HUD_S_CROSS ":Enter " HUD_S_CIRCLE ":Exit " HUD_S_SQUARE ":Toggle Display "
-                       HUD_S_TRIANGLE ":Initialize");
+                       HUD_S_TRIANGLE ":Initialize SELECT:Explanation");
 }
 
 static void draw_level(void)
@@ -922,6 +942,7 @@ void restmenu_draw(void)
         menu_line_box(line, line_sel, (int)(0x80 * line_out / BOX_FADE));
     if (box)
         menu_box(box_text, 0, box_sel);
+    help_draw();
     hud_end();
 }
 

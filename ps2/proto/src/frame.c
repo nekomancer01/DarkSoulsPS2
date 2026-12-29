@@ -35,6 +35,8 @@ void vu1_hash_frame(int on);  /* vu1.c: the map chain content hash of this frame
 #include "hud.h"
 #include "items.h"
 #include "menu.h"
+#include "gesture.h"
+#include "portrait.h"
 #include "restmenu.h"
 #include "lpass.h"
 #include "prof.h"
@@ -306,9 +308,13 @@ static void phase_input(Frame *f)
         f->idle += dt;
     unsigned short pressed = f->prev & ~held;
     pressed |= test_pad();  /* test script "pad" presses */
-    if (pressed & PAD_SELECT)
+    int helm = (pressed & PAD_L3) != 0;  /* debug: L3 takes the helm off or on, to see the face (DSR's hide rule, model_helmet) */
+    if ((pressed & PAD_SELECT) && ((f->prev | pressed) & PAD_L3)) {  /* debug: L3 held, Select: the overlay */
         f->hud_debug = !f->hud_debug;
-    if ((pressed & PAD_L3) && !restmenu_open()) {  /* debug: helm off / on, to see the face (DSR's hide rule, model_helmet) */
+        pressed &= ~PAD_SELECT;
+        helm ^= 1;  /* (the L3 before it was not for the helm) */
+    }
+    if (helm && !restmenu_open()) {
         static int helm_off;
         model_helmet(!(helm_off = !helm_off));
     }
@@ -319,7 +325,8 @@ static void phase_input(Frame *f)
         if (!seated && itemuse_asking())  /* an item's YES / NO: Start does nothing meanwhile */
             itemuse_input(pressed), menu = 1;
         else if (!seated)
-            menu = menu_update(pressed, f->prev | test_pad_held(), dt);
+            menu = gesture_update(pressed, f->prev | test_pad_held(), dt, pl) ||
+                   menu_update(pressed, f->prev | test_pad_held(), dt);
     }
     if (seated || menu)
         f->idle = 0;
@@ -329,6 +336,8 @@ static void phase_input(Frame *f)
     if (!seated && !menu && f->in.triangle && pickup_toggle())  /* which prompt Cross answers */
         f->in.triangle = 0;
     menu_filter_input(&f->in, seated, menu);
+    if (!f->in.gesture)  /* (a tape's) */
+        f->in.gesture = gesture_request();
     if (seated || menu)  /* its Cross is not the world's action button (Rest, Pick up ...) */
         event_action_cancel();
     test_build_input(&f->in, pl, &f->cam_yaw, &f->cam_pitch, dt);  /* COL_TEST / ESD_TEST / CHAR_CLOSEUP / ENEMY_VIEW */
@@ -534,7 +543,7 @@ static void phase_emit(Frame *f)
     debug_draw_world();  /* COMBAT_DUMMY hurtbox, blade capsule */
     f->t_char += ((ticks() - f->t1) / 294912.0f - f->t_char) * 0.1f;
 
-    /* HUD: DSR's bars, quick slots, souls, YOU DIED (hud.c); Start menu (menu.c); Select: debug overlay */
+    /* HUD: DSR's bars, quick slots, souls, YOU DIED (hud.c); Start menu (menu.c), gesture bar (gesture.c); L3 + Select: debug overlay */
     PROF_MARK(PROF_HUD);
     HITCH_BEGIN(hud);
     unsigned mt_ui = mem_legacy_begin(MEMT_UI);
@@ -558,6 +567,7 @@ static void phase_emit(Frame *f)
     pickup_draw();  /* the item get dialog (menu.drb F25) */
     frame_draw_check(FE_MENU_DRAW);
     menu_draw(pl);
+    gesture_draw();
     restmenu_draw();
     loading_overlay(frame_det_dt > 0 && f->frozen ? 0 : dt);  /* the fade-in from black after a loading screen */
     mem_legacy_end(mt_ui);
@@ -589,6 +599,13 @@ static void phase_present(Frame *f)
         ot_g2d(OT_BLEND, OT_FX, G2D_WORLD);  /* the EE-path triangles (map, effects) and debug lines */
         ot_g2d(OT_UI, OT_UI, G2D_UI);         /* HUD, menus, dialogs, text: before the far depth of field, as before 1.6 */
         ot_deferred(OT_UI, OT_UI, ot_gskit_leftover, gs);
+        if (portrait_on()) {
+            ot_flush();  /* (the characters' chain is through: phase_present's wait) */
+            ot_open(OT_PORTRAIT, OT_PORTRAIT);
+            portrait_draw(gs, pl, f->frozen ? 0 : f->dt);
+            ot_close();
+            dmaKit_wait_fast();  /* the menus' chain read: the portrait's waits for its end at the GIF */
+        }
         ot_deferred(OT_POST, OT_POST, run_flip, (void *)f->b);
         ot_flush();
     }
@@ -631,7 +648,7 @@ void frame_run(const FrameBoot *b)
     f.cam_yaw = b->pl->yaw, f.cam_pitch = 0.25f, f.cam_dist = 4.0f, f.cam_y = -1e9f, f.idle = 99, f.avg_dt = 1.0f / 60;
     f.last = ticks();
     f.vram_free = b->vram_free;
-    f.hud_debug = debug_hud_default(b->test_opts);  /* Select: fps / VU1 / collision / load overlay (debug_hud.c) */
+    f.hud_debug = debug_hud_default(b->test_opts);  /* L3 + Select: fps / VU1 / collision / load overlay (debug_hud.c) */
     for (;;) {
         phase_begin(&f);
         phase_input(&f);

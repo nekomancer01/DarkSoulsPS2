@@ -1011,3 +1011,21 @@ void player_draw(const Player *p)
     model_draw(drawn, at, yaw, p->invincible);
     draw_weapons(at, p->invincible);
 }
+
+void player_draw_standing(const Player *p, float t)
+{
+    static BoneLocal pose[MAX_BONES];
+    static float world[MAX_BONES][12];
+    Player still = *p;
+    still.state = ST_IDLE, still.aim = 0;
+    const int hold = p->hold_style;  /* the right weapon's one-handed stance even while it is held in both hands, the
+                                      * weapons where they are: the shield on the back (live DSR 2026-12-29) */
+    still.hold_style = 1;
+    model_sample(IDLE_ANIM(&still), t, 1, pose);
+    still.hold_style = hold;
+    const V3 at = v3(0, 0, 0);
+    model_world(pose, at, 0, world);
+    pose_weapons(&still, world);
+    model_draw(pose, at, 0, 0);
+    draw_weapons(at, 0);
+}

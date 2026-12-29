@@ -38,6 +38,11 @@ void progress_new_game(void)
     prog.level = START_LEVEL;
     memcpy(prog.stats, start_stats, sizeof prog.stats);
     prog.estus = prog.estus_max = START_ESTUS;
+    /* what a new character knows, all of it on the bar (live DSR 2026-12-29): Point forward, up and down, Beckon, Wave,
+     * Bow, Joy */
+    memcpy(prog.gesture_slot, (const u8[8]){1, 2, 3, 4, 5, 6, 9}, sizeof prog.gesture_slot);
+    for (int k = 0; k < GESTURE_SLOTS; k++)
+        prog.gestures |= 1u << (prog.gesture_slot[k] - 1);
     prog.chr_type = CHR_HOLLOW;  /* ASSUMED (TECH_DEBT a4-6): a new DS1 character is Hollow until it reverses it */
     for (int i = 0; i < EQ_SLOTS; i++)
         prog.equip[i] = -1;
@@ -53,6 +58,14 @@ void progress_new_game(void)
 #if START_ALL_WEAPONS
     progress_test_loadout();
 #endif
+    changes++;
+}
+
+void progress_gesture_learn(int g)
+{
+    if (g < 1 || g > GESTURE_N || prog.gestures >> (g - 1) & 1)
+        return;
+    prog.gestures |= 1u << (g - 1);
     changes++;
 }
 

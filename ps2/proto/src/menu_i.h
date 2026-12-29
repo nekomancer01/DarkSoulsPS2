@@ -11,6 +11,7 @@
 /* this frame's buttons with the repeats of held ones (the d-pad, L2, R2 and those of also), once a frame */
 u16 menu_repeat(u16 pressed, u16 held, u16 also, float dt);
 int menu_move(int sel, int n, int d);  /* one on, round the end; a repeat stops there */
+int menu_again(void);  /* this frame's moves are repeats */
 void menu_list_move(int *sel, int *top, int n, int rows, u16 hit);  /* a list's cursor and first row */
 
 /* ---- items ---- */

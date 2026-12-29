@@ -1,10 +1,11 @@
 /* The player's weapons as loaded data (weapon residency): every weapon of the game lives in weapons.pak
  * (tools/export_weapons.py), and what the equipment holds is read from it on demand into a region reserved at boot,
- * the rest dropped. Three kinds of entry:
+ * the rest dropped. Four kinds of entry:
  *   a weapon model: its mesh (drawn at the hand's attach point, player_draw.c) and dummy polys (its hit capsules,
  *     combat.c);
  *   a TAE set (a02-a16 locomotion, a20-a48 the weapon categories, a50+ special attacks): its anims installed in the
  *     player's anim table (player_anims.h) and its clips (VR) in the player model, while an equipped weapon needs it;
+ *   a gesture's one anim, the same way, while the gesture bar's cursor is on it or it plays;
  *   a behaviorVariationId: its BehaviorParam_PC / AtkParam_Pc rows (stamina, hits: combat.c). */
 #ifndef WEAPRES_H
 #define WEAPRES_H
@@ -57,6 +58,10 @@ const VariationRows *weapres_variation(int variation);
  * an equip; on the console a disc read), player.c takes no attack input: the attack would play the fallback set's
  * version (DSR reads nothing then: its weapon data is resident). 1 without weapons.pak */
 int weapres_held_ready(void);
+/* A gesture's a00 animation (its own entry of weapons.pak), wanted from now on instead of the last one asked for (0 none):
+ * read into the region, kept while it is wanted or plays. ready: it can be played */
+void weapres_anim_want(int id);
+int weapres_anim_ready(int id);
 /* One log line: the region's peak use, heap fallbacks, frames a held weapon was not ready (the Lab: at the end) */
 void weapres_report(void);
 /* the weapon model a hand holds now (EquipParamWeapon equipModelId; -1 none) */

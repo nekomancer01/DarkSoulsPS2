@@ -296,6 +296,9 @@ def icon_image(game, sheets, cells, icon_id):
     """icon id -> ICON x ICON image: the 160x180 cell, centred on a square"""
     from PIL import Image
     name = f"Icon{icon_id // 1000}{(icon_id % 1000) // 132}"
+    if icon_id // 1000 == 7:  # the gestures: 15 figures on the spells' sheet, below them
+        name = "Icon30"
+        cells = {name: [c for c in cells[name] if c[1] in (1474, 1658)][:15]}
     if name not in sheets:
         sheets.update(load_textures(game, {name}))
     l, t, r, b = cells[name][(icon_id % 1000) % 132]

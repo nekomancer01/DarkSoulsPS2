@@ -33,13 +33,15 @@ DrbStats drb_stats;
 static float ui_pos[3];
 
 /* The files, in groups that open on their first screen: the Start menu's on the bar, the bonfire's on its list, the item
- * get dialog. A first screen has the small texture; the art the others share and their layouts are read behind it, so
- * that a choice on it shows at once, and given back when the menu closes. The bar's file is read once and kept (36 KB: it
- * shows in the frame Start is pressed), the list's while a bonfire is in reach (drb_near). */
-enum { S_BAR, S_ART, S_INV, S_EQUIP, S_STATUS, S_SYSTEM, S_LIST, S_ARTB, S_LEVEL, S_FORGE, S_REPAIR, S_BOX, S_DIALOG, S_N };
-static const char *const s_name[S_N] = {"R00", "art", "I01", "I02", "R02", "I06", "F04", "artb", "C01", "S02", "S01", "C07", "F25"};
-#define FIRST(k) ((k) < S_LIST ? S_BAR : (k) < S_DIALOG ? S_LIST : S_DIALOG)
+ * get dialog, the gesture bar. A first screen has the small texture; the art the others share and their layouts are
+ * read behind it, so that a choice on it shows at once, and given back when the menu closes. The bar's file and the
+ * gesture bar's are read once and kept (36 and 76 KB: they show in the frame of the press), the list's while a bonfire
+ * is in reach (drb_near). */
+enum { S_BAR, S_ART, S_INV, S_EQUIP, S_STATUS, S_SYSTEM, S_LIST, S_ARTB, S_LEVEL, S_FORGE, S_REPAIR, S_BOX, S_DIALOG, S_GESTURE, S_N };
+static const char *const s_name[S_N] = {"R00", "art", "I01", "I02", "R02", "I06", "F04", "artb", "C01", "S02", "S01", "C07", "F25", "F15"};
+#define FIRST(k) ((k) < S_LIST ? S_BAR : (k) < S_DIALOG ? S_LIST : (k))
 #define IS_ART(k) ((k) == S_ART || (k) == S_ARTB)
+#define KEPT(k) ((k) == S_BAR || (k) == S_GESTURE)
 static int near_;         /* drb_near */
 typedef struct {
     int st;               /* 0 not here, 1 loading, 2 here, -1 failed */
@@ -60,6 +62,8 @@ static const ScrHeader *hdr;
 static const DrbNode *nodes;
 static const u32 *roots;
 static const ScrSprite *sprites;
+static const DrbHelp *helps;
+static int nhelp;
 static const unsigned char *strs, *grads;  /* STRS (u32 offsets into itself, then the strings), GRAD */
 static s8 *vis;            /* per node: 1 shown, 0 hidden, -1 default */
 static s16 *pair, *vleft;  /* value candidates (npair: right-aligned texts); per node: last drawn left edge */
@@ -78,6 +82,8 @@ static int nplace;
 #define V_BAR (TEX0_BYTES + 8 * 1024)
 #define V_ICONS (V_BAR + SHEET_BYTES + ITEM_CELLS * 256)
 #define V_ALL (V_ICONS + ART_BYTES)
+#define TEXG_BYTES (64 * 1024)  /* the gesture bar's own texture, twice as high, below the icons */
+#define V_GESTURE (V_ICONS + TEXG_BYTES)
 static int lent;           /* bytes borrowed */
 static GSTEXTURE tex[2];   /* the first screen's, the shared art; Vram 0: not uploaded */
 
@@ -121,7 +127,7 @@ void ui_free(void *p, unsigned n)
 
 static void *job_get(unsigned n)
 {
-    void *p = loading == S_BAR ? memalign(128, n) : ui_alloc(n);  /* (kept: not from the map's arena) */
+    void *p = KEPT(loading) ? memalign(128, n) : ui_alloc(n);  /* (kept: not from the map's arena) */
     if (p)
         scr[loading].alloc = n;
     return p;
@@ -129,7 +135,7 @@ static void *job_get(unsigned n)
 
 static void job_put(void *p, unsigned n)
 {
-    if (loading == S_BAR)
+    if (KEPT(loading))
         free(p);
     else
         ui_free(p, n);
@@ -152,7 +158,7 @@ static void file_free(int k)
 static void tables(int k)
 {
     ChunkFile f;
-    unsigned nn, nr, ns, nsp, ng;
+    unsigned nn, nr, ns, nsp, ng, nh;
     hdr = 0;
     const ScrHeader *h = chunk_open(&f, scr[k].file, scr[k].size, CHUNK_ID('S', 'C', 'R', 'N'), s_name[k]) ?
                          chunk_get(&f, CHUNK_ID('S', 'H', 'D', 'R'), 2, NULL) : NULL;
@@ -163,7 +169,9 @@ static void tables(int k)
     strs = chunk_get(&f, CHUNK_ID('S', 'T', 'R', 'S'), 1, &ns);
     sprites = chunk_get(&f, CHUNK_ID('S', 'P', 'R', 'T'), 2, &nsp);
     grads = chunk_get(&f, CHUNK_ID('G', 'R', 'A', 'D'), 1, &ng);
-    if (!nodes || !roots || !strs || !sprites || !grads || nn != h->nodes * sizeof(DrbNode) || nr != 4 * h->roots ||
+    helps = chunk_get(&f, CHUNK_ID('H', 'E', 'L', 'P'), 1, &nh);
+    nhelp = nh / sizeof *helps;
+    if (!nodes || !roots || !strs || !sprites || !grads || !helps || nn != h->nodes * sizeof(DrbNode) || nr != 4 * h->roots ||
         ns < 4 * h->strings || nsp != h->sprites * sizeof(ScrSprite) || ng != 16 * h->grads)
         return;
     vis = scr[k].aux;
@@ -186,7 +194,7 @@ static int file_next(void)
                 return k;
         return -1;
     }
-    return !scr[S_BAR].st ? S_BAR : near_ && !scr[S_LIST].st ? S_LIST : -1;
+    return !scr[S_BAR].st ? S_BAR : !scr[S_GESTURE].st ? S_GESTURE : near_ && !scr[S_LIST].st ? S_LIST : -1;
 }
 
 static void files_step(void)
@@ -217,7 +225,7 @@ static void files_step(void)
         const ScrHeader *h = chunk_open(&c, f->file, f->size, CHUNK_ID('S', 'C', 'R', 'N'), s_name[k]) ?
                              chunk_get(&c, CHUNK_ID('S', 'H', 'D', 'R'), 2, NULL) : NULL;
         f->aux_bytes = h ? h->nodes * 6 + 2 : 0;
-        f->aux = !h ? NULL : k == S_BAR ? memalign(64, f->aux_bytes) : ui_alloc(f->aux_bytes);
+        f->aux = !h ? NULL : KEPT(k) ? memalign(64, f->aux_bytes) : ui_alloc(f->aux_bytes);
         if (f->aux)
             return;
         file_free(k);
@@ -244,7 +252,7 @@ void drb_close(void)
         printf("drb: closed; icons not there when drawn: %d (one a frame each)\n", drb_stats.icon_misses);
     drb_stats.icon_misses = 0;
     for (int k = 0; k < S_N; k++)
-        if (k != S_BAR && !(k == S_LIST && near_))
+        if (!KEPT(k) && !(k == S_LIST && near_))
             file_free(k);
     tc_unpin();
     lent = 0, tex[0].Vram = tex[1].Vram = 0;
@@ -390,7 +398,7 @@ static int screen_setup(void)
         return fail("load failed");
     if (scr[cur].st != 2 || scr[base_k].st != 2 || (art && !tex[1].Vram && scr[art].st != 2))
         return 0;
-    const int need = art ? V_ALL : cur == S_DIALOG ? V_ICONS : V_BAR;
+    const int need = art ? V_ALL : cur == S_GESTURE ? V_GESTURE : cur == S_DIALOG ? V_ICONS : V_BAR;
     if (need > lent) {
         const u32 base = tc_pin_more(need);
         if (!base)
@@ -406,7 +414,9 @@ static int screen_setup(void)
             memset(sheet_gen, 0, sizeof sheet_gen);
         }
         tables(base_k);
-        if (!tex[0].Vram && (!hdr || !tex_up(0, base_k, CHUNK_ID('S', 'C', 'R', 'N'), end - TEX0_BYTES, TEX0_BYTES, end - V_BAR)))
+        const int big = cur == S_GESTURE;
+        if (!tex[0].Vram && (!hdr || !tex_up(0, base_k, CHUNK_ID('S', 'C', 'R', 'N'), end - (big ? V_GESTURE : TEX0_BYTES),
+                                             big ? TEXG_BYTES : TEX0_BYTES, end - V_BAR)))
             return fail("bad screen file");
         if (art) {
             if (!tex_up(1, art, CHUNK_ID('S', 'A', 'R', 'T'), end - V_ALL, ART_BYTES, end - V_BAR + 1024))
@@ -459,6 +469,23 @@ const char *drb_string(int s)
     if (state != 3 || s < 0 || s >= (int)hdr->strings)
         return "";
     return (const char *)(strs + ((const u32 *)strs)[s]);
+}
+
+int drb_help(const char *dialog, const DrbHelp **rows)
+{
+    if (state != 3)
+        return 0;
+    const unsigned h = fnv(dialog, 64);
+    for (int d = 0, n = 0; d < (int)hdr->nodes; d++) {
+        if (nodes[d].hash != h)
+            continue;
+        for (int k = 0; k < nhelp; k++)
+            if (helps[k].node > d && helps[k].node < nodes[d].end && !n++)
+                *rows = &helps[k];
+        if (n)
+            return n;  /* (the icon bar has a dialog called I02-03 as well) */
+    }
+    return 0;
 }
 
 int drb_child(int parent, const char *name)
@@ -581,6 +608,9 @@ static const char *expand(const char *s, char *out, int n, int node, DrbTextFn f
     return out;
 }
 
+static int text_a = 0x80;
+void drb_text_alpha(int a) { text_a = a; }
+
 static void text_box(int k, const DrbNode *t, float dx, float dy, const char *s, int alpha)
 {
     if (!*s)
@@ -591,7 +621,7 @@ static void text_box(int k, const DrbNode *t, float dx, float dy, const char *s,
     float lh = hud_line_height() * fs;
     float x0 = t->x0 + dx, x1 = t->x1 + dx, y0 = t->y0 + dy, y1 = t->y1 + dy;
     float y = t->align & DRB_MIDDLE ? (y0 + y1 - lh) / 2 : t->align & DRB_BOTTOM ? y1 - lh : y0;
-    int r = t->r >> 1, g = t->g >> 1, b = t->b >> 1, a = t->a * alpha >> 7;
+    int r = t->r >> 1, g = t->g >> 1, b = t->b >> 1, a = (t->a * alpha >> 7) * text_a >> 7;
     /* one line per \n, the box's width wraps nothing (the FMG text has its own line breaks); a line wider than its box
      * is squeezed to fit, down to half width (TECH_DEBT menu-3) */
     char line[160];

@@ -128,6 +128,17 @@ void hud_fill(float x, float y, float w, float h, int r, int g, int b, int a)
     g2d_prim_sprite(gs, R_HX(x), y, R_HX(x + w), y + h, HUD_Z, rgba(r, g, b, a));
 }
 
+void hud_hole(float x, float y, float w, float h)
+{
+    g2d_prim_sprite(gs, R_HX(x), y, R_HX(x + w), y + h, 0, rgba(0, 0, 0, 0));
+}
+
+void hud_solid_depth(int on)
+{
+    gs->Test->AFAIL = on;  /* (a failed alpha test: the colour alone) */
+    gs_test(gs, on ? GS_ATEST_ON : GS_ATEST_OFF);
+}
+
 void hud_gradient(float x, float y, float w, float h, const unsigned char c[16], int a)
 {
     /* DRB GouraudRect: corners TL, TR, BR, BL; the strip runs TL, TR, BL, BR */

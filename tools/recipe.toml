@@ -134,7 +134,7 @@ WORLD_BUDGET_ARGS = "--strict"
 DEFAULT_MAP = "m10_02_00_00"
 # Menu screens (src/drb.c): DSR's menu.drb dialog trees (tools/export_screens.py SCREENS), and the art they share; in
 # the order the menu reads them
-SCREEN_NAMES = "R00 art I01 I02 R02 I06 F25 F04 artb C01 S02 S01 C07"
+SCREEN_NAMES = "R00 art I01 I02 R02 I06 F25 F15 F04 artb C01 S02 S01 C07"
 
 # Map export tuning (tools/export_map.py): BUDGET (triangles after quadric simplification, foliage not counted),
 # SPAWN_K (detail falloff with distance from the spawn), GRASS_KEEP (1 foliage tuft in N kept, ivy 1 in N / 2),
@@ -322,7 +322,7 @@ tool = "export_items.py"
 queue = 12
 args = ["{GAME}", "{G}/items"]
 out = ["{G}/items/items.bin", "{G}/items/cards.bin", "{G}/items/desc.bin"]
-tools = ["chunkfile.py", "export_items.py", "resample.py", "souls.py"]
+tools = ["chunkfile.py", "export_items.py", "export_menu.py", "octree.py", "resample.py", "souls.py"]
 make = { target = "{G}/items/.stamp", outs = "stamp", post = ["@touch $@"] }
 
 # Menu screens (src/drb.c): DSR's menu.drb dialog trees at their own layout and their art

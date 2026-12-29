@@ -6,16 +6,16 @@ option hud
 option nodemo
 option god
 wait 3
-pad select
+pad l3 select
 wait 1
 spawn -47.41 -59.82 53.3 5.2185
 cam 5.2185 0.1
 wait 4
 shot hud_fx
-pad select
+pad l3 select
 wait 1
 shot debug_hud
-pad select
+pad l3 select
 wait 1
 pad start
 wait 1.5

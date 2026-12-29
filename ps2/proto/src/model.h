@@ -78,6 +78,10 @@ int mdl_tex_capacity(Model *m, int n);
 /* Light the next mdl_draw calls as if they stood at p (x y z) instead of their placement position; NULL: back to the
  * placement */
 void mdl_light_at(const float *p);
+/* This light on the next draws, whatever the area's (0x80 = 1.0; dir: world, towards the light; what metal
+ * mirrors above and below, the highlights' colour); NULL: the area's again */
+typedef struct { float amb[3], sun[3], dir[3], env_up[3], env_down[3], spec[3]; } MdlLight;
+void mdl_light_fixed(const MdlLight *l);
 /* Index of the baked animation with this Havok/TAE id, or -1 */
 int mdl_anim(const Model *m, int id);
 /* The Havok/TAE id of baked animation `anim` (sound cues, src/sound.c) */

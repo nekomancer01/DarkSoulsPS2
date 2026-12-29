@@ -287,8 +287,8 @@ def build(game):
 
     # items.bin
     goods = [(i, f) for i, (_, f) in sorted(P["EquipParamGoods"].items())]
-    ammo = [(i, 99) for i, (_, f) in sorted(P["EquipParamWeapon"].items())
-            if f["weaponCategory"] in (13, 14)]  # ASSUMED (TECH_DEBT inv-2): DS1 stacks ammo to 99
+    ammo = [(i, 999) for i, (_, f) in sorted(P["EquipParamWeapon"].items())
+            if f["weaponCategory"] in (13, 14)]  # a stack holds 999 (live DSR 2026-12-29)
     # per base weapon (infusions / upgrades share these): the motion sets the anim resolver needs at run time
     # (FUN_140325f70: spAtkcategory set, else wepmotionCategory set; the locomotion set wepmotionOneHandId /
     # BothHandId), the variation (BehaviorParam_PC ids), weapon category, the bow / ammo flags (isDragonSlayer: a

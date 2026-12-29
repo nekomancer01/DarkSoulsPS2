@@ -156,6 +156,7 @@ float player_draw_drop(void);
 /* the last drawn pose: its bones' model-space matrices into ms (as model_world at the origin, yaw 0: 0..8 the rotation,
  * 9..11 the position), where it stood (x, y with the drop, z, the drawn yaw); returns the bone count (LAB_POSEDUMP) */
 int player_draw_bones(float (*ms)[12], float at[4]);
+void player_draw_standing(const Player *p, float t);  /* the one-handed standing clip at t, at the origin, facing +z (portrait.c) */
 /* player_drawn_world: the last drawn pose's bones in world space, as drawn (the player's hit capsules ride it); the
  * bone count, 0 before the first draw */
 int player_drawn_world(float (*w)[12]);
