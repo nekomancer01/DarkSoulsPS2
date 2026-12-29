@@ -43,8 +43,11 @@ void fx_block_drop(int block);
  * them (Delete Map SFX with "root only" 0). */
 int fx_entity_particles(int id, int kill);
 /* Bonfire instances (export_effects.py BF_*) follow ev_bonfire_level(entity): the fire of its kindle index, the light
- * while lit. fx_bonfire_burst(entity, n): one-shot n of that bonfire (0 ignite 90007, 1 rest 90010) at dummy 100 */
+ * while lit. fx_bonfire_burst(entity, n): one-shot n of that bonfire (0 ignite 90007) at dummy 100 */
 void fx_bonfire_burst(int entity, int n);
+/* The smoke of a rest and of a warp (90010), over the whole picture and under the HUD: 1 starts it, 0 ends it */
+void fx_smoke(int on);
+void fx_smoke_draw(float dt);
 
 /* Treasure shine (src/pickup.c): menu.pak shine.bin as its own set, textures resident; fx_shine_add places one of
  * its instances of effect (0 white 99001, 1 gold 99046; a player's drop: 2 weapon, 3 armour, 4 ring, 5 goods) at pos and returns it (-1 all in use), fx_shine_del frees it

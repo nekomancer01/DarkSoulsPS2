@@ -10,12 +10,16 @@ the zone's counting once set (FUN_14048e3a0: the boss is dead). The row's humani
 point counter in the event flags, the 4 flags after it the drops so far; humanityDropPoint1..10 the points each drop
 needs (FUN_14052b9e0 / FUN_14052ba70 / FUN_14052bb20). zones[] holds the rows the table names, key = (area - 10) * 12
 + block * 4 + index (tools/export_enemies.py stores key + 1 in each placement).
+Warping: warps[], the exe's list of the bonfires that can be warped to in its order (WARPS below, read from the running
+game: notes/MENUS.md section 8), names from item.msgbnd Place_name_. spawns[]: every map's MSB SpawnPoint events, where
+a bonfire (its entity + 1000) or an event puts the player, sorted by entity, so that a point in a map that is not loaded
+is known (positions in the map's own frame: MapOffset is not applied, no exported map needs it).
 Usage: export_progress.py <game dir> <out.gd> [class row]"""
-import os, sys
+import glob, math, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gamedata, params
-from gamedata import INT, S16, U8, Ptr, Struct
+import gamedata, params, souls
+from gamedata import CHAR, FLOAT, INT, S16, U8, Ptr, Struct
 
 # Progress.equip[] slot order (progress.h EQ_*) -> CharaInitParam field
 EQUIP = ["equip_Wep_Left", "equip_Wep_Right", "equip_Subwep_Left", "equip_Subwep_Right", "equip_Arrow", "equip_Bolt",
@@ -52,6 +56,28 @@ ZONE_END_FLAG2 = [  # 0x1413529c0: a second event flag
     [[405] * 4, [-1] * 4, [-1] * 4], [[-1] * 4, [406] * 4, [-1] * 4]]
 
 
+WARPS = [  # (event flag: rested there once, the bonfire's object entity, Place_name_ id), in the list's order
+    (200, 1021960, 2000), (205, 1011961, 2001), (203, 1511960, 2002), (207, 1511950, 2003), (208, 1511962, 2004),
+    (204, 1601950, 2005), (202, 1401960, 2006), (206, 1311950, 2007), (201, 1321960, 2008), (209, 1211963, 2009),
+    (210, 1211961, 2010), (211, 1211962, 2011), (212, 1211950, 2012), (213, 1211964, 2013), (214, 1001960, 2014),
+    (215, 1011964, 2015), (216, 1101960, 2016), (217, 1311961, 2017), (218, 1701960, 2018), (219, 1701950, 2019),
+    (220, 1301962, 2020)]
+
+
+def spawn_points(game):
+    """entity -> (map id 0xAABBCCDD, position, yaw) of every map's SpawnPoint events"""
+    out = {}
+    for path in sorted(glob.glob(os.path.join(game, "map", "MapStudio", "m[0-9][0-9]_[0-9][0-9]_00_00.msb"))):
+        name = os.path.basename(path)
+        msb = souls.msb1(souls.read(path))
+        regions = {r["name"]: r for r in msb["regions"]}
+        for e in msb["events"]:
+            r = regions.get(e.get("spawn_point")) if e["type_name"] == "SpawnPoint" else None
+            if r and e.get("entity_id", -1) >= 0:
+                out[e["entity_id"]] = (int(name[1:3]) << 24 | int(name[4:6]) << 16, r["pos"], math.radians(r["rot"][1]))
+    return out
+
+
 def zone_key(region):
     """MSB collision PlayRegionID -> zone key, or -1 (FUN_14048e3a0 / FUN_14052b8e0's split)"""
     if region < 0:
@@ -66,15 +92,20 @@ ITEM = Struct("StartItem", [("id", INT), ("count", INT)], "EquipParamGoods id, c
 ZONE = Struct("HumanityZone", [("key", INT), ("flag_top", INT), ("end_flag", INT, 2), ("drop", S16, 10)],
               "GameAreaParam humanity row of a zone: humanityPointCountFlagIdTop, the two end flags, "
               "humanityDropPoint1..10 (u16 stored as s16: 65535 = -1 none)")
+WARP = Struct("WarpPoint", [("flag", INT), ("entity", INT), ("name", Ptr(CHAR))],
+              "A bonfire of the Warp list: event flag (rested there), object entity, name")
+SPAWN = Struct("SpawnPos", [("entity", INT), ("map", INT), ("pos", FLOAT, 3), ("yaw", FLOAT)],
+               "MSB SpawnPoint: entity, map (0xAABBCCDD), feet, facing")
 RECORD = Struct("ProgressData", [
     ("start_class", INT), ("start_souls", INT), ("start_level", INT), ("start_humanity", INT),
     ("start_stats", U8, 8), ("start_equip", INT, len(EQUIP)), ("start_items", Ptr(ITEM)), ("nitems", INT),
-    ("zones", Ptr(ZONE)), ("nzones", INT)],
+    ("zones", Ptr(ZONE)), ("nzones", INT), ("warps", Ptr(WARP)), ("nwarps", INT), ("spawns", Ptr(SPAWN)),
+    ("nspawns", INT)],
     "CharaInitParam row of the starting class; humanity-from-kills zones")
 
 
 def HEADER():
-    return gamedata.header("progress", [ITEM, ZONE, RECORD], RECORD, ([], [
+    return gamedata.header("progress", [ITEM, ZONE, WARP, SPAWN, RECORD], RECORD, ([], [
         "#define START_CLASS (progress_data->start_class)",
         "#define START_SOULS (progress_data->start_souls)",
         "#define START_LEVEL (progress_data->start_level)",
@@ -84,7 +115,11 @@ def HEADER():
         "#define START_ITEMS (progress_data->nitems)",
         "#define start_items (progress_data->start_items)",
         "#define HUM_ZONES (progress_data->nzones)",
-        "#define hum_zones (progress_data->zones)"]))
+        "#define hum_zones (progress_data->zones)",
+        "#define WARP_POINTS (progress_data->nwarps)",
+        "#define warp_points (progress_data->warps)  /* in the list's order */",
+        "#define SPAWN_POINTS (progress_data->nspawns)",
+        "#define spawn_points (progress_data->spawns)  /* by entity */"]))
 
 
 def main():
@@ -105,11 +140,21 @@ def main():
                               "end_flag": [ZONE_END_FLAG[a][b][i], ZONE_END_FLAG2[a][b][i]],
                               "drop": [g[f"humanityDropPoint{k}"] - (g[f"humanityDropPoint{k}"] > 32767) * 65536
                                        for k in range(1, 11)]})
+    place = next(souls.fmg(d) for _, n, d in
+                 souls.bnd3(souls.read(os.path.join(game, "msg", "ENGLISH", "item.msgbnd.dcx")))
+                 if souls.basename(n) == "Place_name_.fmg")
+    spawns = spawn_points(game)
+    for _, e, _ in WARPS:
+        if e + 1000 not in spawns:
+            print(f"warp point {e}: no spawn point {e + 1000}")
     n = gamedata.write(out, "progress", RECORD, {
         "start_class": row, "start_souls": r["soul"], "start_level": r["soulLv"], "start_humanity": r["baseHeroPoint"],
         "start_stats": [r[s] for s in STATS], "start_equip": [r[f] for f in EQUIP], "start_items": items,
-        "nitems": len(items), "zones": zones, "nzones": len(zones)})
-    print(f"{out}: class {row} ({r.name}), {len(items)} start items, {len(zones)} humanity zones, {n} B")
+        "nitems": len(items), "zones": zones, "nzones": len(zones),
+        "warps": [{"flag": f, "entity": e, "name": place[t].strip()} for f, e, t in WARPS], "nwarps": len(WARPS),
+        "spawns": [{"entity": e, "map": m, "pos": p, "yaw": y} for e, (m, p, y) in sorted(spawns.items())],
+        "nspawns": len(spawns)})
+    print(f"{out}: class {row} ({r.name}), {len(items)} start items, {len(zones)} humanity zones, {len(spawns)} spawn points, {n} B")
 
 
 if __name__ == "__main__":

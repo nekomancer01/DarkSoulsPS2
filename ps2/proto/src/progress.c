@@ -170,8 +170,8 @@ int inv_take(int i, int n)
 }
 
 /* DSR's inventory: goods and ammunition stack in one entry up to their maxNum (items.c item_max), every weapon /
- * armour / ring is an entry of its own (durability per piece). More than a stack holds is lost here (DSR sends it to
- * the Bottomless Box: TECH_DEBT inv-1). The list stays in pickup order; the menus sort it (inv_order) for display. */
+ * armour / ring is an entry of its own (durability per piece). More than a stack holds stays out (inv_give says how
+ * many fit). The list stays in pickup order; the menus sort it (inv_order) for display. */
 int inv_add(u32 id, int n)
 {
     int max = item_max(id);
@@ -203,10 +203,59 @@ int inv_add(u32 id, int n)
 
 int inv_give(u32 id, int n, int wear)
 {
-    const int r = inv_add(id, n);
-    if (r > 0 && wear && item_max(id) <= 1)
+    const int was = inv_count(id);
+    inv_add(id, n);
+    if (wear && item_max(id) <= 1 && inv_count(id) > was)
         prog.inv[prog.inv_count - 1].wear = wear;
-    return r;
+    return inv_count(id) - was;
+}
+
+static int stack_of(const InvItem *e, int n, u32 id)
+{
+    for (int i = 0; i < n && item_max(id) > 1; i++)
+        if (e[i].id == id)
+            return i;
+    return -1;
+}
+
+int box_find(u32 id) { return stack_of(prog.box, prog.box_count, id); }
+
+/* n of *e into the list to[*count], order[]: its stack there, else an entry of its own with e's place and wear */
+static int moved(const InvItem *e, u32 at, int n, InvItem *to, u32 *order, s32 *count, int cap)
+{
+    int k = stack_of(to, *count, e->id);
+    const int room = item_max(e->id) - (k >= 0 ? to[k].num : 0);
+    n = n < room ? n : room;
+    if (n <= 0 || (k < 0 && *count == cap))
+        return 0;
+    if (k < 0) {
+        k = (*count)++;
+        to[k] = (InvItem){e->id, 0, e->wear}, order[k] = at;
+    }
+    to[k].num += n;
+    changes++;
+    return n;
+}
+
+int box_put(int i, int n)
+{
+    const int have = prog.inv[i].num - inv_worn(i);  /* (live DSR: of worn arrows all but one go) */
+    n = moved(&prog.inv[i], prog.inv_order[i], n < have ? n : have, prog.box, prog.box_order, &prog.box_count, BOX_MAX);
+    if (n)
+        inv_take(i, n);
+    return n;
+}
+
+int box_take(int b, int n)
+{
+    InvItem *e = &prog.box[b];
+    n = moved(e, prog.box_order[b], n < e->num ? n : e->num, prog.inv, prog.inv_order, &prog.inv_count, INV_MAX);
+    if ((e->num -= n) == 0) {
+        const int rest = --prog.box_count - b;
+        memmove(e, e + 1, rest * sizeof *e);
+        memmove(&prog.box_order[b], &prog.box_order[b + 1], rest * sizeof prog.box_order[0]);
+    }
+    return n;
 }
 
 /* equipment slot -> what fits (EquipParamWeapon slot flags, protector slot, rings, quick items) */
@@ -328,6 +377,17 @@ int inv_worn(int i)
     for (int k = 0; k < EQ_SLOTS; k++)
         if (equip_item(k) == prog.inv[i].id && equip_entry(k) == i)
             return 1;
+    return 0;
+}
+
+int progress_spawn(s32 entity, u32 *map, float pos[3], float *yaw)
+{
+    for (int i = 0; i < SPAWN_POINTS; i++)
+        if (spawn_points[i].entity == entity) {
+            *map = spawn_points[i].map, *yaw = spawn_points[i].yaw;
+            memcpy(pos, spawn_points[i].pos, 12);
+            return 1;
+        }
     return 0;
 }
 

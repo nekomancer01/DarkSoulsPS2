@@ -46,7 +46,7 @@ static u16 pick_inv[LIST_MAX];      /* prog.inv indices, DSR order */
 static int inv_tab, inv_n, popup_sel, confirm_sel, sys_sel, status_page;
 static int qty;                    /* M_QTY: how many, of popup_sel's use or drop */
 static int move_from;              /* M_PLACE: the row being moved */
-static int page;                   /* the lists' pages, Square: 0 the rows, then the item under the cursor (pages_of) */
+static int page;                   /* the lists' pages, Square: 0 the rows, then the item under the cursor (menu_pages) */
 static int break_from, break_new;  /* M_BREAK: the mode it asked from, the entry to put in the slot (-1 none) */
 const ChrStats *menu_with;         /* menu_i.h */
 static ChrStats with;              /* the values with the pick list's item worn */
@@ -129,10 +129,13 @@ static void set_mode(int m)
 /* the item a slot or row shows: the filled flask while it holds Estus (its own name and icon) */
 u32 menu_shown(u32 id) { return id == (ITEM_GOODS | ESTUS_ID) && prog.estus > 0 ? id + 1 : id; }
 
+const InvItem *menu_entry(int i) { return i < INV_MAX ? &prog.inv[i] : &prog.box[i - INV_MAX]; }
+static u32 order_of(int i) { return i < INV_MAX ? prog.inv_order[i] : prog.box_order[i - INV_MAX]; }
+
 int menu_by_order(const void *a, const void *b)
 {
     const int i = *(const u16 *)a, j = *(const u16 *)b;
-    const u32 x = prog.inv_order[i], y = prog.inv_order[j];
+    const u32 x = order_of(i), y = order_of(j);
     return x != y ? (x < y ? -1 : 1) : i - j;
 }
 
@@ -159,14 +162,14 @@ clamp:
 }
 
 /* how many pages a tab's items have: rows, stats, text; rows and one page (text, a spell's with both) */
-static int pages_of(int tab) { return tab == TAB_WEAPON || tab == TAB_AMMO || tab == TAB_ARMOR ? 3 : 2; }
+int menu_pages(int tab) { return tab == TAB_WEAPON || tab == TAB_AMMO || tab == TAB_ARMOR ? 3 : 2; }
 
 static void tab_go(int d)
 {
     const int row = inv_sel - inv_top;
     inv_tab = menu_move(inv_tab, TAB_COUNT, d), scroll_dir = 1;
-    if (page >= pages_of(inv_tab))
-        page = pages_of(inv_tab) - 1;
+    if (page >= menu_pages(inv_tab))
+        page = menu_pages(inv_tab) - 1;
     inv_sel = inv_top + row;
     inv_build();
 }
@@ -186,9 +189,9 @@ static void pick_build(int slot)
     pick_top = pick_n <= PICK_ROWS ? 0 : pick_sel < pick_n - PICK_ROWS ? pick_sel : pick_n - PICK_ROWS;
 }
 
-static int page_now(int tab)
+int menu_page_of(int tab, int n)
 {
-    return !page ? PAGE_LIST : pages_of(tab) == 3 ? page :
+    return !n ? PAGE_LIST : menu_pages(tab) == 3 ? n :
            tab == TAB_SPELL ? PAGE_STATS : PAGE_TEXT;
 }
 
@@ -433,13 +436,14 @@ const char *menu_tag_text(int node, const char *tag, void *ctx)
  * end of a bar, tab row, list or grid; a repeat stops there. */
 #define REPEATS (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT | PAD_L2 | PAD_R2)
 static int again;  /* this frame's moves are repeats */
-u16 menu_repeat(u16 pressed, u16 held, float dt)
+u16 menu_repeat(u16 pressed, u16 held, u16 also, float dt)
 {
+    also |= REPEATS;
     static u16 btn;
     static float t, next;
     again = 0;
-    if (pressed & REPEATS) {
-        btn = pressed & REPEATS, t = 0, next = 0.3f;
+    if (pressed & also) {
+        btn = pressed & also, t = 0, next = 0.3f;
         return pressed;
     }
     if (!btn || !(held & btn)) {
@@ -700,7 +704,7 @@ static void menu_input(u16 hit)
         break;
     case M_PICK:
         menu_list_move(&pick_sel, &pick_top, pick_n, PICK_ROWS, hit);
-        if (hit & PAD_SQUARE) page = (page + 1) % pages_of(item_tab(cursor_item()));
+        if (hit & PAD_SQUARE) page = (page + 1) % menu_pages(item_tab(cursor_item()));
         if (ok && pick_n && pick_inv[pick_sel] != equip_entry(EQ_CELLS[eq_sel].slot))  /* (what it holds already: nothing) */
             equip(pick_inv[pick_sel]);
         else if (back) mode = M_EQUIP;
@@ -718,7 +722,7 @@ static void menu_input(u16 hit)
     case M_INV:
         if (hit & PAD_LEFT) tab_go(-1);
         if (hit & PAD_RIGHT) tab_go(1);
-        if (hit & PAD_SQUARE) page = (page + 1) % pages_of(inv_tab);
+        if (hit & PAD_SQUARE) page = (page + 1) % menu_pages(inv_tab);
         inv_build();
         menu_list_move(&inv_sel, &inv_top, inv_n, INV_ROWS, hit);
         if (ok && inv_n) mode = M_POPUP;  /* on the entry last chosen, whatever the item (live DSR) */
@@ -785,7 +789,7 @@ int menu_update(unsigned short pressed, unsigned short held, float dt)
         return 0;
     }
     ui_set_pos(pos_keep);
-    const u16 hit = menu_repeat(pressed, held, dt);
+    const u16 hit = menu_repeat(pressed, held, 0, dt);
     if (mode == M_CLOSED) {
         if (pressed & PAD_START) {
             bar_sel = 0;
@@ -837,7 +841,8 @@ void menu_scroll_draw(int sb, int top, int shown, int n, int alpha)
 
 /* R03-02 a question, R03-03 how many, both OK / CANCEL, R03-01 a message. DSR has the 1280 x 720 layout's box centred in
  * its window */
-void menu_box(const char *text, int n, int sel)
+void menu_box(const char *text, int n, int sel) { menu_box_alpha(text, n, sel, 0x80); }
+void menu_box_alpha(const char *text, int n, int sel, int alpha)
 {
     const int f = node_of(n ? "R03-03" : sel < 0 ? "R03-01" : "R03-02");
     const DrbNode *bg = drb_node(drb_child(f, "R03_bg"));
@@ -845,13 +850,13 @@ void menu_box(const char *text, int n, int sel)
         return;
     const float dx = 320 - (bg->x0 + bg->x1) / 2.0f, dy = 224 - (bg->y0 + bg->y1) / 2.0f;
     drb_place(drb_child(f, "cursor"), drb_child(f, sel > 0 ? "cursor_button0_1" : "cursor_button0_0"));
-    drb_draw(f, dx, dy, 0x80, NULL, 0);
-    drb_text(drb_child(f, "text_message"), dx, dy, text, 0x80);
-    drb_text(drb_child(f, "text_button0_0"), dx, dy, "OK", 0x80);      /* Menu_general_text 3000 / 3001 */
-    drb_text(drb_child(f, "text_button0_1"), dx, dy, "CANCEL", 0x80);
+    drb_draw(f, dx, dy, alpha, NULL, 0);
+    drb_text(drb_child(f, "text_message"), dx, dy, text, alpha);
+    drb_text(drb_child(f, "text_button0_0"), dx, dy, "OK", alpha);      /* Menu_general_text 3000 / 3001 */
+    drb_text(drb_child(f, "text_button0_1"), dx, dy, "CANCEL", alpha);
     if (n) {
         snprintf(vbuf, sizeof vbuf, "%02d", n);
-        drb_text(drb_child(f, "text_number"), dx, dy, vbuf, 0x80);
+        drb_text(drb_child(f, "text_number"), dx, dy, vbuf, alpha);
     }
 }
 
@@ -955,21 +960,21 @@ static void status_pages(int root)
 }
 
 /* A slot's or row's picture: plate, icon, count and its line, the red seal of what is worn */
-void menu_item_button(int b, int i, int seal)
+void menu_item_button(int b, int i, int with)
 {
-    const u32 id = i >= 0 ? prog.inv[i].id : 0;
+    const u32 id = i >= 0 ? menu_entry(i)->id : 0;
     if (!id)
         return;
-    itempage_item(id, prog.inv[i].wear, PAGE_LIST);
+    itempage_item(id, menu_entry(i)->wear, PAGE_LIST);
     drb_draw(drb_child(b, "icon_plate_0"), 0, 0, 0x80, NULL, 0);
     menu_icon_at(id, drb_child(b, "icon"));
     const int tn = drb_child(b, "text_number");
-    const char *c = drb_node(tn) ? itempage_text(drb_node(tn)->hash) : NULL;
+    const char *c = with & BTN_COUNT && drb_node(tn) ? itempage_text(drb_node(tn)->hash) : NULL;
     if (c) {
         drb_draw(drb_child(b, "number_BG"), 0, 0, 0x80, NULL, 0);
         drb_text(tn, 0, 0, c, 0x80);
     }
-    if (seal && inv_worn(i))
+    if (with & BTN_SEAL && i < INV_MAX && inv_worn(i))
         drb_draw(drb_child(b, "icon_owner0"), 0, 0, 0x80, NULL, 0);
 }
 
@@ -991,7 +996,7 @@ static const char *const panels[] = {"data_simple_item", "data_simple_arms", "da
                                      "data_simple_magic", "data_add_effect"};
 static void page_item(int i, int pg)
 {
-    itempage_item(menu_shown(prog.inv[i].id), prog.inv[i].wear, pg);
+    itempage_item(menu_shown(menu_entry(i)->id), menu_entry(i)->wear, pg);
     if (mode == M_PICK)
         compare();
 }
@@ -1004,7 +1009,7 @@ void menu_pages_hide(int lst)
 
 void menu_item_page(int lst, int i, int pg)
 {
-    const u32 id = menu_shown(prog.inv[i].id);
+    const u32 id = menu_shown(menu_entry(i)->id);
     const int tab = item_tab(id), set = itempage_set(id);
     const int pn = drb_child(lst, panels[pg == PAGE_TEXT ? 0 : tab == TAB_WEAPON ? 1 : tab == TAB_ARMOR ? 2 : tab == TAB_AMMO ? 3 : 4]);
     page_item(i, pg);
@@ -1031,7 +1036,7 @@ void menu_item_page(int lst, int i, int pg)
 /* one list row (list<r> of a data_list): the variant that fits the item kind */
 void menu_list_row(int list, int i, int out)  /* out: greyed out */
 {
-    const u32 id = prog.inv[i].id;
+    const u32 id = menu_entry(i)->id;
     static const char *const kinds[] = {"list_item", "list_arms", "list_armor", "list_arrow", "list_magic"};
     int want = 0;
     int tab = item_tab(id);
@@ -1042,7 +1047,7 @@ void menu_list_row(int list, int i, int out)  /* out: greyed out */
     for (int k = 0; k < 5; k++)
         drb_show(drb_child(list, kinds[k]), k == want);
     drb_show(drb_child(list, "grayout"), out);
-    itempage_item(menu_shown(id), prog.inv[i].wear, PAGE_LIST);
+    itempage_item(menu_shown(id), menu_entry(i)->wear, PAGE_LIST);
     drb_draw(list, 0, 0, 0x80, menu_tag_text, 0);
 }
 
@@ -1066,7 +1071,7 @@ static void draw_equip(void)
     drb_draw(root, 0, 0, 0x80, menu_tag_text, 0);
     if (on_grid) {
         for (int i = 0; i < EQ_N; i++)
-            menu_item_button(drb_child(grid, EQ_CELLS[i].button), equip_entry(EQ_CELLS[i].slot), 0);
+            menu_item_button(drb_child(grid, EQ_CELLS[i].button), equip_entry(EQ_CELLS[i].slot), BTN_COUNT);
         char nb[64];
         const int slot = EQ_CELLS[eq_sel].slot;
         const u32 id = equip_item(slot) ? menu_shown(equip_item(slot)) : slot <= EQ_WEP_R2 ? ITEM_WEAPON | ITEM_FISTS :
@@ -1080,7 +1085,7 @@ static void draw_equip(void)
         char cn[16];
         snprintf(cn, sizeof cn, "cursor%d_0", pick_sel - pick_top);
         drb_place(drb_child(pick, "cursor"), pick_n ? drb_child(pick, cn) : -1);
-        const int pg = pick_n ? page_now(item_tab(prog.inv[pick_inv[pick_sel]].id)) : PAGE_LIST;
+        const int pg = pick_n ? menu_page_of(item_tab(prog.inv[pick_inv[pick_sel]].id), page) : PAGE_LIST;
         /* the row's text cursor, on a page only the icon's. The template sits at row 0's place in DSR */
         snprintf(cn, sizeof cn, "list_cursor%d_0", pick_sel - pick_top);
         drb_place(drb_child(pick, "list_cursor"), pick_n && !pg ? drb_child(pick, cn) : -1);
@@ -1111,7 +1116,7 @@ static void draw_equip(void)
                 continue;
             if (!pg)
                 menu_list_row(ln, pick_inv[k], 0);
-            menu_item_button(bn, pick_inv[k], 1);
+            menu_item_button(bn, pick_inv[k], BTN_COUNT | BTN_SEAL);
         }
         if (pg)
             menu_item_page(pick, pick_inv[pick_sel], pg);
@@ -1150,7 +1155,7 @@ static void draw_inventory(void)
         drb_show(drb_child(lst, nm), 0);
     }
     menu_pages_hide(lst);
-    const int pg = inv_n ? page_now(inv_tab) : PAGE_LIST;
+    const int pg = inv_n ? menu_page_of(inv_tab, page) : PAGE_LIST;
     char tc[20];
     snprintf(tc, sizeof tc, "tab_cursor0_%d", inv_tab);
     drb_place(drb_child(tabs, "tab_cursor"), drb_child(tabs, tc));
@@ -1171,7 +1176,7 @@ static void draw_inventory(void)
             break;
         char nm[12];
         snprintf(nm, sizeof nm, "button%d_0", r);
-        menu_item_button(drb_child(lst, nm), inv_list[k], 1);
+        menu_item_button(drb_child(lst, nm), inv_list[k], BTN_COUNT | BTN_SEAL);
         snprintf(nm, sizeof nm, "list%d", r);
         if (!pg)
             menu_list_row(drb_child(dl, nm), inv_list[k], mode == M_PLACE && k != move_from && k != inv_sel);  /* (live DSR) */
@@ -1290,7 +1295,7 @@ void menu_test_cmd(const char *cmd)
         const int i = mode == M_PICK && pick_n ? pick_inv[pick_sel] : IS_INV(mode) && inv_n ? inv_list[inv_sel] : -1;
         const int item = !strncmp(name, "text_", 5);
         if (item && i >= 0)
-            page_item(i, page_now(item_tab(prog.inv[i].id)));
+            page_item(i, menu_page_of(item_tab(prog.inv[i].id), page));
         const char *s = item ? i >= 0 ? itempage_text(menu_hash(name)) : NULL : menu_tag_text(-1, name, 0);
         char got[64];
         snprintf(got, sizeof got, "%s%s", s && *s == HUD_S_BLUE[0] ? "b:" : s && *s == HUD_S_RED[0] ? "r:" : "",

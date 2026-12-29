@@ -308,7 +308,7 @@ static void phase_input(Frame *f)
     pressed |= test_pad();  /* test script "pad" presses */
     if (pressed & PAD_SELECT)
         f->hud_debug = !f->hud_debug;
-    if (pressed & PAD_L3) {  /* debug: helm off / on, to see the face (DSR's hide rule, model_helmet) */
+    if ((pressed & PAD_L3) && !restmenu_open()) {  /* debug: helm off / on, to see the face (DSR's hide rule, model_helmet) */
         static int helm_off;
         model_helmet(!(helm_off = !helm_off));
     }
@@ -541,6 +541,7 @@ static void phase_emit(Frame *f)
     g2d_select(G2D_UI);
 #ifndef MAP_PANO_R
     frame_draw_check(FE_HUD_DRAW);
+    fx_smoke_draw(frame_det_dt > 0 && f->frozen ? 0 : dt);
     hud_draw(pl, frame_det_dt > 0 && f->frozen ? 0 : dt);
 #endif
     if (f->demo)

@@ -281,6 +281,7 @@ const char *player_state_name(const Player *p);
 /* EMEVD 2003[18] on the player: play c0000 a00 anim `id` (exported ones only, tools/export_player.py) with its root
  * motion, outside the ESD; its length in s, 0 if this build does not carry it */
 float player_event_anim(Player *p, int id);
+#define STAND_UP_ID 6950  /* where a warp or a death puts the player, they stand up (live DSR); moving cuts it short */
 int player_event_anim_playing(const Player *p);
 int player_event_anim_id(const Player *p);  /* the event anim playing (its a00 id), -1 none */
 /* Time of TAE 231 EzState message `msg` (the event Lua's OnCheckEzStateMessage) in anim `id`, -1 if it has none */

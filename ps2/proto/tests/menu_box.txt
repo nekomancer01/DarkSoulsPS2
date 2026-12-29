@@ -1,0 +1,169 @@
+# The Bottomless Box against live DSR (notes/MENUS.md section 8): one list of what is held and what is stored, L1 / R1
+# one out / in, L3 / R3 as many as fit, the counts' cursor, worn stacks down to their last one, limits, a weapon's wear
+# and place kept; then a pickup that does not fit. Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_box.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+option save host menubox
+
+wait 3
+flag 258 1  # Bottomless Box
+item 0x400003E8 12   # Titanite Shard
+item 0x400003F2 5    # Large Titanite Shard
+item 0x40000124 97   # Firebomb
+item 0x000186A0 1    # Dagger
+item 0x000186A0 1
+dur 100000 77
+item 0x001E8480 990  # Standard Arrow
+equip 4 2000000
+item 0x20000064 1    # Havel's Ring
+spawn -51.8 -60.6 54.2 0
+wait 2
+ev action
+wait 3
+ev bf pick 10
+pad cross
+wait 0.6
+rest at box 0
+shot list
+# goods: one in, one out, all, all back
+rest find 0x40000124
+rest counts 97 0
+pad r1
+wait 0.1
+rest counts 96 1
+pad l1
+wait 0.1
+rest counts 97 0
+pad r3
+wait 0.1
+rest counts 0 97
+check item 0x40000124 0
+item 0x40000124 5  # (held again: one row)
+pad r1
+wait 0.2
+rest find 0x40000124
+shot goods
+pad l3
+wait 0.1
+rest find 0x40000124
+shot goods_l3
+# held: one, then every sixth of a second from 0.3 s
+pad right
+wait 0.3
+rest find 0x400003E8
+rest counts 12 0
+shot materials
+padhold r1
+wait 1
+padhold
+wait 0.2
+shot held_r1
+# the counts' cursor
+pad cross
+wait 0.2
+shot edit
+pad down
+wait 0.2
+rest at box 1
+rest counts 5 0
+pad right
+wait 0.2
+rest counts 4 1
+pad right
+wait 0.2
+rest counts 3 2
+pad left
+wait 0.2
+rest counts 4 1
+pad cross  # nothing
+wait 0.2
+pad square
+wait 0.4
+shot edit_text
+pad square
+wait 0.2
+pad circle
+wait 0.2
+rest at box 1
+# weapons: every piece a row, the wear comes back
+pad right
+wait 0.2
+pad right
+wait 0.2
+pad right
+wait 0.5
+rest find 0x000186A0
+rest counts 1 0
+pad r1
+wait 0.2
+shot weapon
+rest counts 0 1
+check item 0x000186A0 1
+pad l1
+wait 0.2
+rest counts 1 0
+check item 0x000186A0 2
+check dur 100000 200  # (it is the last entry now)
+# worn arrows: down to the last one; a worn weapon not at all
+pad right
+wait 0.5
+rest find 0x001E8480
+rest counts 990 0
+pad r1
+wait 0.2
+rest counts 989 1
+pad r3
+wait 0.2
+rest counts 1 989
+shot arrows
+pad l3
+wait 0.2
+rest counts 990 0
+pad right
+wait 0.2
+pad right
+wait 0.4
+rest find 0x20000064
+pad r1
+wait 0.2
+rest counts 0 1
+check item 0x20000064 0
+shot ring
+pad circle
+wait 0.3
+rest at list 0
+# the box is in the save
+save
+wait 1
+item 0x20000064 1
+load
+check item 0x20000064 0
+ev bf pick 10
+pad cross
+wait 0.6
+pad left  # round to the rings
+wait 0.4
+rest find 0x20000064
+rest counts 0 1
+pad circle
+wait 0.3
+pad circle
+wait 3
+# a pickup that does not fit: what fits is taken, the rest lies at the player's feet
+item 0x400003E8 99
+check item 0x400003E8 99
+pickup item 0x400003E8 3
+wait 0.6
+pickup expect drops 1
+ev action
+wait 2
+pickup expect drops 1
+pickup expect dialog 0
+item 0x400003E8 -2
+ev action
+wait 2
+pickup expect drops 1
+pickup expect dialog 1
+shot pickup
+end

@@ -22,6 +22,7 @@
 #include "fx.h"
 #include "g2d.h"
 #include "drawgrp.h"  /* dg_entity_hidden: the list of entities events switched off (event-5) */
+#include "hud.h"
 #include "ev_misc.h"  /* ev_bonfire_level: a bonfire instance shows by its bonfire's state */
 #include "vu1.h"
 #include "gs.h"
@@ -824,6 +825,73 @@ void fx_bonfire_burst(int entity, int n)
         }
     }
     bind(was);
+}
+
+/* ---- effect 90010, a rest's smoke: a sheet 2 m in front of the camera and larger than its view, for 3 s. Its texture
+ * times itself twice, each layer going its own way (EffectCall 90010's multitexture): here three passes over the
+ * picture, the first in the smoke's colour, the others darkening it, and one to brighten the whole. Its alpha and the
+ * layers' speeds (screens a second) are live DSR's, its brightness is fitted to the mean of live DSR's picture ---- */
+#define SMOKE_T 3.0f
+#define SMOKE_W (0.9f * 640)   /* a tile of the texture on the screen */
+#define SMOKE_H (0.87f * 448)
+static float smoke_t = -1;
+
+void fx_smoke(int on) { smoke_t = on ? 0 : -1; }
+
+/* any loaded bonfire's: they share the texture */
+static const GSTEXTURE *smoke_tex(void)
+{
+    const GSTEXTURE *t = NULL;
+    const int was = cur_set;
+    for (int k = 0; k < FX_SETS && !t; k++) {
+        if (!fset[k].on)
+            continue;
+        bind(k);
+        for (u32 i = 0; i < hdr->n_inst && !t; i++)
+            if (inst[i].flags == (FXI_BURST | 1) && eff[inst[i].eff].n_ref)
+                t = &gtex[sys[ref[eff[inst[i].eff].first_ref].sys].tex];
+        t = t && t->Vram ? t : NULL;
+    }
+    bind(was);
+    return t;
+}
+
+static void smoke_layer(GSGLOBAL *gs, const GSTEXTURE *t, float x, float y, u64 colour)
+{
+    x -= SMOKE_W * floorf(x / SMOKE_W) + SMOKE_W, y -= SMOKE_H * floorf(y / SMOKE_H) + SMOKE_H;
+    for (float ty = y; ty < 448; ty += SMOKE_H)
+        for (float tx = x; tx < 640; tx += SMOKE_W) {
+            const float x0 = tx < 0 ? 0 : tx, y0 = ty < 0 ? 0 : ty, x1 = tx + SMOKE_W > 640 ? 640 : tx + SMOKE_W,
+                        y1 = ty + SMOKE_H > 448 ? 448 : ty + SMOKE_H, ku = t->Width / SMOKE_W, kv = t->Height / SMOKE_H;
+            if (x1 > x0 && y1 > y0)
+                g2d_prim_sprite_texture(gs, t, R_HX(x0), y0, (x0 - tx) * ku, (y0 - ty) * kv, R_HX(x1), y1, (x1 - tx) * ku,
+                                        (y1 - ty) * kv, 1, colour);
+        }
+}
+
+void fx_smoke_draw(float dt)
+{
+    if (smoke_t < 0)
+        return;
+    const float s = smoke_t;
+    smoke_t = s + dt < SMOKE_T ? s + dt : -1;
+    const GSTEXTURE *t = smoke_tex();
+    const float a = s < 2 / 3.0f ? 1.5f * s : s < 2 ? 1 : 1.5f * (1 - (s - 1.5f) / 1.5f);
+    if (!t || a <= 0)
+        return;
+    const int fix = (int)(0x80 * (a < 1 ? a : 1));
+    GSGLOBAL *gs = hud_gs();
+    hud_begin();
+    gs_primalpha(gs, GS_ALPHA_FIX(fix));
+    smoke_layer(gs, t, 0.06f * 640 * s, 0.087f * 448 * s, GS_SETREG_RGBAQ(0x8D, 0x6F, 0x48, 0x80, 0));
+    gs_primalpha(gs, GS_ALPHA_LAYER);
+    smoke_layer(gs, t, 200 + 0.06f * 640 * s, 150 + 0.218f * 448 * s, GS_SETREG_RGBAQ(0x80, 0x80, 0x80, fix, 0));
+    smoke_layer(gs, t, 410 - 0.06f * 640 * s, 290 + 0.218f * 448 * s, GS_SETREG_RGBAQ(0x80, 0x80, 0x80, fix, 0));
+    /* all of it brighter by a part of itself (the texture's colour alone clips at white) */
+    const float up = s < 0.5f ? 1 : s < 1.5f ? 1 - 0.4f * (s - 0.5f) : 0.6f - 0.4f * (s - 1.5f);
+    gs_primalpha(gs, GS_ALPHA_GAIN((int)(up * fix)));
+    g2d_prim_sprite(gs, 0, 0, R_HX(640), 448, 1, GS_SETREG_RGBAQ(0, 0, 0, 0x80, 0));
+    hud_end();
 }
 
 void fx_update(float dt, V3 eye)

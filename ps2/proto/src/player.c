@@ -977,7 +977,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     /* an event anim has no ESD state to end it: it ends with its TAE (a loop plays until another one replaces it); nor
      * has a throw (the engine plays it: combat_throw_hook): it ends with its clip. (It ran on for ever: the next R1
      * was lost) */
-    if (player_event_anim_playing(p) && p->t >= anims[p->anim].length && !anims[p->anim].loop)
+    if (player_event_anim_playing(p) && ((p->t >= anims[p->anim].length && !anims[p->anim].loop) ||
+        (anims[p->anim].id == STAND_UP_ID && moving && (p->ctx_a0 & CTX_A0_MOVE_CANCEL))))
         p->state = ST_IDLE;
     if (p->throw_cc && p->state == ST_ATTACK && p->anim == p->throw_anim && p->t >= anims[p->anim].length)
         p->state = ST_IDLE, p->throw_cc = 0, p->throw_anim = -1;

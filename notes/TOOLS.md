@@ -58,7 +58,7 @@ run through the job queue, `tools/q [-m GB] <command>`, which waits for free RAM
 | `export_objects.py` | Breakable objects (pots) |
 | `export_esd.py` | ESD runtime data |
 | `export_emevd.py` | Event scripts (EMEVD) as compact bytecode for `src/event.c` |
-| `export_progress.py` | New-game progression state (progress.gd) from the starting class |
+| `export_progress.py` | New-game progression state (progress.gd) from the starting class; the bonfires a warp can go to, every map's spawn points |
 | `export_loading.py` | DSR's loading screen for `src/loading.c` |
 | `export_menu.py` | HUD / menu assets |
 | `export_items.py` | Item database for the menus: stack sizes, kinds, list order, reinforcement (items.bin), a card per item with stats, name, help line and 32 px icon (cards.bin), long descriptions (desc.bin) |

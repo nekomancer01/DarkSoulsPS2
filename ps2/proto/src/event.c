@@ -883,17 +883,25 @@ int event_lot_roll(s32 id, PickItem *out, int max)
 }
 
 /* FUN_1403fc940's award: the items to the inventory (and the item get dialog), then their get flags (after the whole
- * run: rows of one corpse share one flag) */
-void event_lot_give(const PickItem *g, int n)
+ * run: rows of one corpse share one flag). What a full stack has no room for stays in g[]: returns how many entries do */
+int event_lot_give(PickItem *g, int n)
 {
+    int left = 0;
     for (int i = 0; i < n; i++) {
-        int held = inv_give(g[i].item, g[i].num, g[i].wear);
-        printf("EVT item lot: item %08x x%d (now %d), flag %d\n", (unsigned)g[i].item, g[i].num, held, (int)g[i].flag);
-        pickup_got(g[i].item, g[i].num);
+        const int got = inv_give(g[i].item, g[i].num, g[i].wear);
+        printf("EVT item lot: item %08x x%d (%d taken, now %d), flag %d\n", (unsigned)g[i].item, g[i].num, got,
+               inv_count(g[i].item), (int)g[i].flag);
+        if (got)
+            pickup_got(g[i].item, got);
+        g[i].num -= got;
     }
     for (int i = 0; i < n; i++)
         if (g[i].flag > 0)
             flag_set(g[i].flag, 1);
+    for (int i = 0; i < n; i++)
+        if (g[i].num > 0)
+            g[left++] = g[i];
+    return left;
 }
 
 static void award_lot(s32 id)
@@ -903,7 +911,7 @@ static void award_lot(s32 id)
     if (n < 0)
         printf("EVT item lot %d: not exported\n", (int)id);
     else
-        event_lot_give(g, n);
+        pickup_leave(g, event_lot_give(g, n));
 }
 
 int event_treasure_near(const float pp[3])

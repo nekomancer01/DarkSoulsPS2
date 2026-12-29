@@ -2,7 +2,7 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef PROGRESS_DATA_H
 #define PROGRESS_DATA_H
-#define PROGRESS_LAYOUT 0x550aa376u
+#define PROGRESS_LAYOUT 0xb127d65cu
 
 #include <stddef.h>
 
@@ -22,6 +22,23 @@ typedef struct {
 } HumanityZone;
 _Static_assert(sizeof(HumanityZone) == 36 && offsetof(HumanityZone, key) == 0 && offsetof(HumanityZone, flag_top) == 4 && offsetof(HumanityZone, end_flag) == 8 && offsetof(HumanityZone, drop) == 16, "HumanityZone layout differs from tools/gamedata.py");
 
+/* A bonfire of the Warp list: event flag (rested there), object entity, name */
+typedef struct {
+    int flag;
+    int entity;
+    const char *name;
+} WarpPoint;
+_Static_assert(sizeof(WarpPoint) == 12 && offsetof(WarpPoint, flag) == 0 && offsetof(WarpPoint, entity) == 4 && offsetof(WarpPoint, name) == 8, "WarpPoint layout differs from tools/gamedata.py");
+
+/* MSB SpawnPoint: entity, map (0xAABBCCDD), feet, facing */
+typedef struct {
+    int entity;
+    int map;
+    float pos[3];
+    float yaw;
+} SpawnPos;
+_Static_assert(sizeof(SpawnPos) == 24 && offsetof(SpawnPos, entity) == 0 && offsetof(SpawnPos, map) == 4 && offsetof(SpawnPos, pos) == 8 && offsetof(SpawnPos, yaw) == 20, "SpawnPos layout differs from tools/gamedata.py");
+
 /* CharaInitParam row of the starting class; humanity-from-kills zones */
 typedef struct {
     int start_class;
@@ -34,8 +51,12 @@ typedef struct {
     int nitems;
     const HumanityZone *zones;
     int nzones;
+    const WarpPoint *warps;
+    int nwarps;
+    const SpawnPos *spawns;
+    int nspawns;
 } ProgressData;
-_Static_assert(sizeof(ProgressData) == 96 && offsetof(ProgressData, start_class) == 0 && offsetof(ProgressData, start_souls) == 4 && offsetof(ProgressData, start_level) == 8 && offsetof(ProgressData, start_humanity) == 12 && offsetof(ProgressData, start_stats) == 16 && offsetof(ProgressData, start_equip) == 24 && offsetof(ProgressData, start_items) == 80 && offsetof(ProgressData, nitems) == 84 && offsetof(ProgressData, zones) == 88 && offsetof(ProgressData, nzones) == 92, "ProgressData layout differs from tools/gamedata.py");
+_Static_assert(sizeof(ProgressData) == 112 && offsetof(ProgressData, start_class) == 0 && offsetof(ProgressData, start_souls) == 4 && offsetof(ProgressData, start_level) == 8 && offsetof(ProgressData, start_humanity) == 12 && offsetof(ProgressData, start_stats) == 16 && offsetof(ProgressData, start_equip) == 24 && offsetof(ProgressData, start_items) == 80 && offsetof(ProgressData, nitems) == 84 && offsetof(ProgressData, zones) == 88 && offsetof(ProgressData, nzones) == 92 && offsetof(ProgressData, warps) == 96 && offsetof(ProgressData, nwarps) == 100 && offsetof(ProgressData, spawns) == 104 && offsetof(ProgressData, nspawns) == 108, "ProgressData layout differs from tools/gamedata.py");
 
 extern const ProgressData *progress_data;  /* NULL until gamedata_init() */
 #define START_CLASS (progress_data->start_class)
@@ -48,5 +69,9 @@ extern const ProgressData *progress_data;  /* NULL until gamedata_init() */
 #define start_items (progress_data->start_items)
 #define HUM_ZONES (progress_data->nzones)
 #define hum_zones (progress_data->zones)
+#define WARP_POINTS (progress_data->nwarps)
+#define warp_points (progress_data->warps)  /* in the list's order */
+#define SPAWN_POINTS (progress_data->nspawns)
+#define spawn_points (progress_data->spawns)  /* by entity */
 
 #endif

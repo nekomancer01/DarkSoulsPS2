@@ -53,7 +53,7 @@ void event_test_cmd(const char *cmd);
  * get flags (AwardItemLot, treasures and drops all award this way). event_npc_lot: NpcParam npc's itemLotId_1 from a
  * loaded map's npc lot table, -1 none */
 int event_lot_roll(s32 id, PickItem *out, int max);
-void event_lot_give(const PickItem *g, int n);
+int event_lot_give(PickItem *g, int n);
 s32 event_npc_lot(s32 npc);
 /* A corpse treasure the action button would take from pp (the Pick up item prompt) */
 int event_treasure_near(const float pp[3]);
