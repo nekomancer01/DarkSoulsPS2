@@ -205,6 +205,7 @@ typedef struct Player {
     unsigned stand_serial; /* player_stand's count: the drawn pose starts afresh (no fade from the old spot) */
     float dash_t;          /* s in the dash loop (WalkAnim's dash timer: the jump, the dash quick turn) */
     int on_map;         /* walk on the map's navmesh instead of the infinite plane */
+    int hp_own;         /* the part of hp_max the stats give (chrstat.h) */
     int hp, hp_max;     /* max from VIT (combat_player_hp_max, 594 for the Warrior); < 0 when dead (ESD f1000() < 0) */
     int last_fall_damage;  /* HP lost on the latest landing (HUD) */
     int deaths;            /* deaths so far (HUD) */

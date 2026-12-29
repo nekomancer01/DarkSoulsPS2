@@ -21,8 +21,9 @@ into menu.pak:
               below, an armour piece's slot. Cards lie in list order too, but a tab's plain items first, then the
               infused weapons, then the game's nameless leftovers: rows next to each other in most lists are then
               next to each other on the disc
-      REIN v1 {u32 row; u16 physicsAtkRate, magicAtkRate, fireAtkRate, thunderAtkRate, correctStrengthRate,
-              correctAgilityRate, correctMagicRate, correctFaithRate (all x1000)} sorted by row
+      REIN v2 {u32 row; u16 physicsAtkRate, magicAtkRate, fireAtkRate, thunderAtkRate, correctStrengthRate,
+              correctAgilityRate, correctMagicRate, correctFaithRate, physicsGuardCutRate, magicGuardCutRate,
+              fireGuardCutRate, thunderGuardCutRate, staminaGuardDefRate (all x1000); u16 0} sorted by row
       WEPN v3 {u32 base weapon row; u8 wepmotionCategory, OneHandId, BothHandId, spAtkcategory; u16
               behaviorVariationId; u8 weaponCategory, flags (1 isDragonSlayer, 2 arrowSlotEquipable, 4
               boltSlotEquipable, 8 enableGuard, 16 enableParry, 32 any of enableMagic / Sorcery / Miracle /
@@ -32,11 +33,13 @@ into menu.pak:
               base rows only (items.h ItemWeapon)
   cards.bin   'CARD', stored raw: everything a menu row shows of an item in one read (src/items.c keeps a few dozen)
       CHDR v1 {u32 cards; u32 bytes per card; u32 icon size (ICON); u32 0}
-      CARD v1 (64-byte aligned in the file) CARD_BYTES per item (weapons at level 0), in list order:
+      CARD v2 (64-byte aligned in the file) CARD_BYTES per item (weapons at level 0), in list order:
         72 B: u32 id, u32 sortId, u32 text offset (into desc.bin's TEXT), u16 help line's place in the card's text, u16 0,
-              u16 help bytes, u16 description bytes, u16 icon id, u8 tab (TAB_*), u8 sub, u16 weight x100,
+              u16 help bytes, u16 description bytes (with the NUL), u16 icon id, u8 tab (TAB_*), u8 sub, u16 weight x100,
               u16 durabilityMax, u16 x0, u16 x1, u16 x2, u16 x3, s16 st[16], u32 x4
         TEXT_BYTES: the name, then the help line, ASCII, NUL-terminated each
+        8 B: u16 aux[4] (aux_effects): bleed, poison, the rates against demons and saints as the weapon pages show
+             them, 0 none
         32 B: the icon's 16 colours, RGB5A1. The alpha bit is 1 for full; 0 is half (TEXA's TA0), or clear for colour 0
         512 B: ICON x ICON PSMT4 pixels
         weapon:     sub weaponCategory, x0 staminaGuardDef (stability), x1 slots (1 right, 2 left, 4 both,
@@ -49,15 +52,16 @@ into menu.pak:
         protector:  sub protectorCategory, x1 slot 0 head / 1 body / 2 arms / 3 legs, st: defense physics, blow
                     (strike), slash, thrust, magic, fire, thunder, resist poison, disease (toxic), blood, curse,
                     saDurability (poise)
-        accessory:  st[0] refId (SpEffect)
+        accessory:  x0 isEquipOutBrake (it breaks when taken off), st (ring_stats): what its SpEffect changes of the
+                    wearer's values, in the protector's places
         goods:      sub goodsType, x1 flags as items.bin, st: consumeHeroPoint, goodsUseAnim, refId, opmeMenuType,
                     maxNum, [5..8] spells only: Magic slotLength, requirementIntellect, requirementFaith,
-                    maxQuantity, [9, 10] souls given on use (SpEffectParam.soul of refId, low / high 16 bits),
+                    maxQuantity, ezStateBehaviorType (0 sorcery, 1 miracle, 2 pyromancy), [9, 10] souls given on use (SpEffectParam.soul of refId, low / high 16 bits),
                     [11] SpEffectParam.heroPointDamage of refId (humanity lost on use: -1 Humanity, -2 Twin
                     Humanities, -5 Fire Keeper Soul, 99 Darksign), [12] HP healed on use (-changeHpPoint of refId)
-  desc.bin    'DESC', stored raw (per item by offset; the long descriptions have no reader yet: TECH_DEBT menu-9)
-      TEXT v1 the help line then the long description of each row, ASCII, each NUL-terminated (help bytes /
-              description bytes include the NUL)
+  desc.bin    'DESC', stored raw: the long descriptions, read a DESC_BLOCK at a time (src/items.c item_text)
+      TEXT v2 (64-byte aligned in the file) each card's description in card order, ASCII, NUL-terminated, none across a
+              DESC_BLOCK boundary
 
 Tabs (the Inventory's eight, I01_tab_select order): 0 consumables, 1 materials, 2 key items, 3 spells, 4 weapons and
 shields, 5 ammunition, 6 armor, 7 rings.
@@ -72,8 +76,9 @@ import resample  # Image.resize with a fixed pass order (TECH_DEBT build-7)
 ICON = 32  # stored icon size: on screen DSR's 85 x 95 icon box is 42 x 59 PS2 pixels (I02 button_item_equip)
 ICON_COLOURS = 16
 ALPHA_HALF, ALPHA_FULL = 48, 176  # the least alpha (0..255) drawn half / full: RGB5A1 has those two and clear
-TEXT_BYTES = 88                   # name + help line, NULs included (the longest: 80)
-CARD_BYTES = 72 + TEXT_BYTES + 2 * ICON_COLOURS + ICON * ICON // 2  # a multiple of 64: the EE's cache lines
+TEXT_BYTES = 80                   # name + help line, NULs included (the longest: 80)
+DESC_BLOCK = 2048                 # = src/items.c TEXT_BLOCK
+CARD_BYTES = 72 + TEXT_BYTES + 8 + 2 * ICON_COLOURS + ICON * ICON // 2  # a multiple of 64: the EE's cache lines
 TAB_CONSUME, TAB_MATERIAL, TAB_KEY, TAB_SPELL, TAB_WEAPON, TAB_AMMO, TAB_ARMOR, TAB_RING = range(8)
 CAT_WEAPON, CAT_PROTECTOR, CAT_ACCESSORY, CAT_GOODS = 0x00000000, 0x10000000, 0x20000000, 0x40000000
 
@@ -83,9 +88,15 @@ ASCII = {"’": "'", "‘": "'", "“": '"', "”": '"', "—": "-", "–": "-",
          "ï": "i", "â": "a", "ô": "o", "ç": "c", "É": "E", "·": "-", "•": "-"}
 
 
+# the buttons descriptions name (System_specific_tags_win32 10002-10004: attackL, subAttackL, subAttackR), the bows' only
+BUTTONS = {"<?platmsg@10002?>": "L1", "<?platmsg@10003?>": "L2", "<?platmsg@10004?>": "R2"}
+
+
 def ascii_text(s):
+    for tag, button in BUTTONS.items():
+        s = (s or "").replace(tag, button)
     s = "".join(ASCII.get(c, c) for c in (s or ""))
-    return s.encode("ascii", "replace").replace(b"\r", b"")
+    return s.encode("ascii", "replace").replace(b"\r", b"").rstrip(b"\n")
 
 
 def i16(v):
@@ -118,6 +129,38 @@ def goods_rules(f):
     return sum(b for b, on in bits if on)
 
 
+def ring_stats(sp, ref):
+    """What a ring's SpEffect changes of the values the menus show (live DSR 2026-12-29, every ring over an empty slot):
+    [0] physical defence, all types, [1..3] the rates of HP, stamina and equip load in %, [4..6] magic / fire /
+    lightning defence, [7..10] the rates of the poison / toxic / bleed / curse resistance from the stats in %, [11]
+    poise, [12] attunement slots. A conditional effect (the tearstones' conditionHp) is not in it: DSR shows none"""
+    f = sp[ref][1] if ref in sp else None
+    if not f or f["conditionHp"] > 0:
+        return [0, 100, 100, 100, 0, 0, 0, 100, 100, 100, 100, 0, 0]
+    pct = lambda k: round(f[k] * 100)
+    return [f["physicsDiffence"], pct("maxHpRate"), pct("maxStaminaRate"), pct("equipWeightChangeRate"),
+            f["magicDiffence"], f["fireDiffence"], f["thunderDiffence"], pct("registPoizonChangeRate"),
+            pct("registIllnessChangeRate"), pct("registBloodChangeRate"), pct("registCurseChangeRate"),
+            round(f["changeSuperArmorPoint"]), f["changeMagicSlot"]]
+
+
+def aux_effects(f, sp):
+    """the Aux Effects of a weapon's page (FUN_1402de860): bleed, poison (toxic too), the damage rates against
+    demons and saints in %; 0 none. The levels add nothing: ReinforceParamWeapon's spEffectId1-3 are 0 on every row"""
+    bleed = poison = 0.0
+    for k in range(3):
+        e = sp.get(f[f"spEffectBehaviorId{k}"]) if f[f"spEffectBehaviorId{k}"] >= 0 else None
+        e = e and e[1]
+        if not e or e["disableBlood"]:
+            continue
+        if e["registBlood"] > 0:
+            bleed += e["changeHpRate"] * 10 if e["changeHpRate"] > 0 else e["changeHpPoint"]
+        elif e["poizonAttackPower"] > 0 or e["registIllness"] > 0:
+            poison += 60 / e["motionInterval"] * e["changeHpPoint"] if e["motionInterval"] > 0 else 0
+    rate = lambda v: 0 if abs(v - 1) < 1e-4 else int(v * 100 + 0.5)
+    return [int(max(0, bleed) + 0.5), int(max(0, poison) + 0.5), rate(f["antiDemonDamageRate"]), rate(f["antSaintDamageRate"])]
+
+
 def invasions(game):
     """the maps' NPC invasion events (MSB type 12): the item works inside the event's region, a sphere in both"""
     out = []
@@ -143,6 +186,7 @@ def build(game):
     P = souls.game_params(game)
     msg = {souls.basename(n): souls.fmg(d) for _, n, d in
            souls.bnd3(souls.read(os.path.join(game, "msg", "ENGLISH", "item.msgbnd.dcx")))}
+    aux = {CAT_WEAPON | i: aux_effects(f, P["SpEffectParam"]) for i, (_, f) in P["EquipParamWeapon"].items()}
     rows = []  # (id, sort, name, help, desc, icon, tab, sub, weight, dur, x0, x1, st)
 
     def text(kind, i, base=None):
@@ -153,13 +197,13 @@ def build(game):
         return get(n) or "", get(h) or "", get(d) or ""
 
     for i, (_, f) in sorted(P["EquipParamWeapon"].items()):
-        slots = (1 if f["rightHandEquipable"] else 0) | (2 if f["leftHandEquipable"] else 0) | \
-                (4 if f["bothHandEquipable"] else 0) | (8 if f["arrowSlotEquipable"] else 0) | \
-                (16 if f["boltSlotEquipable"] else 0) | (32 if f["enableMagic"] else 0) | \
-                (64 if f["enableSorcery"] else 0) | (128 if f["enableMiracle"] else 0)
         # ammunition is weaponCategory 13 (arrows) / 14 (bolts): arrowSlotEquipable / boltSlotEquipable are set on the
         # bows / crossbows (the weapons that use those slots), never on the arrows / bolts themselves
-        tab = TAB_AMMO if f["weaponCategory"] in (13, 14) else TAB_WEAPON
+        ammo = {13: 8, 14: 16}.get(f["weaponCategory"], 0)
+        slots = ammo or (1 if f["rightHandEquipable"] else 0) | (2 if f["leftHandEquipable"] else 0) | \
+            (4 if f["bothHandEquipable"] else 0) | (32 if f["enableMagic"] else 0) | \
+            (64 if f["enableSorcery"] else 0) | (128 if f["enableMiracle"] else 0)
+        tab = TAB_AMMO if ammo else TAB_WEAPON
         st = [f["attackBasePhysics"], f["attackBaseMagic"], f["attackBaseFire"], f["attackBaseThunder"],
               f["correctStrength"], f["correctAgility"], f["correctMagic"], f["correctFaith"],
               f["properStrength"], f["properAgility"], f["properMagic"], f["properFaith"],
@@ -182,13 +226,15 @@ def build(game):
     for i, (_, f) in sorted(P["EquipParamAccessory"].items()):
         name, hlp, desc = text("Accessory", i)
         rows.append((CAT_ACCESSORY | i, f["sortId"], name, hlp, desc, f["iconId"], TAB_RING,
-                     f["accessoryCategory"], f["weight"], 0, 0, 0, [f["refId"]], 0, 0, 0))
+                     f["accessoryCategory"], f["weight"], 0, int(bool(f["isEquipOutBrake"])), 0,
+                     ring_stats(P["SpEffectParam"], f["refId"]), 0, 0, 0))
     magic = P["Magic"]
     for i, (_, f) in sorted(P["EquipParamGoods"].items()):
         st = [f["consumeHeroPoint"], f["goodsUseAnim"], f["refId"], f["opmeMenuType"], f["maxNum"]]
         if f["goodsType"] == 5 and f["magicId"] in magic:
             m = magic[f["magicId"]][1]
-            st += [m["slotLength"], m["requirementIntellect"], m["requirementFaith"], m["maxQuantity"]]
+            st += [m["slotLength"], m["requirementIntellect"], m["requirementFaith"], m["maxQuantity"],
+                   m["ezStateBehaviorType"]]
         sp = P["SpEffectParam"].get(f["refId"]) if f["refCategory"] == 1 else None
         if sp and sp[1]["soul"] > 0:  # soul items: SpEffectParam.soul souls on use
             st = (st + [0] * 16)[:16]
@@ -232,9 +278,11 @@ def build(game):
     rein = []
     for i, (_, f) in sorted(P["ReinforceParamWeapon"].items()):
         k = lambda n: min(0xFFFF, max(0, int(round(f[n] * 1000))))
-        rein.append(struct.pack("<I8H", i, k("physicsAtkRate"), k("magicAtkRate"), k("fireAtkRate"),
+        rein.append(struct.pack("<I13Hxx", i, k("physicsAtkRate"), k("magicAtkRate"), k("fireAtkRate"),
                                 k("thunderAtkRate"), k("correctStrengthRate"), k("correctAgilityRate"),
-                                k("correctMagicRate"), k("correctFaithRate")))
+                                k("correctMagicRate"), k("correctFaithRate"), k("physicsGuardCutRate"),
+                                k("magicGuardCutRate"), k("fireGuardCutRate"), k("thunderGuardCutRate"),
+                                k("staminaGuardDefRate")))
     order = sorted(rows, key=lambda r: (r[6], r[1] & 0xFFFFFFFF, r[0]))
     place_of = {r[0]: k for k, r in enumerate(order)}
     infused = lambda r: r[0] >> 28 == CAT_WEAPON >> 28 and r[0] % 1000 > 0
@@ -251,7 +299,7 @@ def build(game):
         (b"AMMO", 1, b"".join(struct.pack("<IHH", i, m, 0) for i, m in ammo)),
         (b"IDX ", 2, b"".join(struct.pack("<2I", r[0], card_of[r[0]] | place_of[r[0]] << 11 | r[6] << 22 | slots(r) << 25)
                               for r in rows)),
-        (b"REIN", 1, b"".join(rein)),
+        (b"REIN", 2, b"".join(rein)),
         (b"WEPN", 3, b"".join(wepn))])
 
     # cards.bin + desc.bin
@@ -259,8 +307,10 @@ def build(game):
     icon = icon_reader(game)
     for (iid, sort, name, hlp, dsc, ic, tab, sub, weight, dur, x0, x1, st, _rt, x3, x4) in order:
         nb, hb, db = (ascii_text(t) + b"\0" for t in (name, hlp, dsc))
+        if len(desc) % DESC_BLOCK + len(db) > DESC_BLOCK:
+            desc += bytes(-len(desc) % DESC_BLOCK)
         toff = len(desc)
-        desc += hb + db
+        desc += db
         st = (list(st) + [0] * 16)[:16]
         if len(nb) + len(hb) > TEXT_BYTES:
             raise ValueError(f"item {iid:#x}: name + help line {len(nb) + len(hb)} B, a card holds {TEXT_BYTES}")
@@ -270,12 +320,13 @@ def build(game):
                            min(len(db), 0xFFFF), ic & 0xFFFF, tab, sub & 0xFF, min(int(round(weight * 100)), 0xFFFF),
                            min(dur, 0xFFFF), x0 & 0xFFFF, x1 & 0xFFFF, _rt & 0xFFFF, x3 & 0xFFFF,
                            *[i16(v) for v in st], x4 & 0xFFFFFFFF)
-        body += (nb + hb).ljust(TEXT_BYTES, b"\0") + icon_of[ic]
+        body += (nb + hb).ljust(TEXT_BYTES, b"\0") + struct.pack("<4H", *aux.get(iid, (0,) * 4)) + icon_of[ic]
         assert len(body) == CARD_BYTES and not CARD_BYTES % 64
         cards += body
     cards = chunkfile.pack(b"CARD", [(b"CHDR", 1, struct.pack("<4I", len(order), CARD_BYTES, ICON, 0)),
-                                     (b"CARD", 1, cards, 64)])
-    desc = chunkfile.pack(b"DESC", [(b"TEXT", 1, desc)])
+                                     (b"CARD", 2, cards, 64)])
+    desc += bytes(-len(desc) % DESC_BLOCK)
+    desc = chunkfile.pack(b"DESC", [(b"TEXT", 2, desc, 64)])
     return order, bytes(items), bytes(cards), bytes(desc), icon_of
 
 

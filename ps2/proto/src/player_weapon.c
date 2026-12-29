@@ -28,19 +28,15 @@ const ItemWeapon *hand_weapon(int h)
 /* ---- durability (DSR: the hand weapon's inventory entry +0x14, FUN_140749fb0; ESD f311) ---- */
 
 /* The weapon a weaponSel names (f311 / f312's argument: 1 right, 0 left, -1 the two-handed one) and its inventory
- * entry: the first held entry of the equipped id (one per weapon, DSR's inventory as the port's). NULL: not held (an
- * empty hand's Fists) */
+ * entry. NULL: not held (an empty hand's Fists) */
 static InvItem *sel_entry(const Player *p, int sel, const ItemWeapon **w)
 {
     if (sel != 1 && sel != 0 && sel != -1)
         return *w = 0, (InvItem *)0;
     const int h = sel_hand(p, sel), two = chr_hand_slot[h] & 1;
-    const u32 id = equip_item(h == HAND_R ? (two ? EQ_WEP_R2 : EQ_WEP_R1) : (two ? EQ_WEP_L2 : EQ_WEP_L1));
-    *w = id ? item_weapon(id) : 0;
-    for (int i = 0; id && i < prog.inv_count; i++)
-        if (prog.inv[i].id == id)
-            return &prog.inv[i];
-    return 0;
+    const int s = h == HAND_R ? (two ? EQ_WEP_R2 : EQ_WEP_R1) : (two ? EQ_WEP_L2 : EQ_WEP_L1), i = equip_entry(s);
+    *w = equip_item(s) ? item_weapon(equip_item(s)) : 0;
+    return i >= 0 ? &prog.inv[i] : 0;
 }
 
 /* f311: the weapon's durability, -1 when it is 0 (live DSR: the Drake Sword at 0 swings the plain twin a58 4305, at 1
@@ -81,17 +77,15 @@ int weapon_durability(const Player *p, int h)
     return w ? w->dur_max - (e ? e->wear : 0) : 0;
 }
 
-/* The attack's durability factor (FUN_1402d9ab0: durability / durabilityMax <= 0.3 (0x141A2B5C0) -> 0.7 (0x141A2B5C8),
- * <= 0 -> 0.5 (0x141A2B5CC), else 1). Live DSR, a Longsword (max 200) on a hollow: 40 damage at durability 200 and 61,
- * 16 at 60 and 1, 7 at 0 (2026-12-13) */
+/* The attack's durability factor. Live DSR, a Longsword (max 200) on a hollow: 40 damage at durability 200 and 61, 16 at
+ * 60 and 1, 7 at 0 (2026-12-13) */
 float weapon_dur_factor(const Player *p, int h)
 {
     const ItemWeapon *w;
     sel_entry(p, h == HAND_L ? 0 : 1, &w);
     if (!w || w->dur_max <= 0)
         return 1;
-    const float r = (float)weapon_durability(p, h) / w->dur_max;
-    return r > 0.3f ? 1 : r > 0 ? 0.7f : 0.5f;
+    return chrstat_dur_factor(weapon_durability(p, h), w->dur_max);
 }
 
 void weapon_wear(const Player *p, int h, int n)

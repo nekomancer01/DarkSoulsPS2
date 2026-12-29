@@ -164,6 +164,8 @@ int inv_take(int i, int n)
     memmove(&prog.inv[i], &prog.inv[i + 1], rest * sizeof prog.inv[0]);
     memmove(&prog.inv_order[i], &prog.inv_order[i + 1], rest * sizeof prog.inv_order[0]);
     prog.inv_count--;
+    for (int k = 0; k < EQ_SLOTS; k++)
+        prog.equip_inv[k] = prog.equip_inv[k] == i + 1 ? 0 : prog.equip_inv[k] - (prog.equip_inv[k] > i + 1);
     return wear;
 }
 
@@ -238,30 +240,56 @@ int equip_fits(int slot, u32 id)
     }
     if (slot >= EQ_QUICK1 && !(item_goods_flags(id) & IF_EQUIP))
         return 0;
-    /* every slot holding it needs a piece of its own (rings and quick items: DSR allows one slot per item) */
-    int used = 0;
-    for (int k = 0; k < EQ_SLOTS; k++)
-        if (k != slot && equip_item(k) == id)
-            used++;
-    if ((slot >= EQ_RING1 && slot <= EQ_RING2) || slot >= EQ_QUICK1)
-        return !used && inv_count(id) > 0;
-    return inv_count(id) > used;
+    return 1;
 }
 
-int equip_set(int slot, u32 id)
+/* the entry a slot names itself, -1: none, or no longer its item */
+static int entry_named(int slot)
 {
-    if (slot < 0 || slot >= EQ_SLOTS)
-        return 0;
-    if (!id) {
-        prog.equip[slot] = -1;
-        changes++;
-        return 1;
+    const int i = prog.equip_inv[slot] - 1;
+    return i >= 0 && i < prog.inv_count && prog.inv[i].id == equip_item(slot) ? i : -1;
+}
+
+int equip_entry(int slot)
+{
+    const u32 id = equip_item(slot);
+    if (!id)
+        return -1;
+    int i = entry_named(slot), nth = 0;
+    if (i >= 0)
+        return i;
+    for (int k = 0; k < slot; k++)  /* the slots before it that name none either take the first ones */
+        nth += equip_item(k) == id && entry_named(k) < 0;
+    for (i = 0; i < prog.inv_count; i++) {
+        if (prog.inv[i].id != id)
+            continue;
+        int taken = 0;
+        for (int k = 0; k < EQ_SLOTS; k++)
+            taken |= entry_named(k) == i;
+        if (!taken && !nth--)
+            return i;
     }
-    if (!equip_fits(slot, id))
-        return 0;
-    prog.equip[slot] = (s32)ITEM_ROW(id);
+    return -1;
+}
+
+void equip_put(int slot, int i)
+{
+    if (i >= 0) {
+        for (int k = 0; k < EQ_SLOTS; k++)  /* (live DSR 2026-12-29: choosing what another slot holds moves it) */
+            if (k != slot && equip_entry(k) == i) {
+                prog.equip[k] = -1, prog.equip_inv[k] = 0;
+                break;
+            }
+        prog.equip[slot] = (s32)ITEM_ROW(prog.inv[i].id);
+    } else
+        prog.equip[slot] = -1;
+    prog.equip_inv[slot] = i + 1;
+}
+
+void equip_set(int slot, int i)
+{
+    equip_put(slot, i);
     changes++;
-    return 1;
 }
 
 /* After items leave the inventory (use, discard, event removal): free the slots that point at what is gone */
@@ -279,16 +307,12 @@ void equip_check(void)
     }
 }
 
-/* The equipment slots hold param rows, not entries: of several alike, as many as there are slots with one, from the
- * oldest, count as worn */
 int inv_worn(int i)
 {
-    int n = 0;
     for (int k = 0; k < EQ_SLOTS; k++)
-        n += equip_item(k) == prog.inv[i].id;
-    for (int j = 0; j < i; j++)
-        n -= prog.inv[j].id == prog.inv[i].id;
-    return n > 0;
+        if (equip_item(k) == prog.inv[i].id && equip_entry(k) == i)
+            return 1;
+    return 0;
 }
 
 u32 progress_map_id(const char *a)

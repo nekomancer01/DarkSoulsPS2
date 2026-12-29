@@ -232,6 +232,8 @@ float hud_text_ex(float x, float y, const char *s, int r, int g, int b, int a, i
     if (!ok)
         return 0;
     float w = hud_text_width(s) * sx;
+    const u64 plain = rgba(r, g, b, a);
+    u64 ink = plain;
     if (align)
         x -= w;
     for (; *s; s++) {
@@ -241,13 +243,15 @@ float hud_text_ex(float x, float y, const char *s, int r, int g, int b, int a, i
             x += (btn_size() + BTN_GAP) * sx;
             continue;
         }
+        if (*s >= HUD_S_BLUE[0] && *s <= HUD_S_PLAIN[0])
+            ink = *s == HUD_S_BLUE[0] ? rgba(0, 75 >> 1, 0x80, a) : *s == HUD_S_RED[0] ? rgba(180 >> 1, 0, 0, a) : plain;
         if (*s < 32 || *s >= 127)
             continue;
         const Glyph *gl = &gly[*s - 32];
         if (*s != ' ')
             g2d_prim_sprite_texture(gs, &atlas[0], R_HX(x + gl->pre * sx), y, gl->u, gl->v,
                                       R_HX(x + (gl->pre + gl->w) * sx), y + gl->h * sy, gl->u + gl->w, gl->v + gl->h, HUD_Z,
-                                      rgba(r, g, b, a));
+                                      ink);
         x += gl->adv * sx;
     }
     return w;

@@ -10,25 +10,27 @@ enum { EL_PHYS, EL_MAG, EL_FIRE, EL_THUN, EL_COUNT };    /* damage elements, Atk
 enum { ATK_NONE = 0, ATK_SLASH = 1, ATK_BLOW = 2, ATK_THRUST = 3 };  /* AtkParam.atkAttribute (typed physical) */
 enum { HAND_R, HAND_L };
 
-typedef struct { unsigned id; float ar[EL_COUNT], ar2h[EL_COUNT], poise_dmg, guard_cut[EL_COUNT]; int types, guard_stab, guard_level, str_req, luck; }
+typedef struct { unsigned id; float ar[EL_COUNT], ar2h[EL_COUNT], poise_dmg, guard_cut[EL_COUNT]; int types, guard_stab, guard_level, str_req, luck, shown; }
     ChrWep;
 typedef struct { unsigned id; int anim, heal, hum, souls, consume; } ChrQuick;
 
 typedef struct {
     int valid;                  /* 0 until the first recalc: users fall back to the class start values */
     int hp_max, stamina_max;
+    int hp_own;                 /* the HP of the stats, without rings */
+    int ring_slots;             /* the attunement slots rings add */
     float equip_weight, equip_max;
-    float def[EL_COUNT];        /* total defence: base from stats (graph 102) + armour */
+    float def[EL_COUNT];        /* total defence: base from stats (graph 102) + armour (x its durability factor) */
     float def_own[EL_COUNT];    /* the part of it without armour (the Status screen's brackets) */
     float def_typed[4];         /* physical defence against ATK_* (index 0 = untyped = def[EL_PHYS]) */
-    float poise;                /* armour saDurability sum */
+    float poise;                /* armour saDurability sum (x its durability factor) */
     float ar[2][EL_COUNT];      /* attack rating of the active weapon per hand (chr_hand_slot: EQ_WEP_*1 or *2) */
     float poise_dmg[2];         /* EquipParamWeapon.saWeaponDamage per hand */
     int wep_types[2];           /* WT_* bits of each hand's weapon */
     float guard_cut[2][EL_COUNT]; /* EquipParamWeapon phys / mag / fire / thunGuardCutRate (%) */
     int guard_stab[2];          /* staminaGuardDef (stability) */
-    int guard_level[2];
-    float resist[4];
+    int guard_level[2];         /* guardLevel (0-4): the guard row of the reaction table (ESD f237) */
+    float resist[4];            /* poison, toxic, bleed, curse: stat graph (FUN_1402dddd0) + armour's x its durability factor */
     /* the selected quick item (chr_quick; Estus = goods 201's row): id, goodsUseAnim (ESD f231), HP healed,
      * humanity (st 11) and souls (st 9 / 10) given, consumed on use */
     unsigned item_id;
@@ -38,7 +40,7 @@ typedef struct {
     int hum_at;                   /* the humanity the isLuckCorrect weapons' ratings were computed at (chrstat_humanity) */
     float ammo_ar[4][EL_COUNT];   /* the ammo slots' (EQ_ARROW, EQ_BOLT, EQ_ARROW2, EQ_BOLT2) attack base, for the shot */
     float ammo_poise[4];          /* their saWeaponDamage */
-    ChrQuick quick[5];            /* poison, toxic, bleed, curse: stat graph (FUN_1402dddd0) + armour */         /* guardLevel (0-4): the guard row of the reaction table (ESD f237) */
+    ChrQuick quick[5];
 } ChrStats;
 
 extern ChrStats chr_stats;
@@ -62,6 +64,17 @@ const float *chrstat_graph(int id);
 /* Attack rating of a weapon item (id with its reinforcement level) for the current stats, per element; 0 if unknown
  * or its card is not in memory */
 int chrstat_weapon_ar(unsigned id, float ar[EL_COUNT]);
+/* the same with an arrow or bolt on it: (bow + ammunition) x the bow's scaling (0: none) */
+int chrstat_shot_ar(unsigned id, unsigned ammo, float ar[EL_COUNT]);
+/* the same as the menus show it: with the ammunition it shoots, two-handed while the player holds a weapon so; a bow always */
+int chrstat_shown_ar(unsigned id, float ar[EL_COUNT]);
+unsigned chrstat_ammo_of(unsigned bow);  /* what the menus count with a bow / crossbow: its first slot's (live DSR) */
+/* "MagAdjust": a catalyst's, talisman's or flame's spell factor for the current stats, % */
+float chrstat_mag_adjust(unsigned id);
+/* how a worn item's durability weakens it: 1, 0.7 from 30 % down, 0.5 at 0 (FUN_1402d9ab0) */
+float chrstat_dur_factor(int dur, int max);
+/* The values with entry i of the inventory in a slot (equip_put), nothing changed; 0: a card is not here */
+int chrstat_preview(int slot, int i, ChrStats *out);
 /* humanity changed since the ratings (a death, a kill, an item, kindling): the isLuckCorrect weapons' ratings follow it
  * (each frame, for far less than the full recalc) */
 void chrstat_humanity(void);

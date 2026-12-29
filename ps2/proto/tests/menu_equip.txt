@@ -1,0 +1,398 @@
+# The equipment screen against what DSR shows (notes/MENUS.md section 7, live DSR 2026-12-29): the pick list, its pages
+# (Square), the numbers and their blue / red against what is worn, the character columns' preview, unequipping, an item
+# moved between slots, a ring that breaks. The character is the one DSR's numbers were read with. Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_equip.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+wait 3
+stat str 13
+stat dex 13
+stat int 9
+stat fai 9
+stat res 11
+stat end 12
+stat vit 14
+stat att 8
+humanity 0
+item 0x00031128 1  # Longsword
+item 0x00055730 1  # Zweihander
+item 0x00033C20 1  # Straight Sword Hilt
+item 0x000186A0 1  # Dagger
+item 0x00031448 1  # Fire Longsword
+item 0x00124F80 1  # Short Bow
+item 0x001312D0 1  # Light Crossbow
+item 0x0013D620 1  # Sorcerer's Catalyst
+item 0x00144B50 1  # Pyromancy Flame
+item 0x0014C080 1  # Talisman
+item 0x00049F98 1  # Flamberge
+item 0x0010C8E0 1  # Halberd
+item 0x001E8480 30  # Standard Arrow
+item 0x1001D4C0 1  # Stone Helm
+item 0x1001DC90 1  # Stone Gauntlets
+item 0x20000064 1  # Havel's Ring
+item 0x2000008F 1  # Ring of Favor and Protection
+item 0x2000006E 1  # Poisonbite Ring
+item 0x2000006D 1  # Bloodbite Ring
+item 0x20000071 1  # Cursebite Ring
+item 0x20000078 1  # Ring of Steel Protection
+item 0x2000006F 1  # Tiny Being's Ring
+item 0x20000074 1  # Dusk Crown Ring
+item 0x20000072 1  # White Seance Ring
+item 0x20000092 1  # Wolf Ring
+item 0x2000006C 1  # Speckled Stoneplate Ring
+equip 0 -1
+equip 1 201000
+equip 2 -1
+equip 3 -1
+equip 4 -1
+equip 5 -1
+equip 6 -1
+equip 7 -1
+equip 8 -1
+equip 9 -1
+equip 10 -1
+equip 11 -1
+equip 12 -1
+equip 13 -1
+equip 14 -1
+equip 15 -1
+equip 16 -1
+equip 17 -1
+equip 18 -1
+dur 201000 186
+wait 1
+pad start
+wait 0.5
+pad right
+wait 0.3
+pad cross
+wait 0.6
+menu at equip 0x00031128 0
+shot grid
+pad cross
+wait 0.5
+menu at pick
+menu says text_param_attack_p 80
+shot list
+menu go 0x00055730
+wait 0.4
+menu says atckR1 r:25
+menu says equipWeight r:10.0
+shot preview
+pad square
+wait 0.3
+shot stats
+menu says text_param_attack_p b:130
+menu says text_param_attack_p_add r:-105
+menu says text_param_p_cut b:70.0
+menu says text_param_m_cut 10.0
+menu says text_param_f_cut b:50.0
+menu says text_param_t_cut b:50.0
+menu says text_param_receive b:44
+menu says text_param_Bonus_strength b:C
+menu says text_param_Bonus_agility r:D
+menu says text_param_proper_strength r:24
+menu says text_param_proper_agility 10
+menu says text_param_weight r:10.0
+menu says text_param_durable 200/200
+menu go 0x00033C20
+wait 0.4
+menu says text_param_attack_p r:20
+menu says text_param_attack_p_add r:+0
+menu says text_param_p_cut r:20.0
+menu says text_param_m_cut r:5.0
+menu says text_param_f_cut r:15.0
+menu says text_param_receive r:10
+menu says text_param_Bonus_strength r:E
+menu says text_param_Bonus_agility r:E
+menu says text_param_weight b:1.0
+menu go 0x000186A0
+wait 0.4
+menu says text_param_attack_p r:56
+menu says text_param_attack_p_add r:+8
+menu says text_param_attack_d b:131
+menu says text_param_p_cut r:45.0
+menu says text_param_receive r:26
+menu says text_param_Bonus_strength r:E
+menu says text_param_Bonus_agility b:B
+menu says text_param_weight b:0.5
+menu go 0x00031448
+wait 0.4
+menu says text_param_attack_p b:104
+menu says text_param_attack_p_add r:+0
+menu says text_param_attack_f b:104
+menu says text_param_Bonus_strength r:-
+menu says text_param_Bonus_agility r:-
+menu go 0x00124F80
+wait 0.4
+menu says text_attack_p ShotRange
+menu says text_param_attack_p_add b:50
+menu says text_param_attack_m r:31
+menu says text_param_attack_m_add r:+11
+menu says text_param_Bonus_strength r:D
+menu says text_param_Bonus_agility b:A
+shot bow
+menu go 0x001312D0
+wait 0.4
+menu says text_param_attack_p_add b:50
+menu says text_param_attack_m r:50
+menu says text_param_attack_m_add r:+0
+menu go 0x0013D620
+wait 0.4
+menu says text_attack_p MagAdjust
+menu says text_param_attack_p_add r:39
+menu says text_param_attack_m r:40
+menu says text_param_proper_strength 6
+menu says text_param_proper_magic r:10
+menu says text_param_receive r:16
+shot catalyst
+menu go 0x00144B50
+wait 0.4
+menu says text_param_attack_p_add 100
+menu says text_param_attack_t b:40
+menu go 0x0014C080
+wait 0.4
+menu says text_param_attack_p_add r:39
+menu go 0x00049F98
+wait 0.4
+menu says text_param_attack_p b:100
+menu says text_param_attack_p_add r:-80
+menu says text_param_proper_strength1 b:300
+menu go 0x0010C8E0
+wait 0.4
+menu says text_param_attack_p b:110
+menu says text_param_attack_p_add r:-88
+pad square
+wait 0.8
+shot text
+pad square
+wait 0.3
+menu go 0x00031128
+wait 0.4
+menu says atckR1 92
+pad square
+wait 0.3
+menu says text_param_attack_p 80
+menu says text_param_attack_p_add +12
+menu says text_param_durable 186/200
+menu says text_param_p_cut 50.0
+menu says text_param_receive 32
+pad square
+wait 0.3
+pad square
+wait 0.3
+pad cross
+wait 0.3
+menu at pick
+pad circle
+wait 0.3
+menu at equip 0x00031128 0
+pad right
+wait 0.3
+menu at equip 0x00000000 1
+pad cross
+wait 0.5
+menu go 0x00031128
+wait 0.4
+menu says atckR1 r:20
+menu says atckR2 b:92
+shot moved_preview
+pad cross
+wait 0.5
+menu at equip 0x00031128 1
+pad left
+wait 0.3
+menu at equip 0x00000000 0
+shot moved
+pad right
+wait 0.3
+pad square
+wait 0.5
+menu at equip 0x00000000 1
+pad up
+wait 0.3
+pad left
+wait 0.3
+menu at equip
+shot head
+pad cross
+wait 0.5
+menu at pick
+menu go 0x1001D4C0
+wait 0.4
+pad square
+wait 0.3
+shot armour
+menu says text_param_defense_p b:35.0
+menu says text_param_defense_d b:32.9
+menu says text_param_defense_z b:40.3
+menu says text_param_defense_s b:35.0
+menu says text_param_defense_m b:17.0
+menu says text_param_defense_f b:21.0
+menu says text_param_defense_t b:21.0
+menu says text_param_tolerance_sa b:15.0
+menu says text_param_tolerance_Hemor b:17.0
+menu says text_param_tolerance_pois b:6.0
+menu says text_param_durable b:800/800
+menu says text_param_weight r:6.8
+menu says equipWeight r:6.8
+pad square
+wait 0.3
+pad square
+wait 0.3
+pad cross
+wait 0.5
+menu at equip
+pad square
+wait 0.4
+menu cell 17
+pad cross
+wait 0.5
+menu go 0x2000008F
+wait 0.4
+menu says pcMaxHp b:790
+menu says pcMaxStamina b:114
+menu says maxEquipWeight b:62.4
+menu go 0x2000006E
+wait 0.4
+menu says resistPoisonTotal b:144
+menu says resistBleedingTotal 48
+menu go 0x2000006D
+wait 0.4
+menu says resistBleedingTotal b:192
+menu go 0x20000071
+wait 0.4
+menu says resistCurseTotal b:120
+menu go 0x20000078
+wait 0.4
+menu says defPhysicalTotal b:75
+menu says defCutTotal b:75
+menu says defPhysicalPC 25
+menu go 0x2000006C
+wait 0.4
+menu says defMagicTotal b:47
+menu says defFireTotal b:51
+menu says defThunderboltTotal b:49
+menu go 0x2000006F
+wait 0.4
+menu says pcMaxHp b:691
+menu go 0x20000074
+wait 0.4
+menu says pcMaxHp r:329
+menu go 0x20000072
+wait 0.4
+menu says magicSlotNum b:1
+pad triangle
+wait 0.3
+pad triangle
+wait 0.4
+shot ring_slot
+pad triangle
+wait 0.3
+menu go 0x20000092
+wait 0.4
+menu says defSAToughnessTotal b:40
+shot ring_preview
+menu go 0x2000008F
+wait 0.4
+pad cross
+wait 0.5
+menu at equip 0x2000008F 17
+pad square
+wait 0.5
+menu at break
+shot breaks
+pad cross
+wait 0.3
+menu at equip 0x2000008F 17
+pad square
+wait 0.4
+pad left
+wait 0.2
+pad cross
+wait 0.4
+menu at equip 0x00000000 17
+check item 0x2000008F 0
+pad cross
+wait 0.5
+menu go 0x20000064
+wait 0.4
+menu says maxEquipWeight b:78.0
+pad square
+wait 0.3
+shot ring_text
+pad circle
+wait 0.3
+menu cell 9
+pad cross
+wait 0.5
+menu go 0x001E8480
+wait 0.4
+pad square
+wait 0.3
+menu says text_param_attack 45
+menu says text_param_attack_p 0
+menu says text_param_attack_t 0
+menu says text_param_attack_d 100
+shot arrow
+pad cross
+wait 0.5
+menu at equip 0x001E8480 9
+menu cell 0
+pad cross
+wait 0.5
+menu go 0x00124F80
+wait 0.4
+menu says atckR1 b:103
+pad square
+wait 0.3
+menu says text_param_attack_m_add b:+72
+shot bow_arrow
+pad circle
+wait 0.3
+pad circle
+wait 0.5
+pad circle
+wait 0.5
+menu at closed
+pad start
+wait 0.5
+menu bar 0
+pad cross
+wait 0.6
+menu go 0x00055730
+wait 0.4
+shot inv_list
+pad square
+wait 0.3
+menu says text_param_attack_p 130
+menu says text_param_attack_p_add -105
+menu says text_param_proper_strength 24
+shot inv_stats
+pad square
+wait 0.8
+shot inv_text
+pad cross
+wait 0.3
+menu at popup
+shot inv_popup
+pad circle
+wait 0.3
+pad right
+wait 0.3
+shot inv_tab
+pad circle
+wait 0.3
+pad circle
+wait 0.3
+pad start
+wait 0.5
+menu bar 2
+pad cross
+wait 0.6
+shot status
+pad circle
+wait 0.3
+pad circle
+wait 0.5
+menu at closed
