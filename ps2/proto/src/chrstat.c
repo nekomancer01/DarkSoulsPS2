@@ -31,6 +31,10 @@
 #include "combat_data.h"
 #include "items.h"
 #include "progress.h"
+#include "vmath.h"
+
+/* a x1000 rate of a Reinforce row as the exe's single; products with it are near_mul (vmath.h) */
+#define RATE(k) near_div(k, 1000)
 
 ChrStats chr_stats;
 int chr_hand_slot[2], chr_quick, chr_two_hand;
@@ -221,7 +225,7 @@ int chrstat_shot_ar(unsigned id, unsigned ammo, float ar[EL_COUNT])
     float mag = combine(stat_factor(s[ST_INT], r->st[10], c[2], g), stat_factor(s[ST_FAI], r->st[11], c[3], g));
     const float hum = r->x4 >> 28 & 1 ? humanity_factor(prog.humanity) : 1;
     for (int k = 0; k < EL_COUNT; k++)
-        ar[k] = (r->st[k] * (rf ? rf->atk[k] / 1000.0f : 1) + (a ? a->st[k] : 0)) * (k == EL_PHYS ? phys : mag) * hum;
+        ar[k] = (near_mul(r->st[k], RATE(rf ? rf->atk[k] : 1000)) + (a ? a->st[k] : 0)) * (k == EL_PHYS ? phys : mag) * hum;
     return 1;
 }
 
@@ -232,6 +236,18 @@ static const float DEF_W[EL_COUNT][9] = {
     {0.85f, 0.85f, 0.85f, 0.85f, 0.85f, 0.85f, 0.85f, 0.85f, 2.2f},
     {1, 1, 1, 1, 1, 1, 1, 1, 1},
 };
+
+void chrstat_armour(unsigned id, const ItemRow *r, float def[EL_COUNT], float typed[3], float res[4])
+{
+    const ItemReinforceArmour *rf = item_reinforce_armour(r->x2, ITEM_LEVEL(id));
+    static const u8 el[EL_COUNT] = {0, 4, 5, 6};  /* card protector st: physics, blow, slash, thrust, magic, fire, thunder, */
+    for (int k = 0; k < EL_COUNT; k++)            /* resists poison, toxic, bleed, curse, saDurability */
+        def[k] = near_mul(r->st[el[k]], RATE(rf ? rf->def[k] : 1000));
+    for (int k = 0; k < 3; k++)  /* % on top of the physical one */
+        typed[k] = near_mul(near_mul(def[EL_PHYS], near_mul(r->st[1 + k] + 100, 0.01f)), RATE(rf ? rf->typed[k] : 1000));
+    for (int k = 0; k < 4; k++)
+        res[k] = near_mul(r->st[7 + k], RATE(rf ? rf->res[k] : 1000));
+}
 
 /* a slot's durability factor */
 static float slot_factor(int slot)
@@ -270,17 +286,19 @@ static int compute(ChrStats *out)
     }
     for (int t = 0; t < 4; t++)
         c.def_typed[t] = c.def[EL_PHYS];
-    /* armour: card protector st = physics, blow, slash, thrust, magic, fire, thunder, resists, saDurability */
-    static const int typed_st[4] = {-1, 2, 1, 3};  /* ATK_SLASH -> defenseSlash, ATK_BLOW -> defenseBlow, ... */
+    static const int typed_of[4] = {-1, 1, 0, 2};  /* ATK_SLASH, ATK_BLOW, ATK_THRUST -> chrstat_armour's typed */
+    float armour_res[4] = {0};
     for (int k = EQ_HELM; k <= EQ_LEG; k++) {
         const ItemRow *r = item_row(equip_item(k));
         if (!r)
             continue;
         const float f = slot_factor(k);
-        c.def[EL_PHYS] += r->st[0] * f, c.def[EL_MAG] += r->st[4] * f;
-        c.def[EL_FIRE] += r->st[5] * f, c.def[EL_THUN] += r->st[6] * f;
+        float def[EL_COUNT], typed[3], rs[4];
+        chrstat_armour(equip_item(k), r, def, typed, rs);
+        for (int e = 0; e < EL_COUNT; e++)
+            c.def[e] += def[e] * f, armour_res[e] += rs[e] * f;
         for (int t = 0; t < 4; t++)
-            c.def_typed[t] += (t ? r->st[0] * (r->st[typed_st[t]] + 100) * 0.01f : r->st[0]) * f;
+            c.def_typed[t] += (t ? typed[typed_of[t]] : def[EL_PHYS]) * f;
         c.poise += r->st[11] * f;
     }
     /* the rings (tools/export_items.py ring_stats): rates cut to whole points, flat defences, resistance rates on the
@@ -336,13 +354,7 @@ static int compute(ChrStats *out)
     c.resist[0] = (int)combat_graph(graph_110, s[ST_RES]), c.resist[1] = (int)combat_graph(graph_111, s[ST_RES]);
     c.resist[2] = (int)combat_graph(graph_112, s[ST_END]), c.resist[3] = (int)combat_graph(graph_113, hum);
     for (int i = 0; i < 4; i++)
-        c.resist[i] = c.resist[i] * res[i] / 100;
-    for (int k = EQ_HELM; k <= EQ_LEG; k++) {
-        const ItemRow *r = item_row(equip_item(k));
-        const float f = slot_factor(k);
-        for (int i = 0; r && i < 4; i++)
-            c.resist[i] += r->st[7 + i] * f;
-    }
+        c.resist[i] = c.resist[i] * res[i] / 100 + armour_res[i];
     for (int q = 0; q < 5; q++)  /* the five quick slots */
         quick_fill(&c.quick[q], equip_item(EQ_QUICK1 + q));
     c.valid = 1;
@@ -367,6 +379,16 @@ int chrstat_preview(int slot, int i, ChrStats *out)
     equip_put(slot, i);
     const int ok = compute(out);
     memcpy(prog.equip, eq, sizeof eq), memcpy(prog.equip_inv, inv, sizeof inv);
+    return ok;
+}
+
+int chrstat_preview_stats(const u8 stats[ST_COUNT], ChrStats *out)
+{
+    u8 was[ST_COUNT];
+    memcpy(was, prog.stats, sizeof was);
+    memcpy(prog.stats, stats, sizeof was);
+    const int ok = compute(out);
+    memcpy(prog.stats, was, sizeof was);
     return ok;
 }
 

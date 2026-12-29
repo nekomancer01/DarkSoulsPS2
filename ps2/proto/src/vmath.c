@@ -2,6 +2,57 @@
  * the EE has a 16 KB I-cache). */
 #include "vmath.h"
 
+typedef union { float f; unsigned u; } Bits;
+typedef unsigned long long U64;
+static U64 mant(float f, int *e)  /* f = mant x 2^e */
+{
+    const Bits b = {f};
+    *e = (int)(b.u >> 23 & 255) - 150;
+    return b.u >> 23 & 255 ? (b.u & 0x7fffff) | 0x800000 : 0;
+}
+
+static float near_pack(U64 m, int e)  /* the single nearest to m x 2^e, a tie to the even one */
+{
+    int up = 0;
+    if (!m)
+        return 0;
+    while (m >> up >> 24)
+        up++;
+    if (up) {
+        const U64 rest = m & ((1ull << up) - 1), half = 1ull << (up - 1);
+        m >>= up;
+        m += rest > half || (rest == half && (m & 1));
+    }
+    for (; m < 0x800000; m <<= 1)
+        up--;
+    if (m >> 24)
+        m >>= 1, up++;
+    const Bits b = {.u = (unsigned)(e + up + 150) << 23 | ((unsigned)m & 0x7fffff)};
+    return b.f;
+}
+
+float near_mul(float a, float b)
+{
+    int ea, eb;
+    const U64 m = mant(a, &ea) * mant(b, &eb);
+    return near_pack(m, ea + eb);
+}
+
+float near_div(float a, float b)
+{
+    int ea, eb;
+    const U64 ma = mant(a, &ea) << 26, mb = mant(b, &eb);
+    return mb ? near_pack(ma / mb << 1 | (ma % mb != 0), ea - eb - 27) : 0;  /* (the last bit: more follows) */
+}
+
+float near_sub(float a, float b)
+{
+    int ea, eb;
+    const U64 ma = mant(a, &ea), mb = mant(b, &eb);
+    const int d = ea - eb;  /* >= 0: a is the larger */
+    return !mb || d > 38 ? a : near_pack((ma << d) - mb, eb);
+}
+
 float norm3(float *a)
 {
     float l = sqrtf(dot3(a, a));

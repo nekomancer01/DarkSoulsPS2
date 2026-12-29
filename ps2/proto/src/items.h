@@ -1,7 +1,7 @@
 /* DSR's item database (tools/export_items.py, menu.pak): the inventory's stack sizes, kinds and list order at all times
  * (items.bin, 40 KB), and a card per item on the disc (cards.bin: stats, name, help line, icon), of which the few dozen
  * worn, shown or about to be shown are kept in memory; the long descriptions (desc.bin) a few at a time.
- * Item ids as progress.h: category nibble | param row; a weapon's last two digits are its reinforcement level. */
+ * Item ids as progress.h: category nibble | param row; the last two digits of a weapon's or an armour piece's are its reinforcement level. */
 #ifndef ITEMS_H
 #define ITEMS_H
 
@@ -36,14 +36,15 @@ enum { GOODS_NORMAL = 0, GOODS_KEY = 1, GOODS_MATERIAL = 2, GOODS_HUMANITY = 4, 
 #define WS_ARROW 8
 #define WS_BOLT 16
 
-#define ITEM_LEVEL(id) (ITEM_CAT(id) == ITEM_WEAPON ? (int)((id) % 100) : 0)
-#define ITEM_BASE(id) (ITEM_CAT(id) == ITEM_WEAPON ? (id) - (id) % 100 : (id))
+#define ITEM_LEVEL(id) (ITEM_CAT(id) <= ITEM_PROTECTOR ? (int)(ITEM_ROW(id) % 100) : 0)
+#define ITEM_BASE(id) ((id) - ITEM_LEVEL(id))
 
-/* cards.bin: an item's row (export_items.py; weapon x2 reinforceTypeId, x3 correctType) */
-typedef struct {
+/* cards.bin: an item's row (export_items.py; x2 reinforceTypeId, weapon x3 correctType) */
+typedef struct ItemRow {
     u32 id, sort, text;
-    u16 help_at, pad;  /* the help line's place in the card's text */
-    u16 help_len, desc_len, icon;
+    u16 help_at;       /* the help line's place in the card's text */
+    u16 price, fix;    /* souls: to reinforce it once, to repair it from durability 0 (item_fix_price) */
+    u16 desc_len, icon;
     u8 tab, sub;
     u16 weight, dur, x0, x1, x2, x3;
     s16 st[16];
@@ -69,6 +70,13 @@ typedef struct {
     u32 id;
     u16 atk[4], cor[4], cut[4], stab, pad;
 } ItemReinforce;
+
+/* ReinforceParamProtector row: defence rates phys / mag / fire / thunder, strike / slash / thrust, resistances poison /
+ * toxic / bleed / curse, all x1000 */
+typedef struct {
+    u32 id;
+    u16 def[4], typed[3], res[4], pad;
+} ItemReinforceArmour;
 
 /* items.bin WEPN row (export_items.py): per base weapon, what the anim resolver, combat and the bow / ammo rules
  * need */
@@ -116,6 +124,12 @@ int item_tab(u32 id);              /* TAB_* from the id alone (goodsType / ammo 
 int item_order(u32 id);            /* place in the menus' lists: tab, then DSR's sortId, then id */
 int item_slots(u32 id);            /* a weapon's WS_* bits, an armour piece's slot 0-3 (head .. legs); -1 unknown */
 const ItemReinforce *item_reinforce(int type, int level);
+const ItemReinforceArmour *item_reinforce_armour(int type, int level);
+/* 1: a bonfire can raise the item one level (id + 1), for *n of the goods *mat (ItemRow.price the souls). Not where a
+ * blacksmith has to ascend it, nor what cannot be reinforced */
+int item_forge(u32 id, u32 *mat, int *n);
+int item_fixable(u32 id);           /* can be repaired: not the crystal weapons */
+int item_fix_price(const ItemRow *r, int wear);  /* souls to repair the item with that much durability spent */
 
 /* Once a frame, before the menus: cards that arrived, reads for the ones asked for since */
 void items_step(void);
@@ -125,7 +139,7 @@ const ItemRow *item_row(u32 id);
 int item_want(u32 id);  /* 1: here already */
 int items_equipped(void);          /* every worn item's card is here (they stay) */
 int items_wait(u32 id);            /* boot and loading screens: wait for one card (0: the worn ones'); 1 when here */
-/* "Dagger+3"; "" while the card is not here */
+/* "Dagger+3", "Stone Helm +3"; "" while the card is not here */
 const char *item_name(u32 id, char *buf, int n);
 const char *item_help(u32 id);     /* the one-line help */
 const u16 *item_aux(u32 id);       /* ItemCard.aux; NULL while the card is not here */

@@ -9,6 +9,7 @@
 #include "hud.h"
 #include "combat.h"
 #include "chrstat.h"
+#include "vmath.h"
 
 typedef struct { u32 id; int wear; } Piece;
 static Piece it, worn;
@@ -85,7 +86,7 @@ static void rows(Rows *o, Piece p, int set)
     float ar[EL_COUNT], *add = o->add + first;
     chrstat_shown_ar(p.id, ar);
     for (int k = 0; k < EL_COUNT; k++) {
-        o->own[first + k] = r->st[k] * (rf ? rf->atk[k] / 1000.0f : 1);
+        o->own[first + k] = near_mul(r->st[k], near_div(rf ? rf->atk[k] : 1000, 1000));  /* (as chrstat.c) */
         add[k] = ar[k] * f - o->own[first + k];
     }
     o->own[first + 4] = 100 + w->throw_rate;
@@ -154,10 +155,14 @@ static int stability(Piece p)
     return r ? (int)(r->x0 * (rf ? rf->stab / 1000.0f : 1)) : 0;
 }
 
-static float defence(Piece p, int k)  /* with its durability; strike, slash, thrust: % on top of the physical one */
+static float armour_own(Piece p, int k)  /* the armour card's st[k] at its level */
 {
     const ItemRow *r = item_row(p.id);
-    return !r ? 0 : (k >= 1 && k <= 3 ? r->st[0] * (r->st[k] + 100) / 100.0f : r->st[k]) * factor(p);
+    float def[EL_COUNT], typed[3], res[4];
+    if (!r || ITEM_CAT(p.id) != ITEM_PROTECTOR)
+        return 0;
+    chrstat_armour(p.id, r, def, typed, res);
+    return k == 0 ? def[0] : k <= 3 ? typed[k - 1] : k <= 6 ? def[k - 3] : k <= 10 ? res[k - 7] : r->st[k];
 }
 
 static const char *weapon(int what, int k, const ItemRow *r)
@@ -176,7 +181,7 @@ static const char *weapon(int what, int k, const ItemRow *r)
         if (comparing)
             rows(&b, worn, set);
         if (page == PAGE_LIST) {  /* the weapon alone */
-            return k < 4 ? say("", "%d", whole(a.own[k + (set != SET_NORMAL)])) : NULL;
+            return k < 4 ? say("", "%d", (int)a.own[k + (set != SET_NORMAL)]) : NULL;
         } else if (item_tab(it.id) == TAB_AMMO) {
             k = k == 9 ? 0 : k < 2 ? k + 1 : k;
             return say(comparing ? better((int)a.own[k], (int)b.own[k], 0) : "", "%d", whole(a.own[k]));
@@ -211,15 +216,14 @@ static const char *weapon(int what, int k, const ItemRow *r)
     return NULL;
 }
 
-static const char *armour(int what, int k, const ItemRow *r)
+static const char *armour(int what, int k)
 {
-    const ItemRow *w = comparing && worn.id ? item_row(worn.id) : 0;
-    if (what == V_DEF)
-        return page == PAGE_LIST ? say("", "%d", r->st[k]) :
-               tenths(comparing ? better(defence(it, k), w ? defence(worn, k) : 0, 0) : "", defence(it, k));
-    if (what == V_RES) {
-        const float f = factor(it);  /* (as V_CUT) */
-        return tenths(comparing ? better(r->st[k] * f, w ? w->st[k] * f : 0, 0) : "", r->st[k] * f);
+    if (what == V_DEF && page == PAGE_LIST)
+        return say("", "%d", (int)armour_own(it, k));
+    if (what == V_DEF || what == V_RES) {
+        const float f = factor(it), v = armour_own(it, k) * f;
+        const float w = armour_own(worn, k) * (what == V_DEF ? factor(worn) : f);  /* (as V_CUT) */
+        return tenths(comparing ? better(v, w, 0) : "", v);
     }
     return NULL;
 }
@@ -281,6 +285,6 @@ const char *itempage_text(u32 h)
         /* fall through */
     default:
         return ITEM_CAT(it.id) == ITEM_WEAPON ? weapon(el[i].what, k, r) :
-               ITEM_CAT(it.id) == ITEM_PROTECTOR ? armour(el[i].what, k, r) : NULL;
+               ITEM_CAT(it.id) == ITEM_PROTECTOR ? armour(el[i].what, k) : NULL;
     }
 }

@@ -102,8 +102,9 @@ def main():
     from PIL import Image
     game, out = sys.argv[1], sys.argv[2]
     preview = sys.argv[3] if len(sys.argv) > 3 else None
-    dlgs, tex_names = em.drb_elements(souls.read(os.path.join(game, "menu", "menu.drb.dcx")))
-    nodes, _ = es.flatten(dlgs, list(dlgs), ["E00_00"])
+    drb = souls.read(os.path.join(game, "menu", "menu.drb.dcx"))
+    dlgs, tex_names = em.drb_elements(drb)
+    nodes, _ = es.flatten(dlgs, em.dlg_sizes(drb), list(dlgs), ["E00_00"])
     by_name = {n[0]: n for n in nodes}
     texs = em.load_textures(game, {n for n in tex_names if n.startswith("Menu")})
     for n, d in souls.tpf(souls.read(os.path.join(game, "menu", "nowloading.tpf.dcx"))).items():

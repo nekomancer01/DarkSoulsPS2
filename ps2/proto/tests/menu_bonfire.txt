@@ -1,0 +1,284 @@
+# The bonfire's menus against what DSR does (notes/MENUS.md section 8): the list, its one-line questions, Level Up,
+# Reinforce Weapon / Armor and Repair. The prices and values are live DSR's. Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_bonfire.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+
+wait 3
+flag 250 1  # Weapon Smithbox
+flag 251 1  # Armor Smithbox
+flag 252 1  # Repairbox
+flag 719 1  # Attune Magic
+flag 258 1  # Bottomless Box
+flag 710 1  # Lordvessel
+stat vit 14
+stat att 8
+stat end 12
+stat str 13
+stat dex 13
+stat res 11
+stat int 9
+stat fai 9
+stat level 7
+humanity 0
+souls 20000
+spawn -51.8 -60.6 54.2 0
+wait 2
+# 1 the list is up at once, on Leave, and works while the character sits down
+ev action
+wait 0.15
+ev expect bfstate 2
+rest at list 0
+ev expect menu 10
+pad up  # wraps to the last row
+wait 0.1
+rest at list 9
+pad down
+wait 0.1
+rest at list 0
+wait 3
+ev expect bfstate 3
+shot list
+# 2 one-line boxes: no humanity (Hollow), then the question on NO
+ev bf pick 8
+pad cross
+wait 0.3
+rest at line
+rest ask -1
+rest box Cannot kindle while Hollowed
+shot line_ok
+pad cross
+wait 0.4
+rest at list 0
+ev bf pick 11
+pad cross
+wait 0.3
+rest box No humanity
+pad circle
+wait 0.4
+rest at list 0
+ev humanity 2
+ev bf pick 11
+pad cross
+wait 0.3
+rest at line
+rest ask 1
+shot line_ask
+pad cross  # NO
+wait 0.4
+rest at list 0
+ev expect hollow 1
+# 3 Level Up
+pad down
+wait 0.1
+pad cross
+wait 1
+rest at level 0
+rest says lvUpPcLevel 7
+rest says lvUpAfterSouls 20000
+rest says lvUpCostSouls 775
+rest says pcMaxHp 659
+rest says lvUpPcMaxHp 659
+shot level
+pad left  # not below what it is
+wait 0.1
+rest says lvUpPcVitality 14
+pad right
+wait 0.1
+pad right
+wait 0.1
+rest says lvUpPcLevel b:9
+rest says lvUpPcVitality b:16
+rest says lvUpAfterSouls 18432
+rest says lvUpCostSouls 811
+rest says pcMaxHp 659
+shot level_up
+pad triangle
+wait 0.2
+rest box Reset reinforcement.|Is this OK?
+rest ask 1
+shot level_box
+pad left
+wait 0.1
+pad cross
+wait 0.2
+rest says lvUpPcVitality 14
+rest says lvUpAfterSouls 20000
+pad up  # wraps to ACCEPT
+wait 0.1
+rest at level 8
+pad cross  # nothing raised: nothing
+wait 0.2
+rest ask 2
+shot level_accept
+pad down
+wait 0.1
+pad down
+wait 0.1
+rest at level 1
+pad right
+wait 0.1
+pad circle
+wait 0.2
+rest box This will cancel reinforcement.|Is this OK?
+pad circle
+wait 0.2
+rest at level 1
+rest says lvUpPcWill b:9
+pad cross
+wait 0.2
+rest box Confirm reinforcement
+pad right
+wait 0.1
+pad cross
+wait 0.3
+rest at level 1
+rest says lvUpPcWill 9
+rest says lvUpPcLevel 8
+rest says lvUpAfterSouls 19225
+rest says lvUpCostSouls 793
+pad square
+wait 0.5
+rest says text_param_attack_p 80
+rest says text_param_attack_p_add +12
+rest says text_param_attack_p_add_after +12
+rest says text_arms_attribute Regular/Thrust
+shot level_weapon
+pad square
+wait 0.5
+shot level_weapon2
+souls 100
+wait 0.2
+pad circle
+wait 0.4
+rest at list 0
+# (the screen takes the souls as they are when it opens)
+ev bf pick 1
+pad cross
+wait 0.5
+rest says lvUpCostSouls r:793
+pad right
+wait 0.1
+rest says lvUpPcLevel 8
+pad circle
+wait 0.3
+# 4 Reinforce Weapon
+souls 9000000
+item 0x000186A0 1  # Dagger
+item 0x0003112B 1  # Longsword+3
+item 0x400003E8 12 # Titanite Shard
+wait 0.5
+ev bf pick 2
+pad cross
+wait 1.5
+rest at forge 0
+rest says title Forge Weapons
+rest says text_cost 100
+rest says text_param_item0 Titanite Shard
+rest says text_item0 1
+rest says text_has_item0 12
+shot forge
+pad cross
+wait 0.3
+rest box Reinforce Dagger|into Dagger+1?
+rest ask 1
+shot forge_box
+pad left
+wait 0.1
+pad cross
+wait 0.3
+rest box Dagger|reinforced into Dagger+1.
+rest ask -1
+shot forge_done
+pad cross
+wait 0.5
+rest at forge 0
+rest says text_soul 8999900
+rest says text_has_item0 11
+check item 0x000186A1 1
+check item 0x000186A0 0
+pad square
+wait 0.5
+rest says before_0_0 62
+rest says after_0_0 b:67
+shot forge_page
+pad square
+wait 0.2
+souls 10
+wait 0.3
+shot forge_poor
+pad cross
+wait 0.2
+rest box Insufficient souls
+pad cross
+wait 0.2
+souls 9000000
+pad circle
+wait 0.4
+rest at list 0
+# 5 Reinforce Armor
+item 0x100449A8 1  # Eastern Armor
+item 0x4000046A 2  # Twinkling Titanite
+wait 0.5
+ev bf pick 3
+pad cross
+wait 1.5
+rest at forge 0
+rest says title Forge Armor
+shot forge_armor
+pad square
+wait 0.5
+shot forge_armor_page
+pad circle
+wait 0.4
+# 6 Repair
+ev bf pick 4
+pad cross
+wait 0.4
+rest box No equipment requires repair
+rest ask -1
+shot repair_none
+pad cross
+wait 0.3
+rest at list 0
+dur 100001 20
+wait 0.3
+ev bf pick 4
+pad cross
+wait 1.5
+rest at repair 0
+shot repair
+pad cross
+wait 0.3
+rest box Repair for
+rest ask 1
+shot repair_box
+pad circle
+wait 0.2
+pad square
+wait 0.3
+shot repair_page
+pad square
+wait 0.3
+pad square
+wait 0.3
+pad cross
+wait 0.2
+pad left
+wait 0.1
+pad cross
+wait 0.4
+rest at repair 0
+check dur 100001 200
+shot repair_done
+pad circle
+wait 0.3
+# 7 Circle closes the list and the character stands up
+pad circle
+wait 0.2
+ev expect menu 0
+ev expect bfstate 5
+wait 2.5
+ev expect bfstate 0
+log menu_bonfire done
+end

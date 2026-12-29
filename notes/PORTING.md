@@ -538,8 +538,8 @@ area.
 - Warrior kit: CharaInitParam 3000 (Longsword 201000, Heater Shield 1450000, Standard Helm / Hard Leather set
   210000-213000, goods 117 Darksign, 103 Black Separation Crystal, soul level 4, souls 0); Estus Flask added.
 - Start menu (2026-11-03): tools/export_screens.py flattens DSR's menu.drb.dcx dialog trees per screen (R00, I02,
-  I01, R02, I06) at their own layout into scr_<name>.bin, the bar's art in its own and the other four's in one
-  scr_art.bin; src/drb.c reads them behind the bar into VRAM lent from the top of the map texture pool (texcache.c
+  I01, R02, I06; since 2026-12-29 the bonfire's F04, C01, S02, S01 and the boxes R03-21 / R03-22) at their own layout into
+  scr_<name>.bin, the bar's art in its own, the other Start menu screens' in scr_art.bin, the bonfire's in scr_artb.bin; src/drb.c reads them behind the bar into VRAM lent from the top of the map texture pool (texcache.c
   tc_pin) and RAM from the near-cell arena, draws one, places cursors on their targets, and fills text from FMG tags / element names. DRB colours are
   a, r, g, b (Text +24, Sprite tint +32, MonoRect +24). tools/export_items.py: items.bin (resident, 40 KB) for stack
   sizes, kinds and list order, cards.bin: a 704 B card per item and desc.bin: the long texts, both read when needed (src/items.c,

@@ -2,10 +2,11 @@
 
 Each screen is a list of root dialogs from menu.drb (the screen itself plus the templates the code places: cursors,
 item buttons, popups), flattened depth first with every nested dialog, at DSR's own coordinates scaled from 1280x720
-to 640x448. Their art is in two PSMT8 textures in VRAM borrowed from the map (src/texcache.c tc_pin): the icon bar's
-own small one (scr_R00.bin), all the bar needs while the whole world shows around it, and one for the other four
-screens together (scr_art.bin), so going from one to another loads and uploads nothing. A screen's sprites may be in
-either. The item get dialog (F25) has a texture of its own. Crops of the same picture that lie in one another are
+to 640x448. They come in groups (GROUPS): the Start menu's, opened on its icon bar (R00), and the bonfire's, opened on
+its list (F04). A group's art is in two PSMT8 textures in VRAM borrowed from the map (src/texcache.c tc_pin): a small
+one of its first screen (in scr_R00.bin), all that needs while the whole world shows around it, and one for the others
+together (scr_art.bin, scr_artb.bin), so going from one to another loads and uploads nothing. A screen's sprites may be
+in either. The item get dialog (F25) has only a texture of its own. Crops of the same picture that lie in one another are
 stored once (clusters); each piece at its largest on-screen size or less (the largest are shrunk until the texture
 fits: the parchments have no fine detail). Item icons are not in them (tools/export_items.py cards.bin) and neither
 is the font (the HUD atlas, src/hud.c).
@@ -19,7 +20,7 @@ for most elements is a <?tag?> the game fills in).
 
 Output scr_<name>.bin: a chunk file (tools/chunkfile.py, file id 'SCRN'; src/drb.c keeps it and reads it in place),
 little-endian:
-  SHDR v2 u32 nodes, roots, strings, sprites, gradients; u16 w, h of its own texture (0: none, the bar's)
+  SHDR v2 u32 nodes, roots, strings, sprites, gradients; u16 w, h of its own texture (0: none)
   NODE v1 per node   {s16 x0, y0, x1, y1 (640x448, absolute); u8 type; u8 align; u16 end (index after its subtree);
            s16 sprite (Text: string index; GouraudRect: gradient index; -1 none); u8 font; u8 flags (1: hidden by default: a "bk_"
            backup or "mg_" (the cut MP stat) element, or wholly off screen = a template the code moves);
@@ -28,12 +29,12 @@ little-endian:
           types: 0 Null, 1 Dialog, 2 Sprite, 3 Rect (MonoRect / GouraudRect), 4 Text (also ScrollText)
   ROOT v1 u32 node index (the root's node is a Dialog named after the DRB dialog)
   STRS v1 u32 offset per string (into this payload), then NUL-terminated ASCII (FMG text, <?tags?> kept)
-  SPRT v2 {u16 u, v, w, h (1/16 texel); u16 texture (0 the bar's / its own, 1 scr_art.bin), 0}  12 B
+  SPRT v2 {u16 u, v, w, h (1/16 texel); u16 texture (0 its group's first screen's, 1 the shared one), 0}  12 B
   GRAD v1 {u8 r, g, b, a} x 4: top left, top right, bottom right, bottom left (a 0..0x80); the node's colour is
           their average
   with a texture of its own: CLUT v1 (128-byte aligned) 256 x RGBA, CSM1, alpha 0..0x80; PIXL v1 (128-byte aligned)
           its PSMT8 pixels
-scr_art.bin (file id 'SART'): AHDR v1 u16 w, h; CLUT v1, PIXL v1 as above
+scr_art.bin, scr_artb.bin (file id 'SART'): AHDR v1 u16 w, h; CLUT v1, PIXL v1 as above
 Usage: export_screens.py <game dir> <out dir> [preview dir]"""
 import os, struct, sys
 
@@ -55,18 +56,25 @@ MENU_COLORS = {}  # MenuColorTableParam row -> (r, g, b, a), set in main
 # "normal text" is 240, 240, 240; the code picks the colour, so every menu text is white here, its DRB alpha kept
 # (ASSUMED for texts not seen in the capture, TECH_DEBT menu-3)
 
-# screen -> roots. The screen's own dialog first; templates after it (src/menu.c places them). Textures: 512 wide, their
-# height a multiple of 64 (whole GS pages)
-BAR_H, ART_H = 64, 448
-SCREENS = {
-    "R00": (["R00", "cursor02", "cursor03"], BAR_H),          # start menu icon bar (top right, the game keeps running)
-    "I02": (["I02", "cursor00", "cursor01", "C07", "list_item", "list_arms", "list_armor", "I01-01", "R03-02"], 0),
-    "I01": (["I01", "cursor00", "cursor01", "cursor07", "button_item_select", "I01-01", "R03-02", "R03-03", "C07"], 0),
-    "R02": (["R02"], 0),                                 # status: DSR's three R02 columns (C01 is Level Up)
-    "I06": (["I06", "R03-02"], 0),                       # System (F04 is the talk / bonfire list)
-    "F25": (["F25", "R03-22"], 64),                       # item get dialog (src/pickup.c; FrpgMenuDlgItemGet), an
-                                                         # item's YES / NO (src/itemuse.c)
-}
+# A group's screens -> roots: the screen's own dialog first; templates after it (the code places them). The first screen
+# has the small texture, the art file the one of the others. Textures: 512 wide, their height a multiple of 64 (whole GS
+# pages)
+FIRST_H, ART_H = 64, 448
+GROUPS = [
+    ("art", {                                                  # the Start menu (src/menu.c)
+        "R00": ["R00", "cursor02", "cursor03"],                # its icon bar (top right, the game keeps running)
+        "I02": ["I02", "cursor00", "cursor01", "C07", "list_item", "list_arms", "list_armor", "I01-01", "R03-02"],
+        "I01": ["I01", "cursor00", "cursor01", "cursor07", "button_item_select", "I01-01", "R03-02", "R03-03", "C07"],
+        "R02": ["R02"],                                        # status: DSR's three R02 columns
+        "I06": ["I06", "R03-02"]}),                            # System
+    ("artb", {                                                 # the bonfire (src/restmenu.c)
+        "F04": ["F04-01", "R03-01", "R03-21", "R03-22"],       # its list, the boxes that take the list's place
+        "C01": ["C01", "R03-02"],                              # Level Up
+        "S02": ["S02", "R03-01", "R03-02"],                    # Reinforce Weapon / Armor
+        "S01": ["S01", "R03-01", "R03-02"]}),                  # Repair
+    (None, {"F25": ["F25", "R03-22"]}),                        # item get dialog (src/pickup.c; FrpgMenuDlgItemGet), an
+                                                               # item's YES / NO (src/itemuse.c)
+]
 
 
 def fnv(s):
@@ -135,7 +143,7 @@ def rule_rects(nodes, root_idx, tex_names, texs):
     return out, [at[k] for k in root_idx]
 
 
-def flatten(dlgs, names, roots):
+def flatten(dlgs, sizes, names, roots):
     """-> nodes [(name, type, raw, x0, y0, x1, y1, hidden)], root indices; DFS, end filled in"""
     nodes, root_idx = [], []
 
@@ -154,18 +162,11 @@ def flatten(dlgs, names, roots):
                 ci = struct.unpack_from("<H", raw, 16)[0]
                 if ci < len(names):
                     child = STAND_IN.get(names[ci], names[ci])
-                    # a cursor template (cursor00..) or a panel background (R03_bg_*) fills the dialog that places
-                    # it: drawn at the template's own size (cursor00's ink 36 x 36, R03_bg_normal's parchment taller
-                    # than any popup) and stretched to the placing dialog's box, as DSR's cursors cover their slot /
-                    # row and its popups end at their box (ASSUMED from the layouts, TECH_DEBT menu-3)
-                    cx = cy = 1.0
-                    if child.startswith(("cursor", "R03_bg")):
-                        ext = [struct.unpack_from("<4h", v[1]) for v in dlgs[child].values()]
-                        ew = max((e[2] for e in ext), default=0)
-                        eh = max((e[3] for e in ext), default=0)
-                        if ew > 0 and eh > 0:
-                            cx, cy = (x1 - x0) / ew, (y1 - y0) / eh
-                    walk(child, x0, y0, h, depth + 1, cx, cy)
+                    # a dialog is stretched from its own size (its DLG entry) to the box it is placed in. Live DSR
+                    # 2026-12-29: Level Up's columns, 385 wide in boxes of 399 and 401, meet in one line; a row
+                    # (list_set 94 high in 80, its list_arms 80 in 94) comes out at its own height
+                    w, d = sizes[child]
+                    walk(child, x0, y0, h, depth + 1, (x1 - x0) / w if w else 1.0, (y1 - y0) / d if d else 1.0)
             nodes[k][8] = len(nodes)
 
     for r in roots:
@@ -279,13 +280,15 @@ def orient_sprite(img, o):
 
 
 def wanted(nodes, tex_names):
-    """the crops a screen draws -> {(texture, l, t, r, b, orient): (w, h) the largest size drawn}, {node: its crop}"""
+    """the crops a screen draws -> {(texture, l, t, r, b, orient): (w, h) the largest size drawn}, {node: its crop}. Of
+    the IconNN sheets only 30's are pictures (the lists' scroll arrows, Repair's title), the others placeholders"""
     want, spr_key = {}, {}
     for k, (el, t, raw, x0, y0, x1, y1, h, end) in enumerate(nodes):
         if t != "Sprite":
             continue
         tl, tt, tr, tb, ti = struct.unpack_from("<5h", raw, 16)
-        if not (0 <= ti < len(tex_names)) or tr <= tl or tb <= tt or tex_names[ti].startswith(("Icon", "SYSTEX")):
+        if not (0 <= ti < len(tex_names)) or tr <= tl or tb <= tt or \
+                tex_names[ti].startswith(("Icon", "SYSTEX")) and tex_names[ti] != "Icon30":
             continue
         orient = struct.unpack_from("<H", raw, 26)[0] >> 4 & 15  # Sprite +26 flags 0x10-0x80 (orient_sprite)
         key = (tex_names[ti], max(0, tl), max(0, tt), tr, tb, orient)
@@ -358,7 +361,7 @@ def export(name, nodes, root_idx, spr_key, places, own, fmgs, out_dir):
                     r, g, b, a = row
                 col = em.ui_rgb(r, g, b) + ((a * 0x80 + 127) // 255,)
             else:
-                typ = T_NULL  # an icon placeholder (texture -1 or an IconNN sheet): filled in by the code
+                typ = T_NULL  # an icon placeholder (no texture, or a sheet of item icons): filled in by the code
         elif t == "Rule":
             col = raw[:3] + ((raw[3] * 0x80 + 127) // 255,)
         elif typ == T_RECT:
@@ -408,10 +411,8 @@ def main():
     os.makedirs(out, exist_ok=True)
     drb_bytes = souls.read(os.path.join(game, "menu", "menu.drb.dcx"))
     dlgs, tex_names = em.drb_elements(drb_bytes)
-    names = list(dlgs)
-    scr = {}
-    for name, (roots, _) in SCREENS.items():
-        scr[name] = flatten(dlgs, names, roots)
+    names, sizes = list(dlgs), em.dlg_sizes(drb_bytes)
+    scr = {name: flatten(dlgs, sizes, names, roots) for _, screens in GROUPS for name, roots in screens.items()}
     texs = em.load_textures(game, {k[0] for nodes, _ in scr.values() for k in wanted(nodes, tex_names)[0]})
     for name, s in scr.items():
         nodes, root_idx = rule_rects(*s, tex_names, texs)
@@ -422,24 +423,25 @@ def main():
     for i, n, d in souls.bnd3(souls.read(os.path.join(game, "msg", "ENGLISH", "menu.msgbnd.dcx"))):
         fmgs[i] = souls.fmg(d)
     png = lambda n: os.path.join(preview, f"scr_{n}_atlas.png") if preview else None
-    own, places = {}, {}
-    for name, (_, h) in SCREENS.items():
-        if h:
-            clut, pix, at = texture(scr[name][2], texs, h, png(name))
-            own[name], places[name] = (clut, pix, h), {k: (0, v) for k, v in at.items()}
-    shared, art = places["R00"], {}
-    for name, s in scr.items():
-        for k, (w, h) in s[2].items():
-            if name not in own and k not in shared:
-                ow, oh = art.get(k, (0, 0))
-                art[k] = (max(ow, w), max(oh, h))
-    clut, pix, at = texture(art, texs, ART_H, png("art"))
-    size = chunkfile.write(os.path.join(out, "scr_art.bin"), b"SART", [
-        (b"AHDR", 1, struct.pack("<2H", 512, ART_H)), (b"CLUT", 1, clut, 128), (b"PIXL", 1, pix, 128)])
-    print(f"scr_art: {size} B")
-    for name, (nodes, root_idx, _, spr_key) in scr.items():
-        export(name, nodes, root_idx, spr_key, places[name] if name in own else
-               {**{k: (1, v) for k, v in at.items()}, **shared}, own.get(name), fmgs, out)
+    for art_name, screens in GROUPS:
+        first, *others = screens
+        clut, pix, at = texture(scr[first][2], texs, FIRST_H, png(first))
+        own, places = (clut, pix, FIRST_H), {k: (0, v) for k, v in at.items()}
+        art = {}
+        for name in others:
+            for k, (w, h) in scr[name][2].items():
+                if k not in places:
+                    ow, oh = art.get(k, (0, 0))
+                    art[k] = (max(ow, w), max(oh, h))
+        if art:
+            clut, pix, at = texture(art, texs, ART_H, png(art_name))
+            size = chunkfile.write(os.path.join(out, f"scr_{art_name}.bin"), b"SART", [
+                (b"AHDR", 1, struct.pack("<2H", 512, ART_H)), (b"CLUT", 1, clut, 128), (b"PIXL", 1, pix, 128)])
+            print(f"scr_{art_name}: {size} B")
+            places.update({k: (1, v) for k, v in at.items()})
+        for name in screens:
+            nodes, root_idx, _, spr_key = scr[name]
+            export(name, nodes, root_idx, spr_key, places, own if name == first else None, fmgs, out)
 
 
 if __name__ == "__main__":

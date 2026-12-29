@@ -10,7 +10,8 @@ Evidence labels: **LIVE** measured in DSR, offline, 2026-12-28 and 29. **DATA** 
 
 The code: `src/menu.c` (screens and input), `src/itemuse.c` (which options an item has, its question, the start of a use),
 `src/itempage.c` (an item's numbers and their colours), `src/pickup.c` (drops, the item box, the prompt line), `src/drb.c` (layouts, their art, icons), `src/items.c` (a card per item: stats,
-name, help line, icon), `src/progress.c` (inventory), `src/bonfire.c`, `src/frame.c` (who gets the pad).
+name, help line, icon), `src/progress.c` (inventory), `src/restmenu.c` (the bonfire's screens), `src/bonfire.c` (resting,
+kindling), `src/frame.c` (who gets the pad).
 
 ## 1. The game keeps running
 
@@ -200,13 +201,53 @@ So the first rows shown after opening the menu are always the same ones.
 
 ## 8. Bonfire (all LIVE)
 
-Full order: Leave, Level Up, Reinforce Weapon, Reinforce Armor, Repair Equipment, Attune Magic, Access Bottomless Box,
-Warp, Kindle, Reverse Hollowing. Some entries need a key item (smithboxes, Repairbox, Bottomless Box, Lordvessel). The
-cursor returns to Leave after a submenu.
+**The list**
 
-- **Reinforce**: before and after values, souls and materials held / needed, unaffordable rows dimmed, Square for the
-  full sheet, confirmation starting on CANCEL.
-- **Repair**: only damaged items, cost per row, confirmation starting on CANCEL.
+- Order: Leave, Level Up, Reinforce Weapon, Reinforce Armor, Repair Equipment, Attune Magic, Access Bottomless Box,
+  Warp, Kindle, Reverse Hollowing. An entry whose key item is missing (smithboxes, Repairbox, Bottomless Box, Lordvessel)
+  is not there.
+- It is up within 0.1 s of the press, while the character is still standing, and takes input while they sit down.
+- It opens on Leave, and is back on Leave after every submenu and message. Up from the top wraps. Circle closes it at once
+  and the character stands up (about 2 s).
+
+**Kindle, Reverse Hollowing**
+
+- The list goes away for a one-line box: a question starting on NO, or a reason with OK alone ("No humanity", "Cannot
+  kindle while Hollowed"). NO, Circle or OK bring the list back. An answered box fades out in about 0.25 s.
+- YES plays the same motion for both: up, kneel, sit again. The list is back 7.2 s after the press. The character is human,
+  one humanity poorer, at 4.0 s; HUMANITY RESTORED comes up right after and is gone at about 5.9 s.
+
+**Level Up**
+
+- Eight stats and ACCEPT, starting on Vitality. Right raises, Left lowers again, never below what the character has. The
+  arrows are on the cursor's row only, each only if it would do something.
+- What would change is blue, and a price that cannot be paid red. Square goes through the character's values and a page
+  for each of the four weapon slots.
+- Cross asks "Confirm reinforcement", Triangle "Reset reinforcement. Is this OK?", Circle "This will cancel reinforcement.
+  Is this OK?", all starting on CANCEL and only if something was raised. Without that Circle leaves and the others do
+  nothing. After OK the screen stays.
+- The price (DERIVED, exact at levels 7, 8, 9, 10, 26 and 81): with x = level + 81, (0.1 + 0.02 max(x - 92, 0)) x² + 1.5,
+  cut to whole souls. 775 at level 7, 829 at 10, 4,581 at 26, 39,367 at 81.
+
+**Reinforce Weapon, Reinforce Armor**
+
+- Only what can still be reinforced here, each row before and after, with the souls and material held and needed below the
+  list. A row that cannot be paid is dimmed but can be chosen: "Insufficient souls", or if those suffice "Insufficient
+  materials". Values in the rows are cut to whole numbers.
+- Square shows the full sheet before and after, better in blue, titled as what the item becomes.
+- "Reinforce X into X+1?" starts on CANCEL. Afterwards "X reinforced into X+1.", the item keeps its place in the lists and
+  its durability is full. An item that is finished leaves the list and the next one takes its row.
+- With nothing to show: "No weapons for reinforcement", "No armor for reinforcing", and OK.
+
+**Repair**
+
+- Only damaged items, weapons and armour in a tab each. The price is the item's full repair price times the durability it
+  has lost, rounded up. One that cannot be paid is red, not dimmed.
+- "Repair for N souls?" starts on CANCEL. With nothing damaged: "No equipment requires repair". Crystal weapons (DATA,
+  `disableRepair`) are listed and answer "Cannot repair crystal weapon".
+
+**Not in the port yet**
+
 - **Attune Magic**: the slots on top, pick a slot then a spell, Square removes.
 - **Bottomless Box**: eight tabs, Held and Storage columns; the key item and spell tabs are empty.
 - **Warp**: a list of bonfires, confirmation starting on OK.
@@ -226,6 +267,10 @@ time.
   the four screens' layouts and their one shared texture are read; going between screens then loads nothing. Choosing a
   screen 4 frames after Start waits 11 frames, from about half a second on none.
 - **Video memory** is borrowed from the map: 40 KB for the bar, 312 KB once a full screen has been open.
+- **The bonfire's screens** come in the same way, with a shared texture of their own. The list's file is read when the
+  prompt shows, so the list is there in the frame of the press.
+- **Dialogs in dialogs.** `menu.drb` stretches every sub-dialog from its own size to the box it is placed in. Most have
+  the size of their box, so it is easy to miss: Level Up's columns only meet in one line with it (LIVE).
 
 Measured in PCSX2, 2026-12-28, running about 25 m through the start of the Undead Burg with its hollows awake:
 
@@ -249,7 +294,8 @@ With a full screen open some map textures are drawn a level softer; the screen c
 | The status screen's second page (looks, equipment, the character) | Missing | menu-9 |
 | Select in the world opens the gesture bar | Missing, its icons are not exported | menu-9 |
 | Rings change attack, stealth, regeneration, item discovery ... | Only what section 7 lists | items-2 |
-| The bonfire entries of section 8 | Not all present | menu-11 |
+| Attune Magic, Bottomless Box and Warp at the bonfire | Listed with their key item, do nothing | menu-11 |
+| A choice made while still sitting down | Waits until the character sits (DSR not measured) | menu-11 |
 
 ## Not looked at
 

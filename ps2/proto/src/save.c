@@ -593,6 +593,8 @@ int save_test_cmd(const char *line, const Player *pl)
     else if (!strcmp(w, "stat") && sscanf(r, "%15s %lu", what, &a) == 2) {
         /* stat NAME n: set a stat (e.g. the character of a recorded run of the original game), then the derived
          * HP / stamina / defence / equip load as a level-up does (player.c takes the new maxima on its next frame) */
+        if (!strcmp(what, "level"))  /* (the level alone: the Level Up menu's price) */
+            return prog.level = (s32)a, progress_touch(), 0;
         static const char *const names[ST_COUNT] = {"vit", "att", "end", "str", "dex", "res", "int", "fai"};
         int i = 0;
         while (i < ST_COUNT && strcmp(what, names[i]))

@@ -133,10 +133,10 @@ Files whose payloads hold VIF packets carry the VU1 layout stamp as a `VU1L` chu
 |---|---|---|
 | `world.bin` | `WRLD` | `BLKS` blocks, `LRNG` link ranges, `LINK` links, `REAC` reach table (optional) |
 | `enemies.bin` | `ENMY` | `PLAC` placements, `NAV ` navmesh (optional) |
-| `items/items.bin` | `ITEM` | `GOOD`, `AMMO`, `IDX `, `REIN`, `WEPN` |
+| `items/items.bin` | `ITEM` | `GOOD`, `INVA`, `AMMO`, `IDX `, `REIN`, `REIP`, `FORG`, `FKND`, `WEPN` |
 | `items/cards.bin`, `desc.bin` (raw, read by offset) | `CARD`, `DESC` | `CHDR`, `CARD` (64-byte aligned); `TEXT` |
 | `menu.bin`, `help.bin` | `MENU`, `HELP` | `MHDR`, `ATLS`, `TEXL` (128-byte aligned), `SPRT`, `GLYP`, `LAYT`, `GRAD`, `STRS`; `HIDX`, `HTXT` |
-| `screens/scr_*.bin`, `loading.bin` | `SCRN`, `LOAD` | header, tables, then `CLUT` and `PIXL` (128-byte aligned): `loading.bin`'s runtime keeps the chunks before `CLUT`. `scr_art.bin` is `SART`: `AHDR`, `CLUT`, `PIXL` |
+| `screens/scr_*.bin`, `loading.bin` | `SCRN`, `LOAD` | header, tables, then `CLUT` and `PIXL` (128-byte aligned): `loading.bin`'s runtime keeps the chunks before `CLUT`. `scr_art.bin` and `scr_artb.bin` (the bonfire's) are `SART`: `AHDR`, `CLUT`, `PIXL` |
 | `objects.bin` | `OBJS` | `OHDR`, `TYPE`, `PIEC`, `PART`, `ATYP`, `BODY`, `APRT`, `SANM`, `MODL` (128-byte aligned model.bin files), `ATEX`, `BTEX` (texture models; BTEX last, read alone when a block turns on) |
 | `dg.bin` | `DGRP` | `DHDR`, `PMSK`, `CMSK`, `CHDG`, `TRDG`, `CHRS`, `ENTS`, `CHEN` |
 | `pvs.bin` (written by `pvs_bake.c` with `chunkw.h`) | `PVS ` | `PHDR`, `EOFF`, `ULST`, `LOC `, `KEYS`, `ROWO`, `ROWS` |

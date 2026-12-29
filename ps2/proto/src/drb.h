@@ -1,8 +1,9 @@
 /* DSR menu screens from menu.drb (tools/export_screens.py scr_<name>.bin in menu.pak): one shown at a time, its dialog
  * tree at DSR's own layout (640x448). The Start menu's screens share their art, in VRAM lent by the map texture pool
  * while the menu is open (texcache.c tc_pin), with a sheet of item icons; they are read behind the icon bar, so that
- * going to any of them takes no wait. Memory from the near-cell arena (mapstream_alloc), the bar's kept for good.
- * menu.c drives the screens; this file loads, uploads and draws them. Text uses the HUD font (hud.c). */
+ * going to any of them takes no wait. The bonfire's do the same behind its list. Memory from the near-cell arena
+ * (mapstream_alloc), the bar's kept for good. menu.c and restmenu.c drive the screens; this file loads, uploads and draws
+ * them. Text uses the HUD font (hud.c). */
 #ifndef DRB_H
 #define DRB_H
 
@@ -30,9 +31,11 @@ void ui_set_pos(const float pos[3]);
 void *ui_alloc(unsigned n);
 void ui_free(void *p, unsigned n);
 
-/* Show screen `name` ("I02") in place of the open one, this frame if it is here. The Start menu's screens (R00, I01,
- * I02, R02, I06) stay in memory once read, until drb_close; everything on a screen is at its default again. */
+/* Show screen `name` ("I02") in place of the open one, this frame if it is here. The screens of a group (the Start
+ * menu's R00, I01, I02, R02, I06; the bonfire's F04, C01, S02, S01) stay in memory once read, until drb_close or a
+ * screen of another; everything on a screen is at its default again. */
 void drb_open(const char *name);
+void drb_near(int on);  /* a bonfire is in reach (each frame it changes): have its list's file here */
 /* Once a frame in the update phase (before map_draw), open or not (closed it only fetches the bar, once): read, borrow
  * VRAM, upload. 1 when the screen can be drawn, 0 not yet (or none open), -1 failed (logged). */
 int drb_step(void);

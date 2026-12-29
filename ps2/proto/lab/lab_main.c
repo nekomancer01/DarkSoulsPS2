@@ -376,7 +376,7 @@ static void run_script(unsigned max_frames, int states)
         /* "pad" presses go to the UI only (frame.c phase_input: bonfire_input / menu_update), never to the player
          * (the script's input replaces the frame's). The bonfire's menu is game logic (bonfire.c) and runs here; the
          * Start menu does not: Start outside the bonfire fails the script. Select is the debug overlay. */
-        int ui = bonfire_input(pressed);  /* the bonfire's own menu and dialogs (frame.c: before the Start menu) */
+        int ui = bonfire_input(pressed, pressed, dt);  /* the bonfire's own menu and dialogs (frame.c: before the Start menu) */
         if (!ui && (pressed & PAD_START))
             lab_unsupported("pad start", "the Start menu (UI)");
         else if (!ui && pressed)

@@ -5,7 +5,7 @@
  * Equipment (slot grid I02-00, item pick list + detail I02-02, character columns R02-0x), I01 Inventory (eight tabs,
  * four-row list, detail, option list I01-01), R02 Status, I06 System; the boxes R03-02 (a question, OK / CANCEL) and
  * R03-03 (how many) over them. The game keeps
- * running behind them, as in DSR. Text fills three ways: <?tags?> inside FMG strings (tag_text), text elements with
+ * running behind them, as in DSR. Text fills three ways: <?tags?> inside FMG strings (menu_tag_text), text elements with
  * no string by their element name (text_param_vitality ...), and anonymous values (text_param3) by the label text on
  * their row (label_value: "HP", "Equip Load", "Poise" ...). */
 #include <libpad.h>
@@ -13,7 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "menu.h"
-#include "drb.h"
+#include "menu_i.h"
 #include "hud.h"
 #include "items.h"
 #include "itempage.h"
@@ -48,8 +48,8 @@ static int qty;                    /* M_QTY: how many, of popup_sel's use or dro
 static int move_from;              /* M_PLACE: the row being moved */
 static int page;                   /* the lists' pages, Square: 0 the rows, then the item under the cursor (pages_of) */
 static int break_from, break_new;  /* M_BREAK: the mode it asked from, the entry to put in the slot (-1 none) */
-static ChrStats with;              /* the values with the pick list's item worn, while with_on */
-static int with_on;
+const ChrStats *menu_with;         /* menu_i.h */
+static ChrStats with;              /* the values with the pick list's item worn */
 /* Each tab keeps the row its list starts at while the inventory is open; the cursor's place on the screen is shared by
  * them all, and a tab with fewer rows moves it up for good (live DSR 2026-12-29) */
 static int inv_sel, tab_top[TAB_COUNT];
@@ -111,7 +111,6 @@ static const char *screen_of(int m)
 }
 
 static void labels_build(void);
-static int move(int sel, int n, int d);
 static void set_mode(int m)
 {
     const char *want = screen_of(m);
@@ -128,9 +127,9 @@ static void set_mode(int m)
 /* ---- inventory lists ---- */
 
 /* the item a slot or row shows: the filled flask while it holds Estus (its own name and icon) */
-static u32 shown(u32 id) { return id == (ITEM_GOODS | ESTUS_ID) && prog.estus > 0 ? id + 1 : id; }
+u32 menu_shown(u32 id) { return id == (ITEM_GOODS | ESTUS_ID) && prog.estus > 0 ? id + 1 : id; }
 
-static int by_sort(const void *a, const void *b)
+int menu_by_order(const void *a, const void *b)
 {
     const int i = *(const u16 *)a, j = *(const u16 *)b;
     const u32 x = prog.inv_order[i], y = prog.inv_order[j];
@@ -151,7 +150,7 @@ static void inv_build(void)
     for (int i = 0; i < prog.inv_count; i++)
         if (item_tab(prog.inv[i].id) == inv_tab)
             inv_list[inv_n++] = i;
-    qsort(inv_list, inv_n, sizeof inv_list[0], by_sort);
+    qsort(inv_list, inv_n, sizeof inv_list[0], menu_by_order);
 clamp:
     if (inv_sel >= inv_n)
         inv_sel = inv_n ? inv_n - 1 : 0;
@@ -165,7 +164,7 @@ static int pages_of(int tab) { return tab == TAB_WEAPON || tab == TAB_AMMO || ta
 static void tab_go(int d)
 {
     const int row = inv_sel - inv_top;
-    inv_tab = move(inv_tab, TAB_COUNT, d), scroll_dir = 1;
+    inv_tab = menu_move(inv_tab, TAB_COUNT, d), scroll_dir = 1;
     if (page >= pages_of(inv_tab))
         page = pages_of(inv_tab) - 1;
     inv_sel = inv_top + row;
@@ -179,7 +178,7 @@ static void pick_build(int slot)
     for (int i = 0; i < prog.inv_count; i++)
         if (equip_fits(slot, prog.inv[i].id))
             pick_inv[pick_n++] = i;
-    qsort(pick_inv, pick_n, sizeof pick_inv[0], by_sort);
+    qsort(pick_inv, pick_n, sizeof pick_inv[0], menu_by_order);
     pick_sel = 0;
     for (int k = 0; k < pick_n; k++)
         if (pick_inv[k] == worn)
@@ -205,7 +204,7 @@ static u32 cursor_item(void)
 /* ---- derived character values (DS1 rules; formulas marked where assumed) ---- */
 
 /* attunement slots by ATT (DS1: 1 slot at 10, then 12, 14, 16, 19, 23, 28, 34, 41, 50) */
-static int attune_slots(int att)
+int menu_attune_slots(int att)
 {
     static const u8 at[] = {10, 12, 14, 16, 19, 23, 28, 34, 41, 50};
     int n = 0;
@@ -216,7 +215,7 @@ static int attune_slots(int att)
 
 static int attunement(void)  /* as shown: with the pick list's item */
 {
-    return attune_slots(prog.stats[ST_ATT]) + (with_on ? with.ring_slots : chr_stats.ring_slots);
+    return menu_attune_slots(prog.stats[ST_ATT]) + (menu_with ? menu_with->ring_slots : chr_stats.ring_slots);
 }
 
 static char vbuf[64];
@@ -225,21 +224,20 @@ static const char *num(int v) { snprintf(vbuf, sizeof vbuf, "%d", v); return vbu
 /* A value of the character columns; over a pick list what it would be with that item, in blue or red (live DSR) */
 static const char *value(float now, float then, int less)
 {
-    if (!with_on)
+    if (!menu_with)
         return num((int)now);
     snprintf(vbuf, sizeof vbuf, "%s%d" HUD_S_PLAIN, better((int)then, (int)now, less), (int)then);
     return vbuf;
 }
-#define VALUE(f) value(chr_stats.f, with.f, 0)
+#define WITH (menu_with ? menu_with : &chr_stats)
+#define VALUE(f) value(chr_stats.f, WITH->f, 0)
 
 static const char *load_value(float now, float then, int less)
 {
-    const int t = (int)((with_on ? then : now) * 10 + 0.5f);
-    snprintf(vbuf, sizeof vbuf, "%s%d.%d" HUD_S_PLAIN, with_on ? better(then, now, less) : "", t / 10, t % 10);
+    const int t = (int)((menu_with ? then : now) * 10 + 0.5f);
+    snprintf(vbuf, sizeof vbuf, "%s%d.%d" HUD_S_PLAIN, menu_with ? better(then, now, less) : "", t / 10, t % 10);
     return vbuf;
 }
-
-static const char *tag_text(int node, const char *tag, void *ctx);
 
 /* value of an anonymous text element by the FMG label on its row */
 static const char *label_value(const char *label)
@@ -247,13 +245,13 @@ static const char *label_value(const char *label)
     static char cur[24];
     const Player *p = player;
     if (!strcmp(label, "HP"))
-        return p ? (snprintf(cur, sizeof cur, "%d/%s", p->hp > 0 ? p->hp : 0, tag_text(-1, "pcMaxHp", 0)), cur) : "";
+        return p ? (snprintf(cur, sizeof cur, "%d/%s", p->hp > 0 ? p->hp : 0, menu_tag_text(-1, "pcMaxHp", 0)), cur) : "";
     if (!strcmp(label, "Stamina"))
-        return tag_text(-1, "pcMaxStamina", 0);
+        return menu_tag_text(-1, "pcMaxStamina", 0);
     if (!strcmp(label, "Poise")) return VALUE(poise);
     if (!strcmp(label, "Item Discovery"))  /* ASSUMED (TECH_DEBT menu-4): 100 + 1 per humanity up to 10, no rings */
         return num(100 + (prog.humanity < 10 ? prog.humanity : 10));
-    if (!strcmp(label, "Attunement Slots")) return tag_text(-1, "magicSlotNum", 0);
+    if (!strcmp(label, "Attunement Slots")) return menu_tag_text(-1, "magicSlotNum", 0);
     if (!strcmp(label, "Bleed Resist")) return VALUE(resist[2]);
     if (!strcmp(label, "Poison Resist")) return VALUE(resist[0]);
     if (!strcmp(label, "Venom Resist") || !strcmp(label, "Toxic Resist")) return VALUE(resist[1]);
@@ -328,7 +326,7 @@ static void labels_build(void)
     }
 }
 
-static unsigned hash(const char *s)
+unsigned menu_hash(const char *s)
 {
     unsigned h = 0x811C9DC5u;
     while (*s)
@@ -338,7 +336,7 @@ static unsigned hash(const char *s)
 
 static const char *const opt_help[OPT_N] = {"Use selected item", "Drop selected item", "Rearrange item order",
                                             "Reset item order"};  /* Single_line_help_ 11007, 11004 .. 11006 */
-static const char *tag_text(int node, const char *tag, void *ctx)
+const char *menu_tag_text(int node, const char *tag, void *ctx)
 {
     (void)ctx;
     const DrbNode *n = drb_node(node);
@@ -397,11 +395,11 @@ static const char *tag_text(int node, const char *tag, void *ctx)
     if (!strcmp(tag, "pcHP")) return player ? num(player->hp > 0 ? player->hp : 0) : "";
     if (!strcmp(tag, "pcMaxHp")) return VALUE(hp_max);
     if (!strcmp(tag, "pcMaxStamina")) return VALUE(stamina_max);
-    if (!strcmp(tag, "equipWeight")) return load_value(chr_stats.equip_weight, with.equip_weight, 1);
-    if (!strcmp(tag, "maxEquipWeight")) return load_value(chr_stats.equip_max, with.equip_max, 0);
+    if (!strcmp(tag, "equipWeight")) return load_value(chr_stats.equip_weight, WITH->equip_weight, 1);
+    if (!strcmp(tag, "maxEquipWeight")) return load_value(chr_stats.equip_max, WITH->equip_max, 0);
     if (!strcmp(tag, "wpAtkType")) return itempage_attack_type();
     if (!strcmp(tag, "magicSlotNum")) {
-        const int n = attune_slots(prog.stats[ST_ATT]) + chr_stats.ring_slots;
+        const int n = menu_attune_slots(prog.stats[ST_ATT]) + chr_stats.ring_slots;
         return value(n, attunement(), 0);
     }
     if (!strcmp(tag, "pcItemOccur")) return label_value("Item Discovery");
@@ -435,7 +433,7 @@ static const char *tag_text(int node, const char *tag, void *ctx)
  * end of a bar, tab row, list or grid; a repeat stops there. */
 #define REPEATS (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT | PAD_L2 | PAD_R2)
 static int again;  /* this frame's moves are repeats */
-static u16 repeat(u16 pressed, u16 held, float dt)
+u16 menu_repeat(u16 pressed, u16 held, float dt)
 {
     static u16 btn;
     static float t, next;
@@ -456,7 +454,7 @@ static u16 repeat(u16 pressed, u16 held, float dt)
     return pressed | btn;
 }
 
-static int move(int sel, int n, int d)
+int menu_move(int sel, int n, int d)
 {
     if (n <= 0)
         return 0;
@@ -465,11 +463,11 @@ static int move(int sel, int n, int d)
 }
 
 /* a list's cursor and first row by this frame's buttons */
-static void list_move(int *sel, int *top, int n, int rows, u16 hit)
+void menu_list_move(int *sel, int *top, int n, int rows, u16 hit)
 {
     const int was = *sel;
-    if (hit & PAD_UP) *sel = move(*sel, n, -1);
-    if (hit & PAD_DOWN) *sel = move(*sel, n, 1);
+    if (hit & PAD_UP) *sel = menu_move(*sel, n, -1);
+    if (hit & PAD_DOWN) *sel = menu_move(*sel, n, 1);
     const int pg = (hit & PAD_R2 ? 4 : 0) - (hit & PAD_L2 ? 4 : 0);  /* L2 / R2: the window goes four rows, no further than the ends */
     if (pg && n) {
         const int last = n > rows ? n - rows : 0;
@@ -494,9 +492,9 @@ static int eq_move(int sel, int dr, int dc)
             first--;
         while (first + n < EQ_N && EQ_CELLS[first + n].row == r)
             n++;
-        return first + move(sel - first, n, dc);
+        return first + menu_move(sel - first, n, dc);
     }
-    int nr = move(r, 3, dr), best = sel, bd = 99;
+    int nr = menu_move(r, 3, dr), best = sel, bd = 99;
     for (int i = 0; i < EQ_N && nr != r; i++)
         if (EQ_CELLS[i].row == nr) {
             int d = abs(EQ_CELLS[i].col - EQ_CELLS[sel].col);
@@ -535,7 +533,7 @@ static int want_rows(int k, int n)
     int here = 1;
     for (; n > 0; k++, n--)
         if (row_id(k))
-            here &= item_want(shown(row_id(k)));
+            here &= item_want(menu_shown(row_id(k)));
     return here;
 }
 
@@ -568,14 +566,14 @@ static void prefetch(void)
                 if (item_tab(prog.inv[i].id) != t)
                     continue;
                 int j = n < INV_ROWS ? n++ : INV_ROWS;
-                for (; j > 0 && by_sort(&(u16){i}, &(u16){low[j - 1]}) < 0; j--)
+                for (; j > 0 && menu_by_order(&(u16){i}, &(u16){low[j - 1]}) < 0; j--)
                     if (j < INV_ROWS)
                         low[j] = low[j - 1];
                 if (j < INV_ROWS)
                     low[j] = i;
             }
             for (int j = 0; j < n; j++)
-                item_want(shown(prog.inv[low[j]].id));
+                item_want(menu_shown(prog.inv[low[j]].id));
         }
         break;
     case M_EQUIP:
@@ -590,7 +588,7 @@ static void prefetch(void)
     if (mode != M_EQUIP)
         eq_was = -1;
     if (scroll_still > 5 && (mode == M_PICK || mode == M_INV) && cursor_item())
-        item_text(shown(cursor_item()));  /* its long text, before Square asks for it */
+        item_text(menu_shown(cursor_item()));  /* its long text, before Square asks for it */
 }
 
 /* Live DSR 2026-12-28 (notes/MENUS.md section 1): with the Start menu open the character runs and the camera turns, no
@@ -677,15 +675,15 @@ static void menu_input(u16 hit)
 {
     const u16 back = hit & PAD_CIRCLE, ok = hit & PAD_CROSS;
     if ((mode == M_EQUIP || mode == M_INV || mode == M_STATUS || mode == M_SYSTEM) && (hit & (PAD_L1 | PAD_R1))) {
-        enter(move(bar_sel, BAR_N, hit & PAD_R1 ? 1 : -1));
+        enter(menu_move(bar_sel, BAR_N, hit & PAD_R1 ? 1 : -1));
         return;
     }
     if ((mode == M_EQUIP || mode == M_PICK || mode == M_INV || mode == M_MOVE || mode == M_PLACE) && (hit & PAD_TRIANGLE))
         status_page = (status_page + 1) % 3;
     switch (mode) {
     case M_BAR:
-        if (hit & (PAD_LEFT | PAD_L1)) bar_sel = move(bar_sel, BAR_N, -1);
-        if (hit & (PAD_RIGHT | PAD_R1)) bar_sel = move(bar_sel, BAR_N, 1);
+        if (hit & (PAD_LEFT | PAD_L1)) bar_sel = menu_move(bar_sel, BAR_N, -1);
+        if (hit & (PAD_RIGHT | PAD_R1)) bar_sel = menu_move(bar_sel, BAR_N, 1);
         if (back)
             set_mode(M_CLOSED);
         else if (ok)
@@ -701,7 +699,7 @@ static void menu_input(u16 hit)
         else if ((hit & PAD_SQUARE) && equip_item(EQ_CELLS[eq_sel].slot)) equip(-1);
         break;
     case M_PICK:
-        list_move(&pick_sel, &pick_top, pick_n, PICK_ROWS, hit);
+        menu_list_move(&pick_sel, &pick_top, pick_n, PICK_ROWS, hit);
         if (hit & PAD_SQUARE) page = (page + 1) % pages_of(item_tab(cursor_item()));
         if (ok && pick_n && pick_inv[pick_sel] != equip_entry(EQ_CELLS[eq_sel].slot))  /* (what it holds already: nothing) */
             equip(pick_inv[pick_sel]);
@@ -722,19 +720,19 @@ static void menu_input(u16 hit)
         if (hit & PAD_RIGHT) tab_go(1);
         if (hit & PAD_SQUARE) page = (page + 1) % pages_of(inv_tab);
         inv_build();
-        list_move(&inv_sel, &inv_top, inv_n, INV_ROWS, hit);
+        menu_list_move(&inv_sel, &inv_top, inv_n, INV_ROWS, hit);
         if (ok && inv_n) mode = M_POPUP;  /* on the entry last chosen, whatever the item (live DSR) */
         if (back) set_mode(M_BAR);
         break;
     case M_POPUP:
-        if (hit & PAD_UP) popup_sel = move(popup_sel, OPT_N, -1);
-        if (hit & PAD_DOWN) popup_sel = move(popup_sel, OPT_N, 1);
+        if (hit & PAD_UP) popup_sel = menu_move(popup_sel, OPT_N, -1);
+        if (hit & PAD_DOWN) popup_sel = menu_move(popup_sel, OPT_N, 1);
         if (back) mode = M_INV;
         if (ok) choose(popup_sel);
         break;
     case M_QTY:
-        if (hit & PAD_UP) qty = 1 + move(qty - 1, prog.inv[inv_list[inv_sel]].num, 1);
-        if (hit & PAD_DOWN) qty = 1 + move(qty - 1, prog.inv[inv_list[inv_sel]].num, -1);
+        if (hit & PAD_UP) qty = 1 + menu_move(qty - 1, prog.inv[inv_list[inv_sel]].num, 1);
+        if (hit & PAD_DOWN) qty = 1 + menu_move(qty - 1, prog.inv[inv_list[inv_sel]].num, -1);
         if (hit & (PAD_LEFT | PAD_RIGHT)) confirm_sel ^= 1;
         if (back || (ok && confirm_sel)) mode = M_INV;  /* (past the option list: live DSR) */
         else if (ok && popup_sel == OPT_USE) use(qty);
@@ -747,7 +745,7 @@ static void menu_input(u16 hit)
         else if (ok) { inv_order_reset(); mode = M_INV; inv_build(); }
         break;
     case M_MOVE: case M_PLACE:
-        list_move(&inv_sel, &inv_top, inv_n, INV_ROWS, hit);
+        menu_list_move(&inv_sel, &inv_top, inv_n, INV_ROWS, hit);
         if (back) mode = mode == M_PLACE ? M_MOVE : M_INV;
         else if (ok && mode == M_MOVE) move_from = inv_sel, mode = M_PLACE;
         else if (ok) {
@@ -760,8 +758,8 @@ static void menu_input(u16 hit)
         if (back) set_mode(M_BAR);
         break;
     case M_SYSTEM:
-        if (hit & PAD_UP) sys_sel = move(sys_sel, 2, -1);
-        if (hit & PAD_DOWN) sys_sel = move(sys_sel, 2, 1);
+        if (hit & PAD_UP) sys_sel = menu_move(sys_sel, 2, -1);
+        if (hit & PAD_DOWN) sys_sel = menu_move(sys_sel, 2, 1);
         if (back) set_mode(M_BAR);
         if (ok && sys_sel == 1) { confirm_sel = 1; mode = M_SYS_CONFIRM; }
         break;
@@ -787,7 +785,7 @@ int menu_update(unsigned short pressed, unsigned short held, float dt)
         return 0;
     }
     ui_set_pos(pos_keep);
-    const u16 hit = repeat(pressed, held, dt);
+    const u16 hit = menu_repeat(pressed, held, dt);
     if (mode == M_CLOSED) {
         if (pressed & PAD_START) {
             bar_sel = 0;
@@ -809,29 +807,26 @@ int menu_update(unsigned short pressed, unsigned short held, float dt)
     else
         menu_input(hit);
     prefetch();
-    with_on = mode == M_PICK && pick_n && chrstat_preview(EQ_CELLS[eq_sel].slot, pick_inv[pick_sel], &with);
+    menu_with = mode == M_PICK && pick_n && chrstat_preview(EQ_CELLS[eq_sel].slot, pick_inv[pick_sel], &with) ? &with : NULL;
     return 1;
 }
 
 /* ---- drawing ---- */
 
-/* template dialog `tpl` (e.g. a cursor) centred on node `at` */
-static void show(int root, const char *path, int on)
+void menu_show(int root, const char *path, int on)
 {
     drb_show(root >= 0 ? drb_find(root, path) : node_of(path), on);
 }
 
-/* a list's DRB "scrollbar" sprite is the whole track; DSR draws it as a thumb sized and placed by the rows shown, and
- * not at all when every row fits (reference capture 2026-11-03: I01 a short thumb at the top, F04 none). Call
- * scroll_hide before the list's drb_draw, scroll_draw after. Thumb at least 4 px (ASSUMED) */
-static int scroll_hide(int parent)
+/* the thumb: reference capture 2026-11-03, I01 a short one at the top, F04 none. At least 4 px (ASSUMED) */
+int menu_scroll_hide(int parent)
 {
     int sb = drb_child(parent, "scrollbar");
     drb_show(sb, 0);
     return sb;
 }
 
-static void scroll_draw(int sb, int top, int shown, int n, int alpha)
+void menu_scroll_draw(int sb, int top, int shown, int n, int alpha)
 {
     const DrbNode *t = drb_node(sb);
     if (!t || n <= shown)
@@ -840,16 +835,16 @@ static void scroll_draw(int sb, int top, int shown, int n, int alpha)
     drb_draw_at(sb, t->x0, t->y0 + (h - th) * top / (n - shown), t->x1 - t->x0, th, alpha);
 }
 
-/* A box in the middle of the screen: R03-02 a question, R03-03 how many (n > 0), both OK / CANCEL. DSR has the 1280 x
- * 720 layout's box centred in its window */
-static void draw_box(const char *text, int n)
+/* R03-02 a question, R03-03 how many, both OK / CANCEL, R03-01 a message. DSR has the 1280 x 720 layout's box centred in
+ * its window */
+void menu_box(const char *text, int n, int sel)
 {
-    const int f = node_of(n ? "R03-03" : "R03-02");
+    const int f = node_of(n ? "R03-03" : sel < 0 ? "R03-01" : "R03-02");
     const DrbNode *bg = drb_node(drb_child(f, "R03_bg"));
     if (!bg)
         return;
     const float dx = 320 - (bg->x0 + bg->x1) / 2.0f, dy = 224 - (bg->y0 + bg->y1) / 2.0f;
-    drb_place(drb_child(f, "cursor"), drb_child(f, confirm_sel ? "cursor_button0_1" : "cursor_button0_0"));
+    drb_place(drb_child(f, "cursor"), drb_child(f, sel > 0 ? "cursor_button0_1" : "cursor_button0_0"));
     drb_draw(f, dx, dy, 0x80, NULL, 0);
     drb_text(drb_child(f, "text_message"), dx, dy, text, 0x80);
     drb_text(drb_child(f, "text_button0_0"), dx, dy, "OK", 0x80);      /* Menu_general_text 3000 / 3001 */
@@ -860,11 +855,55 @@ static void draw_box(const char *text, int n)
     }
 }
 
-static void icon_at(u32 id, int node)
+/* ---- the one-line box: menu.drb R03-22 (YES / NO) or R03-21 (OK) over the bottom of the screen, as wide as its text
+ * needs (live DSR) ---- */
+#define ASK_Y (562 * 448 / 720.0f)
+#define SAY_Y (442 * 448 / 720.0f)
+static float box_x, box_y, box_k;
+static int box_a;
+
+static void piece(int node, int at)
+{
+    const DrbNode *n = drb_node(at);
+    if (n && node >= 0)
+        drb_draw_at(node, box_x + n->x0 * box_k, box_y + n->y0, (n->x1 - n->x0) * box_k, n->y1 - n->y0, box_a);
+}
+
+static void centred(int at, const char *s)
+{
+    const DrbNode *n = drb_node(at);
+    if (n)
+        hud_text_ex(box_x + (n->x0 + n->x1) * box_k / 2 - hud_text_width(s) / 2,
+                    box_y + (n->y0 + n->y1 - hud_line_height()) / 2.0f, s, 0x80, 0x80, 0x80, box_a, 0, 1, 1);
+}
+
+void menu_line_box(const char *text, int sel, int alpha)
+{
+    const int f = node_of(sel < 0 ? "R03-21" : "R03-22");
+    const int bg = drb_child(f, "R03_BG_0"), msg = drb_child(f, "text_message"), lines = drb_child(f, "R03_note_line");
+    const DrbNode *b = drb_node(bg), *m = drb_node(msg);
+    if (f < 0 || !b || !m)
+        return;
+    const float need = hud_text_width(text) / (m->x1 - m->x0);
+    box_k = need > 1 ? need : 1, box_a = alpha;
+    box_x = 320 - (b->x0 + b->x1) * box_k / 2, box_y = sel < 0 ? SAY_Y : ASK_Y;
+    piece(bg, bg);
+    if (drb_node(lines) && drb_node(lines)->type == DRB_SPRITE)
+        piece(lines, lines);
+    for (int k = lines + 1; lines >= 0 && k < drb_node(lines)->end; k++)
+        piece(k, k);
+    piece(drb_child(f, "cursor_ink_0_0"), drb_child(f, sel > 0 ? "cursor_button0_1" : "cursor_button0_0"));
+    centred(msg, text);
+    centred(drb_child(f, "text_button0_0"), sel < 0 ? "OK" : "YES");  /* Menu_general_text 3000, 3002, 3003 */
+    if (sel >= 0)
+        centred(drb_child(f, "text_button0_1"), "NO");
+}
+
+void menu_icon_at(u32 id, int node)
 {
     const DrbNode *n = drb_node(node);
     if (n)
-        drb_icon(shown(id), n->x0, n->y0, n->x1 - n->x0, n->y1 - n->y0, 0x80);
+        drb_icon(menu_shown(id), n->x0, n->y0, n->x1 - n->x0, n->y1 - n->y0, 0x80);
 }
 
 static void draw_bar(void)
@@ -873,9 +912,9 @@ static void draw_bar(void)
     static const char *const ch[BAR_N] = {"changeover_0", "changeover_1", "changeover_2", "changeover_3"};
     int r00 = drb_find(root, "R00-00");
     for (int k = 0; k < BAR_N; k++)
-        show(r00, ch[k], k == bar_sel);
-    show(r00, "plate_black", 0);
-    drb_draw(root, 0, 0, fade_a, tag_text, 0);
+        menu_show(r00, ch[k], k == bar_sel);
+    menu_show(r00, "plate_black", 0);
+    drb_draw(root, 0, 0, fade_a, menu_tag_text, 0);
     int help = drb_child(drb_find(root, "R04-02"), "text_help0");
     if (help >= 0)
         drb_text(help, 0, 0, bar_help[bar_sel], fade_a);
@@ -891,10 +930,15 @@ static void shared_parts(void)
         snprintf(nm, sizeof nm, "Start_icon_%d", k);
         drb_show(drb_child(root, nm), 0);
     }
-    const int slots = attunement(), col = drb_child(root, "R02-00");
+    menu_slot_rings(drb_child(root, "R02-00"), attunement());
+}
+
+void menu_slot_rings(int col, int n)
+{
+    char nm[20];
     for (int k = 0; k < 12; k++) {
         snprintf(nm, sizeof nm, "icon_frame0_%d", k);
-        drb_show(drb_child(col, nm), k < slots);
+        drb_show(drb_child(col, nm), k < n);
         snprintf(nm, sizeof nm, "icon_plate_0_%d", k);
         drb_show(drb_child(col, nm), 0);  /* (a plate comes with a spell: none can be attuned yet) */
     }
@@ -907,18 +951,18 @@ static void status_pages(int root)
 {
     static const char *const pg[3] = {"R02-03", "R02-04", "R02-00"};
     for (int k = 0; k < 3; k++)
-        show(root, pg[k], k == status_page);
+        menu_show(root, pg[k], k == status_page);
 }
 
 /* A slot's or row's picture: plate, icon, count and its line, the red seal of what is worn */
-static void item_button(int b, int i, int seal)
+void menu_item_button(int b, int i, int seal)
 {
     const u32 id = i >= 0 ? prog.inv[i].id : 0;
     if (!id)
         return;
     itempage_item(id, prog.inv[i].wear, PAGE_LIST);
     drb_draw(drb_child(b, "icon_plate_0"), 0, 0, 0x80, NULL, 0);
-    icon_at(id, drb_child(b, "icon"));
+    menu_icon_at(id, drb_child(b, "icon"));
     const int tn = drb_child(b, "text_number");
     const char *c = drb_node(tn) ? itempage_text(drb_node(tn)->hash) : NULL;
     if (c) {
@@ -947,24 +991,30 @@ static const char *const panels[] = {"data_simple_item", "data_simple_arms", "da
                                      "data_simple_magic", "data_add_effect"};
 static void page_item(int i, int pg)
 {
-    itempage_item(shown(prog.inv[i].id), prog.inv[i].wear, pg);
+    itempage_item(menu_shown(prog.inv[i].id), prog.inv[i].wear, pg);
     if (mode == M_PICK)
         compare();
 }
 
-static void draw_page(int lst, int i, int pg)
+void menu_pages_hide(int lst)
 {
-    const u32 id = shown(prog.inv[i].id);
+    for (unsigned k = 0; k < sizeof panels / sizeof panels[0]; k++)
+        menu_show(lst, panels[k], 0);
+}
+
+void menu_item_page(int lst, int i, int pg)
+{
+    const u32 id = menu_shown(prog.inv[i].id);
     const int tab = item_tab(id), set = itempage_set(id);
     const int pn = drb_child(lst, panels[pg == PAGE_TEXT ? 0 : tab == TAB_WEAPON ? 1 : tab == TAB_ARMOR ? 2 : tab == TAB_AMMO ? 3 : 4]);
     page_item(i, pg);
     if (pg == PAGE_STATS && tab == TAB_WEAPON) {
         static const char *const ic[5] = {"icon_attack_p", "icon_attack_m", "icon_attack_f", "icon_attack_t", "icon_attack_fatal"};
         for (int k = 0; k < 5; k++)
-            show(pn, ic[k], set == SET_NORMAL);
-        show(pn, "iconset_Bow", set == SET_BOW), show(pn, "iconset_catalyst", set == SET_CAST);
+            menu_show(pn, ic[k], set == SET_NORMAL);
+        menu_show(pn, "iconset_Bow", set == SET_BOW), menu_show(pn, "iconset_catalyst", set == SET_CAST);
     }
-    drb_draw(pn, 0, 0, 0x80, tag_text, 0);
+    drb_draw(pn, 0, 0, 0x80, menu_tag_text, 0);
     if (pg != PAGE_TEXT && tab != TAB_SPELL)
         return;
     const char *s = item_text(id);
@@ -979,7 +1029,7 @@ static void draw_page(int lst, int i, int pg)
 }
 
 /* one list row (list<r> of a data_list): the variant that fits the item kind */
-static void list_row(int list, int i, int out)  /* out: greyed out */
+void menu_list_row(int list, int i, int out)  /* out: greyed out */
 {
     const u32 id = prog.inv[i].id;
     static const char *const kinds[] = {"list_item", "list_arms", "list_armor", "list_arrow", "list_magic"};
@@ -992,8 +1042,8 @@ static void list_row(int list, int i, int out)  /* out: greyed out */
     for (int k = 0; k < 5; k++)
         drb_show(drb_child(list, kinds[k]), k == want);
     drb_show(drb_child(list, "grayout"), out);
-    itempage_item(shown(id), prog.inv[i].wear, PAGE_LIST);
-    drb_draw(list, 0, 0, 0x80, tag_text, 0);
+    itempage_item(menu_shown(id), prog.inv[i].wear, PAGE_LIST);
+    drb_draw(list, 0, 0, 0x80, menu_tag_text, 0);
 }
 
 static void draw_equip(void)
@@ -1004,29 +1054,29 @@ static void draw_equip(void)
     for (int k = 3; k <= 7; k++) {
         char nm[8];
         snprintf(nm, sizeof nm, "I02-0%d", k);
-        show(root, nm, 0);
+        menu_show(root, nm, 0);
     }
     const int on_grid = mode == M_EQUIP || (mode == M_BREAK && break_from == M_EQUIP);
     drb_show(grid, on_grid);
     for (int i = 0; i < EQ_N; i++)
-        show(grid, EQ_CELLS[i].button, 0);  /* (item_button) */
+        menu_show(grid, EQ_CELLS[i].button, 0);  /* (item_button) */
     drb_show(pick, 0);
     drb_place(drb_child(grid, "cursor"), drb_child(grid, EQ_CELLS[eq_sel].cell));
     itempage_item(0, 0, 0);
-    drb_draw(root, 0, 0, 0x80, tag_text, 0);
+    drb_draw(root, 0, 0, 0x80, menu_tag_text, 0);
     if (on_grid) {
         for (int i = 0; i < EQ_N; i++)
-            item_button(drb_child(grid, EQ_CELLS[i].button), equip_entry(EQ_CELLS[i].slot), 0);
+            menu_item_button(drb_child(grid, EQ_CELLS[i].button), equip_entry(EQ_CELLS[i].slot), 0);
         char nb[64];
         const int slot = EQ_CELLS[eq_sel].slot;
-        const u32 id = equip_item(slot) ? shown(equip_item(slot)) : slot <= EQ_WEP_R2 ? ITEM_WEAPON | ITEM_FISTS :
+        const u32 id = equip_item(slot) ? menu_shown(equip_item(slot)) : slot <= EQ_WEP_R2 ? ITEM_WEAPON | ITEM_FISTS :
                        slot >= EQ_HELM && slot <= EQ_LEG ? ITEM_PROTECTOR | (ITEM_BARE + 1000 * (slot - EQ_HELM)) : 0;
         drb_text(drb_child(grid, "text_category"), 0, 0, slot_name(slot), 0x80);
         drb_text(drb_child(grid, "text_item-name"), 0, 0, id ? item_name(id, nb, sizeof nb) : "", 0x80);
     } else {  /* M_PICK: the pick list in I02-02's rows */
         drb_show(pick, 1);
         int dl = drb_child(pick, "data_list");
-        show(pick, "sort_cursor", 0), show(pick, "sort_list_cursor", 0);
+        menu_show(pick, "sort_cursor", 0), menu_show(pick, "sort_list_cursor", 0);
         char cn[16];
         snprintf(cn, sizeof cn, "cursor%d_0", pick_sel - pick_top);
         drb_place(drb_child(pick, "cursor"), pick_n ? drb_child(pick, cn) : -1);
@@ -1034,23 +1084,22 @@ static void draw_equip(void)
         /* the row's text cursor, on a page only the icon's. The template sits at row 0's place in DSR */
         snprintf(cn, sizeof cn, "list_cursor%d_0", pick_sel - pick_top);
         drb_place(drb_child(pick, "list_cursor"), pick_n && !pg ? drb_child(pick, cn) : -1);
-        for (int k = 0; k < 6; k++)  /* they share the list's place: DSR shows one or the other */
-            show(pick, panels[k], 0);
+        menu_pages_hide(pick);  /* they share the list's place: DSR shows one or the other */
         for (int r = 0; r < 5; r++) {  /* rows drawn one by one below (list_row), empty ones not at all */
             char nm[12];
             snprintf(nm, sizeof nm, "list%d", r);
             drb_show(drb_child(dl, nm), 0);
             snprintf(nm, sizeof nm, "button%d_0", r);
-            show(pick, nm, 0);
+            menu_show(pick, nm, 0);
         }
         for (int t = 0; t < 5; t++) {
             char nm[12];
             snprintf(nm, sizeof nm, "data_tab_%d", t);
-            show(pick, nm, 0);
+            menu_show(pick, nm, 0);
         }
-        int sb = scroll_hide(pick);
-        drb_draw(pick, 0, 0, 0x80, tag_text, 0);
-        scroll_draw(sb, pick_top, 5, pick_n, 0x80);
+        int sb = menu_scroll_hide(pick);
+        drb_draw(pick, 0, 0, 0x80, menu_tag_text, 0);
+        menu_scroll_draw(sb, pick_top, 5, pick_n, 0x80);
         for (int r = 0; r < 5; r++) {
             char nm[12];
             snprintf(nm, sizeof nm, "list%d", r);
@@ -1061,14 +1110,14 @@ static void draw_equip(void)
             if (k >= pick_n || ln < 0)
                 continue;
             if (!pg)
-                list_row(ln, pick_inv[k], 0);
-            item_button(bn, pick_inv[k], 1);
+                menu_list_row(ln, pick_inv[k], 0);
+            menu_item_button(bn, pick_inv[k], 1);
         }
         if (pg)
-            draw_page(pick, pick_inv[pick_sel], pg);
+            menu_item_page(pick, pick_inv[pick_sel], pg);
     }
     if (mode == M_BREAK)
-        draw_box("This ring breaks when removed.\nOK to unequip this ring?", 0);  /* Dialogue_ 12040, 12041 */
+        menu_box("This ring breaks when removed.\nOK to unequip this ring?", 0, confirm_sel);  /* Dialogue_ 12040, 12041 */
 }
 
 static void draw_inventory(void)
@@ -1079,18 +1128,18 @@ static void draw_inventory(void)
     for (int k = 4; k <= 9; k++) {
         char nm[8];
         snprintf(nm, sizeof nm, "I01-0%d", k);
-        show(root, nm, 0);
+        menu_show(root, nm, 0);
     }
-    show(root, "I01-01", 0);
-    show(lst, "repository_tab_select", 0), show(lst, "repair_tab_select", 0), show(lst, "I01_arrow_test", 0);
+    menu_show(root, "I01-01", 0);
+    menu_show(lst, "repository_tab_select", 0), menu_show(lst, "repair_tab_select", 0), menu_show(lst, "I01_arrow_test", 0);
     int tabs = drb_child(lst, "tab_select");
     const int moving = mode == M_MOVE || mode == M_PLACE;  /* Change Order: the tabs are out of reach, dimmed */
     for (int t = 0; t < TAB_COUNT; t++) {
         char nm[20];
         snprintf(nm, sizeof nm, "tab_changeover_%d", t);
-        show(tabs, nm, t == inv_tab);
+        menu_show(tabs, nm, t == inv_tab);
         snprintf(nm, sizeof nm, "blackout0_%d", t);
-        show(tabs, nm, moving);
+        menu_show(tabs, nm, moving);
     }
     int dl = drb_child(lst, "data_list");
     for (int r = 0; r < 4; r++) {
@@ -1100,8 +1149,7 @@ static void draw_inventory(void)
         snprintf(nm, sizeof nm, "button%d_0", r);
         drb_show(drb_child(lst, nm), 0);
     }
-    for (int k = 0; k < 6; k++)
-        show(lst, panels[k], 0);
+    menu_pages_hide(lst);
     const int pg = inv_n ? page_now(inv_tab) : PAGE_LIST;
     char tc[20];
     snprintf(tc, sizeof tc, "tab_cursor0_%d", inv_tab);
@@ -1111,40 +1159,40 @@ static void draw_inventory(void)
     snprintf(tc, sizeof tc, "list_cursor%d_0", inv_sel - inv_top);
     drb_place(drb_child(lst, "list_cursor"), inv_n && !pg ? drb_child(lst, tc) : -1);
     itempage_item(0, 0, 0);  /* item texts only in the rows drawn below, not in stray template elements */
-    int sb = scroll_hide(lst);
-    drb_draw(root, 0, 0, 0x80, tag_text, 0);
-    scroll_draw(sb, inv_top, 4, inv_n, 0x80);
+    int sb = menu_scroll_hide(lst);
+    drb_draw(root, 0, 0, 0x80, menu_tag_text, 0);
+    menu_scroll_draw(sb, inv_top, 4, inv_n, 0x80);
     const int hk = drb_find(node_of("C07"), "C07-00");  /* I01 has no help line or key guide of its own */
-    drb_text(drb_child(hk, "text_help"), 0, 0, tag_text(-1, "lineHelp", 0), 0x80);
-    drb_text(drb_child(hk, "text_key-guide"), 0, 0, tag_text(-1, "keyGuide", 0), 0x80);
+    drb_text(drb_child(hk, "text_help"), 0, 0, menu_tag_text(-1, "lineHelp", 0), 0x80);
+    drb_text(drb_child(hk, "text_key-guide"), 0, 0, menu_tag_text(-1, "keyGuide", 0), 0x80);
     for (int r = 0; r < 4; r++) {
         int k = inv_top + r;
         if (k >= inv_n)
             break;
         char nm[12];
         snprintf(nm, sizeof nm, "button%d_0", r);
-        item_button(drb_child(lst, nm), inv_list[k], 1);
+        menu_item_button(drb_child(lst, nm), inv_list[k], 1);
         snprintf(nm, sizeof nm, "list%d", r);
         if (!pg)
-            list_row(drb_child(dl, nm), inv_list[k], mode == M_PLACE && k != move_from && k != inv_sel);  /* (live DSR) */
+            menu_list_row(drb_child(dl, nm), inv_list[k], mode == M_PLACE && k != move_from && k != inv_sel);  /* (live DSR) */
     }
     if (pg)
-        draw_page(lst, inv_list[inv_sel], pg);
+        menu_item_page(lst, inv_list[inv_sel], pg);
     if (mode == M_POPUP) {
         int pop = drb_find(root, "I01-01");
         if (pop < 0)
             pop = node_of("I01-01");
-        show(pop, "grayout_drop00", !opt_open(OPT_USE)), show(pop, "grayout_drop01", !opt_open(OPT_DROP));
+        menu_show(pop, "grayout_drop00", !opt_open(OPT_USE)), menu_show(pop, "grayout_drop01", !opt_open(OPT_DROP));
         char nm[12];
         snprintf(nm, sizeof nm, "cursor%d_0", popup_sel);
         drb_place(drb_child(pop, "cursor"), drb_child(pop, nm));
-        drb_draw(pop, 0, 0, 0x80, tag_text, 0);
+        drb_draw(pop, 0, 0, 0x80, menu_tag_text, 0);
     }
     /* Dialogue_ 11000 .. 11003 */
     if (mode == M_QTY)
-        draw_box(popup_sel == OPT_USE ? "Use item.\nSpecify quantity." : "Drop item.\nSpecify quantity.", qty);
+        menu_box(popup_sel == OPT_USE ? "Use item.\nSpecify quantity." : "Drop item.\nSpecify quantity.", qty, confirm_sel);
     else if (mode == M_CONFIRM)
-        draw_box(popup_sel == OPT_DROP ? "Drop item" : "Reset item order?", 0);
+        menu_box(popup_sel == OPT_DROP ? "Drop item" : "Reset item order?", 0, confirm_sel);
 }
 
 /* Status: DSR's R02 screen (reference capture 2026-11-03: title "Status", the three R02 columns side by side in
@@ -1153,8 +1201,8 @@ static void draw_inventory(void)
 static void draw_status(void)
 {
     int root = node_of("R02");
-    show(root, "T02-00", 0), show(root, "T02-03", 0);  /* character creation pieces */
-    drb_draw(root, 0, 0, 0x80, tag_text, 0);
+    menu_show(root, "T02-00", 0), menu_show(root, "T02-03", 0);  /* character creation pieces */
+    drb_draw(root, 0, 0, 0x80, menu_tag_text, 0);
 }
 
 /* System: DSR's I06 screen (reference capture 2026-11-03: the wide parchment titled "System" over the top of the
@@ -1164,22 +1212,22 @@ static void draw_system(void)
 {
     int root = node_of("I06");
     int lst = drb_find(root, "I06-00");
-    show(root, "BG_dim", 0), show(root, "BG", 0), show(root, "BG_2", 0);
+    menu_show(root, "BG_dim", 0), menu_show(root, "BG", 0), menu_show(root, "BG_2", 0);
     for (int k = 2; k <= 5; k++) {
         char nm[12];
         snprintf(nm, sizeof nm, "button%d_0", k);
-        show(lst, nm, 0);
+        menu_show(lst, nm, 0);
     }
-    show(lst, "grayout_loadgame2", 0), show(lst, "grayout_loadgame3", 0);
-    show(lst, "text_key-guide", 0), show(lst, "text_key-guide_2", 0);
+    menu_show(lst, "grayout_loadgame2", 0), menu_show(lst, "grayout_loadgame3", 0);
+    menu_show(lst, "text_key-guide", 0), menu_show(lst, "text_key-guide_2", 0);
     char nm[12];
     snprintf(nm, sizeof nm, "button%d_0", sys_sel);
     drb_place(drb_child(lst, "cursor"), drb_child(lst, nm));
-    drb_draw(root, 0, 0, 0x80, tag_text, 0);
+    drb_draw(root, 0, 0, 0x80, menu_tag_text, 0);
     drb_text(drb_child(lst, "button0_0"), 0, 0, "Options", 0x80);   /* Ingame_menu 115000 */
     drb_text(drb_child(lst, "button1_0"), 0, 0, "Quit Game", 0x80); /* Ingame_menu 115002 */
     if (mode == M_SYS_CONFIRM)
-        draw_box("Are you sure you want to save the game\nand return to Title Menu?", 0);
+        menu_box("Are you sure you want to save the game\nand return to Title Menu?", 0, confirm_sel);
 }
 
 void menu_draw(const Player *p)
@@ -1243,7 +1291,7 @@ void menu_test_cmd(const char *cmd)
         const int item = !strncmp(name, "text_", 5);
         if (item && i >= 0)
             page_item(i, page_now(item_tab(prog.inv[i].id)));
-        const char *s = item ? i >= 0 ? itempage_text(hash(name)) : NULL : tag_text(-1, name, 0);
+        const char *s = item ? i >= 0 ? itempage_text(menu_hash(name)) : NULL : menu_tag_text(-1, name, 0);
         char got[64];
         snprintf(got, sizeof got, "%s%s", s && *s == HUD_S_BLUE[0] ? "b:" : s && *s == HUD_S_RED[0] ? "r:" : "",
                  s ? s + (*s == HUD_S_BLUE[0] || *s == HUD_S_RED[0]) : "-");

@@ -26,17 +26,21 @@ typedef struct {
     u32 nodes, roots, strings, sprites, grads;  /* grads: GouraudRect corners, 16 B each (hud_gradient order) */
     u16 aw, ah;                                 /* its own texture, 0 none */
 } ScrHeader;  /* SHDR v2 */
-typedef struct { u16 u, v, w, h, tex, pad; } ScrSprite;  /* SPRT v2: 1/16 texels; tex 0 the bar's or its own, 1 the shared art */
+typedef struct { u16 u, v, w, h, tex, pad; } ScrSprite;  /* SPRT v2: 1/16 texels; tex 0 its group's first screen's, 1 the shared art */
 
 DrbStats drb_stats;
 
 static float ui_pos[3];
 
-/* The files: one screen after the other for the Start menu, the art its screens share, the item get dialog. The bar's
- * is read once and kept (36 KB: the bar shows in the frame Start is pressed), the others while the menu is open, read
- * behind the bar so that a choice on it shows at once. */
-enum { S_BAR, S_ART, S_INV, S_EQUIP, S_STATUS, S_SYSTEM, S_DIALOG, S_N };
-static const char *const s_name[S_N] = {"R00", "art", "I01", "I02", "R02", "I06", "F25"};
+/* The files, in groups that open on their first screen: the Start menu's on the bar, the bonfire's on its list, the item
+ * get dialog. A first screen has the small texture; the art the others share and their layouts are read behind it, so
+ * that a choice on it shows at once, and given back when the menu closes. The bar's file is read once and kept (36 KB: it
+ * shows in the frame Start is pressed), the list's while a bonfire is in reach (drb_near). */
+enum { S_BAR, S_ART, S_INV, S_EQUIP, S_STATUS, S_SYSTEM, S_LIST, S_ARTB, S_LEVEL, S_FORGE, S_REPAIR, S_DIALOG, S_N };
+static const char *const s_name[S_N] = {"R00", "art", "I01", "I02", "R02", "I06", "F04", "artb", "C01", "S02", "S01", "F25"};
+#define FIRST(k) ((k) < S_LIST ? S_BAR : (k) < S_DIALOG ? S_LIST : S_DIALOG)
+#define IS_ART(k) ((k) == S_ART || (k) == S_ARTB)
+static int near_;         /* drb_near */
 typedef struct {
     int st;               /* 0 not here, 1 loading, 2 here, -1 failed */
     unsigned char *file;
@@ -66,8 +70,8 @@ static u8 *vstamp;         /* frame (low byte) that value was last drawn */
 static struct { int node; float tx, ty, ax, ay, kx, ky; } place[MAX_PLACE];  /* template origin -> target box */
 static int nplace;
 
-/* VRAM lent by the map, from its end down: the bar's (or the dialog's) texture, both textures' colours, the icon sheet
- * and its colours, the shared art. The bar borrows only the first two (the whole world shows around it); a screen
+/* VRAM lent by the map, from its end down: the first screen's texture, both textures' colours, the icon sheet
+ * and its colours, the shared art. A first screen borrows only those two (the whole world shows around it); another
  * borrows down to what it needs and the menu keeps that until it closes. */
 #define TEX0_BYTES (32 * 1024)
 #define ART_BYTES (224 * 1024)
@@ -75,7 +79,7 @@ static int nplace;
 #define V_ICONS (V_BAR + SHEET_BYTES + ITEM_CELLS * 256)
 #define V_ALL (V_ICONS + ART_BYTES)
 static int lent;           /* bytes borrowed */
-static GSTEXTURE tex[2];   /* the bar's / the dialog's, the shared art; Vram 0: not uploaded */
+static GSTEXTURE tex[2];   /* the first screen's, the shared art; Vram 0: not uploaded */
 
 static GSTEXTURE sheet_t;
 static u32 clut_vram;
@@ -173,15 +177,16 @@ static void tables(int k)
 /* the next file to read: what the open screen waits for, then what the others will need; -1 none */
 static int file_next(void)
 {
-    static const u8 order[] = {S_BAR, S_ART, S_INV, S_EQUIP, S_STATUS, S_SYSTEM};
-    if (cur > 0 && !scr[cur].st)
-        return cur;
-    if (cur == S_DIALOG)
+    if (cur >= 0) {
+        const int g = FIRST(cur);
+        if (!scr[cur].st)
+            return cur;
+        for (int k = g; k < S_N && FIRST(k) == g; k++)
+            if (!scr[k].st && !(IS_ART(k) && tex[1].Vram))
+                return k;
         return -1;
-    for (unsigned i = 0; i < (cur < 0 ? 1 : sizeof order); i++)
-        if (!scr[order[i]].st && !(order[i] == S_ART && tex[1].Vram))
-            return order[i];
-    return -1;
+    }
+    return !scr[S_BAR].st ? S_BAR : near_ && !scr[S_LIST].st ? S_LIST : -1;
 }
 
 static void files_step(void)
@@ -206,7 +211,7 @@ static void files_step(void)
     loading = -1;
     if (r > 0) {
         f->file = job.out, f->size = job.raw, f->st = 2;
-        if (k == S_ART)
+        if (IS_ART(k))
             return;
         ChunkFile c;
         const ScrHeader *h = chunk_open(&c, f->file, f->size, CHUNK_ID('S', 'C', 'R', 'N'), s_name[k]) ?
@@ -226,7 +231,7 @@ void drb_open(const char *name)
     int k = S_N - 1;
     while (k > 0 && strcmp(s_name[k], name))
         k--;
-    if (cur >= 0 && (k == S_DIALOG) != (cur == S_DIALOG))
+    if (cur >= 0 && FIRST(k) != FIRST(cur))
         drb_close();
     cur = k, state = 1, hdr = 0;
     asked = frame + 1;
@@ -239,13 +244,20 @@ void drb_close(void)
         printf("drb: closed; icons not there when drawn: %d (one a frame each)\n", drb_stats.icon_misses);
     drb_stats.icon_misses = 0;
     for (int k = 0; k < S_N; k++)
-        if (k != S_BAR)
+        if (k != S_BAR && !(k == S_LIST && near_))
             file_free(k);
     tc_unpin();
     lent = 0, tex[0].Vram = tex[1].Vram = 0;
     drb_stats.vram_kb = 0;
     nplace = 0, hdr = 0;
     cur = -1, state = 0;
+}
+
+void drb_near(int on)
+{
+    near_ = on;
+    if (!on && scr[S_LIST].st && (cur < 0 || FIRST(cur) != S_LIST))
+        file_free(S_LIST);
 }
 
 int drb_ready(void) { return state == 3; }
@@ -355,7 +367,7 @@ static int tex_up(int t, int k, unsigned id, u32 vram, int most, u32 clut)
     unsigned ncl, npx;
     if (!chunk_open(&f, scr[k].file, scr[k].size, id, s_name[k]))
         return 0;
-    const u16 *wh = k == S_ART ? chunk_get(&f, CHUNK_ID('A', 'H', 'D', 'R'), 1, NULL) : &hdr->aw;
+    const u16 *wh = IS_ART(k) ? chunk_get(&f, CHUNK_ID('A', 'H', 'D', 'R'), 1, NULL) : &hdr->aw;
     const unsigned char *cl = chunk_get(&f, CHUNK_ID('C', 'L', 'U', 'T'), 1, &ncl);
     const unsigned char *px = chunk_get(&f, CHUNK_ID('P', 'I', 'X', 'L'), 1, &npx);
     if (!wh || !cl || !px || ncl < 1024 || npx < (unsigned)wh[0] * wh[1] || wh[0] * wh[1] > most)
@@ -373,11 +385,10 @@ static int tex_up(int t, int k, unsigned id, u32 vram, int most, u32 clut)
 /* What the open screen draws with, once its files are here: VRAM from the map, the textures, its tables. 1 ready */
 static int screen_setup(void)
 {
-    const int art = cur != S_BAR && cur != S_DIALOG;
-    const int base_k = cur == S_DIALOG ? S_DIALOG : S_BAR;  /* the file texture 0 is in */
-    if (scr[cur].st < 0 || scr[base_k].st < 0 || (art && scr[S_ART].st < 0))
+    const int base_k = FIRST(cur), art = cur == base_k ? 0 : base_k + 1;  /* the files of texture 0 and 1 */
+    if (scr[cur].st < 0 || scr[base_k].st < 0 || (art && scr[art].st < 0))
         return fail("load failed");
-    if (scr[cur].st != 2 || scr[base_k].st != 2 || (art && !tex[1].Vram && scr[S_ART].st != 2))
+    if (scr[cur].st != 2 || scr[base_k].st != 2 || (art && !tex[1].Vram && scr[art].st != 2))
         return 0;
     const int need = art ? V_ALL : cur == S_DIALOG ? V_ICONS : V_BAR;
     if (need > lent) {
@@ -398,9 +409,9 @@ static int screen_setup(void)
         if (!tex[0].Vram && (!hdr || !tex_up(0, base_k, CHUNK_ID('S', 'C', 'R', 'N'), end - TEX0_BYTES, TEX0_BYTES, end - V_BAR)))
             return fail("bad screen file");
         if (art) {
-            if (!tex_up(1, S_ART, CHUNK_ID('S', 'A', 'R', 'T'), end - V_ALL, ART_BYTES, end - V_BAR + 1024))
+            if (!tex_up(1, art, CHUNK_ID('S', 'A', 'R', 'T'), end - V_ALL, ART_BYTES, end - V_BAR + 1024))
                 return fail("bad art file");
-            file_free(S_ART);  /* in VRAM until the menu closes */
+            file_free(art);  /* in VRAM until the menu closes */
         }
         lent = need;
         drb_stats.vram_kb = lent >> 10;

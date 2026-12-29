@@ -307,6 +307,22 @@ void equip_check(void)
     }
 }
 
+void inv_repair(int i) { prog.inv[i].wear = 0, changes++; }
+
+void inv_reinforce(int i)
+{
+    int e[EQ_SLOTS];
+    for (int k = 0; k < EQ_SLOTS; k++)
+        e[k] = equip_entry(k);
+    prog.inv[i].id++;  /* (it keeps its place in the lists: live DSR) */
+    inv_repair(i);
+    for (int k = 0; k < EQ_SLOTS; k++) {  /* the others of its kind stay where they were */
+        prog.equip_inv[k] = e[k] + 1;
+        if (e[k] == i)
+            prog.equip[k]++;
+    }
+}
+
 int inv_worn(int i)
 {
     for (int k = 0; k < EQ_SLOTS; k++)

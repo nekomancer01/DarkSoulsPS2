@@ -587,6 +587,6 @@ void hud_draw(const Player *p, float dt)
         hud_sprite(e->sprite, cx + (e->x - cx) * s, cy + (e->y - cy) * s, e->w * s, e->h * s, 0x80, 0x80, 0x80,
                    (int)(0x80 * powf(ta, 1 / 2.2f)));
     }
-    bonfire_hud(dt);  /* rest menu, dialogs, BONFIRE LIT (src/bonfire.c) */
+    bonfire_hud(dt);  /* BONFIRE LIT, HUMANITY RESTORED (src/bonfire.c) */
     hud_end();
 }

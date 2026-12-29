@@ -138,4 +138,10 @@ static inline void c44_from_qt(const float *q, const float *t, float (*c)[4])
  * mode on the EE (vmath.c); the C version is the host build's. */
 void c44_mul_skin(float (*o)[4], const float (*a)[4], const float (*b)[4], const float *l);
 
+/* a x b, a / b (b > 0) and a - b (a > b) for a, b >= 0, rounded to the nearest single as on the PC. The EE's own are cut
+ * off, and a whole number shown in a menu is then one short: 80 x 1.3 = 104. Slow (integers); not for the simulation. */
+float near_mul(float a, float b);
+float near_div(float a, float b);
+float near_sub(float a, float b);
+
 #endif
