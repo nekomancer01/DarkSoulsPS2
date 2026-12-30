@@ -1,0 +1,74 @@
+# Attune Magic against what DSR does (notes/MENUS.md section 13). Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_attune.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+
+wait 3
+flag 719 1
+stat att 14
+stat int 16
+stat fai 12
+spawn -51.8 -60.6 54.2 0
+wait 2
+ev action
+wait 1
+ev bf pick 5
+pad cross
+wait 0.5
+rest box No magic to attune
+pad cross
+wait 0.6
+item 0x4000145A 1  # Homeward: 18 faith
+item 0x400014B4 1  # Force: 12
+item 0x40001518 1  # Seek Guidance
+rest at list 0
+ev bf pick 5
+pad cross
+wait 1.2
+rest at shop 100
+rest says lineHelp Select slots to attune magic
+shot attune
+pad cross
+wait 0.3
+rest says lineHelp Select magic to attune
+rest find 0x400014B4
+rest says uses 21
+shot attune_list
+pad cross
+wait 0.3
+rest at shop 100
+rest says slot0 5300
+pad right
+wait 0.2
+rest at shop 101
+pad cross
+wait 0.2
+pad cross  # (the same one again: nothing)
+wait 0.2
+rest says slot1 0
+rest find 0x4000145A
+pad cross
+wait 0.3
+rest box Insufficient stats to use this magic
+pad cross
+wait 0.2
+rest says slot1 5210
+shot attuned
+pad triangle
+wait 0.3
+shot attune_col
+pad cross
+wait 0.2
+pad square
+wait 0.4
+shot attune_page
+pad circle
+wait 0.2
+pad square
+wait 0.2
+rest says slot1 0
+pad circle
+wait 0.5
+rest at list 0
+pad circle
+end

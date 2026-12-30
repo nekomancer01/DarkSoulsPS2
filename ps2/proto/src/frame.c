@@ -51,6 +51,7 @@ void vu1_hash_frame(int on);  /* vu1.c: the map chain content hash of this frame
 #include "world.h"
 #include "save.h"
 #include "event.h"
+#include "talk.h"
 #include "bonfire.h"
 #include "loading.h"
 #include "sound.h"
@@ -318,7 +319,12 @@ static void phase_input(Frame *f)
     MEM_LEGACY(UI) {
         items_step();
         seated = bonfire_input(pressed, f->prev | test_pad_held(), dt);
-        if (!seated && itemuse_asking())  /* an item's YES / NO: Start does nothing meanwhile */
+        const int talk = seated ? 0 : talk_input(pressed, f->prev | test_pad_held(), dt);
+        if (talk == 2)
+            pressed &= ~PAD_CROSS, event_action_cancel();
+        if (talk == 1)
+            menu = 1;
+        else if (!seated && itemuse_asking())  /* an item's YES / NO: Start does nothing meanwhile */
             itemuse_input(pressed), menu = 1;
         else if (!seated)
             menu = gesture_update(pressed, f->prev | test_pad_held(), dt, pl) ||
@@ -476,6 +482,7 @@ static void phase_sim_b(Frame *f)
         }
         LG_END(events, LG_EVENTS);
         LG_BEGIN(bonfire);
+        MEM_LEGACY(UI) talk_update(pl, dt);
         MEM_LEGACY(EVENT) bonfire_update(pl, dt);  /* bloodstain pickup (src/bonfire.c) */
         LG_END(bonfire, LG_BONFIRE);
     }
@@ -569,6 +576,7 @@ static void phase_emit(Frame *f)
     menu_draw(pl);
     gesture_draw();
     restmenu_draw();
+    talk_draw();
     loading_overlay(frame_det_dt > 0 && f->frozen ? 0 : dt);  /* the fade-in from black after a loading screen */
     mem_legacy_end(mt_ui);
     PROF_DRAW();

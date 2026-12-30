@@ -16,6 +16,7 @@
 #include "restmenu.h"
 #include "model.h"
 #include "pickup.h"
+#include "talk.h"
 #include "progress.h"
 
 PickupStats pickup_stats;
@@ -220,10 +221,10 @@ static void dialog_close(void) { nrows = 0, pickup_stats.dialog_rows = 0; }
 
 static int box_up(void) { return !strcmp(drb_screen(), "F25"); }
 
-/* What Cross can do here, one entry a kind, in DSR's order (live 2026-12-29: the bloodstain first, a chest to open or a
- * lever and a corpse's treasure before a drop however near, a bonfire before a drop too; ASSUMED: where an event's
- * action stands, and an object against the bloodstain, a corpse or a bonfire), then the dialog's OK. The first one
- * shows; Triangle goes round. */
+/* What Cross can do here, one entry a kind, in DSR's order (live 2026-12-29 and 30: the bloodstain first, a chest to open
+ * or a lever and a corpse's treasure before a drop however near, a bonfire or someone to talk to before a drop too;
+ * ASSUMED: where an event's action stands, someone against the others, and an object against the bloodstain, a corpse or a
+ * bonfire), then the dialog's OK. The first one shows; Triangle goes round. */
 static int treasure;       /* the one in reach: 1 a corpse's, 2 a chest's */
 static int chosen, shown, nkinds;  /* Triangle's choice, 0 the first; what the prompt says; of how many */
 static int kinds(int k[ACT_OK])
@@ -243,6 +244,8 @@ static int kinds(int k[ACT_OK])
             k[n++] = ACT_EVENT;
         if (bonfire_prompt())
             k[n++] = ACT_BONFIRE;
+        if (talk_prompt())
+            k[n++] = ACT_TALK;
         if (drop_near(p) >= 0)
             k[n++] = ACT_DROP;
     }
@@ -274,6 +277,7 @@ static const char *act_text(int act)
     case ACT_TREASURE: return hud_string(treasure == 2 ? STR_CHEST : STR_PILLAGE);
     case ACT_EVENT: return hud_help(event_stats.prompt);
     case ACT_BONFIRE: return bonfire_prompt();
+    case ACT_TALK: return talk_prompt();
     case ACT_DROP: return hud_string(STR_PICKUP);
     }
     return "OK";  /* Event_text 10010110 */

@@ -1,0 +1,80 @@
+# Petrus against what DSR does (notes/MENUS.md section 13): what he gives, his list, his wares' order, his gesture and his
+# covenant. Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_people.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+
+wait 3
+humanity 0
+spawn -28.66 -53.0 89.35 2.88
+talk meet 102608
+wait 1
+pickup expect act 6
+shot petrus
+ev action
+wait 0.5
+shot petrus_says
+talk on
+shot petrus_2
+ev action
+wait 1
+talk on
+shot petrus_coin
+pickup expect dialog 1
+triangle  # (Talk comes first, then the Copper Coin's OK: live DSR)
+wait 0.2
+pickup expect act 8
+ev action
+wait 0.5
+pickup expect dialog 0
+pickup expect act 6
+flag 280 1
+souls 10000
+# the third time he asks
+ev action
+wait 1
+talk on
+rest at line 0
+rest ask 1
+rest box What is your decision?
+shot petrus_asks
+pad left
+wait 0.2
+pad cross
+wait 0.5
+talk on
+wait 3.5
+shot petrus_vow
+rest box Join Covenant? (abandons former Covenant)
+pad left
+wait 0.2
+pad cross
+wait 4
+shot petrus_vowed
+rest box Covenant established
+pad cross
+wait 0.5
+talk on
+wait 1
+ev action
+wait 1
+talk on
+wait 0.5
+rest at list 0
+shot petrus_list
+pad cross
+wait 1.2
+rest at shop 0
+rest says item 5020
+shot petrus_shop
+pad circle
+wait 1
+rest at list 0
+rest row 2
+pad cross
+wait 0.6
+shot petrus_gesture
+talk on
+wait 1
+shot petrus_taught
+end

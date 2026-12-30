@@ -5,7 +5,7 @@ the port differs. The sister of `notes/CAMERA.md` and `notes/MOVEMENT.md`. Facts
 decompiled code and no game images. Gaps in the port are listed at the end; each should have a row in
 `notes/TECH_DEBT.md`.
 
-Evidence labels: **LIVE** measured in DSR, offline, 2026-12-28 and 29. **DATA** read from DSR's params, maps or event scripts.
+Evidence labels: **LIVE** measured in DSR, offline, 2026-12-28 to 30. **DATA** read from DSR's params, maps or event scripts.
 **DERIVED** a rule fitted to LIVE results. **OPEN** not known yet.
 
 The code: `src/menu.c` (the Start menu: screens and input), `src/menukit.c` (what every screen is made of: lists, tabs,
@@ -13,8 +13,9 @@ boxes, held buttons), `src/menuval.c` (the character's numbers), `src/itemuse.c`
 question, the start of a use), `src/itempage.c` (an item's numbers and their colours), `src/menuhelp.c` (what the
 numbers mean), `src/portrait.c` (the character on the status screen), `src/gesture.c` (the gesture bar), `src/pickup.c`
 (drops, the item box, the prompt line), `src/drb.c` (layouts, their art, icons), `src/items.c` (a card per item: stats,
-name, help line, icon), `src/progress.c` (inventory), `src/restmenu.c` (the bonfire's screens), `src/bonfire.c`
-(resting, kindling), `src/frame.c` (who gets the pad).
+name, help line, icon), `src/progress.c` (inventory), `src/restmenu.c` (the bonfire's screens and a blacksmith's), `src/shopmenu.c`
+(a shop, Frampt's Feed, Attune Magic), `src/bonfire.c` (resting, kindling), `src/talk.c` (what people say and which menu
+that opens), `src/frame.c` (who gets the pad).
 
 ## 1. The game keeps running
 
@@ -254,8 +255,8 @@ So the first rows shown after opening the menu are always the same ones.
 **The list**
 
 - Order: Leave, Level Up, Reinforce Weapon, Reinforce Armor, Repair Equipment, Attune Magic, Access Bottomless Box,
-  Warp, Kindle, Reverse Hollowing. An entry whose key item is missing (smithboxes, Repairbox, Bottomless Box, Lordvessel)
-  is not there.
+  Warp, Covenant, Kindle, Reverse Hollowing. An entry whose key item is missing (smithboxes, Repairbox, Bottomless Box,
+  Lordvessel) is not there; Attune Magic comes with event flag 719, Covenant once any covenant was joined.
 - It is up within 0.1 s of the press, while the character is still standing, and takes input while they sit down.
 - HP is full 0.75 s after the press; the enemies are back in their places after 2.08 s.
 - It opens on Leave, and is back on Leave after every submenu and message. Up from the top wraps. Circle closes it at once
@@ -355,9 +356,21 @@ So the first rows shown after opening the menu are always the same ones.
 **The smoke** (effect 90010) covers the whole screen at every rest too, from 0.7 s after the press for 3 s, under the list.
 One texture on three layers that drift down at different speeds.
 
-**Not in the port yet**
+**Attune Magic**
 
-- **Attune Magic**: the slots on top, pick a slot then a spell, Square removes.
+- The slots in a row on top, below them the spells held, on the right the character's values (Triangle goes through three
+  columns). The cursor starts on the first slot and goes round the ends.
+- Cross on a slot moves into the list, Cross on a spell attunes it and is back at the slot. Square takes a slot's spell out;
+  in the list it shows the description. Circle in the list goes back to the slots.
+- A spell that is attuned as often as it is held is greyed and Cross does nothing on it.
+- One the character lacks the stats for is attuned all the same, then "Insufficient stats to use this magic".
+- "Total Uses" is empty on an empty slot, and in the list tells of the spell under the cursor.
+- With no spell: "No magic to attune".
+
+**Covenant**
+
+- The covenants joined so far. The current one answers "Already belong to this Covenant" with OK, then the list again;
+  another asks "Join Covenant? (abandons former Covenant)", on NO.
 
 ## 9. Explanations and the second status page (all LIVE)
 
@@ -460,14 +473,70 @@ With a full screen open some map textures are drawn a level softer; the screen c
 | Rule 7 of section 2 (Black Separation Crystal in another world) | Never usable: there are no other worlds yet | menu-10 |
 | At 4:3 the menus cover the top three quarters of the screen | Stretched over the whole height, for legible text | menu-3 |
 | The second status page shows the looks chosen for the character | Always the Warrior's of the prototype, no name | menu-5 |
-| Some gestures are taught by people one meets | Nobody teaches one yet; a new game knows the seven on the bar | menu-9 |
 | Rings change attack, stealth, regeneration, item discovery ... | Only what section 7 lists | items-2 |
-| Attune Magic at the bonfire | Listed with its key item, does nothing | menu-11 |
 | A warp can go to any of the 21 bonfires | Those whose map is in the build | menu-11 |
 | An area's name shows on entering it, after a warp too | Missing | hud-9 |
 | A choice made while still sitting down | Waits until the character sits (DSR not measured) | menu-11 |
 | System's Options | Does nothing | menu-8 |
+| Attuned spells can be cast, a covenant has its effects | They are remembered, nothing more | menu-11 |
+| People have voices, move and turn to the player | Lines without sound, the person stands still | talk-1 |
+| The item box stays while a menu or a question shows | It comes back when that closes | talk-1 |
+| A fire keeper makes the Estus Flask stronger | She says so, and the soul is kept | talk-2 |
+
+## 13. People (all LIVE unless marked)
+
+**What they are.** Each has a talk script (an EzState, `script/talk`, DATA) that asks how far the player is and which flags
+are set, says lines, opens menus and hears what was chosen. The rules below are the menus'; who offers what is in the
+scripts. `tools/export_talk.py` lists the commands the port knows.
+
+**Talking**
+
+- "Talk" shows while someone would answer. The distance is on the plan, to their middle: Frampt, whose script asks for 3.5 m,
+  answers from 3.4 and not from 3.7. It comes before "Pick up item" and before an item box's OK; Triangle toggles. It is
+  gone while attacking, stepping back, using an item or with the shield up.
+- A line stands at 0.925 of the screen's height, centred, for as long as its voice lasts. Cross goes to the next. The
+  character can walk meanwhile; walking off ends it. The item box, a line and a question can show together.
+- The list of choices is the bonfire's (F04), on its first row, and is back on it after every screen. Leave and Circle do
+  the same.
+- Questions are one line on NO ("What is your decision?"), messages one line with OK.
+
+**A shop**
+
+- Eight tabs as in the inventory. Those with nothing in them are dark and passed over, and it opens on the first that has
+  something. Changing the tab keeps the cursor's row.
+- The wares are in the order of their `ShopLineupParam` rows, except that the first of eight or fewer comes last (DERIVED
+  from two shops, 7 and 34 rows: what the C library's sort leaves of entries that all compare equal).
+- Beside each row what it costs and how many are held; the labels stay on empty rows. What cannot be paid is greyed, its
+  price red: "Insufficient souls".
+- A weapon, armour piece or ring asks "Purchase for N souls?" on CANCEL. Goods, ammunition and spells ask how many, from 1
+  to as many as can be paid, and round; the price follows. One that sells out leaves the list, the next takes its row, and
+  an empty shop stays open.
+- Square shows the description. Circle closes. What they say after depends on whether something was bought.
+
+**Modify Equipment** (blacksmiths)
+
+- Without an ember: "Special ember required for blacksmiths to ascend weapons"; with none that fits "No weapons for
+  ascension".
+- A tab for each kind of ascension the smith has the ember for, in the order of their event flags (331 to 346), the last
+  one undoes. Empty ones are not passed over. Then as Reinforce: before and after, souls and material, "Ascend X to X+1?" on
+  CANCEL.
+- The souls are the price of the weapon's next reinforcement. Undoing takes no material. Which weapon becomes which is
+  DATA (`EquipParamWeapon` originEquipWep, `EquipMtrlSetParam`).
+- Repair at a smith is the bonfire's.
+
+**Feed** (Frampt)
+
+- What he does not take (`sellValue` -1: the Estus Flask, keys, spells ...) is not listed. Empty tabs are neither dark nor
+  passed over. Beside each row its value; no count.
+- Worn things are greyed with their red seal: "Cannot feed this item". One asks "Feed this item?", goods and ammunition
+  "Specify quantity to feed. Souls gained: N", both on CANCEL.
+
+**Covenants**
+
+- Joining: YES, then "Join Covenant? (abandons former Covenant)" on NO, a motion of prayer, "Covenant established" with OK.
+- **Gestures**: "Learn gesture" is on the list once the person's event flag is set (Petrus 280, Andre 282) and shows the
+  gesture in the item box.
 
 ## Not looked at
 
-Shops, NPC dialogue, the title screen, character creation, online play.
+Online play. Seen in DSR but not in the port: the title screen, the list of saved games, character creation.

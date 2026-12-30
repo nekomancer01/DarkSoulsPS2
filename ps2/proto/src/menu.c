@@ -278,11 +278,13 @@ const char *menu_tag_text(int node, const char *tag, void *ctx)
     }
     /* what character creation chose: none here yet, so what DSR's Warrior starts with (TECH_DEBT menu-5) */
     static const struct { const char *tag, *text; } made[] = {
-        {"pcName", ""}, {"pcOath", "None"}, {"pcGender", "Male"}, {"pcFeature", "Warrior"}, {"pcGift", "None"}, {"pcAppearance", "Average"},
+        {"pcName", ""}, {"pcGender", "Male"}, {"pcFeature", "Warrior"}, {"pcGift", "None"}, {"pcAppearance", "Average"},
         {"pcFaceType", "Commoner"}, {"pcHairType", "Receding"}, {"pcHairEyeColor", "Light Brown"}};
     for (unsigned k = 0; k < sizeof made / sizeof made[0]; k++)
         if (!strcmp(tag, made[k].tag))
             return made[k].text;
+    if (!strcmp(tag, "pcOath"))
+        return progress_covenant_name(prog.covenant);
     if (!strcmp(tag, "wpAtkType"))
         return itempage_attack_type();
     return menu_value(tag, NULL, player);  /* (NULL: equipMagicInfo* ... come with attunement) */
@@ -765,7 +767,7 @@ static void draw_inventory(void)
     }
     menu_show(root, "I01-01", 0);
     const int moving = mode == M_MOVE || mode == M_PLACE;  /* Change Order: the tabs are out of reach, dimmed */
-    menu_tabs_draw(lst, "tab_select", TAB_COUNT, inv_tab, moving);
+    menu_tabs_draw(lst, "tab_select", TAB_COUNT, inv_tab, moving ? ~0u : 0);
     menu_list_draw(&(MenuList){.root = root, .panel = lst, .items = inv_list, .n = inv_n, .sel = inv_sel, .top = inv_top,
                                .rows = INV_ROWS, .page = menu_page_of(inv_tab, page), .with = BTN_COUNT | BTN_SEAL,
                                .text = menu_tag_text, .row = mode == M_PLACE ? move_grey : NULL});

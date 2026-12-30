@@ -132,6 +132,11 @@ int item_dur_max(u32 id);                /* durabilityMax; 0 none, or armour who
 int item_weapon_count(void);            /* the WEPN rows (every base weapon of the game, ammunition too) */
 const ItemWeapon *item_weapon_at(int i);  /* the i-th of them, by row id (NULL out of range) */
 
+/* Another raw entry of menu.pak (talk.c): its place in the file; n bytes read while waiting (boot), or started: the ticket
+ * for pack_req_done, <= 0 no request free. dst 64-byte aligned, n a multiple of 64 */
+int items_raw(const char *name, unsigned *off, unsigned *size);
+int items_raw_read(unsigned off, void *dst, unsigned n);
+int items_raw_start(unsigned off, void *dst, unsigned n);
 int items_init(void);              /* boot: items.bin from menu.pak; 0 when missing (every item then stacks to 99) */
 int item_max(u32 id);              /* stack size: goods maxNum, ammunition 999, else 1 (each weapon / armour / ring
                                     * is its own entry, as in DSR's inventory) */
@@ -142,6 +147,7 @@ int item_goods_ask(u32 id);        /* the question asked before it is used (hud_
 int item_place(u32 id, const float pos[3]);  /* a goods id with places it works in: 1 pos is in one, 0 not; -1 no such */
 int item_tab(u32 id);              /* TAB_* from the id alone (goodsType / ammo row / category) */
 
+int item_index(u32 id);            /* its row in items.bin's IDX, -1 none (talk.bin SELL goes by it) */
 int item_order(u32 id);            /* place in the menus' lists: tab, then DSR's sortId, then id */
 int item_slots(u32 id);            /* a weapon's WS_* bits, an armour piece's slot 0-3 (head .. legs); -1 unknown */
 const ItemReinforce *item_reinforce(int type, int level);
@@ -149,6 +155,10 @@ const ItemReinforceArmour *item_reinforce_armour(int type, int level);
 /* 1: a bonfire can raise the item one level (id + 1), for *n of the goods *mat (ItemRow.price the souls). Not where a
  * blacksmith has to ascend it, nor what cannot be reinforced */
 int item_forge(u32 id, u32 *mat, int *n);
+/* What a blacksmith makes of a weapon: way = the event flag of the tab - 331 (talk.c), for *n of the goods *mat; ASC_UNDO:
+ * what it was made of (no material). 0: not that. The weapons made with a boss's soul are not in it (ASC_SOUL) */
+enum { ASC_SOUL = 14, ASC_UNDO = 15, ASC_N };
+int item_ascend(u32 id, int way, u32 *to, u32 *mat, int *n);
 int item_fixable(u32 id);           /* can be repaired: not the crystal weapons */
 int item_fix_price(const ItemRow *r, int wear);  /* souls to repair the item with that much durability spent */
 

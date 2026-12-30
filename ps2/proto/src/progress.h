@@ -23,6 +23,8 @@ enum { ST_VIT, ST_ATT, ST_END, ST_STR, ST_DEX, ST_RES, ST_INT, ST_FAI, ST_COUNT 
 
 #define GESTURE_N 15
 #define GESTURE_SLOTS 7
+#define COVENANT_N 10   /* with none */
+#define ATTUNE_MAX 12  /* the slots of DSR's screens */
 #define KINDLE_SAVE_MAX 48  /* bonfires with kindle state: the EMEVDs of every map register 45 bonfire objects */
 #define CHR_HUMAN 0
 #define CHR_HOLLOW 8
@@ -73,6 +75,10 @@ typedef struct {
     /* Gestures by number (gesture.c): the known ones as bits (n - 1), and what the bar's seven places hold (0 nothing) */
     u32 gestures;
     u8 gesture_slot[8];
+    /* The covenant (talk.c's numbers: 0 none, 1 Way of White, ... the order of Menu_general_text 105100 on), the ones ever
+     * joined as bits, and the spells attuned: item ids by slot, 0 nothing */
+    u32 covenant, covenants;
+    u32 attuned[ATTUNE_MAX];
 } Progress;
 
 extern Progress prog;
@@ -106,6 +112,7 @@ int box_find(u32 id);                   /* the box's stack of id, -1 none */
 int inv_worn(int i);                    /* is entry prog.inv[i] equipped */
 int inv_take(int i, int n);             /* n of that entry leave the inventory; returns its wear */
 void inv_reinforce(int i);              /* that weapon or armour piece gets its next level, as new; worn or not */
+void inv_become(int i, u32 id);         /* the same, any item */
 void inv_repair(int i);
 void inv_order_reset(void);             /* Reset Order: every list back to sortId order */
 void inv_reorder(const u16 *list, int from, int to);  /* Change Order: list = entries as shown; from goes to to */
@@ -115,6 +122,8 @@ int progress_spawn(s32 entity, u32 *map, float pos[3], float *yaw);
 u32 progress_map_id(const char *area);  /* "m10_02_00_00" -> 0x0A020000 */
 unsigned progress_changes(void);        /* bumped by every change above (autosave dirty check) */
 void progress_gesture_learn(int g);     /* gesture 1 .. GESTURE_N is known from now on */
+const char *progress_covenant_name(int k);  /* "None", "Way of White" ... */
+void progress_covenant(int k);          /* joins covenant k, or 0: leaves the one it is in */
 void progress_touch(void);              /* direct writes to prog: mark changed */
 
 #endif

@@ -37,14 +37,15 @@ static float ui_pos[3];
  * read behind it, so that a choice on it shows at once, and given back when the menu closes. The bar's file and the
  * gesture bar's are read once and kept (36 and 76 KB: they show in the frame of the press), the list's while a bonfire
  * is in reach (drb_near). */
-enum { S_BAR, S_ART, S_INV, S_EQUIP, S_STATUS, S_SYSTEM, S_LIST, S_ARTB, S_LEVEL, S_FORGE, S_REPAIR, S_BOX, S_DIALOG,
+enum { S_BAR, S_ART, S_INV, S_EQUIP, S_STATUS, S_SYSTEM, S_LIST, S_ARTB, S_LEVEL, S_FORGE, S_REPAIR, S_BOX, S_SHOP,
+       S_FEED, S_ATTUNE, S_DIALOG,
        S_GESTURE, S_N };
 static const char *const s_name[S_N] = {"R00", "art", "I01", "I02", "R02", "I06", "F04", "artb", "C01", "S02", "S01",
-                                        "C07", "F25", "F15"};
+                                        "C07", "S00", "S06", "C05", "F25", "F15"};
 #define FIRST(k) ((k) < S_LIST ? S_BAR : (k) < S_DIALOG ? S_LIST : (k))
 #define IS_ART(k) ((k) == S_ART || (k) == S_ARTB)
 #define KEPT(k) ((k) == S_BAR || (k) == S_GESTURE)
-static int near_;         /* drb_near */
+static int near_;         /* drb_near, | 2: drb_near_people */
 typedef struct {
     int st;               /* 0 not here, 1 loading, 2 here, -1 failed */
     unsigned char *file;
@@ -267,12 +268,14 @@ void drb_close(void)
     cur = -1, state = 0;
 }
 
-void drb_near(int on)
+static void near_by(int who, int on)
 {
-    near_ = on;
-    if (!on && scr[S_LIST].st && (cur < 0 || FIRST(cur) != S_LIST))
+    near_ = on ? near_ | who : near_ & ~who;
+    if (!near_ && scr[S_LIST].st && (cur < 0 || FIRST(cur) != S_LIST))
         file_free(S_LIST);
 }
+void drb_near(int on) { near_by(1, on); }
+void drb_near_people(int on) { near_by(2, on); }
 
 int drb_ready(void) { return state == 3; }
 const char *drb_screen(void) { return cur >= 0 ? s_name[cur] : ""; }

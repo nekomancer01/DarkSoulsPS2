@@ -24,6 +24,7 @@
 #include "fx.h"
 #include "objects.h"
 #include "pickup.h"
+#include "talk.h"
 #include "progress.h"
 #include "save.h"
 #include "sound.h"
@@ -1722,6 +1723,7 @@ static int use_action(void)
     case ACT_STAIN: return bonfire_stain_take(), 1;
     case ACT_TREASURE: return treasure_take(pp);
     case ACT_DROP: return pickup_action(pl);
+    case ACT_TALK: return talk_action();
     case ACT_BONFIRE: return ev_bonfire_action(pp, pl->yaw);  /* 2009[03] */
     }
     return 0;
