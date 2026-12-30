@@ -110,11 +110,11 @@ FAIL_GRACE = 5.0  # s the run goes on after its first error line, so the log hol
 PROGRESS = 60.0  # s between progress lines
 LOG_ERRORS = re.compile(r"OUT OF RAM|READ ERROR|Not enough VRAM|TEST error|exception|TLB Miss|Unhandled|Bus error"
                         r"|mapstream: alloc .* FAILED", re.I)
-# Script checks are judged by shape, not by listing failures: every "TEST <module> expect ..." (and "TEST menu ...")
+# Script checks are judged by shape, not by listing failures: every "TEST <module> expect ..." (and "TEST menu | rest | gesture ...")
 # line passes only with the word PASS in it, every "TEST check ..." only ending in " ok" (anything else fails the run: a list of failure
 # shapes missed ev_warp's "...: block 5, 174 instances FAIL" until 2026-11-18); and a script with expect / check
 # commands that logged no result line at all fails too (check_results)
-EXPECT_LINE = re.compile(r"TEST (?:\w+ expect|menu) ")
+EXPECT_LINE = re.compile(r"TEST (?:\w+ expect|menu|rest|gesture):? ")
 CHECK_LINE = re.compile(r"TEST check ")
 
 

@@ -1,0 +1,201 @@
+# The finer menu rules of notes/MENUS.md, each re-measured in live DSR on 2026-12-29:
+# 1 a soul item gives its souls (SpEffectParam soul)
+# 1b the d-pad during a use changes the slot, not what is used up
+# 2 the last one eaten with the menu open: the whole menu closes
+# 3 while something is eaten nothing can be used or dropped; what is in a quick slot cannot be dropped
+# 4 a held Left turns OK / CANCEL once
+# 5 L2 / R2 held: four rows at once, again after 0.15 s, then every 1/6 s (5 frames of 30 each)
+# 6 in the air Use Item and Drop are struck out
+# 7 quitting and a death: what lay on the ground is gone; a death while seated at a bonfire goes on to the respawn
+option nodemo
+wait 3
+wipe
+# 1
+item 0x40000190 5   # Large Soul of a Lost Undead
+souls 0
+equip 14 400
+wait 1
+square
+wait 4
+check item 0x40000190 4
+check souls 200
+# 1b
+item 0x40000124 5   # Firebomb
+equip 15 292
+wait 1.5
+square
+wait 0.2
+dpad 2
+wait 4
+check item 0x40000190 3
+check item 0x40000124 5
+equip 15 0
+# 2
+item 0x400001F4 1   # Humanity
+equip 14 500
+wait 0.5
+dpad 2
+wait 1.5
+square
+wait 0.1
+pad start
+wait 0.3
+pad cross
+wait 0.2
+menu go 0x400001F4
+pad cross
+wait 0.2
+menu at popup
+menu can 0 0
+menu can 1 0
+wait 2.5
+check item 0x400001F4 0
+menu at closed
+# 3
+item 0x400001F4 3
+equip 14 500
+wait 1.5
+square
+wait 0.1
+pad start
+wait 0.3
+pad cross
+wait 0.2
+menu go 0x400001F4
+menu can 0 0
+menu can 1 0
+menu go 0x40000124
+menu can 1 0
+wait 6
+menu at inv
+check item 0x400001F4 2
+menu can 1 1
+menu go 0x400001F4
+menu can 0 1
+menu can 1 0
+equip 14 0
+wait 0.2
+menu can 1 1
+pad cross
+wait 0.2
+pad cross
+wait 0.2
+menu at qty
+# 4
+menu ok 0
+padhold left
+wait 0.1
+menu ok 1
+wait 0.4
+menu ok 1
+wait 0.4
+menu ok 1
+padhold
+wait 0.1
+pad circle
+wait 0.2
+pad circle
+wait 0.2
+pad start
+wait 0.5
+pickup expect drops 0
+# 5 (one more tab's worth of goods, so that the list is longer than the window)
+item 0x40000186 1
+item 0x40000104 3
+item 0x40000105 3
+item 0x40000106 3
+item 0x40000107 3
+item 0x40000122 3
+item 0x40000125 3
+item 0x40000126 3
+item 0x40000127 3
+item 0x40000190 1
+item 0x40000191 1
+item 0x40000192 1
+item 0x40000193 1
+item 0x40000194 1
+item 0x40000195 1
+item 0x40000196 1
+item 0x40000197 1
+wait 1
+pad start
+wait 0.4
+pad cross
+wait 0.6
+menu row 0
+padhold r2
+frames 4
+menu row 4
+frames 6
+menu row 8
+frames 6
+menu row 12
+frames 6
+menu row 16
+padhold
+wait 0.3
+menu row 16
+shot r2_rows
+padhold l2
+wait 3
+padhold
+wait 0.1
+menu row 0
+# 6
+menu go 0x40000124
+pad cross
+wait 0.3
+menu can 1 1
+spawn -51.8 -50.2 54.2 0
+wait 0.6
+menu can 0 0
+menu can 1 0
+shot air
+wait 3
+menu can 1 1
+shot landed
+pad start
+wait 1
+# 7
+spawn -47.4 -59.8 53.3 0
+wait 0.5
+pickup item 0x40000124 1
+wait 1
+pickup expect drops 1
+pad start
+wait 0.4
+menu bar 3
+pad cross
+wait 0.6
+menu at system
+pad down
+wait 0.2
+pad cross
+wait 0.2
+menu at quit
+pad left
+wait 0.2
+pad cross
+wait 1
+menu at closed
+pickup expect drops 0
+spawn -51.8 -60.6 54.2 0
+wait 1
+ev action
+wait 5
+pickup item 0x40000124 1
+wait 1
+pickup expect drops 1
+ev expect bfstate 3
+ev hurt 99999
+wait 1
+ev expect menu 0
+wait 13
+ev expect bfstate 0
+pickup expect drops 0
+pad start
+wait 0.4
+menu at bar
+pad start
+snd
+end

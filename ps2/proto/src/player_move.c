@@ -35,6 +35,7 @@
  * frame earlier or later: TECH_DEBT collision-16).
  * notes/MOVEMENT.md has the whole system and its evidence. */
 #include "pxproxy.h"
+#include "menu.h"
 #include "player_i.h"
 
 /* Landing tiers come from the ESD (f224 fall height, f263 equip load); lethal from 20 m through the damage rate */
@@ -103,6 +104,7 @@ void respawn(Player *p)
         bullet_clear();    /* the map reloads: no bullet flies on, no effect stays on anyone (ASSUMED: death ends the
                             * weapon specials' effects, effectEndurance -1 included) */
         sp_clear(0);
+        menu_loaded();     /* nor does anything lie on the ground any more */
     }
     p->deaths += died;  /* HUD: deaths so far (kill-plane respawns keep HP and do not count) */
     V3 at = p->pos;

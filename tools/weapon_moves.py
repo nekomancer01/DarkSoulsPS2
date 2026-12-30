@@ -178,6 +178,7 @@ MOVES = [
     # 0.667 s -> OnEvent_BonfireRespawn), then its loop (+1) and on leaving its stand-up (+2)
     ("BONFIRE_LIGHT", 3, 7698, False, "CC"),
     ("BONFIRE_KINDLE", 3, 7699, False, "CC"),
+    ("BONFIRE_REVERSE", 3, 7697, False, "CC"),
     ("BONFIRE_SIT_0", 3, 7700, False, "CC"),
     ("BONFIRE_LOOP_0", 3, 7701, True, "CC"),
     ("BONFIRE_STAND_0", 3, 7702, False, "CC"),

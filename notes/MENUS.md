@@ -28,6 +28,7 @@ kindling), `src/frame.c` (who gets the pad).
 - A button still held when the menu closes acts then: L1 guards, R1 attacks at once, Circle with the stick dashes. The
   Circle that closed the menu never rolls or steps back, held 0.03 to 0.30 s, with the stick or without; the same tap
   without a menu does. LIVE.
+- The first 10 frames (of 60 a second) after the bar comes up take no press. LIVE.
 - The menu can be opened in the middle of an attack. A 9 m fall with damage and three enemy hits left it open; dying
   closes it within 0.5 s. LIVE.
 - System's Quit Game is greyed out while in another world. LIVE.
@@ -38,7 +39,7 @@ kindling), `src/frame.c` (who gets the pad).
 The option list always has the same four entries: Use Item, Drop, Change Order, Reset Order. An unavailable entry is
 struck through; the cursor can stand on it and choosing it does nothing. LIVE.
 
-The list opens on the entry last chosen, whatever the item or tab, for as long as the inventory stays open. LIVE.
+The list opens on the entry the cursor last stood on, chosen or not, whatever the item or tab, for as long as the inventory stays open. LIVE.
 
 **Do not keep a list of items.** Every answer comes from the item's row in `EquipParamGoods` plus the player's state.
 
@@ -46,8 +47,10 @@ The list opens on the entry last chosen, whatever the item or tab, for as long a
 
 | Kind | Rule |
 |---|---|
-| Goods (all kinds) | `isDrop` = 1 |
+| Goods (all kinds) | `isDrop` = 1, and not in a quick slot (LIVE, 3 items) |
 | Weapons, ammunition, armour, rings | always, unless equipped |
+
+While an item's motion plays, and in the air, Use Item and Drop are struck out for every item. LIVE.
 
 ### Use
 
@@ -62,9 +65,10 @@ Only goods can be used. All of these must hold:
 | 5 | Its place, if it has one | section 3 | LIVE |
 | 6 | Its covenant, if it has one | `vowType0`-`15` | DATA. Only four items, all online: Red Eye Orb, Eye of Death, Blue Eye Orb, Dragon Eye |
 | 7 | Another world to leave (Black Separation Crystal) | `opmeMenuType` = 4 | struck out in the player's own world, available as an invader, and using it returns home: LIVE. With a summoned NPC phantom: OPEN |
+| 8 | No effect of its group is running | `useLimitCategory` = N, and no SpEffect with `spCategory` 9999 + N is on: 1 the resins, 2 Green Blossom, Elizabeth's Mushroom and Transient Curse, 3 the dragon stones | LIVE: struck out, refused from the quick slot too (7510). A resin runs 60.5 s and ends when the right hand's weapon is changed |
 
-Without rules 5 and 7 this matched 47 of 49 consumables; the other two were the Black Eye Orb and the Black Separation
-Crystal, which are what those two rules are for.
+Without rules 5, 7 and 8 this matched 47 of 49 consumables; the other two were the Black Eye Orb and the Black Separation
+Crystal, which are what rules 5 and 7 are for.
 
 Other fields used by the menus: `goodsType` (tab), `sortId` (default order; matched on all 13 items checked), `isEquip`
 (can go in a quick slot), `isDeposit` (can go in the Bottomless Box), `maxNum`, `isConsume`, `isOnlyOne`,
@@ -92,6 +96,13 @@ the region where it works. DATA. The whole game has two:
 **Use**
 
 - It closes the whole menu and plays the item's own motion, as from the quick slot, also while running.
+- Chosen while the character is busy, it waits for them to be free, but only about 0.6 s (35 frames of 60 yes, 38 no). Then
+  nothing happens and nothing is used up. The quick slot waits as long, a question before use too.
+- In the air Use Item and Drop are struck out, and are back on landing with the list still open.
+- From a quick slot the item is the one shown when Square was pressed. Down turns the slot during the motion, but what is
+  played and used up stays the first.
+- When the last one of an item is used up while the inventory is open, the whole menu closes, wherever the cursor is. The bar,
+  Equipment, Status and System stay open.
 - Items that can be eaten several at a time first ask "Use item. Specify quantity.", starting on OK, even with one held:
   `goodsUseAnim` 9, `goodsType` 0 and no question (the soul items 400-409, Humanity 500, Twin Humanities 501). Three
   Humanity take one motion and give three.
@@ -110,13 +121,15 @@ the region where it works. DATA. The whole game has two:
   (99041), a ring (99040), a bag for goods (99044). It turns once in 3 s and rises and sinks 0.1 m, in a faint orange
   glow with sparks.
 - Durability is kept. Drops share DSR's list of 30 with what enemies leave, the oldest going first. They survive a bonfire
-  rest, not a death or quitting.
+  rest and are gone after every loading screen: a death, a warp to another area, quitting.
 
 **Order**
 
-- Every item carries an order number: `sortId` x 4096 plus the index of its record (DERIVED), so a list is in `sortId`
+- Every item carries an order number: `sortId` x 4096 plus the index of its record, so a list is in `sortId`
   order and equal ones follow the free records. Change Order moves one number to its new place and shifts those between;
-  the order stays after closing the menu. Reset Order puts every tab back.
+  the order stays after closing the menu. Reset Order puts every tab back, but not what
+  is stored in the Bottomless Box: that keeps the number it had when the first one was stored, and gets it back when taken
+  out with none held.
 - Change Order: pick an item, then its place; the rows other than the two are darkened, the tabs are out of reach. Then
   another can be picked. Circle goes one step back.
 - Reset Order asks "Reset item order?", OK / CANCEL, starting on CANCEL.
@@ -151,13 +164,18 @@ So the first rows shown after opening the menu are always the same ones.
 | D-pad up / down | - | next row | next row of slots | next entry |
 | L1 / R1 | next icon | next screen | next screen | next screen |
 | L2 / R2 | - | four rows | four rows in the pick list | - |
-| Triangle | - | next status page (of 3) | next status page | - |
+| Triangle | - | next status page (of 3) | next status page | Status: the second page |
 | Square | - | detail page | unequip | - |
 
 - The four screens go round: Inventory, Equipment, Status, System, Inventory. Each opens reset (section 5).
 - A press at the end wraps to the other end: bar, tabs, lists, slots across and up / down. A held button stops there.
-- Held d-pad, L2 and R2 repeat: first after 0.3 s, then every 1/6 s, after 2 s about 30 a second. L1 / R1 do not.
-- L2 / R2 move the whole window four rows, the cursor staying on its row; they stop at the ends and never wrap.
+- The d-pad repeats when held: first after 0.32 s (19 frames of 60), then every 1/6 s, from 2.0 s after the press 30 a
+  second, with no steps between. A new direction starts afresh. L2 and R2: after 0.15 s, then every 1/6 s for as long as
+  they are held. L1 / R1 do not repeat.
+- With one direction held, another pressed acts at once and then follows the running beat. Up wins over Down.
+- L2 / R2 move the window and the cursor four rows, each as far as it goes: near an end the cursor goes on to the last or
+  first row. They never wrap.
+- OK / CANCEL and YES / NO turn once per press of Left or Right, held or not, and wrap. Up and Down do nothing there.
 - The slots of the three Equipment rows do not line up. Up / down goes to the slot nearest across; between two equally
   near ones, the right one (the third quick item slot goes down to the first bolt slot).
 
@@ -208,15 +226,30 @@ So the first rows shown after opening the menu are always the same ones.
   Warp, Kindle, Reverse Hollowing. An entry whose key item is missing (smithboxes, Repairbox, Bottomless Box, Lordvessel)
   is not there.
 - It is up within 0.1 s of the press, while the character is still standing, and takes input while they sit down.
+- HP is full 0.75 s after the press; the enemies are back in their places after 2.08 s.
 - It opens on Leave, and is back on Leave after every submenu and message. Up from the top wraps. Circle closes it at once
   and the character stands up (about 2 s).
+
+**An enemy near**
+
+- The map names, for each piece of floor, the bonfire it belongs to (MSB `DisableBonfireEntityID`, DATA; six pieces at
+  Firelink's). While a hostile stands on one of them the fire is out: no prompt, and the button does nothing. Distance
+  plays no part. A killed one counts for another 2 s, while it falls.
+- One that gets there during a rest ends it, whatever screen is up: the list closes within 0.1 s, what was raised in Level Up
+  but not accepted is lost, no souls are spent, and the character stands up as after Circle. Hits then land as on anyone
+  standing.
+- In the first 2.08 s the same: the list closes, but the character sits down to the end before getting up, HP is still
+  refilled and the enemies are still put back. A hit in that time does its full damage and does not interrupt the motion;
+  one before the refill at 0.75 s is made good by it.
 
 **Kindle, Reverse Hollowing**
 
 - The list goes away for a one-line box: a question starting on NO, or a reason with OK alone ("No humanity", "Cannot
-  kindle while Hollowed"). NO, Circle or OK bring the list back. An answered box fades out in about 0.25 s.
-- YES plays the same motion for both: up, kneel, sit again. The list is back 7.2 s after the press. The character is human,
-  one humanity poorer, at 4.0 s; HUMANITY RESTORED comes up right after: in over 0.8 s, there for 0.5 s, out over 0.8 s.
+  kindle while Hollowed"). NO, Circle or OK bring the list back, 0.43 s after the
+  press (measured with OK). An answered box fades out in about 0.25 s.
+- YES plays a motion 0.4 s after the press: up, kneel, sit again (7699 for Kindle, 7697 for Reverse Hollowing). Kindle takes
+  its humanity at 4.1 s and the list is back at 7.1 s; Reverse Hollowing at 3.9 s and 6.8 s. The character is human then, and
+  HUMANITY RESTORED comes up right after: in over 0.8 s, there for 0.5 s, out over 0.8 s.
 - Kindling takes the last humanity too.
 - (Lighting a bonfire: BONFIRE LIT starts 2.0 s after the press, in over 0.8 s, there for 1.5 s, out over 0.5 s.)
 
@@ -240,13 +273,15 @@ So the first rows shown after opening the menu are always the same ones.
 - Square shows the full sheet before and after, better in blue, titled as what the item becomes.
 - "Reinforce X into X+1?" starts on CANCEL. Afterwards "X reinforced into X+1.", the item keeps its place in the lists and
   its durability is full. An item that is finished leaves the list and the next one takes its row.
-- With nothing to show: "No weapons for reinforcement", "No armor for reinforcing", and OK.
+- With nothing to show: "No weapons for reinforcement", "No armor for reinforcing", and OK. When the last one is
+  finished on the screen itself, it stays open and empty.
 
 **Repair**
 
 - Only damaged items, weapons and armour in a tab each. The price is the item's full repair price times the durability it
   has lost, rounded up. One that cannot be paid is red, not dimmed.
-- "Repair for N souls?" starts on CANCEL. With nothing damaged: "No equipment requires repair". Crystal weapons (DATA,
+- "Repair for N souls?" starts on CANCEL. With nothing damaged: "No equipment requires repair". With only
+  armour damaged it opens on the armour. After the last repair the tab stays open and empty. Crystal weapons (DATA,
   `disableRepair`) are listed and answer "Cannot repair crystal weapon".
 
 **Bottomless Box**
@@ -276,7 +311,10 @@ So the first rows shown after opening the menu are always the same ones.
 - Resting at a bonfire makes it one to warp to, if it is one of the exe's 21 (each with an event flag, 200 to 220). They
   are listed in the exe's order, without the one the player sits at. None: "No bonfires available for warping" and OK.
 - Eleven rows show. Up and Down go round the ends, L2 and R2 move a single row and stop there.
-- "Warp to selected bonfire" starts on CANCEL. OK closes both at once, the box fading over 0.25 s; the character turns to
+- The Painted World's bonfire is listed elsewhere, but at it Warp answers "This bonfire is cut off from the others. Cannot
+  warp." and OK (event flag 706, which the Lordvessel sets and that map clears).
+- "Warp to selected bonfire" starts on OK after a loading screen, and on CANCEL once a Drop box has been opened since, even if
+  cancelled. OK closes both at once, the box fading over 0.25 s; the character turns to
   the fire, stands up and raises an arm (motion 7725). From 2.5 s smoke covers the screen while the character fades out,
   and at 4.0 s the loading screen comes.
 - At the other bonfire's spawn point the character gets up from one knee (motion 6950) as the picture comes back; the stick
@@ -305,7 +343,7 @@ One texture on three layers that drift down at different speeds.
   and Right go to the row nearest in height in the next column (of two as near, the upper one), and round. Held, they
   repeat like a list's and stop at the end of the column.
 - An attack's type (slash, thrust ...) is a cell of its own beside the first row: Right from that row, Down from it to the
-  first row again. Down and Up pass it by, except on the ammunition page.
+  row below. Down and Up pass it by, except on the ammunition page. In the pick list name and type are one cell, the first.
 - Circle goes back to the page. Start closes the whole menu. Nothing else does anything, Select too.
 
 **The second status page (Triangle, "Toggle Display")**
@@ -355,14 +393,14 @@ time.
 - **Cards.** Everything a row shows of an item (stats, name, help line, 32 x 32 icon in 16 colours) is one 704 B record
   on the disc (`cards.bin`). 64 are in memory (44 KB): what is worn always, then what is on the screen, then what the
   next presses can reach. Rows next to each other in a list are next to each other on the disc.
-- **Long descriptions** (`desc.bin`, 428 KB) stay on the disc, 2 KB at a time. The one under the cursor is read once the
+- **Long descriptions** (`desc.bin`, 424 KB) stay on the disc, 2 KB at a time. The one under the cursor is read once the
   cursor rests, so it is usually there before Square asks for it. Four such pieces are kept.
 - **Layouts and art.** The bar's file stays in memory (36 KB), so the bar shows in the frame Start is pressed. Behind it
   the four screens' layouts and their one shared texture are read; going between screens then loads nothing. Choosing a
   screen 4 frames after Start waits 11 frames, from about half a second on none.
 - **Video memory** is borrowed from the map: 40 KB for the bar, 312 KB once a full screen has been open.
-- **Gestures.** The bar's file (76 KB) and the seven pictures on it stay in memory too, so it shows in the frame of the
-  press. The 15 motions stay on the disc (half a megabyte) and one is read when it is chosen, into the memory the
+- **Gestures.** The bar's file (72 KB) and the seven pictures on it stay in memory too, so it shows in the frame of the
+  press. The 15 motions stay on the disc (half a megabyte) and one is read as soon as the cursor is on it, into the memory the
   weapons' motions share.
 - **The character on the status screen** is drawn by the same programs as in the world, over the finished menu, into the
   plate's part of the picture with that part's depth cleared.
@@ -387,6 +425,7 @@ With a full screen open some map textures are drawn a level softer; the screen c
 | DSR | Port | Debt |
 |---|---|---|
 | An item's use does something | Only Humanity, soul items and Estus have their effect; the others play their motion and are used up | inv-3 |
+| Rule 8 of section 2 (one resin at a time ...) | Comes with those items' effects | inv-3 |
 | Rule 7 of section 2 (Black Separation Crystal in another world) | Never usable: there are no other worlds yet | menu-10 |
 | At 4:3 the menus cover the top three quarters of the screen | Stretched over the whole height, for legible text | menu-3 |
 | The second status page shows the looks chosen for the character | Always the Warrior's of the prototype, no name | menu-5 |
@@ -396,6 +435,7 @@ With a full screen open some map textures are drawn a level softer; the screen c
 | A warp can go to any of the 21 bonfires | Those whose map is in the build | menu-11 |
 | An area's name shows on entering it, after a warp too | Missing | hud-9 |
 | A choice made while still sitting down | Waits until the character sits (DSR not measured) | menu-11 |
+| System's Options | Does nothing | menu-8 |
 
 ## Not looked at
 

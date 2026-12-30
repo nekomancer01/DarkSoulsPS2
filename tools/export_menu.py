@@ -102,12 +102,6 @@ FIT = {"lock": ("F20-00", "F20_LockCursor")}
 # drawn round: a 640 x 448 logical pixel on a 4:3 screen is (3 / 448) / (4 / 640) = 1.0714 times as tall as it is wide
 # (the rest of the HUD maps 1280 x 720 onto 640 x 448 as it is, 16:9 squeezed to 4:3)
 ROUND_X = (3 / 448) / (4 / 640)
-# menu panel pieces (not from a DRB dialog: a plain read-only screen built from Menu01's parts): texture, texel rect,
-# 1280x720 screen rect, stored scale (the leather panel is stored small and stretched, it has no fine detail)
-MENU_SPRITES = [
-    ("menu_panel", "Menu01", (560, 5, 1520, 760), (160, 60, 1120, 660), 0.25),
-    ("menu_rule", "Menu01", (355, 805, 1170, 830), (200, 140, 1080, 152), 1.0),
-]
 # the Warrior's starting kit (CharaInitParam 3000) + Estus: (string name, FMG, item id, icon id source)
 KIT = [("wep_r", "Weapon_name_.fmg", 201000, "w"), ("wep_l", "Weapon_name_.fmg", 1450000, "w"),
        ("helm", "Armor_name_.fmg", 210000, "a"), ("armor", "Armor_name_.fmg", 211000, "a"),
@@ -122,7 +116,7 @@ UI_STRINGS = [("Ingame_menu_.fmg", 110000), ("Ingame_menu_.fmg", 110001), ("Inga
     # bonfire (src/bonfire.c; ids from the bonfire talk ESDs t1xx1xx / t1xx2xx): prompts, menu entries, dialogs
     ("Event_text_.fmg", i) for i in (10010182, 10010183, 15000100, 15000111, 15000112, 15000120, 15000130, 15000220,
                                      15000150, 10010744, 15000170, 15000270, 15000005, 10010741, 10010722, 10010723,
-                                     10010724, 10010725, 10010730, 10010731, 10010732, 10010103)]  # + treasure / drop prompt
+                                     10010724, 10010725, 10010730, 10010731, 10010732, 10010103, 10010712)]  # + treasure / drop prompt, no warp from here
 
 
 def drb(b):
@@ -346,7 +340,7 @@ def main():
         t, raw, x0, y0, x1, y1 = find(dlgs, path, elem)
         want.append((name, t, raw, x0, y0, x1, y1))
     needed = {tex_names[struct.unpack_from("<h", raw, 24)[0]] for _, t, raw, *_ in want if t == "Sprite"
-              and 0 <= struct.unpack_from("<h", raw, 24)[0] < len(tex_names)} | {m[1] for m in MENU_SPRITES}
+              and 0 <= struct.unpack_from("<h", raw, 24)[0] < len(tex_names)}
     texs = load_textures(game, needed)
 
     atlas = Image.new("RGBA", (ATLAS_W, ATLAS_H), (0, 0, 0, 0))
@@ -396,12 +390,6 @@ def main():
                 spr = -2 - len(grads)
                 grads.append(b"".join(bytes(ui_rgb(c[3], c[2], c[1]) + ((c[0] * 0x80 + 127) // 255,)) for c in cs))
         layout.append((spr, x, y, w, h) + col)
-    menu_layout = []
-    for name, img_name, src, dst, keep in MENU_SPRITES:
-        x, y = round(dst[0] * SX), round(dst[1] * SY)
-        w, h = round(dst[2] * SX) - x, round(dst[3] * SY) - y
-        spr = add_sprite(img_name, src, max(1, round(w * keep)), max(1, round(h * keep)))
-        menu_layout.append((spr, x, y, w, h, 255, 255, 255, 0x80))
     pk.place_all(atlas)
 
     # icons
@@ -438,18 +426,18 @@ def main():
         st += t.encode("ascii", "replace") + b"\0"
     strs = struct.pack(f"<{len(so)}I", *[4 * len(so) + o for o in so]) + st
     size = chunkfile.write(out, b"MENU", [
-        (b"MHDR", 1, struct.pack("<6I2H", len(atlases), len(sprites), len(glyphs), len(layout) + len(menu_layout),
+        (b"MHDR", 1, struct.pack("<6I2H", len(atlases), len(sprites), len(glyphs), len(layout),
                                  len(strings), len(grads), FONT_H, icon_sprite0)),
         (b"ATLS", 1, atls),
         (b"TEXL", 1, texl, 128),
         (b"SPRT", 1, b"".join(struct.pack("<6H", *s_, 0) for s_ in sprites)),
         (b"GLYP", 1, b"".join(struct.pack("<4H2h", *g) for g in glyphs)),
-        (b"LAYT", 1, b"".join(struct.pack("<5h4B", *e) for e in layout + menu_layout)),
+        (b"LAYT", 1, b"".join(struct.pack("<5h4B", *e) for e in layout)),
         (b"GRAD", 1, b"".join(grads)),
         (b"STRS", 1, strs)])
     vram = sum(len(c) + len(p) for c, p in atlases)
     print(f"menu.bin: {len(sprites)} sprites ({pk.y + pk.row} of {ATLAS_H} atlas rows used), {len(glyphs)} glyphs, "
-          f"{len(layout) + len(menu_layout)} layout entries, {len(grads)} gradients, {len(strings)} strings, VRAM {vram // 1024} KB, "
+          f"{len(layout)} layout entries, {len(grads)} gradients, {len(strings)} strings, VRAM {vram // 1024} KB, "
           f"{size} bytes")
     if preview:
         prev_img = Image.new("RGBA", (640, 448), (60, 70, 80, 255))

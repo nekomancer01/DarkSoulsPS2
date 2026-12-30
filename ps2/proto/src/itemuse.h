@@ -8,6 +8,7 @@
 #include "player.h"
 
 int item_usable(u32 id);          /* Use Item is allowed now */
+int item_busy(void);               /* in the air or an item in use: no Use Item, no Drop, for any item */
 int item_droppable(int i);        /* so is Drop, of the inventory entry prog.inv[i] */
 
 /* Use n of an item from the menu, which is closed by then: its question first when it has one */

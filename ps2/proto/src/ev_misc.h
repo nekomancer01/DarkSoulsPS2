@@ -29,6 +29,11 @@ void ev_bonfire_register(int set, s32 flag, s32 entity, const float pos[3], floa
 void ev_bonfire_drop(int set);
 void ev_bonfire_move(int from, int to);  /* the events of a map moved to another block's set */
 int ev_bonfire_count(void);
+/* DSR's fire (FUN_1404ccf20): 90000 + kindle stage, but the smoulder 90000 while a living hostile stands on a floor part
+ * that names the bonfire (MSB DisableBonfireEntityID, FUN_140372320): no prompt, no rest (live DSR 2026-12-29). */
+void ev_bonfires_update(void);                  /* once a frame, after the enemies moved */
+int ev_bonfire_fire(s32 entity);                /* the fire on show: ev_bonfire_level, 0 while out */
+int ev_bonfire_out(s32 entity);
 /* Kindle stage 0..4 (0 unlit) of a registered bonfire, -1 when it is not registered (no fire: 2009[03] creates it) */
 int ev_bonfire_level(s32 entity);
 int ev_bonfire_points(s32 entity);

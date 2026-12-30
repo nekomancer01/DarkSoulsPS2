@@ -444,19 +444,28 @@ const char *menu_tag_text(int node, const char *tag, void *ctx)
 
 /* ---- input ---- */
 
-/* Held buttons, live DSR 2026-12-28 (notes/MENUS.md section 6): the d-pad and L2 / R2 repeat after 0.3 s, then every
- * 1/6 s, from 2 s on every frame of the port's (DSR's list then goes about 30 rows a second). A press wraps round the
- * end of a bar, tab row, list or grid; a repeat stops there. */
+/* Held buttons, live DSR 2026-12-28 / 29 (notes/MENUS.md section 6): the d-pad repeats after 0.3 s, then every 1/6 s,
+ * from 2 s on every frame of the port's (DSR's list then goes about 30 rows a second); L2 / R2 after 0.15 s, then every
+ * 1/6 s. A second button pressed meanwhile acts at once and goes on in the first one's beat. Of Up and Down held together
+ * Up counts; let go of, Down is a new press. A press wraps round the end of a bar, tab row, list or grid; a repeat stops
+ * there. */
 #define REPEATS (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT | PAD_L2 | PAD_R2)
 static int again;  /* this frame's moves are repeats */
 u16 menu_repeat(u16 pressed, u16 held, u16 also, float dt)
 {
     also |= REPEATS;
-    static u16 btn;
+    static u16 btn, was;
     static float t, next;
     again = 0;
+    if (held & PAD_UP)
+        pressed &= ~PAD_DOWN;
+    else if ((was & held & PAD_DOWN) && (was & PAD_UP))
+        pressed |= PAD_DOWN, btn = 0;
+    was = held;
     if (pressed & also) {
-        btn = pressed & also, t = 0, next = 0.3f;
+        if (!(held & btn))
+            t = 0, next = pressed & (PAD_L2 | PAD_R2) ? 0.15f : 0.3f;
+        btn = pressed & also;
         return pressed;
     }
     if (!btn || !(held & btn)) {
@@ -467,7 +476,7 @@ u16 menu_repeat(u16 pressed, u16 held, u16 also, float dt)
     if (t < next)
         return pressed;
     again = 1;
-    next = t >= 2 ? t : next + 1 / 6.0f;
+    next = t >= 2 && !(btn & (PAD_L2 | PAD_R2)) ? t : next + 1 / 6.0f;
     return pressed | btn;
 }
 
@@ -635,7 +644,7 @@ void menu_filter_input(Input *in, int seated, int menu)
 /* The option list on the item under the cursor: what can be chosen (the others are struck out, live DSR) */
 static int opt_open(int o)
 {
-    return o == OPT_USE ? item_usable(cursor_item()) : o == OPT_DROP ? item_droppable(inv_list[inv_sel]) : 1;
+    return o > OPT_DROP || (!item_busy() && (o == OPT_USE ? item_usable(cursor_item()) : item_droppable(inv_list[inv_sel])));
 }
 
 static void use(int n)
@@ -655,6 +664,14 @@ static void drop(int n)
     inv_build();
 }
 
+int menu_warp_sel;
+
+void menu_loaded(void)
+{
+    pickup_clear();
+    menu_warp_sel = 0;
+}
+
 static void choose(int o)
 {
     const u32 id = cursor_item();
@@ -668,7 +685,7 @@ static void choose(int o)
         else
             use(1);
         break;
-    case OPT_DROP: mode = item_max(id) > 1 ? M_QTY : M_CONFIRM; break;
+    case OPT_DROP: mode = item_max(id) > 1 ? M_QTY : M_CONFIRM, menu_warp_sel = 1; break;
     case OPT_MOVE: mode = M_MOVE, page = 0; break;  /* (it leaves a page for good: live DSR) */
     case OPT_RESET: mode = M_CONFIRM; break;
     }
@@ -702,6 +719,7 @@ static void explain(void)
 static void menu_input(u16 hit)
 {
     const u16 back = hit & PAD_CIRCLE, ok = hit & PAD_CROSS;
+    const int turn = (hit & (PAD_LEFT | PAD_RIGHT)) && !again;  /* OK / CANCEL: held, one step only (live DSR) */
     if (help_on()) {
         help_input(hit);
         return;
@@ -742,7 +760,7 @@ static void menu_input(u16 hit)
         else if (back) mode = M_EQUIP;
         break;
     case M_BREAK:
-        if (hit & (PAD_LEFT | PAD_RIGHT)) confirm_sel ^= 1;
+        if (turn) confirm_sel ^= 1;
         if (back || (ok && confirm_sel)) mode = break_from;
         else if (ok) {
             const int slot = EQ_CELLS[eq_sel].slot, gone = equip_entry(slot);
@@ -769,13 +787,13 @@ static void menu_input(u16 hit)
     case M_QTY:
         if (hit & PAD_UP) qty = 1 + menu_move(qty - 1, prog.inv[inv_list[inv_sel]].num, 1);
         if (hit & PAD_DOWN) qty = 1 + menu_move(qty - 1, prog.inv[inv_list[inv_sel]].num, -1);
-        if (hit & (PAD_LEFT | PAD_RIGHT)) confirm_sel ^= 1;
+        if (turn) confirm_sel ^= 1;
         if (back || (ok && confirm_sel)) mode = M_INV;  /* (past the option list: live DSR) */
         else if (ok && popup_sel == OPT_USE) use(qty);
         else if (ok) drop(qty);
         break;
     case M_CONFIRM:
-        if (hit & (PAD_LEFT | PAD_RIGHT)) confirm_sel ^= 1;
+        if (turn) confirm_sel ^= 1;
         if (back || (ok && confirm_sel)) mode = M_INV;
         else if (ok && popup_sel == OPT_DROP) drop(1);
         else if (ok) { inv_order_reset(); mode = M_INV; inv_build(); }
@@ -801,18 +819,22 @@ static void menu_input(u16 hit)
         if (ok && sys_sel == 1) { confirm_sel = 1; mode = M_SYS_CONFIRM; }
         break;
     case M_SYS_CONFIRM:
-        if (hit & (PAD_LEFT | PAD_RIGHT)) confirm_sel ^= 1;
+        if (turn) confirm_sel ^= 1;
         if (back) mode = M_SYSTEM;
         if (ok) {
             mode = M_SYSTEM;
             if (!confirm_sel) {  /* Quit Game: DSR saves and returns to the title (no title screen yet: menu-5) */
                 save_write(player);
+                menu_loaded();
                 set_mode(M_CLOSED);
             }
         }
         break;
     }
 }
+
+/* What is pressed so soon after the bar comes up is lost (live DSR 2026-12-29: about 10 frames of 60) */
+#define BAR_DEAF (10 / 60.0f)
 
 int menu_update(unsigned short pressed, unsigned short held, float dt)
 {
@@ -822,10 +844,12 @@ int menu_update(unsigned short pressed, unsigned short held, float dt)
         return 0;
     }
     ui_set_pos(pos_keep);
-    const u16 hit = menu_repeat(pressed, held, 0, dt);
+    static float bar_t;  /* since Start opened the bar */
+    bar_t += dt;
+    u16 hit = menu_repeat(pressed, held, 0, dt);
     if (mode == M_CLOSED) {
         if (pressed & PAD_START) {
-            bar_sel = 0;
+            bar_sel = 0, bar_t = 0;
             set_mode(M_BAR);
         } else if (!drb_screen()[0])  /* (the item get dialog steps its own) */
             drb_step();
@@ -839,10 +863,24 @@ int menu_update(unsigned short pressed, unsigned short held, float dt)
     if (st > 0 && !label_of)
         labels_build();
     chrstat_recalc();  /* level-ups and equipment changes reach combat / the HUD at once */
-    if (pressed & PAD_START)  /* Start closes every menu, as in DSR */
+    if (mode == M_BAR && bar_t < BAR_DEAF)
+        pressed = hit = 0;
+    static int entries;
+    /* The last of an item used up while the inventory is open closes the whole menu, no other screen (live DSR 2026-12-29;
+     * ASSUMED: ammunition shot does so too) */
+    if (prog.inv_count < entries && (mode == M_PICK || mode == M_BREAK)) {
+        const int at = pick_sel, from = pick_top;
+        pick_build(EQ_CELLS[eq_sel].slot);
+        mode = mode == M_BREAK ? break_from : M_PICK;
+        pick_sel = at < pick_n ? at : pick_n ? pick_n - 1 : 0, pick_top = from < pick_sel ? from : pick_sel;
+    }
+    if (prog.inv_count < entries && IS_INV(mode))
+        set_mode(M_CLOSED);
+    else if (pressed & PAD_START)  /* Start closes every menu, as in DSR */
         set_mode(M_CLOSED);
     else
         menu_input(hit);
+    entries = prog.inv_count;
     prefetch();
     menu_with = mode == M_PICK && pick_n && chrstat_preview(EQ_CELLS[eq_sel].slot, pick_inv[pick_sel], &with) ? &with : NULL;
     return 1;
@@ -1322,7 +1360,7 @@ void menu_test_cmd(const char *cmd)
                                              "place", "status", "system", "quit", "break"};
     char w[12], name[32], text[48];
     unsigned long id;
-    int n;
+    int n, k;
     if (sscanf(cmd, "go %li", (long *)&id) == 1) {
         for (int k = 0; k < pick_n && mode == M_PICK; k++)
             if (prog.inv[pick_inv[k]].id == id) {
@@ -1365,6 +1403,13 @@ void menu_test_cmd(const char *cmd)
         bar_sel = n;
     } else if (sscanf(cmd, "qty %d", &n) == 1) {
         printf("TEST menu %s: %s (%d)\n", cmd, mode == M_QTY && qty == n ? "PASS" : "FAIL", qty);
+    } else if (sscanf(cmd, "ok %d", &n) == 1) {  /* a box's cursor: 0 OK, 1 CANCEL */
+        const int box = mode == M_QTY || mode == M_CONFIRM || mode == M_SYS_CONFIRM || mode == M_BREAK;
+        printf("TEST menu %s: %s (%d)\n", cmd, box && confirm_sel == n ? "PASS" : "FAIL", box ? confirm_sel : -1);
+    } else if (sscanf(cmd, "row %d", &n) == 1) {
+        printf("TEST menu %s: %s (%d, top %d)\n", cmd, inv_sel == n ? "PASS" : "FAIL", inv_sel, inv_top);
+    } else if (sscanf(cmd, "can %d %d", &k, &n) == 2) {  /* option K (0 Use Item, 1 Drop) is not struck out: 1 */
+        printf("TEST menu %s: %s\n", cmd, IS_INV(mode) && inv_n && opt_open(k) == n ? "PASS" : "FAIL");
     } else if (sscanf(cmd, "help %47[^\n]", text) == 1) {  /* the explanation shown starts with that; -: none is */
         const int ok = !strcmp(text, "-") ? !help_on() : help_on() && !strncmp(help_text(), text, strlen(text));
         printf("TEST menu %s: %s (%.40s)\n", cmd, ok ? "PASS" : "FAIL", help_on() ? help_text() : "-");

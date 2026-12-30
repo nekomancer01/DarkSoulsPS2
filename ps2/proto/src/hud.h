@@ -6,7 +6,7 @@
 #include <gsKit.h>
 #include "player.h"
 
-/* menu.bin layout entries, in tools/export_menu.py's LAYOUT order + its two menu pieces (640x448 pixels) */
+/* menu.bin layout entries, in tools/export_menu.py's LAYOUT order (640x448 pixels) */
 enum {
     HUD_BAR_BG_HP, HUD_BAR_BG_SP, HUD_PLATE_HP, HUD_PLATE_SP, HUD_FILL_HP, HUD_FILL_SP, HUD_FRAME_HP, HUD_FRAME_SP,
     HUD_END_HP, HUD_END_SP, HUD_BAR_START, HUD_BAR_START1, HUD_SLOT_L_PLATE, HUD_SLOT_L_ICON, HUD_SLOT_R_PLATE,
@@ -15,7 +15,7 @@ enum {
     HUD_DIED_TEXT, HUD_LIT_BG, HUD_LIT_GRAD0, HUD_LIT_GRAD1, HUD_LIT_BAR, HUD_LIT_TEXT, HUD_REV_TEXT,
     HUD_HUM_BG, HUD_HUM_RING1, HUD_HUM_RING0,
     HUD_HUM_NUM,                   /* + d: units digit d (humanNum_0d); + 10 + d: tens digit d (humanNum_1d) */
-    HUD_HUM_STONE = HUD_HUM_NUM + 20, HUD_LOCK, HUD_MENU_PANEL, HUD_MENU_RULE,
+    HUD_HUM_STONE = HUD_HUM_NUM + 20, HUD_LOCK,
     HUD_LAYOUT_COUNT
 };
 /* menu.bin strings: the Warrior's kit (CharaInitParam 3000 + Estus), then menu words from the FMGs */
@@ -28,6 +28,7 @@ enum {
     STR_BF_ASK_KINDLE, STR_BF_NO_HUMANITY, STR_BF_KINDLE_MAX, STR_BF_KINDLE_RITE, STR_BF_KINDLE_HOLLOW,
     STR_BF_NOT_HOLLOW, STR_BF_NO_HUMANITY2, STR_BF_ASK_REVERSE,
     STR_PICKUP,  /* Event_text 10010103 "Pick up item": the treasure / drop prompt (src/pickup.c) */
+    STR_BF_CUT_OFF,
     STR_COUNT
 };
 #define KIT_COUNT 9  /* icons: one per STR_WEP_R..STR_CRYSTAL */

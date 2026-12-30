@@ -15,7 +15,7 @@ MOVE_SETS = (0, 5, 10, 15)
 # Played by the event Lua, which goes on at OnChrAnimEnd: the Havok clip's end, not the TAE's last event (their sound
 # events run past it, e.g. 7700: clip 66 frames = 2.17 s, TAE to 5.2 s). (Every one-shot anim now ends at its clip:
 # main() below; these are listed for the loops among them too.)
-CLIP_LENGTH = {7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721, 7722}
+CLIP_LENGTH = {7697, 7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721, 7722}
 # The death anims keep the TAE's last event as their length: player.c respawns once they have played, a wait that
 # stands in for DSR's event-script timing (TECH_DEBT a4-4), not for their clips (6170 / 6173 are 1-frame poses)
 DEATH_TAE_LENGTH = {6065, 6067, 6070, 6170, 6073, 6173}

@@ -1,0 +1,86 @@
+# A hostile on the bonfire's floor puts the fire out (src/ev_misc.c ev_bonfires_update; MSB DisableBonfireEntityID, live
+# DSR 2026-12-29), at Firelink's bonfire with the graveyard skeleton 1020163:
+# 1 near before the press: no fire, no rest; dead: the fire burns again
+# 2 near while seated: the list closes, the character stands up
+# 3 near while Level Up is open: what was raised is lost, no souls spent
+# 4 near during the sit-down: HP is still refilled, the skeleton is still put back
+option nodemo
+wait 3
+wipe
+souls 50000
+ev flag 11810000 1
+ai 0
+spawn -51.8 -60.6 54.2 0
+wait 5
+ev expect fire 1021960 2
+# 1
+ev chr 1020163 to -50.2 -60.4 56.5 2
+wait 0.5
+ev expect fire 1021960 0
+ev expect level 1021960 2
+shot fire_out
+ev action
+wait 0.5
+ev expect bfstate 0
+ev chr 1020163 damage 99999
+wait 1.2
+ev expect fire 1021960 0
+wait 1.3
+ev expect fire 1021960 2
+wait 1
+shot fire_back
+ev action
+wait 0.5
+ev expect bfstate 2
+# (the rest puts it back at 2.1 s)
+wait 5
+ev expect bfstate 3
+rest at list 0
+ev expect chr 1020163 dead 0
+# 2
+ev chr 1020163 to -50.2 -60.4 56.5 2
+wait 0.3
+ev expect bfstate 5
+ev expect menu 0
+shot rest_ends
+wait 3
+ev expect bfstate 0
+ev expect fire 1021960 0
+# 3
+ev chr 1020163 to -29.8 -49.6 24.9 1
+wait 0.5
+ev expect fire 1021960 2
+ev action
+wait 5
+rest at list 0
+pad down
+wait 0.2
+pad cross
+wait 1
+rest at level 0
+pad right
+wait 0.2
+ev chr 1020163 to -50.2 -60.4 56.5 2
+wait 0.3
+ev expect menu 0
+ev expect souls 50060
+wait 3
+ev expect bfstate 0
+# 4
+ev chr 1020163 to -29.8 -49.6 24.9 1
+wait 0.5
+ev hurt 100
+ev action
+wait 0.2
+ev chr 1020163 to -50.2 -60.4 56.5 2
+wait 0.3
+ev expect menu 0
+ev expect bfstate 2
+wait 0.6
+ev expect hp 594
+wait 1.5
+ev expect fire 1021960 2
+wait 4
+ev expect bfstate 0
+snd
+end

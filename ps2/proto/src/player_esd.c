@@ -56,7 +56,7 @@ float player_event_anim(Player *p, int id)
 
 int player_event_anim_playing(const Player *p) { return event_anim >= 0 && esd_action(p) && p->anim == event_anim; }
 
-int player_event_anim_id(const Player *p) { return player_event_anim_playing(p) ? anims[p->anim].id : -1; }
+int player_event_anim_id(const Player *p) { return player_event_anim_playing(p) ? anims[p->anim].key : -1; }
 
 float player_anim_message(int id, int msg)
 {

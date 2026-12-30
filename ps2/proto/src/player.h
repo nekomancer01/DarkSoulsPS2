@@ -31,6 +31,7 @@ typedef enum { ST_IDLE, ST_MOVE, ST_ATTACK, ST_ROLL, ST_JUMP, ST_FALL, ST_LAND, 
 #define REQ_BACKSTEP 10
 #define REQ_ROLL_F 15
 #define REQ_JUMP 42
+#define REQ_ITEM 14
 /* PadManipulator FUN_140396860 writes: R1 -> slots 0 and 7, R2 -> 5; L1 / L2 by the left weapon (two-handing: the
  * held one; player.c): L1 -> 1 and 21 (21 = the guard hold) when it can guard or two-handing, 51 unless it can guard (two-handing a weapon
  * that cannot: both); L2 -> 20 (the

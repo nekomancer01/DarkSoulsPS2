@@ -42,7 +42,7 @@ wait 0.1
 wait 0.2
 shot a4bf_kindle_hollow
 ev bf pad cross
-wait 0.1
+wait 0.5
 ev humanity 2
 ev bf pick 11
 wait 0.1
@@ -73,7 +73,7 @@ ev bf pad cross
 wait 0.2
 shot a4bf_kindle_rite
 ev bf pad circle
-wait 0.1
+wait 0.5
 ev expect points 1021960 20
 flag 257 1
 ev bf pick 8
@@ -98,7 +98,7 @@ wait 0.1
 ev bf pad cross
 wait 0.2
 ev bf pad circle
-wait 0.1
+wait 0.5
 ev expect points 1021960 30
 # 4 Leave: stand up
 ev bf pad circle

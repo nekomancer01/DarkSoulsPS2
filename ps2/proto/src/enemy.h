@@ -74,6 +74,9 @@ unsigned enemy_ram_free(void);
  * whether it is updated (enabled and near); enable / disable (not updated, drawn or hit) per cause bit (1 enable
  * state, 2 backread removed: off while either is set), kill (HP 0, death anim) */
 int enemy_entity(int entity, V3 *pos, int *dead, float *hp_ratio, int *active);  /* c0000 stand-ins (npc.c) too */
+/* a living (or still dying), enabled hostile stands on a floor part that names this bonfire (MSB DisableBonfireEntityID; the part it last
+ * stood on counts in the air: ASSUMED) */
+int enemy_at_bonfire(int bonfire);
 int enemy_entity_enable(int entity, int on, int bit);
 float enemy_entity_anim_length(int entity, int anim);
 int enemy_entity_msg(int entity, int msg);  /* EMEVD 4[08] */

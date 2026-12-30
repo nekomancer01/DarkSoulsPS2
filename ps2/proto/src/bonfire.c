@@ -19,6 +19,7 @@
 #include "progress.h"
 #include "progress_data.h"
 #include "loading.h"
+#include "menu.h"
 #include "bullet.h"
 #include "world.h"
 #include "restmenu.h"
@@ -51,19 +52,24 @@ static int armed;      /* the player has been away from the stain since it was d
  *   still sits down (live DSR). Then the sit loop (+1); leaving plays the stand-up (+2: Lua_BonfireLoopAnimEnd).
  * Kindle (menu): Lua_BonfireInjectAnim a00 7699, message 10 (OnEvent_BonfireLvUp): Util_RequestLevelUp = 1 humanity
  *   -> 10 points (FUN_1404ccf20) and Regene (the Estus of the new count), then the sit loop again.
- * Reverse Hollowing plays the same anim, the character human and the humanity gone at its message (live DSR).
+ * Reverse Hollowing plays a00 7697, the character human and the humanity gone after REVERSE_T (live DSR).
  * Warp (menu): a00 7725, the smoke of a rest at 2.533 s (its TAE's SFX 90016), message 40 at 4 s: the loading screen,
  *   then the character stands up at the other bonfire's spawn point. HP and the respawn point stay as they were: a death
  *   goes back to the last bonfire rested at (live DSR). */
 enum { BF_IDLE, BF_LIGHT, BF_SIT, BF_LOOP, BF_KINDLE, BF_STAND, BF_WARP };
 #define ANIM_LIGHT 7698
 #define ANIM_KINDLE 7699
+#define ANIM_REVERSE 7697
 #define ANIM_SIT 7700      /* + 10 x variant; loop + 1, stand + 2 */
 #define ANIM_WARP 7725
 #define MSG_LIGHT 30       /* OnCheckEzStateMessage(4080, ..., 30) */
 #define MSG_KINDLE 10      /* (4081, 10) */
 #define MSG_REST 20        /* (4082, 20) */
 #define MSG_WARP 40
+#define REVERSE_T 3.5f        /* 7697 has no message: live DSR, 211 frames of 60 */
+#define KINDLE_LIST 0.33f     /* Kindle's list comes this long after its motion, Reverse Hollowing's at once (live DSR: 426 and
+                               * 407 frames after YES, the same clip) */
+#define YES_T 0.4f            /* from YES to the motion of either (live DSR: 24-25 frames) */
 #define WARP_SMOKE_T (76 / 30.0f)
 #define LIT_TEXT_DELAY 0.6f   /* OnEvent_BonfireFirstLvUp: OnKeyTime2(..., 0.6) */
 #define RESPAWN_DELAY 1.3333334f  /* FUN_1404ccf20: param_1 + 0x88 = 0x3faaaaab after the respawn request */
@@ -71,9 +77,11 @@ enum { BF_IDLE, BF_LIGHT, BF_SIT, BF_LOOP, BF_KINDLE, BF_STAND, BF_WARP };
 #define LIT_IN 0.8f
 #define LIT_HOLD 2.3f
 #define LIT_OUT 0.5f
+#define REV_DELAY 0.18f  /* (8 to 14 frames of 60 after the humanity is gone) */
 #define REV_IN 0.8f
 #define REV_HOLD 1.3f
 #define REV_OUT 0.8f
+#define FLAG_WARP 706
 #define FLAG_RITE 257      /* the talk ESD's Kindle gate past stage 2 (Rite of Kindling) */
 
 static int bf_state;
@@ -84,12 +92,13 @@ static int bf_msg_done;     /* this anim's message handled */
 static int bf_next;         /* chosen while still sitting down, done once sat: BF_KINDLE, BF_STAND, BF_WARP; 0 none */
 static int bf_reverse;      /* BF_KINDLE: Reverse Hollowing's offer */
 static s32 warp_to;         /* BF_WARP: the bonfire */
+static float yes_t;         /* > 0: YES chosen, the motion to come */
+static float list_t;        /* > 0: seated again after Kindle, the list to come */
 static int warp_due;        /* its loading screen comes next frame */
 static float respawn_t;     /* > 0: world respawn pending */
 static float lit_t;         /* BONFIRE LIT banner clock (starts at -LIT_TEXT_DELAY) */
 static int lit_on;
 static int lit_text = HUD_LIT_TEXT;  /* the banner's text: BONFIRE LIT, or HUMANITY RESTORED (HUD_REV_TEXT) */
-static int last_level = -2; /* bf_entity's kindle stage last frame (an increase into 1..4 plays the ignite SFX) */
 static unsigned short test_pressed;  /* "ev bf pad ..." */
 
 /* rest menu: AddTalkListData(menu index, text, required flag) of the talk ESD's state 4, in call order, which is the
@@ -203,7 +212,7 @@ int bonfire_spawn(V3 *pos, float *yaw)
 
 static void talk_end(void)
 {
-    bf_state = BF_IDLE, bf_next = 0;
+    bf_state = BF_IDLE, bf_next = 0, yes_t = list_t = 0;
     restmenu_close();
 }
 
@@ -233,6 +242,7 @@ static void warp(void)
     printf("bonfire %d: warp to %d at %.1f %.1f %.1f\n", (int)bf_entity, (int)warp_to, p[0], p[1], p[2]);
     loading_hold();  /* (world_update loads the blocks there under it, this frame) */
     bullet_clear();
+    menu_loaded();
     pl->pos = v3(p[0], p[1], p[2]), pl->yaw = yaw;
     player_stand(pl);
     if (respawn_t > 0)  /* (chosen before the rest was through) */
@@ -284,9 +294,8 @@ int bonfire_use(s32 entity)
     if (!pl || bf_state != BF_IDLE || pl->hp <= 0 || pl->airborne || (pl->state != ST_IDLE && pl->state != ST_MOVE))
         return 0;
     bf_entity = entity;
-    last_level = ev_bonfire_level(entity);
     face_bonfire(entity);
-    if (last_level == 0) {  /* the talk ESD's state 25: unlit -> light it */
+    if (ev_bonfire_level(entity) == 0) {  /* the talk ESD's state 25: unlit -> light it */
         bf_state = BF_LIGHT;
         play(ANIM_LIGHT);
     } else {
@@ -299,6 +308,8 @@ int bonfire_use(s32 entity)
     return 1;
 }
 
+static int kindle_anim(void) { return bf_reverse ? ANIM_REVERSE : ANIM_KINDLE; }
+
 /* a choice of the menu that moves the character: at once, or when it has sat down (ASSUMED) */
 static void begin(int state)
 {
@@ -306,10 +317,10 @@ static void begin(int state)
         bf_next = state;
         return;
     }
-    bf_state = state, bf_next = 0;
+    bf_state = state, bf_next = 0, list_t = 0;
     if (state == BF_WARP)
         face_bonfire(bf_entity);
-    play(state == BF_KINDLE ? ANIM_KINDLE : state == BF_WARP ? ANIM_WARP : anim_sit(2));
+    play(state == BF_KINDLE ? kindle_anim() : state == BF_WARP ? ANIM_WARP : anim_sit(2));
 }
 
 static void dialog(int str, int ask)
@@ -356,7 +367,12 @@ static void menu_pick(int index)
             dialog(STR_BF_ASK_REVERSE, 1);
         break;
     case 10: restmenu_go(REST_BOX); break;
-    case 7: case 12: warp_list(); break;
+    case 7:  /* 706: event 706 takes it away in the Painted World and as Seath's captive */
+        if (!flag_get(FLAG_WARP)) {
+            dialog(STR_BF_CUT_OFF, 0);
+            break;
+        }  /* fall through */
+    case 12: warp_list(); break;
     default:  /* Attune Magic, Covenant: nothing yet (TECH_DEBT menu-11) */
         printf("bonfire: menu %d not in this build\n", index);
     }
@@ -377,7 +393,7 @@ int bonfire_input(unsigned short pressed, unsigned short held, float dt)
     switch (restmenu_update(pressed, held, dt)) {
     case REST_PICK: menu_pick(MENU[menu_rows[restmenu_row()]].index); break;
     case REST_BACK: begin(BF_STAND); break;
-    case REST_YES: begin(BF_KINDLE); break;
+    case REST_YES: yes_t = YES_T; break;
     case REST_WARP: warp_to = warp_ids[restmenu_row()]; begin(BF_WARP); break;
     }
     return 1;
@@ -386,10 +402,7 @@ int bonfire_input(unsigned short pressed, unsigned short held, float dt)
 /* the bonfire use, once a frame after the player moved */
 static void use_update(float dt)
 {
-    int lv = bf_entity ? ev_bonfire_level(bf_entity) : -1;
-    if (bf_entity && lv > last_level && lv >= 1)  /* fire id changed into 90001..90004: ignite SFX 90007 */
-        fx_bonfire_burst(bf_entity, 0);
-    last_level = lv;
+    ev_bonfires_update();
     if (respawn_t > 0 && (respawn_t -= dt) <= 0)
         rest_world(bf_entity);
     if (lit_on)
@@ -401,6 +414,17 @@ static void use_update(float dt)
         talk_end();
         return;
     }
+    /* A hostile came near: the fire goes out and the rest ends by itself, whatever screen is up (points not yet
+     * accepted in Level Up are lost); the sit-down motion plays out first (live DSR 2026-12-29). ASSUMED: Kindle's motion
+     * plays out as well, a warp goes on */
+    if (ev_bonfire_out(bf_entity) && ((bf_state == BF_SIT && bf_next != BF_STAND) || bf_state == BF_LOOP)) {
+        printf("bonfire %d: the rest ends\n", (int)bf_entity);
+        restmenu_close();
+        yes_t = 0;
+        begin(BF_STAND);
+    }
+    if (yes_t > 0 && (yes_t -= dt) <= 0)
+        begin(BF_KINDLE);
     bf_t += dt;
     int id = player_event_anim_id(pl);
     switch (bf_state) {
@@ -433,13 +457,13 @@ static void use_update(float dt)
         break;
     }
     case BF_KINDLE: {
-        float m = player_anim_message(ANIM_KINDLE, MSG_KINDLE);
+        float m = bf_reverse ? REVERSE_T : player_anim_message(ANIM_KINDLE, MSG_KINDLE);
         if (!bf_msg_done && bf_t >= m && bf_reverse) {  /* PlayerRespawn, DisplayBanner(3), SpEffect 25, humanity - 1 */
             bf_msg_done = 1;
             prog.humanity--;
             prog.chr_type = CHR_HUMAN;
             progress_touch();
-            lit_t = 0, lit_on = 1, lit_text = HUD_REV_TEXT;  /* DisplayBanner(3) = F23_YouRevived */
+            lit_t = -REV_DELAY, lit_on = 1, lit_text = HUD_REV_TEXT;  /* DisplayBanner(3) = F23_YouRevived */
             printf("bonfire: hollowing reversed, humanity %d\n", (int)prog.humanity);
         } else if (!bf_msg_done && bf_t >= m) {  /* OnEvent_BonfireLvUp: 1 humanity -> 10 points, and Regene */
             bf_msg_done = 1;
@@ -451,16 +475,18 @@ static void use_update(float dt)
             printf("bonfire %d kindled: points %d, Estus %d\n", (int)bf_entity, ev_bonfire_points(bf_entity),
                    (int)prog.estus);
         }
-        if (id != ANIM_KINDLE) {
+        if (id != kindle_anim()) {
             bf_state = BF_LOOP;
             play(anim_sit(1));
-            menu_build();
+            list_t = bf_reverse ? 1e-3f : KINDLE_LIST;  /* (next frame: not if an enemy ends the rest) */
         }
         break;
     }
     case BF_LOOP:
         if (id != anim_sit(1))  /* something else took the player (a hit): the talk ends */
             talk_end();
+        else if (list_t > 0 && (list_t -= dt) <= 0)
+            menu_build();
         break;
     case BF_STAND:
         if (id != anim_sit(2))
@@ -579,8 +605,9 @@ int bonfire_test_cmd(const char *cmd, int *pass, int *fail)
         progress_touch();
         return 1;
     }
-    if (sscanf(cmd, "expect %15s %d %d", what, &v, &e) == 3 && (!strcmp(what, "points") || !strcmp(what, "level"))) {
-        int got = what[0] == 'p' ? ev_bonfire_points(v) : ev_bonfire_level(v), ok = got == e;
+    if (sscanf(cmd, "expect %15s %d %d", what, &v, &e) == 3 && (!strcmp(what, "points") || !strcmp(what, "level") || !strcmp(what, "fire"))) {
+        int got = what[0] == 'p' ? ev_bonfire_points(v) : what[0] == 'f' ? ev_bonfire_fire(v) : ev_bonfire_level(v);
+        int ok = got == e;
         *pass += ok, *fail += !ok;
         printf("TEST ev expect %s %d %d: %d %s\n", what, v, e, got, ok ? "PASS" : "FAIL");
         return 1;

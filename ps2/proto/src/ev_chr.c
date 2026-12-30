@@ -261,17 +261,20 @@ int ev_chr_force_anim(int entity, int anim, int loop, float *len)
     return 1;
 }
 
-/* "chr ID enable|ai|immortal|invincible|cmd SLOT V|team V|hit" and "expect chr ID off|dead|team|ai|aireq SLOT|
+/* "chr ID enable|ai|immortal|invincible|cmd SLOT V|team V|hit|to X Y Z YAW" and "expect chr ID off|dead|team|ai|aireq SLOT|
  * immortal|sp|placed|active|dead|hp V" */
 int ev_chr_test(const char *cmd, int *pass, int *fail)
 {
     char f[16] = "";
     int id = 0, v = 0, slot = 0;
+    float to[3], yaw;
     if (sscanf(cmd, "chr %d cmd %d %d", &id, &slot, &v) == 3) {
         ev_chr_ai_cmd(id, v, slot);
     } else if (sscanf(cmd, "chr %d damage %d", &id, &v) == 2) {  /* a player hit of v HP (combat skipped) */
         printf("TEST ev chr %d damage %d: %d\n", id, v, enemy_entity_damage(id, v));
         return 1;
+    } else if (sscanf(cmd, "chr %d to %f %f %f %f", &id, &to[0], &to[1], &to[2], &yaw) == 5) {  /* moved there, near or not */
+        printf("TEST ev chr %d to %.1f %.1f %.1f: %d\n", id, to[0], to[1], to[2], enemy_entity_warp(id, to, yaw));
     } else if (sscanf(cmd, "chr %d %15s %d", &id, f, &v) == 3) {
         if (!strcmp(f, "enable"))
             ev_chr_enable(id, v, 1);

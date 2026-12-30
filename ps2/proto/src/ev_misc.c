@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "bonfire.h"
+#include "enemy.h"
+#include "fx.h"
 #include "combat_data.h"
 #include "ev_misc.h"
 #include "event.h"
@@ -63,7 +65,12 @@ void ev_misc_update(float dt)
 
 /* ---- bonfires ---- */
 #define BONFIRE_MAX 16
-typedef struct { s32 flag, entity; float pos[3]; u8 set, used; } Bonfire;
+typedef struct {
+    s32 flag, entity;
+    float pos[3];
+    u8 set, used, out;  /* out: a hostile is near */
+    signed char shown;  /* the fire on show: 0 smoulder, 1..4; -1 not yet */
+} Bonfire;
 static Bonfire bonfires[BONFIRE_MAX];
 
 /* The talk ESD of every bonfire (t1xx1xx / t1xx2xx, all the same, on the c1000 dummy 0.5 m above the object): the
@@ -135,6 +142,35 @@ int ev_bonfire_level(s32 entity)
     return find(entity) ? stage_of(ev_bonfire_points(entity)) : -1;
 }
 
+int ev_bonfire_fire(s32 entity)
+{
+    const Bonfire *b = find(entity);
+    return b ? b->out ? 0 : stage_of(ev_bonfire_points(entity)) : -1;
+}
+
+int ev_bonfire_out(s32 entity)
+{
+    const Bonfire *b = find(entity);
+    return b && b->out;
+}
+
+void ev_bonfires_update(void)
+{
+    for (int i = 0; i < BONFIRE_MAX; i++) {
+        Bonfire *b = &bonfires[i];
+        if (!b->used)
+            continue;
+        const int out = enemy_at_bonfire(b->entity);
+        if (out != b->out)
+            printf("EVT bonfire %d: %s\n", (int)b->entity, out ? "a hostile is near, the fire is out" : "burns again");
+        b->out = out;
+        const int f = ev_bonfire_fire(b->entity);
+        if (b->shown >= 0 && f > b->shown)  /* fire id changed into 90001..90004: ignite SFX 90007 */
+            fx_bonfire_burst(b->entity, 0);
+        b->shown = f;
+    }
+}
+
 int ev_bonfire_estus(s32 entity)
 {
     return (int)graph_150[5 + stage_of(ev_bonfire_points(entity))];
@@ -161,6 +197,9 @@ void ev_bonfire_register(int set, s32 flag, s32 entity, const float pos[3], floa
     /* reaction distance / angle: the exe keeps them (FUN_1404ccec0: +0x50, cos of the angle at +0x54) but the prompt
      * and the menu follow the talk ESD's own distances (REACH_*) */
     (void)dist, (void)angle;
+    if (!b->used || b->entity != entity)
+        b->out = 0;
+    b->shown = -1;  /* (the ignite SFX is not for a fire that is there from the start) */
     b->used = 1, b->set = set, b->flag = flag, b->entity = entity;
     memcpy(b->pos, pos, 12);
     if (kindle && ev_bonfire_points(entity) < KINDLE_STANDARD)
@@ -207,7 +246,7 @@ s32 ev_bonfire_near(const float pos[3], float yaw)
 {
     for (int i = 0; i < BONFIRE_MAX; i++) {
         Bonfire *b = &bonfires[i];
-        if (!b->used)
+        if (!b->used || b->out)
             continue;
         float r = stage_of(ev_bonfire_points(b->entity)) ? REACH_LIT : REACH_UNLIT;
         float dx = b->pos[0] - pos[0], dy = b->pos[1] + TALK_DUMMY_Y - pos[1], dz = b->pos[2] - pos[2];
@@ -227,8 +266,6 @@ s32 ev_bonfire_near(const float pos[3], float yaw)
 
 int ev_bonfire_action(const float pos[3], float yaw)
 {
-    if (bonfire_busy())
-        return 1;  /* sitting / lighting: the button is the menu's (src/bonfire.c) */
     s32 e = ev_bonfire_near(pos, yaw);
     return e && bonfire_use(e);
 }
