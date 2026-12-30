@@ -19,6 +19,7 @@
 #include "lpass.h" /* LOGIC_SPREAD (Burg plan B6) */
 #include "flags.h"
 #include "hud.h"
+#include "itemuse.h"
 #include "menu.h"
 #include "fx.h"
 #include "objects.h"
@@ -99,6 +100,12 @@ typedef struct {
     u8 sp_type, sp_type2;  /* key: spQualifiedType (1 = a good in the inventory), spQualifiedType2 */
     u16 pad2;
     s32 sp_id, sp_id2, pass_flag;  /* the goods; spQualifiedPassEventFlag opens it without them */
+    s32 msg;             /* the prompt ("Open", "Pull lever": Event_text) */
+    s32 fail;            /* the text of a locked one ("It's locked"), -1 none */
+    s16 pl_anim[4];      /* the character's motion: a door from the front, from behind, closed from the front, from behind */
+    u8 ang_player, ang_obj;  /* degrees either side: the character's facing, the side of the object */
+    u8 nref, nstand;
+    struct { float p[3], yaw; } ref[4], stand[4];  /* reached from here, its yaw towards the character; where they are put */
 } EvObjAct;
 typedef struct { s32 id, flag; u16 first; u8 n, rarity; } EvLot;  /* ItemLotParam row: getItemFlagId, its weighted
                                                                      * items, lotItem_Rarity */
@@ -119,8 +126,8 @@ typedef struct {
     u8 *ent_off;                 /* per entity: 1 = disabled by an event (objects, map parts, SFX, hits) */
     u8 *tr_state;                /* per treasure: bit 0 on, bit 1 taken */
     s16 *tr_shine;               /* per treasure: its shine (src/pickup.c), -1 none */
-    u8 *oa_state;                /* per objact: bit 0 usable, bit 1 used this frame, bit 2 its object shows the state
-                                  * flag's end pose (objact_flags) */
+    u8 *oa_state;                /* per objact: bit 0 usable, bit 1 used just now (oa_hold), bit 2 its object shows the state
+                                  * flag's end pose (objact_flags), bits 4-7 its places 0-3 switched off (2005[14]) */
     u16 *ev_live;                /* per event: instances alive (InitializeEvent's duplicate check scans only then) */
 } Set;
 static Set sets[EV_SETS];
@@ -158,7 +165,7 @@ EventStats event_stats;
 static unsigned ev_frame;  /* event_update calls (LOGIC_SPREAD: which half of the world-reading waits runs) */
 static Player *pl;
 static float dtime;
-static int act_press, act_used, trace = 1;
+static int act_press, act_used, act_shown, trace = 1;  /* act_shown: what the prompt said at the press (pickup.h ACT_*) */
 static u8 stub_seen[(OP_COUNT + 7) / 8];
 static int test_pass, test_fail;
 static u32 rng = 0x2545F491;
@@ -447,7 +454,7 @@ static int eval_cond(Inst *in, const Reg *r, int depth)
     case OP_C_ACTION: case OP_C_ACTION_LINE: case OP_C_ACTION_BOSS:
         if (!action_reach(in, w, ins->op != OP_C_ACTION))
             return 0;
-        if (!act_press || act_used)
+        if (!act_press || act_used || (act_shown != ACT_EVENT && hud_help((s32)w[6])))  /* (one without a text: at once) */
             return 0;
         act_used = 1;
         return 1;
@@ -912,7 +919,7 @@ static void award_lot(s32 id)
     if (n < 0)
         printf("EVT item lot %d: not exported\n", (int)id);
     else
-        pickup_leave(g, event_lot_give(g, n));
+        pickup_rest(g, event_lot_give(g, n));
 }
 
 int event_treasure_near(const float pp[3])
@@ -924,9 +931,9 @@ int event_treasure_near(const float pp[3])
         const EvTreasure *t = SEC(s, S_TREASURES, EvTreasure);
         for (int i = 0; i < NSEC(s, S_TREASURES); i++) {
             float dx = t[i].pos[0] - pp[0], dz = t[i].pos[2] - pp[2];
-            if (s->live && s->tr_state[i] == 1 && !t[i].in_chest && dx * dx + dz * dz <= PICKUP_REACH * PICKUP_REACH &&
+            if (s->live && s->tr_state[i] == 1 && dx * dx + dz * dz <= PICKUP_REACH * PICKUP_REACH &&
                 fabsf(t[i].pos[1] - pp[1]) <= 2)
-                return 1;  /* the reach of use_action */
+                return 1 + t[i].in_chest;  /* the reach of use_action */
         }
     }
     return 0;
@@ -959,7 +966,15 @@ static void treasure_state(s32 entity, int on)
     }
 }
 
-static void objact_state(s32 part, int on)
+/* SpEffect 4150, which map scripts keep on the player on the side a one-sided door opens from (effectEndurance 3 s) */
+#define FX_DOOR_SIDE 4150
+#define FX_DOOR_SIDE_T 3.0f
+static float door_side_t;
+
+/* 2005[05] / [06] an ObjAct on or off, 2005[14] one of its places (at 0-3: a door opened from the front, from behind, closed
+ * from either; the scripts of locked doors switch all four off once open, so those do not close). param: its ObjActParam,
+ * -1 any */
+static void objact_state(s32 part, s32 param, int at, int on)
 {
     for (int k = 0; k < EV_SETS; k++) {
         Set *s = &sets[k];
@@ -967,8 +982,12 @@ static void objact_state(s32 part, int on)
             continue;
         const EvObjAct *oa = SEC(s, S_OBJACTS, EvObjAct);
         for (int i = 0; i < NSEC(s, S_OBJACTS); i++)
-            if (oa[i].part == part)
-                s->oa_state[i] = (s->oa_state[i] & ~1) | (on != 0);
+            if (oa[i].part == part && (param <= 0 || oa[i].param == param)) {
+                if (at < 0)
+                    s->oa_state[i] = (s->oa_state[i] & 0x0E) | (on != 0);
+                else if (at < 4)
+                    s->oa_state[i] = (s->oa_state[i] & ~(0x10 << at)) | (on ? 0 : 0x10 << at) | (on != 0);
+            }
     }
 }
 
@@ -1170,6 +1189,14 @@ static void run(Inst *in)
             progress_touch();
             break;
         case OP_STATUS_MSG: ev_message(0, iw[0]); break;
+        case OP_DIALOG:  /* 2007[01] (text, type, buttons, entity, distance): 6 buttons = none ("Used Basement Key"); the
+                          * entity and the distance are not used (event-4) */
+            if (iw[2] == 6)
+                itemuse_line(iw[0]);
+            else
+                itemuse_say(iw[0]);
+            printf("EVT dialog %d\n", (int)iw[0]);
+            break;
         case OP_BANNER: ev_message(1, iw[0]); break;
         case OP_BONFIRE: {  /* 2009[03] (flag, bonfire object, reaction distance, angle, kindling) */
             float p[3];
@@ -1191,7 +1218,14 @@ static void run(Inst *in)
         /* character ops (ev_chr.c): stub = the player or a full record table */
         case OP_AI_STATE: if (!ev_chr_ai(iw[0], iw[1] != 0)) stub(in, op); break;
         case OP_TEAM: case OP_TEAM_EXIT: if (!ev_chr_team(iw[0], (s8)iw[1], op == OP_TEAM_EXIT)) stub(in, op); break;
-        case OP_SPEFFECT: case OP_CLEAR_SPEFFECT: if (!ev_chr_speffect(iw[0], iw[1], op == OP_SPEFFECT)) stub(in, op); break;
+        case OP_SPEFFECT: case OP_CLEAR_SPEFFECT:
+            if (iw[0] == PLAYER_ENTITY && iw[1] == FX_DOOR_SIDE) {
+                door_side_t = op == OP_SPEFFECT ? FX_DOOR_SIDE_T : 0;
+                break;
+            }
+            if (!ev_chr_speffect(iw[0], iw[1], op == OP_SPEFFECT))
+                stub(in, op);
+            break;
         case OP_SPECIAL_ANIM: if (!ev_chr_special_wait(iw[0], iw + 1)) stub(in, op); break;
         case OP_GRAVITY: if (!ev_chr_flag(EVC_GRAVITY_OFF, iw[0], iw[1] != 0)) stub(in, op); break;
         case OP_IMMORTAL: if (!ev_chr_flag(EVC_IMMORTAL, iw[0], iw[1] != 0)) stub(in, op); break;
@@ -1244,9 +1278,9 @@ static void run(Inst *in)
             break;
         }
         case OP_TREASURE: treasure_state(iw[0], iw[1] != 0); break;
-        case OP_OBJACT_INIT: objact_state(iw[0], 1); break;
-        case OP_OBJACT_STATE: objact_state(iw[0], iw[2] != 0); break;
-        case OP_OBJACT_IDX: objact_state(iw[0], iw[3] != 0); break;
+        case OP_OBJACT_INIT: objact_state(iw[0], -1, -1, 1); break;
+        case OP_OBJACT_STATE: objact_state(iw[0], iw[1], -1, iw[2] != 0); break;
+        case OP_OBJACT_IDX: objact_state(iw[0], iw[1], iw[2], iw[3] != 0); break;
         case OP_HIT: set_entity(in->set, iw[0], iw[1] != 0, ENT_COLLISION); break;
         /* sound (src/sound.c): 2010[02] Play SE (entity, sound type, id) at the entity; 2010[03] Set Map Sound State
          * (MSB sound event entity, on): boss music regions, wind */
@@ -1292,8 +1326,8 @@ static int load_set(Set *s, const void *blob, int block, const EvHdr *h, const u
 {
     const EvHdr *bh = blob;
     h = h ? h : bh;
-    if (!h || !bh || memcmp(h->magic, "EVB1", 4) || h->version != 3 || memcmp(bh->magic, "EVB1", 4) ||
-        bh->version != 3 || memcmp(h->map, bh->map, 4)) {  /* export_emevd.py VERSION */
+    if (!h || !bh || memcmp(h->magic, "EVB1", 4) || h->version != 5 || memcmp(bh->magic, "EVB1", 4) ||
+        bh->version != 5 || memcmp(h->map, bh->map, 4)) {  /* export_emevd.py VERSION */
         printf("EVT bad events blob\n");
         return 0;
     }
@@ -1329,9 +1363,10 @@ static int load_set(Set *s, const void *blob, int block, const EvHdr *h, const u
     const EvObjAct *oa = SEC(s, S_OBJACTS, EvObjAct);
     for (int i = 0; i < NSEC(s, S_OBJACTS); i++) {
         int done = oa[i].flag > 0 && flag_get(oa[i].flag);
-        /* ASSUMED: usable until its flag is on (event-4); ObjActs without an entity flag (Burg door o1312: 0) until
-         * their state flag is */
-        s->oa_state[i] = oa[i].entity > 0 ? !flag_get(oa[i].entity) : !done;
+        /* A door (state 1) opens and closes again and again: usable, open or shut, unless its map's constructor switches it
+         * off (a locked one's does, once opened). ASSUMED (event-4): the others until their flag is on, ObjActs without an
+         * entity flag until their state flag is */
+        s->oa_state[i] = oa[i].state == 1 || !(oa[i].entity > 0 ? flag_get(oa[i].entity) : done);
     }
     s->live = 1;
     return 1;
@@ -1362,6 +1397,17 @@ int event_init(const void *common_blob)
 
 void event_block_on(int block, const void *blob) { event_block_on_split(block, blob, NULL, NULL, 0); }
 
+/* Two sets of one map: b's ObjActs take what a's may be used for (events switch places off, and a set loaded later has not
+ * seen that); whether its object shows the state (bit 2) stays each set's own */
+static void objact_copy(const Set *a, Set *b)
+{
+    const EvObjAct *x = SEC(a, S_OBJACTS, EvObjAct), *y = SEC(b, S_OBJACTS, EvObjAct);
+    for (int i = 0; i < NSEC(b, S_OBJACTS); i++)
+        for (int j = 0; j < NSEC(a, S_OBJACTS); j++)
+            if (x[j].part == y[i].part && x[j].param == y[i].param)
+                b->oa_state[i] = (a->oa_state[j] & ~4) | (b->oa_state[i] & 4);
+}
+
 void event_block_on_split(int block, const void *blob, const void *hdr, const void *mid, unsigned mid_off)
 {
     int k;
@@ -1373,7 +1419,7 @@ void event_block_on_split(int block, const void *blob, const void *hdr, const vo
     replay_kept(s);
     for (int j = 1; j < EV_SETS; j++)  /* another block of the same map runs its events: this one adds entities */
         if (j != k && sets[j].blob && sets[j].live && !memcmp(sets[j].h->map, s->h->map, 4))
-            s->live = 0;
+            s->live = 0, objact_copy(&sets[j], s);
     /* No flag reset here: DSR clears the temporary flags of every map at a load or rest (ev_temp_flags_reset), not
      * when a map streams in, so what happened in a block lasts until the next rest (event-1) */
     if (s->live)
@@ -1431,6 +1477,7 @@ void event_block_off(int block)
                 free_inst(&inst[i]);
         }
         if (heir >= 0) {
+            objact_copy(s, &sets[heir]);
             memcpy(sets[heir].ev_live, s->ev_live, (s->nev + 1) * sizeof *s->ev_live);
             memcpy(sets[heir].tr_state, s->tr_state, NSEC(s, S_TREASURES));  /* taken / disabled treasures */
             sets[heir].live = 1;
@@ -1472,8 +1519,8 @@ void event_action(void) { act_press = 1; }
 void event_action_cancel(void) { act_press = 0; }
 
 
-/* ObjActParam key (spQualifiedType 1 = a good in the inventory, either of the two; ASSUMED: other types unmet, TECH_DEBT
- * event-11); spQualifiedPassEventFlag (on once the door was opened from the other side) opens it as well */
+/* ObjActParam key (spQualifiedType 1 = a good in the inventory, either of the two; 2 = a SpEffect on the player, of which
+ * only FX_DOOR_SIDE is known here; ASSUMED: other types unmet, TECH_DEBT event-11); spQualifiedPassEventFlag (on once the door was opened from the other side) opens it as well */
 static int objact_key(const EvObjAct *oa)
 {
     if (!oa->sp_type && !oa->sp_type2)
@@ -1481,10 +1528,10 @@ static int objact_key(const EvObjAct *oa)
     if (oa->pass_flag > 0 && flag_get(oa->pass_flag))
         return 1;
     return (oa->sp_type == 1 && inv_count(ITEM_GOODS | (u32)oa->sp_id) > 0) ||
-           (oa->sp_type2 == 1 && inv_count(ITEM_GOODS | (u32)oa->sp_id2) > 0);
+           (oa->sp_type2 == 1 && inv_count(ITEM_GOODS | (u32)oa->sp_id2) > 0) ||
+           (oa->sp_type == 2 && oa->sp_id == FX_DOOR_SIDE && door_side_t > 0);
 }
 
-/* Action button on ObjActs (chests, levers, doors: their flag, the object's anim) and treasures (item lots) */
 /* ObjAct state flags (MSB event flag: 6AABBnnn) on: the object holds the end of its ObjAct anim (an opened door after a
  * load, or one a constructor opens: Firelink's o1465 door, flag 61020120 set by m10_02 event 0); checked every frame
  * because constructors set them after the block's load (ASSUMED: DSR applies them when the flag is on, event-11) */
@@ -1535,47 +1582,120 @@ static void treasure_shines(void)
     }
 }
 
-static void use_action(void)
+static int objact_is_open(const EvObjAct *o) { return o->state == 1 && o->flag > 0 && flag_get(o->flag); }
+
+/* The player can use this object from here: 1 + the place (EvObjAct ref), 0 no. Live DSR 2026-12-29 (a chest, a lever, a
+ * door): within twice validDist of the reference point, on its side within validObjAngle, facing it within
+ * validPlayerAngle, all three in space. An open door is closed from places 2 and 3, 3 first where both reach, within 1 m
+ * and 50 degrees whatever its row says */
+static int objact_reach(const EvObjAct *o, int state)
 {
-    const float *pp = &pl->pos.x;
-    if (pickup_ok()) {  /* the item get dialog's */
-        act_used = 1;
-        return;
+    const int open = objact_is_open(o);
+    const float r = open ? 1.0f : 2 * o->dist;
+    const float co = cosf((open ? 50 : o->ang_obj) * (3.14159265f / 180));
+    const float cp = cosf((open ? 50 : o->ang_player) * (3.14159265f / 180));
+    for (int j = 0; j < 2; j++) {
+        const int i = open ? 3 - j : j;
+        if (i >= o->nref || (state & 0x10 << i))
+            continue;
+        const float x = pl->pos.x - o->ref[i].p[0], y = pl->pos.y - o->ref[i].p[1], z = pl->pos.z - o->ref[i].p[2];
+        const float d = sqrtf(x * x + y * y + z * z);
+        if (d <= r && d > 0.01f && x * sinf(o->ref[i].yaw) + z * cosf(o->ref[i].yaw) >= d * co &&
+            -x * sinf(pl->yaw) - z * cosf(pl->yaw) >= d * cp)
+            return 1 + i;
     }
-    for (int k = 0; k < EV_SETS && !act_used; k++) {
-        Set *s = &sets[k];
+    return 0;
+}
+
+/* the first one in reach, its set and index */
+static const EvObjAct *objact_near(int *set, int *at)
+{
+    for (int k = 0; k < EV_SETS && pl; k++) {
+        const Set *s = &sets[k];
         if (!s->blob)
             continue;
         const EvObjAct *oa = SEC(s, S_OBJACTS, EvObjAct);
-        for (int i = 0; i < NSEC(s, S_OBJACTS) && !act_used; i++) {
-            float dx = oa[i].pos[0] - pp[0], dz = oa[i].pos[2] - pp[2], r = oa[i].dist + 0.8f;  /* ASSUMED event-4 */
-            if (!(s->oa_state[i] & 1) || dx * dx + dz * dz > r * r || fabsf(oa[i].pos[1] - pp[1]) > 2)
-                continue;
-            act_used = 1;
-            if (!objact_key(&oa[i])) {  /* locked: DSR shows actionFailedMsgId; the ObjAct stays usable */
-                printf("EVT objact %d (part %d) locked: needs good %d / %d or flag %d\n", (int)oa[i].entity,
-                       (int)oa[i].part, (int)oa[i].sp_id, (int)oa[i].sp_id2, (int)oa[i].pass_flag);
-                continue;
-            }
-            s->oa_state[i] = 2 | 4;  /* used: fired this frame, not usable again until an event says so; plays its anim */
-            for (int j = 0; j < EV_SETS; j++) {  /* the same part in another block of the map: playing already, so
-                                                  * objact_flags must not jump it to the end pose, and spent like
-                                                  * this one (objact_state also treats the part across sets as one) */
-                const EvObjAct *o2 = sets[j].blob ? SEC(&sets[j], S_OBJACTS, EvObjAct) : NULL;
-                for (int m = 0; o2 && m < NSEC(&sets[j], S_OBJACTS); m++)
-                    if (o2[m].part == oa[i].part)
-                        sets[j].oa_state[m] = (sets[j].oa_state[m] & ~1) | 4;
-            }
-            if (oa[i].entity > 0)
-                flag_set(oa[i].entity, 1);
-            if (oa[i].flag > 0)
-                flag_set(oa[i].flag, 1);
-            ev_obj_objact(oa[i].part, oa[i].anim, 0);
-            printf("EVT objact %d (part %d, ObjActParam %d) used\n", (int)oa[i].entity, (int)oa[i].part,
-                   (int)oa[i].param);
-        }
+        for (int i = 0; i < NSEC(s, S_OBJACTS); i++)
+            if ((s->oa_state[i] & 1) && objact_reach(&oa[i], s->oa_state[i]))
+                return *set = k, *at = i, &oa[i];
     }
-    for (int k = 0; k < EV_SETS && !act_used; k++) {
+    return NULL;
+}
+
+int event_objact_prompt(void)
+{
+    int k, i;
+    const EvObjAct *o = objact_near(&k, &i);
+    return !o ? -1 : objact_is_open(o) ? 10010401 /* Event_text "Close" */ : o->msg;
+}
+
+/* ObjAct "used": up until every instance has run once since, which takes more than the frame of the press when that one is
+ * over EV_BUDGET_US (a chest's event missed its opening) */
+static int oa_hold;  /* instances still to see it */
+static void objact_seen(void)
+{
+    for (int k = 0; k < EV_SETS; k++)
+        for (int i = 0; sets[k].blob && i < NSEC(&sets[k], S_OBJACTS); i++)
+            sets[k].oa_state[i] &= ~2;
+}
+
+/* Action button on ObjActs (chests, levers, doors: their flag, the object's and the character's anim) */
+static void objact_use(void)
+{
+    int k, i;
+    const EvObjAct *o = objact_near(&k, &i);
+    if (!o)
+        return;
+    const int side = objact_reach(o, sets[k].oa_state[i]) - 1, close = side >= 2;
+    if (!close && !objact_key(o)) {  /* locked: a box with its text and OK, no motion; the ObjAct stays usable */
+        if (o->fail > 0)
+            itemuse_say(o->fail);
+        printf("EVT objact %d (part %d) locked: needs good %d / %d or flag %d\n", (int)o->entity, (int)o->part,
+               (int)o->sp_id, (int)o->sp_id2, (int)o->pass_flag);
+        return;
+    }
+    oa_hold = ninst;
+    /* used: fired now, not usable again until an event says so, but a door (state 1), which now closes or opens; plays its
+     * anim: the end pose is not to be set (bit 2; a closed door has none) */
+    const int keep = o->state == 1 ? 0xF1 : 0xF0, pose = close ? 0 : 4;
+    sets[k].oa_state[i] = (sets[k].oa_state[i] & keep) | 2 | pose;
+    for (int j = 0; j < EV_SETS; j++) {  /* the same part in another block of the map: playing already, so objact_flags
+                                          * must not jump it to the end pose, and spent like this one (objact_state also
+                                          * treats the part across sets as one) */
+        const EvObjAct *o2 = sets[j].blob ? SEC(&sets[j], S_OBJACTS, EvObjAct) : NULL;
+        for (int m = 0; o2 && m < NSEC(&sets[j], S_OBJACTS); m++)
+            if (o2[m].part == o->part)
+                sets[j].oa_state[m] = (sets[j].oa_state[m] & (keep | 2)) | pose;
+    }
+    if (o->entity > 0 && !close)
+        flag_set(o->entity, 1);
+    if (o->flag > 0)
+        flag_set(o->flag, !close);
+    ev_obj_objact(o->part, o->anim + close, 0);  /* (a door's anim 1 closes it: DATA, o1312, o1313, o1318, o5720) */
+    if (o->pl_anim[side] > 0 && player_event_anim(pl, o->pl_anim[side]) <= 0)
+        printf("EVT objact: player anim %d not in this build\n", o->pl_anim[side]);
+    else if (o->pl_anim[side] > 0 && side < o->nstand) {  /* put there at once, no step or blend (live DSR) */
+        pl->pos.x = o->stand[side].p[0], pl->pos.z = o->stand[side].p[2];
+        if (pl->pos.y < o->stand[side].p[1])
+            pl->pos.y = o->stand[side].p[1];
+        pl->yaw = o->stand[side].yaw, pl->vel = v3(0, 0, 0), pl->fall_y0 = pl->pos.y;
+    }
+    printf("EVT objact %d (part %d, ObjActParam %d) %s\n", (int)o->entity, (int)o->part, (int)o->param, close ? "closed" : "used");
+}
+
+static void use_action(void)
+{
+    const float *pp = &pl->pos.x;
+    const int act = act_shown = pickup_choice();  /* what the prompt says */
+    if (bonfire_busy() || act == ACT_OK) {  /* sitting / lighting: the button is the menu's; the item get dialog's */
+        act_used = 1;
+        return;
+    }
+    if (act == ACT_OBJECT)
+        objact_use(), act_used = 1;
+    if (!act_used && act == ACT_STAIN)
+        bonfire_stain_take(), act_used = 1;
+    for (int k = 0; k < EV_SETS && !act_used && act == ACT_TREASURE; k++) {
         Set *s = &sets[k];
         if (!s->blob)
             continue;
@@ -1587,16 +1707,15 @@ static void use_action(void)
             s->tr_state[i] |= 2;
             act_used = 1;
             printf("EVT treasure at %.1f %.1f %.1f picked up\n", t[i].pos[0], t[i].pos[1], t[i].pos[2]);
-            if (!t[i].in_chest)  /* a chest's ObjAct already played the open anim (ASSUMED no pickup anim) */
-                pickup_anim(pl);
+            pickup_anim(pl, t[i].in_chest);
             for (int j = 0; j < 5; j++)
                 if (t[i].lot[j] > 0)
                     award_lot(t[i].lot[j]);
         }
     }
-    if (!act_used && pickup_action(pl))  /* enemy drops (src/pickup.c) */
+    if (!act_used && act == ACT_DROP && pickup_action(pl))  /* enemy drops (src/pickup.c) */
         act_used = 1;
-    if (!act_used && ev_bonfire_action((const float[3]){pl->pos.x, pl->pos.y, pl->pos.z}, pl->yaw))  /* 2009[03] */
+    if (!act_used && act == ACT_BONFIRE && ev_bonfire_action((const float[3]){pl->pos.x, pl->pos.y, pl->pos.z}, pl->yaw))  /* 2009[03] */
         act_used = 1;
 }
 
@@ -1623,6 +1742,8 @@ void event_update(Player *p, float dt)
         Inst *in = &inst[i];
         if (in->state != I_FREE && in->state != I_DONE && in->state != I_STOPPED)
             run(in);
+        if (oa_hold > 0 && --oa_hold == 0)
+            objact_seen();
         if (n + 1 < ninst && frame_budget_clock() - t0c > EV_BUDGET_US * 295u) {  /* (by work with fixeddt: frame.h) */
             rr = (i + 1) % (n0 ? n0 : 1);
             event_stats.deferred++;
@@ -1639,11 +1760,9 @@ void event_update(Player *p, float dt)
         running += in->state == I_RUN;
         waiting += in->state == I_MAIN || in->state == I_WAIT_T || in->state == I_WAIT_F;
     }
-    for (int k = 0; k < EV_SETS; k++)  /* ObjAct "used this frame" lasts one update */
-        for (int i = 0; sets[k].blob && i < NSEC(&sets[k], S_OBJACTS); i++)
-            sets[k].oa_state[i] &= ~2;
     objact_flags();
     treasure_shines();
+    door_side_t -= door_side_t > 0 ? dt : 0;
     act_press = 0;
     event_stats.running = act, event_stats.waiting = waiting;
     if (act > event_stats.peak)

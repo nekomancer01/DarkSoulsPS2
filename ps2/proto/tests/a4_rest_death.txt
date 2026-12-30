@@ -2,9 +2,9 @@
 # 1 rest (sit down, src/bonfire.c): a killed enemy (1020160, graveyard) is back with full HP, HP and Estus refilled
 #   (10: Firelink is kindled to 20 points by 2009[03]), respawn point = the bonfire's spawn point (1021960 + 1000), last
 #   bonfire 1021960; then leave the menu (stand up).
-# 2 lethal fall off the east cliff (as save_death.txt): bloodstain with the 500 souls held where the player last stood,
+# 2 a death near the east cliff (a fall there ends below the kill plane, which is no death: TECH_DEBT): bloodstain with the 500 souls held where the player last stood,
 #   souls 0, back at the spawn point 復活ポイント00 (-47.4 -59.8 53.3), full HP, the enemy killed again is back.
-# 3 the stain survives a save round trip; walking onto it gives the souls back.
+# 3 the stain survives a save round trip; Cross beside it gives the souls back.
 # 4 death on the ground (hurt) by the bonfire: the ESD death anim, then the respawn; the new stain lies there.
 #   rm -f build/save/a4test*.bin  # a save from an earlier run carries its deaths count
 #   tools/q -m 4 python3 tools/test-run.py build/proto.sym.elf ps2/proto/tests/a4_rest_death.txt build/test/a4
@@ -40,13 +40,16 @@ ev bf pad circle
 wait 3
 # 2 lethal fall
 ev chr 1020160 damage 99999
-spawn -47.4 -59.8 53.3 2.53
+spawn -39.5 -58.5 50.9 2.4
 wait 0.5
-cam 2.0 0.25
+cam 2.4 0.25
+souls 500  # (the kills above gave theirs)
 stick 0 1
-wait 3
+wait 0.4
 stick 0 0
-wait 10
+wait 0.6
+kill
+wait 12
 check deaths 1
 ev expect hp 594
 ev expect souls 0
@@ -63,10 +66,24 @@ ev expect stain 500
 ev stain go 2.5
 wait 0.5
 shot a4_stain_cliff
-ev stain go 0
-wait 0.5
+ev stain go 1.3
+wait 0.3
+pickup expect act 0
+ev stain go 1.0
+wait 0.3
+pickup expect act 1
+ev expect stain 500
+shot a4_stain_prompt
+ev action
+frames 3
 ev expect souls 500
 ev expect stain -1
+ev expect banner 0
+wait 1.4
+ev expect banner 3
+shot a4_retrieval
+wait 1.6
+ev expect banner 0
 # 4 death on the ground, by the bonfire (5 m from the spawn point)
 spawn -51.8 -60.6 54.4 0
 wait 0.5

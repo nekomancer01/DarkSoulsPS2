@@ -935,6 +935,7 @@ void menu_box_alpha(const char *text, int n, int sel, int alpha)
  * needs (live DSR) ---- */
 #define ASK_Y (562 * 448 / 720.0f)
 #define SAY_Y (442 * 448 / 720.0f)
+#define SAY_LOW_Y (497 * 448 / 720.0f)  /* a locked door's (live DSR: the text at 536 of 720, a line's place without OK) */
 static float box_x, box_y, box_k;
 static int box_a;
 
@@ -958,11 +959,15 @@ void menu_line_box(const char *text, int sel, int alpha)
     const int f = node_of(sel < 0 ? "R03-21" : "R03-22");
     const int bg = drb_child(f, "R03_BG_0"), msg = drb_child(f, "text_message"), lines = drb_child(f, "R03_note_line");
     const DrbNode *b = drb_node(bg), *m = drb_node(msg);
-    if (f < 0 || !b || !m)
+    if (f < 0 || !b || !m) {
+        static int told;
+        if (!told++)
+            printf("TEST error menu_line_box: no %s in screen %s\n", sel < 0 ? "R03-21" : "R03-22", drb_screen());
         return;
+    }
     const float need = hud_text_width(text) / (m->x1 - m->x0);
     box_k = need > 1 ? need : 1, box_a = alpha;
-    box_x = 320 - (b->x0 + b->x1) * box_k / 2, box_y = sel < 0 ? SAY_Y : ASK_Y;
+    box_x = 320 - (b->x0 + b->x1) * box_k / 2, box_y = sel == -1 ? SAY_Y : sel < 0 ? SAY_LOW_Y : ASK_Y;
     piece(bg, bg);
     if (drb_node(lines) && drb_node(lines)->type == DRB_SPRITE)
         piece(lines, lines);

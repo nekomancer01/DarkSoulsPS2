@@ -179,12 +179,13 @@ pad cross
 wait 1
 menu at closed
 pickup expect drops 0
+pickup item 0x40000124 1
+wait 1
+pickup expect drops 1
 spawn -51.8 -60.6 54.2 0
 wait 1
 ev action
 wait 5
-pickup item 0x40000124 1
-wait 1
 pickup expect drops 1
 ev expect bfstate 3
 ev hurt 99999

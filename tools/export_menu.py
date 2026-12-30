@@ -80,6 +80,8 @@ LAYOUT = [
     # HUMANITY RESTORED (Reverse Hollowing: DisplayBanner(3) -> FUN_140709d40's F23 table entry 3, F23_YouRevived): the
     # BONFIRE LIT backdrop pieces with this text
     ("rev_text", "F23_YouRevived", "main_text_revive"),
+    # RETRIEVAL (the bloodstain taken), on the same backdrop
+    ("regain_text", "F23_YouRegained", "main_text_regain"),
     # humanity counter (F20-02, FUN_1406751d0 / FUN_140675760): disc, black and white rings, the units digits
     # humanNum_00..09 and the tens digits humanNum_10..19 (one sprite per digit at each place), the curse skull
 ] + [("hum_bg", "F20-00/F20-02", "ring_BG"), ("hum_ring1", "F20-00/F20-02", "icon_ring_1"),
@@ -95,7 +97,7 @@ LAYOUT = [
 TINT = {f"hum_num{k:02d}": 60 for k in range(20)}
 # stored size factors (x, y) for long / large sprites that are drawn stretched (fits the atlas in 512x256)
 STORE = {"frame_hp": (0.5, 1), "frame_sp": (0.5, 1), "fill_hp": (0.5, 1), "fill_sp": (0.5, 1), "died_text": (0.5, 0.5),
-         "lit_text": (0.5, 0.5), "rev_text": (0.5, 0.5)}
+         "lit_text": (0.5, 0.5), "rev_text": (0.5, 0.5), "regain_text": (0.5, 0.5)}
 # sub-dialogs DSR draws fitted into their parent's element box: the lock-on marker's dialog F20_LockCursor (102 x 102)
 # into F20-00's F20_LockCursor element (46 x 46). Layout name -> (parent dialog, element)
 FIT = {"lock": ("F20-00", "F20_LockCursor")}
@@ -116,7 +118,8 @@ UI_STRINGS = [("Ingame_menu_.fmg", 110000), ("Ingame_menu_.fmg", 110001), ("Inga
     # bonfire (src/bonfire.c; ids from the bonfire talk ESDs t1xx1xx / t1xx2xx): prompts, menu entries, dialogs
     ("Event_text_.fmg", i) for i in (10010182, 10010183, 15000100, 15000111, 15000112, 15000120, 15000130, 15000220,
                                      15000150, 10010744, 15000170, 15000270, 15000005, 10010741, 10010722, 10010723,
-                                     10010724, 10010725, 10010730, 10010731, 10010732, 10010103, 10010712)]  # + treasure / drop prompt, no warp from here
+                                     10010724, 10010725, 10010730, 10010731, 10010732, 10010103, 10010712,
+                                     10010101, 50000200, 10010107)]  # + treasure / drop prompt, no warp from here
 
 
 def drb(b):

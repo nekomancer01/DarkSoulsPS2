@@ -55,8 +55,10 @@ void event_test_cmd(const char *cmd);
 int event_lot_roll(s32 id, PickItem *out, int max);
 int event_lot_give(PickItem *g, int n);
 s32 event_npc_lot(s32 npc);
-/* A corpse treasure the action button would take from pp (the Pick up item prompt) */
+/* A treasure the action button would take from pp: 1 a corpse's, 2 a chest's, 0 none */
 int event_treasure_near(const float pp[3]);
+/* The prompt (Event_text id) of the object Cross would use: "Open", "Pull lever"; -1 none */
+int event_objact_prompt(void);
 /* HUD line: instances running / waiting, conditions fired, last fired event, stubs, action prompt, update time */
 void event_status(char *buf, int n);
 

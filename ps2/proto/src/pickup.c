@@ -114,11 +114,22 @@ static void player_drop(void)
     falling.n = 0;
 }
 
+static struct { PickItem it[PICK_ITEMS]; int n; } rest;
+
+void pickup_rest(const PickItem *it, int n)
+{
+    for (int i = 0; i < n; i++) {  /* (a treasure's lots come one by one) */
+        if (rest.n == PICK_ITEMS)
+            pickup_leave(rest.it, rest.n), rest.n = 0;
+        rest.it[rest.n++] = it[i];
+    }
+}
+
 void pickup_clear(void)
 {
     while (ndrops)
         drop_remove(ndrops - 1);
-    falling.n = 0;
+    falling.n = rest.n = 0;
 }
 
 void pickup_player_drop(u32 item, int n, int wear)
@@ -128,16 +139,16 @@ void pickup_player_drop(u32 item, int n, int wear)
     falling.item = item, falling.n = n, falling.wear = wear, falling.t = DROP_DELAY;
 }
 
+/* the oldest in reach, however near the others are (live DSR 2026-12-30) */
 static int drop_near(const Player *p)
 {
     int best = -1;
-    float bd = 0;
     for (int i = 0; i < ndrops; i++) {
         const float dx = drops[i].pos[0] - p->pos.x, dz = drops[i].pos[2] - p->pos.z, d = dx * dx + dz * dz;
         if (fabsf(drops[i].pos[1] - p->pos.y) > 2 || d > PICKUP_REACH * PICKUP_REACH)
             continue;
-        if (best < 0 || d < bd - 1e-3f || (d < bd + 1e-3f && drops[i].seq < drops[best].seq))
-            bd = d, best = i;
+        if (best < 0 || drops[i].seq < drops[best].seq)
+            best = i;
     }
     return best;
 }
@@ -152,7 +163,7 @@ int pickup_action(Player *p)
     drops[best].n = event_lot_give(drops[best].it, drops[best].n);
     if (!drops[best].n)
         drop_remove(best);
-    pickup_anim(p);
+    pickup_anim(p, 0);
     pickup_stats.taken++;
     return 1;
 }
@@ -163,33 +174,40 @@ int pickup_action(Player *p)
  * acquisition flags (ChrActionFlag 81 close-button disable 0-0.53 s, 80 cancel queue from 0.43 s, 75 cancel possible
  * from 0.53 s; DSAnimStudio's DS1 template). 7520 stays upright (pelvis 0.82 m), the right hand goes forward then up
  * with the item, 1.83 s (DSR cancels it from 0.43 s: a standing swipe, the user's playthrough). 7522 is the kneeling
- * reach after a chest's lid anim 7521 (ObjActParam row 110): not played yet, a chest's ObjAct plays 7521 only.
+ * reach into an open chest (live DSR 2026-12-29).
  * Until 2026-11-30 this was 7503, a kneel to the floor: the Orange Guidance Soapstone's use anim (goodsUseAnim 8). */
 #define PICKUP_ANIM 7520
-void pickup_anim(Player *p)
+#define CHEST_ANIM 7522
+#define PROMPT_T 0.6f  /* the next prompt, and the item box's OK, come this long into it (live DSR: 36 to 42 frames of 60) */
+static float prompt_wait;
+static int picking(const Player *p)
 {
-    if (p && !player_event_anim_playing(p) && player_event_anim(p, PICKUP_ANIM) <= 0)
-        printf("pickup: anim %d not in this build\n", PICKUP_ANIM);
-    else if (p && model_anim(PICKUP_ANIM) < 0)  /* in player.gd but not loaded (model.c MAX_ANIMS): bind pose */
-        printf("pickup: anim %d has no model clip (model.c drops anims past MAX_ANIMS)\n", PICKUP_ANIM);
+    const int id = player_event_anim_id(p);
+    return id == PICKUP_ANIM || id == CHEST_ANIM;
+}
+
+void pickup_anim(Player *p, int chest)
+{
+    const int id = chest ? CHEST_ANIM : PICKUP_ANIM;
+    if (!p || (player_event_anim_playing(p) && !picking(p)))
+        return;
+    prompt_wait = PROMPT_T;
+    if (player_event_anim(p, id) <= 0)
+        printf("pickup: anim %d not in this build\n", id);
+    else if (model_anim(id) < 0)  /* in player.gd but not loaded (model.c MAX_ANIMS): bind pose */
+        printf("pickup: anim %d has no model clip (model.c drops anims past MAX_ANIMS)\n", id);
 }
 
 /* ---- item get dialog (menu.drb F25: rows F25_item0 at the bottom, then up; each row's F25_text_line_02 holds
  * text_name, text_num and icon) ----
  * Live DSR 2026-12-29: it stays until its OK (Cross), the player free to walk and roll meanwhile; another item picked
- * up comes in at the bottom, the others move up; opening the Start menu does not close it */
+ * up, the same one too, comes in at the bottom, the others move up; opening the Start menu does not close it */
 #define ROWS 4  /* F25_item0..3 */
 static struct { u32 item; int num; } rows[ROWS];
 static int nrows;
-static int ok_first;  /* the dialog and an action in reach: Cross is the dialog's OK, else the action (Triangle) */
 
 void pickup_got(u32 item, int num)
 {
-    for (int i = 0; i < nrows; i++)
-        if (rows[i].item == item) {
-            rows[i].num += num;
-            return;
-        }
     if (nrows == ROWS) {  /* a fifth item: the oldest row scrolls out (ASSUMED) */
         memmove(rows, rows + 1, (ROWS - 1) * sizeof rows[0]);
         nrows--;
@@ -198,46 +216,99 @@ void pickup_got(u32 item, int num)
     pickup_stats.dialog_rows = nrows;
 }
 
-static void dialog_close(void) { nrows = 0, ok_first = 0, pickup_stats.dialog_rows = 0; }
+static void dialog_close(void) { nrows = 0, pickup_stats.dialog_rows = 0; }
 
-/* The one-line help of what Cross would do in the world now, NULL nothing: a treasure or a drop (Event_text 10010103
- * "Pick up item"), an event's action button (its help message id: "Open", "Examine" ...), a bonfire */
-static const char *action_prompt(void)
+/* What Cross can do here, one entry a kind, in DSR's order (live 2026-12-29: the bloodstain first, a chest to open or a lever and a corpse's treasure before a drop however near,
+ * a bonfire before a drop too; where an event's action stands and an object against the bloodstain, a corpse or a bonfire is ASSUMED), then the dialog's OK. The first one shows;
+ * Triangle goes round. */
+static int treasure;       /* the one in reach: 1 a corpse's, 2 a chest's */
+static int chosen, shown, nkinds;  /* Triangle's choice, 0 the first; what the prompt says; of how many */
+static int kinds(int k[ACT_OK])
 {
     const Player *p = prompt_pl;
-    if (!p || p->hp <= 0 || player_event_anim_playing(p))
-        return NULL;
-    const float at[3] = {p->pos.x, p->pos.y, p->pos.z};
-    if (drop_near(p) >= 0 || event_treasure_near(at))
-        return hud_string(STR_PICKUP);
-    if (event_stats.prompt >= 0 && hud_help(event_stats.prompt))
-        return hud_help(event_stats.prompt);
-    return bonfire_prompt();
+    int n = 0;
+    if (prompt_wait > 0)
+        return 0;
+    if (p && p->hp > 0 && (player_free(p) || picking(p))) {
+        if (bonfire_stain_near())
+            k[n++] = ACT_STAIN;
+        if (hud_help(event_objact_prompt()))
+            k[n++] = ACT_OBJECT;
+        if ((treasure = event_treasure_near((const float[3]){p->pos.x, p->pos.y, p->pos.z})))
+            k[n++] = ACT_TREASURE;
+        if (event_stats.prompt >= 0 && hud_help(event_stats.prompt))
+            k[n++] = ACT_EVENT;
+        if (bonfire_prompt())
+            k[n++] = ACT_BONFIRE;
+        if (drop_near(p) >= 0)
+            k[n++] = ACT_DROP;
+    }
+    if (nrows && drb_ready() && !strcmp(drb_screen(), "F25"))  /* (not before it shows) */
+        k[n++] = ACT_OK;
+    return n;
 }
 
-int pickup_ok(void)
+/* once a frame: what the prompt shows is what Cross does */
+static void choose(void)
 {
-    if (!nrows || (!ok_first && action_prompt()))
-        return 0;
-    if (drb_ready() && !strcmp(drb_screen(), "F25"))  /* (not before it shows) */
+    int k[ACT_OK], i = 0;
+    shown = nkinds = 0;
+    if (menu_open() || restmenu_open() || itemuse_asking())
+        return;
+    nkinds = kinds(k);
+    while (i < nkinds && k[i] != chosen)
+        i++;
+    if (i == nkinds || nkinds < 2)
+        i = 0, chosen = 0;
+    shown = nkinds ? k[i] : 0;
+}
+
+static const char *act_text(int act)
+{
+    switch (act) {
+    case ACT_STAIN: return hud_string(STR_STAIN);
+    case ACT_OBJECT: return hud_help(event_objact_prompt());
+    case ACT_TREASURE: return hud_string(treasure == 2 ? STR_CHEST : STR_PILLAGE);
+    case ACT_EVENT: return hud_help(event_stats.prompt);
+    case ACT_BONFIRE: return bonfire_prompt();
+    case ACT_DROP: return hud_string(STR_PICKUP);
+    }
+    return "OK";  /* Event_text 10010110 */
+}
+
+void pickup_prompt_after(float t) { prompt_wait = t; }
+
+int pickup_choice(void)
+{
+    if (shown == ACT_OK)
         dialog_close();
-    return 1;
+    return shown;
 }
 
 int pickup_toggle(void)
 {
-    if (!nrows || !action_prompt())
+    int k[ACT_OK], i = 0;
+    const int n = kinds(k);
+    if (n < 2)
         return 0;
-    ok_first = !ok_first;
+    while (i < n && k[i] != shown)
+        i++;
+    chosen = k[(i + 1) % n];
     return 1;
 }
 
 void pickup_update(float dt)
 {
+    itemuse_update(dt);
+    if (prompt_wait > 0)
+        prompt_wait -= dt;
     if (falling.n && (falling.t -= dt) <= 0)
         player_drop();
+    if (rest.n > 0 && prompt_pl && !player_event_anim_playing(prompt_pl))
+        pickup_leave(rest.it, rest.n), rest.n = 0;
     pickup_stats.drops = ndrops;
     pickup_stats.shines = fx_shine_count();
+    choose();
     if (menu_open() || restmenu_open())  /* a menu has the screen (drb holds one at a time): back when it closes */
         return;
     const int up = !strcmp(drb_screen(), "F25");
@@ -308,18 +379,12 @@ void pickup_draw(void)
     const int box = drb_ready() && !strcmp(drb_screen(), "F25");
     if (nrows && box)
         dialog_draw();
-    if (itemuse_asking()) {
-        itemuse_draw();
-        return;
-    }
-    const char *act = action_prompt(), *ok = nrows && box ? "OK" : NULL;  /* Event_text 10010110 */
-    if (!act)
-        ok_first = 0;
-    if (act || ok) {
+    itemuse_draw();
+    if (shown && !itemuse_asking()) {
         char line[96];
-        snprintf(line, sizeof line, HUD_S_CROSS ":%s", !act || (ok && ok_first) ? ok : act);
+        snprintf(line, sizeof line, HUD_S_CROSS ":%s", act_text(shown));
         hud_begin();
-        hud_prompt(line, act && ok ? HUD_S_TRIANGLE ":Toggle" : NULL);
+        hud_prompt(line, nkinds > 1 ? HUD_S_TRIANGLE ":Toggle" : NULL);
         hud_end();
     }
 }
@@ -353,6 +418,10 @@ void pickup_test_cmd(const char *cmd)
     } else if (sscanf(cmd, "expect shines %d", &n) == 1) {
         int s = fx_shine_count();
         printf("TEST pickup expect shines %d: %s (%d)\n", n, s == n ? "PASS" : "FAIL", s);
+    } else if (sscanf(cmd, "expect act %d", &n) == 1) {  /* what the prompt offers: pickup.h ACT_*, 0 nothing */
+        printf("TEST pickup expect act %d: %s (%d)\n", n, shown == n ? "PASS" : "FAIL", shown);
+    } else if (!strcmp(cmd, "clear")) {
+        pickup_clear();
     } else if (!strcmp(cmd, "summary")) {
         printf("TEST pickup summary: drops %d, shines %d, dialog rows %d, taken %d, rolled %d\n", ndrops,
                fx_shine_count(), nrows, pickup_stats.taken, pickup_stats.rolled);

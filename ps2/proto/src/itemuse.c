@@ -8,6 +8,7 @@
 #include "items.h"
 #include "menu.h"
 #include "menu_i.h"
+#include "pickup.h"
 #include "player_i.h"
 #include "progress.h"
 
@@ -71,13 +72,34 @@ void itemuse_menu(u32 id, int n)
         want(id, n);
 }
 
-int itemuse_asking(void) { return ask_id != 0; }
-void itemuse_cancel(void) { ask_id = 0, since = 0; }
+/* Event texts: say_id with OK, line_id by itself. Live DSR 2026-12-29: a locked door's box is up at once; the next prompt
+ * comes 0.85 s after the press that closes it; a key's line goes about 2 s after it came, fading */
+#define SAY_PROMPT_T 0.85f
+#define LINE_T 2.1f
+#define LINE_FADE 0.15f
+static int say_id, line_id;
+static float line_t;
+
+void itemuse_say(int text) { say_id = text > 0 && hud_help(text) ? text : 0; }
+void itemuse_line(int text) { line_id = text, line_t = 0; }
+void itemuse_update(float dt)
+{
+    if (line_id && (line_t += dt) >= LINE_T)
+        line_id = 0;
+}
+
+int itemuse_asking(void) { return ask_id != 0 || say_id != 0; }
+void itemuse_cancel(void) { ask_id = 0, say_id = 0, since = 0; }
 
 void itemuse_input(u16 pressed)
 {
     if (pl && pl->hp <= 0) {
         itemuse_cancel();
+        return;
+    }
+    if (say_id) {
+        if (pressed & (PAD_CROSS | PAD_CIRCLE))
+            itemuse_cancel(), pickup_prompt_after(SAY_PROMPT_T);
         return;
     }
     if (pressed & (PAD_LEFT | PAD_RIGHT))
@@ -138,10 +160,17 @@ int itemuse_request(Player *p, int square, float dt)
 
 void itemuse_draw(void)
 {
-    if (!ask_id || !drb_ready())
+    const char *l = line_id ? hud_help(line_id) : NULL;
+    if (l) {
+        const float in = line_t / LINE_FADE, out = (LINE_T - line_t) / LINE_FADE, k = in < out ? in : out;
+        hud_begin();
+        hud_note(l, k < 1 ? (int)(0x80 * k) : 0x80);
+        hud_end();
+    }
+    if (!itemuse_asking() || !drb_ready())
         return;
-    const char *q = hud_help(item_goods_ask(ask_id));
+    const char *q = hud_help(say_id ? say_id : (int)item_goods_ask(ask_id));
     hud_begin();
-    menu_line_box(q ? q : "", ask_sel, 0x80);
+    menu_line_box(q ? q : "", say_id ? -2 : ask_sel, 0x80);
     hud_end();
 }

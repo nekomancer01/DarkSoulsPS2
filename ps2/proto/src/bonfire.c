@@ -29,17 +29,14 @@
  * 1000)), its MSB SpawnPoint event 復活イベントNN (Firelink 1021960 -> 1022960, Burg 1011961 -> 1012961;
  * tools/export_emevd.py exports the spawn points) */
 #define SPAWN_OFFSET 1000
-/* Walking within this of the bloodstain (feet, horizontal) gives its souls back. ASSUMED (TECH_DEBT a4-2): DSR's
- * pickup is the bloodstain SFX's touch check */
-#define STAIN_R 1.0f
+/* The bloodstain's reach, any direction (live DSR 2026-12-29: from 1.12-1.16 m, not from 1.20-1.24 m); its height ASSUMED */
+#define STAIN_R 1.18f
 #define STAIN_DY 2.0f
 
 static u32 area_id;
 static V3 ground;      /* last spot the player stood on (alive): the bloodstain's place on a death */
 static int ground_ok;
 static Player *pl;     /* bonfire_update's player, for a rest from the action button */
-static int armed;      /* the player has been away from the stain since it was dropped (one dropped at the respawn
-                        * point is not picked up on the spawn) */
 
 /* ---- bonfire use: eventCommon global_event.lua + the bonfire talk ESD (t1xx1xx / t1xx2xx) + exe FUN_1404ccf20 ----
  * Light: Lua_BonfireFirstInjectAnim plays a00 7698; its TAE 231 message 30 (OnEvent_BonfireFirstLvUp) lights the
@@ -81,6 +78,10 @@ enum { BF_IDLE, BF_LIGHT, BF_SIT, BF_LOOP, BF_KINDLE, BF_STAND, BF_WARP };
 #define REV_IN 0.8f
 #define REV_HOLD 1.3f
 #define REV_OUT 0.8f
+#define REGAIN_DELAY 0.33f  /* RETRIEVAL, live DSR 2026-12-29 */
+#define REGAIN_IN 0.8f
+#define REGAIN_HOLD 1.9f
+#define REGAIN_OUT 0.5f
 #define FLAG_WARP 706
 #define FLAG_RITE 257      /* the talk ESD's Kindle gate past stage 2 (Rite of Kindling) */
 
@@ -98,7 +99,7 @@ static int warp_due;        /* its loading screen comes next frame */
 static float respawn_t;     /* > 0: world respawn pending */
 static float lit_t;         /* BONFIRE LIT banner clock (starts at -LIT_TEXT_DELAY) */
 static int lit_on;
-static int lit_text = HUD_LIT_TEXT;  /* the banner's text: BONFIRE LIT, or HUMANITY RESTORED (HUD_REV_TEXT) */
+static int lit_text = HUD_LIT_TEXT;  /* the banner's text: BONFIRE LIT, HUMANITY RESTORED or RETRIEVAL */
 static unsigned short test_pressed;  /* "ev bf pad ..." */
 
 /* rest menu: AddTalkListData(menu index, text, required flag) of the talk ESD's state 4, in call order, which is the
@@ -193,7 +194,6 @@ void bonfire_death(const Player *p)
         prog.stain_pos[0] = at.x, prog.stain_pos[1] = at.y, prog.stain_pos[2] = at.z;
         prog.stain_souls = prog.souls, prog.stain_humanity = prog.humanity;
     }
-    armed = 0;
     printf("bonfire: death, bloodstain %d souls %d humanity at (%.2f %.2f %.2f)\n", (int)prog.souls,
            (int)prog.humanity, at.x, at.y, at.z);
     prog.souls = prog.humanity = 0;
@@ -514,8 +514,9 @@ const char *bonfire_prompt(void)
 void bonfire_hud(float dt)
 {
     (void)dt;
-    const int rev = lit_text == HUD_REV_TEXT;
-    const float in = rev ? REV_IN : LIT_IN, hold = rev ? REV_HOLD : LIT_HOLD, out = rev ? REV_OUT : LIT_OUT;
+    const int rev = lit_text == HUD_REV_TEXT, reg = lit_text == HUD_REGAIN_TEXT;
+    const float in = rev ? REV_IN : reg ? REGAIN_IN : LIT_IN, hold = rev ? REV_HOLD : reg ? REGAIN_HOLD : LIT_HOLD,
+                out = rev ? REV_OUT : reg ? REGAIN_OUT : LIT_OUT;
     if (lit_on && lit_t > 0) {  /* BONFIRE LIT: F23_Bonfire; HUMANITY RESTORED: F23_YouRevived (same backdrop) */
         float a = lit_t < in ? lit_t / in : lit_t < hold ? 1 : 1 - (lit_t - hold) / out;
         if (a <= 0)
@@ -535,19 +536,23 @@ void bonfire_update(Player *p, float dt)
     drb_near(bf_state != BF_IDLE || bonfire_prompt() != NULL);  /* (the list shows in the frame of the press) */
     if (p->hp > 0 && !p->airborne && p->state != ST_DEAD)
         ground = p->pos, ground_ok = 1;
-    if (!prog.stain_map || prog.stain_map != area_id || p->hp <= 0)
-        return;
-    float dx = p->pos.x - prog.stain_pos[0], dz = p->pos.z - prog.stain_pos[2];
-    if (dx * dx + dz * dz > STAIN_R * STAIN_R || fabsf(p->pos.y - prog.stain_pos[1]) > STAIN_DY) {
-        armed = 1;
-        return;
-    }
-    if (!armed)
-        return;
+}
+
+int bonfire_stain_near(void)
+{
+    if (!pl || !prog.stain_map || prog.stain_map != area_id || pl->hp <= 0 || bf_state != BF_IDLE)
+        return 0;
+    const float dx = pl->pos.x - prog.stain_pos[0], dz = pl->pos.z - prog.stain_pos[2];
+    return dx * dx + dz * dz <= STAIN_R * STAIN_R && fabsf(pl->pos.y - prog.stain_pos[1]) <= STAIN_DY;
+}
+
+void bonfire_stain_take(void)
+{
     progress_add_souls(prog.stain_souls);
-    prog.humanity += prog.stain_humanity;
+    progress_add_humanity(prog.stain_humanity);
     printf("bonfire: bloodstain picked up: %d souls, %d humanity\n", (int)prog.stain_souls, (int)prog.stain_humanity);
     prog.stain_map = 0, prog.stain_souls = prog.stain_humanity = 0;
+    lit_t = -REGAIN_DELAY, lit_on = 1, lit_text = HUD_REGAIN_TEXT;
     progress_touch();
 }
 
@@ -645,8 +650,8 @@ int bonfire_test_cmd(const char *cmd, int *pass, int *fail)
         got = bf_state;
     else if (!strcmp(what, "menu"))  /* rest menu rows shown, 0 closed */
         got = restmenu_open() ? menu_n : 0;
-    else if (!strcmp(what, "banner"))  /* on screen: 0 none, 1 BONFIRE LIT, 2 HUMANITY RESTORED */
-        got = lit_on && lit_t > 0 ? 1 + (lit_text == HUD_REV_TEXT) : 0;
+    else if (!strcmp(what, "banner"))  /* on screen: 0 none, 1 BONFIRE LIT, 2 HUMANITY RESTORED, 3 RETRIEVAL */
+        got = lit_on && lit_t > 0 ? 1 + (lit_text == HUD_REV_TEXT) + 2 * (lit_text == HUD_REGAIN_TEXT) : 0;
     else
         return 0;
     int ok = got == v;

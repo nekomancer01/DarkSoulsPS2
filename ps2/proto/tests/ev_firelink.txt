@@ -13,14 +13,15 @@ ev expect treasure 1021650 0
 ev expect hit 1023500 1
 ev expect hit 1023510 0
 ev expect floor -38.5 91.0 -56.03
-spawn -30.1 -53.5 118.6 0
-cam 0 0.3
+spawn -29.0 -53.5 119.6 -1.57
+cam -1.57 0.3
 wait 1
 shot chest_closed
 ev action
-wait 0.6
+wait 2.4  # (the character opens it: 7521)
 ev expect flag 11020700 1
 ev expect treasure 1021650 1
+pickup expect act 3
 ev action
 wait 0.3
 ev expect flag 51020070 1

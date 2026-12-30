@@ -75,7 +75,7 @@ GROUPS = [
         "S02": ["S02", "R03-01", "R03-02"],                    # Reinforce Weapon / Armor
         "S01": ["S01", "R03-01", "R03-02"],                    # Repair
         "C07": ["C07"]}),                                      # the Bottomless Box
-    (None, {"F25": ["F25", "R03-22"]}),                        # item get dialog (src/pickup.c; FrpgMenuDlgItemGet), an
+    (None, {"F25": ["F25", "R03-21", "R03-22"]}),                        # item get dialog (src/pickup.c; FrpgMenuDlgItemGet), an
                                                                # item's YES / NO (src/itemuse.c)
     (None, {"F15": ["F15"]}),                                  # the gesture bar (src/gesture.c)
 ]

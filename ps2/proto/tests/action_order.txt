@@ -1,0 +1,89 @@
+# What Cross does with several things in reach (src/pickup.c kinds, live DSR 2026-12-29): the prompt shows one action, a
+# corpse's treasure before a bonfire before a drop, however near; Triangle goes round them, the item box's OK the last
+option nodemo
+wait 3
+wipe
+# a drop at the feet by the bonfire
+spawn -51.8 -60.6 54.2 0
+wait 0.5
+pickup expect act 5
+pickup item 0x40000124 1
+wait 1
+pickup expect drops 1
+pickup expect act 5
+shot rest_first
+triangle
+wait 0.2
+pickup expect act 6
+ev action
+wait 0.2
+check item 0x40000124 1
+wait 2.5
+# the box is up: the bonfire first, Triangle its OK
+pickup expect act 5
+pickup expect dialog 1
+triangle
+wait 0.2
+pickup expect act 7
+ev action
+wait 0.3
+pickup expect dialog 0
+pickup expect act 5
+# a treasure (Humanity x3 on a corpse 0.89 m away) before the drop at the feet
+spawn -39.0 -58.2 54.2 -2.6
+wait 2
+pickup item 0x40000124 1
+wait 1
+pickup expect act 3
+shot corpse_first
+triangle
+wait 0.2
+pickup expect act 6
+triangle
+wait 0.2
+pickup expect act 3
+ev action
+wait 2.5
+check item 0x40000124 1
+pickup expect dialog 1
+pickup expect act 6
+ev action
+wait 2.5
+check item 0x40000124 2
+# the same item again: a row of its own
+pickup item 0x40000124 1
+wait 1
+ev action
+wait 2.5
+pickup expect dialog 3
+shot rows
+# two drops 1 m apart: the older one first, however near the other is
+spawn -47.4 -59.8 60.0 0
+wait 1
+pickup clear
+ev action
+wait 0.3
+pickup expect dialog 0
+pickup item 0x40000125 1
+wait 1
+spawn -46.4 -59.8 60.0 0
+wait 0.5
+pickup item 0x40000126 1
+wait 1
+pickup expect drops 2
+pickup expect act 6
+# the shield up: nothing is offered and Cross does nothing; back once it is down
+l1 1
+wait 0.5
+pickup expect act 0
+ev action
+wait 0.3
+pickup expect drops 2
+l1 0
+wait 1
+pickup expect act 6
+ev action
+wait 2.5
+check item 0x40000125 1
+check item 0x40000126 0
+end

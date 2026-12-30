@@ -2,7 +2,7 @@
  * 7698, BONFIRE LIT) or sits down (7700 / 7710 / 7720): HP and Estus to the bonfire's kindle count, enemies respawned,
  * respawn point = its spawn point; the rest menu (src/restmenu.c) until the player stands up. Details at the top of
  * src/bonfire.c. A death drops a bloodstain with the souls and humanity held (the older stain is lost), puts the player
- * at the respawn point and resets the world as a rest does; walking over the stain gives them back. */
+ * at the respawn point and resets the world as a rest does; the stain gives them back on Cross. */
 #ifndef BONFIRE_H
 #define BONFIRE_H
 
@@ -18,7 +18,10 @@ int bonfire_busy(void);  /* lighting / sitting / in the menu: movement and the a
 /* frame.c: pad buttons pressed this frame and held (libpad PAD_*) for the rest menu; 1 while the bonfire has the player
  * (no movement input) */
 int bonfire_input(unsigned short pressed, unsigned short held, float dt);
-/* hud.c, inside hud_begin / hud_end: BONFIRE LIT, HUMANITY RESTORED */
+/* The bloodstain is in reach / taken with Cross ("Recover lost power"): no motion, all of it at once, RETRIEVAL */
+int bonfire_stain_near(void);
+void bonfire_stain_take(void);
+/* hud.c, inside hud_begin / hud_end: BONFIRE LIT, HUMANITY RESTORED, RETRIEVAL */
 void bonfire_hud(float dt);
 const char *bonfire_prompt(void);  /* the one-line help of a bonfire in reach ("Rest at bonfire"), NULL none */
 /* player_move.c respawn() of a death (HP < 0): bloodstain at the last spot on the ground, souls / humanity to 0. Before
@@ -28,7 +31,7 @@ void bonfire_death(const Player *p);
 int bonfire_spawn(V3 *pos, float *yaw);
 /* After the respawn: HP / Estus refill, enemies, events, as a rest */
 void bonfire_revive(Player *p);
-/* Once a frame after the player moved: last grounded spot, bloodstain pickup */
+/* Once a frame after the player moved: last grounded spot */
 void bonfire_update(Player *p, float dt);
 /* The bloodstain marker (r_box; DSR draws an SFX) */
 void bonfire_draw(void);

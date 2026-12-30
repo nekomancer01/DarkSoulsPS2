@@ -1106,7 +1106,9 @@ void objects_update(Player *p, float dt)
             if ((breaker || (landing && f[1] > top - 0.5f)) && ty->hp >= 0 && ty->defense <= 0)
                 objects_break(i, dir);
         }
-        if (objects_push_capsule(f, 0.4f, 1.5f))
+        /* (not by the door they are opening or closing: live DSR, 7113 beside the leaf ends to the centimetre where it began.
+         * Told by the motion's flag 27, which all four have: ASSUMED) */
+        if (!(player_event_anim_playing(p) && (p->ctx_a0 & 0x1000u)) && objects_push_capsule(f, 0.4f, 1.5f))
             p->pos.x = f[0], p->pos.z = f[2];
     }
     int pieces = 0;

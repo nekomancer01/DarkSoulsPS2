@@ -700,6 +700,9 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
     if (dot3(v, v) <= PX_STILL2 && supported(p, p->feet, mask) && !(still_test && bodies_overlap(p))) {
         if ((st & (PX_ST_1F4 | PX_ST_1F2)) || gm < 1.0f)
             p->grounded = 1;  /* (FUN_1402BB150 does the same for a skipped update) */
+        else
+            p->f1f3 = 0;  /* a carry of no velocity on the ground is over (ASSUMED, for the sweep that would ground it: an
+                           * object used right after a spawn, its motion's flag 27, left the player unable to walk) */
         return;
     }
     p->ran = 1;

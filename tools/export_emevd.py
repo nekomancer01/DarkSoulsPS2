@@ -36,8 +36,13 @@ Layout (little-endian, offsets from the start of the file, version 1):
   objacts  s32 objact entity (the flag it sets), s32 part entity, f32 pos[3], f32 yaw, f32 valid distance (m),
            s32 ObjActParam id, s32 event flag, u8 state, u8 0, s16 objAnimId (the object's anim on use, -1 none),
            u8 spQualifiedType, u8 spQualifiedType2, u16 0, s32 spQualifiedId, s32 spQualifiedId2,
-           s32 spQualifiedPassEventFlag (key: type 1 = a good in the inventory, the pass flag opens it too)  (56 B)
-Version 2: objacts grew from 40 B (key and anim fields), colliders cover every object.
+           s32 spQualifiedPassEventFlag (key: type 1 = a good in the inventory, the pass flag opens it too), s32
+           actionEnableMsgId (the prompt), s32 actionFailedMsgId (locked), s16 player anim[4], u8 validPlayerAngle, u8
+           validObjAngle (degrees either side), u8 refs, u8 stands, then f32 (x, y, z, yaw) world: ref[4] (what the reach
+           and the angles are measured from, the yaw towards the character) and stand[4] (where using it puts the
+           character, and their facing); [1] is a door's other side, [2] and [3] close it from either      (204 B)
+Version 2: objacts grew from 40 B (key and anim fields), colliders cover every object. Version 4: objacts grew from 56 B (prompt, reach, places).
+Version 5: from 132 B (closing a door, the text of a locked one).
   lots     count = rows: s32 lot id, s32 getItemFlagId, u16 first item, u8 items, u8 0                  (12 B)
            sorted by id, then the items of all rows: s32 lotItemId, s32 getItemFlagId0N, u16 lotItemBasePoint,
            u8 lotItemNum, u8 category (lotItemCategory >> 28: 0 weapon, 1 armor, 2 ring, 4 good, 15 = < 0)  (12 B)
@@ -52,7 +57,7 @@ import collections, math, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emevd, gamepath, souls
 
-VERSION = 3
+VERSION = 5
 # Ops: (name, (bank, id) or None, class). class: "real" = wired to a system of the port, "noop" = no effect in DSR
 # offline single player either (network / achievements), "stub" = accepted and logged, its system does not exist yet.
 # Index = op number; keep in the same order as enum Op in ps2/proto/src/event.c.
@@ -107,7 +112,7 @@ OPS = [
     ("OBJ_INVULN", (2005, 13), "stub"), ("OBJACT_IDX", (2005, 14), "real"), ("REROLL", (2005, 15), "stub"),
     ("SFX_DEL", (2006, 1), "real"), ("SFX_SPAWN", (2006, 2), "real"), ("SFX_ONESHOT", (2006, 3), "stub"),
     ("SFX_OBJ", (2006, 4), "stub"), ("SFX_OBJ_DEL", (2006, 5), "stub"),
-    ("DIALOG", (2007, 1), "stub"), ("STATUS_MSG", (2007, 3), "real"),
+    ("DIALOG", (2007, 1), "real"), ("STATUS_MSG", (2007, 3), "real"),
     ("LADDER", (2009, 0), "stub"), ("BONFIRE", (2009, 3), "real"), ("MP_BUFF", (2009, 4), "noop"),
     ("BOSS_ENTRY", (2009, 6), "noop"),
     ("SE", (2010, 2), "real"), ("SOUND_STATE", (2010, 3), "real"),
@@ -319,6 +324,40 @@ def hit_ranges(game, map_id):
     return out
 
 
+_marks = {}
+
+
+def _marks_of(game, model):
+    """An object model's dummy polys: {ref id: (pos, forward)} in object space (FLVER2: 64 B each at 0x80)"""
+    if model not in _marks:
+        d = _marks[model] = {}
+        path = os.path.join(game, "obj", f"{model}.objbnd.dcx")
+        for _, n, b in souls.bnd3(souls.read(path)) if os.path.exists(path) else ():
+            if n.lower().endswith(".flver") and not d:
+                for i in range(struct.unpack_from("<i", b, 0x14)[0]):
+                    v = struct.unpack_from("<3fI3fh", b, 0x80 + 0x40 * i)
+                    d.setdefault(v[7], (v[:3], v[4:7]))
+    return _marks[model]
+
+
+def _objact_marks(d, ref, anim):
+    """(refs, stands, player anims) of an ObjAct in object space (live DSR 2026-12-29: a chest, a lever, a door). A door or
+    chest is reached from dummy poly 100, a door's other side from 101, both facing the character; they are put onto 120 /
+    121 (a chest leaves them where they are), and 7110's front side plays 7112. A lever's objDummyId (19x) is where they
+    are put; it is reached from the object's origin, on that side. An open door is closed from 110 / 111, onto 130 / 131, with
+    7113 / 7111. ASSUMED for the models not measured"""
+    back = lambda f: (-f[0], -f[1], -f[2])
+    if 100 in d and (ref == 100 or 120 <= ref <= 121):
+        if not all(k in d for k in (101, 120, 121)):
+            return [d[100]], [], [anim] * 4
+        shut = all(k in d for k in (110, 111, 130, 131)) and anim == 7110
+        return ([d[100], d[101]] + ([d[110], d[111]] if shut else []), [d[120], d[121]] + ([d[130], d[131]] if shut else []),
+                [7112 if anim == 7110 else anim, anim, 7113, 7111])
+    if ref in d:
+        return [((0, 0, 0), back(d[ref][1]))], [d[ref]], [anim] * 4
+    return [((0, 0, 0), (0, 0, 1))], [], [anim] * 4
+
+
 def treasures_objacts_lots(game, msb, E, common):
     import params
     parts = {p["name"]: p for p in msb["parts"]}
@@ -339,11 +378,20 @@ def treasures_objacts_lots(game, msb, E, common):
             row = OP.get(pid if pid > 0 else int(p["model"][1:]))
             dist = (row.validDist / 100.0) if row else 1.0
             g = (lambda f, d: row[f] if row else d)
-            oa.append(struct.pack("<ii3fffiiBxhBBHiii", e["obj_act_entity_id"], p.get("entity_id", -1), *p["pos"],
+            yaw = _yaw(p["rot"])
+            c, s = math.cos(yaw), math.sin(yaw)
+            refs, stands, anims = _objact_marks(_marks_of(game, p["model"]), g("objDummyId", -1), g("playerAnimId", -1))
+            world = lambda m, f: (p["pos"][0] + m[0] * c + m[2] * s, p["pos"][1] + m[1], p["pos"][2] - m[0] * s + m[2] * c,
+                                  math.atan2(f[0] * c + f[2] * s, -f[0] * s + f[2] * c))
+            pad = lambda q: [v for m in (q + [((0, 0, 0), (0, 0, 1))] * 4)[:4] for v in world(*m)]
+            oa.append(struct.pack("<ii3fffiiBxhBBHiiiii4h4B32f", e["obj_act_entity_id"], p.get("entity_id", -1), *p["pos"],
                                   _yaw(p["rot"]), dist, pid if pid > 0 else int(p["model"][1:]), e["event_flag_id"],
                                   e["obj_act_state"], g("objAnimId", -1), g("spQualifiedType", 0),
                                   g("spQualifiedType2", 0), 0, g("spQualifiedId", 0), g("spQualifiedId2", 0),
-                                  g("spQualifiedPassEventFlag", -1)))
+                                  g("spQualifiedPassEventFlag", -1), g("actionEnableMsgId", -1),
+                                  g("actionFailedMsgId", -1), *anims,
+                                  min(g("validPlayerAngle", 180), 180), min(g("validObjAngle", 180), 180), len(refs),
+                                  len(stands), *pad(refs), *pad(stands)))
     IL = params.params("ItemLotParam")
     # enemy drops (exe FUN_1403fc600 on a death): NpcParam.itemLotId_1 of the map's enemy parts (_2.._6 are unused in
     # DSR's data: one row each, none a lot)

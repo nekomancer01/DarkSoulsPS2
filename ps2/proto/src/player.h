@@ -286,6 +286,7 @@ const char *player_state_name(const Player *p);
 float player_event_anim(Player *p, int id);
 #define STAND_UP_ID 6950  /* where a warp or a death puts the player, they stand up (live DSR); moving cuts it short */
 int player_event_anim_playing(const Player *p);
+int player_free(const Player *p);  /* stands or walks, nothing on the upper body: no action, no guard, not in the air */
 int player_event_anim_id(const Player *p);  /* the event anim playing (its a00 id), -1 none */
 /* Time of TAE 231 EzState message `msg` (the event Lua's OnCheckEzStateMessage) in anim `id`, -1 if it has none */
 float player_anim_message(int id, int msg);

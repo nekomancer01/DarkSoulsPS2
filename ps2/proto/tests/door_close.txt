@@ -1,0 +1,104 @@
+# Doors closed again, locked doors and keys as live DSR 2026-12-29 (notes/MENUS.md section 4), in the streamed Burg:
+# 1 o1312_0000 (no key): opened from the front, "Close" within 1 m and 50 degrees of its markers 110 / 111, closed from the
+#   front (motion 7113, stays outside) and from inside (7111, walks the character through)
+# 2 o1312_01 (Basement Key 2001): locked, a box with OK and no motion; with the key it opens, says so, keeps the key and
+#   does not close any more (event 11010171 switches its places off)
+# 3 o1314_0000 opens from its front only (SpEffect 4150 from event 11010150)
+option hud
+option noenemies
+option nodemo
+wait 2
+spawn -12.83 -13.4 -70.49 -1.13
+wait 3
+pickup expect act 2
+ev action
+wait 3
+ev expect flag 61010512 1
+ev expect objanim 1011312 0 0
+check near -12.28 -13.38 -70.76 0.13  # (0.11 m: the open leaf moves them aside after the motion, not in DSR; event-4)
+spawn -11.4 -13.4 -70.0 -1.57
+wait 0.5
+pickup expect act 0  # over 1 m from the marker
+spawn -12.19 -13.4 -70.75 -0.37
+wait 0.5
+pickup expect act 2
+shot close_prompt
+ev action
+wait 0.3
+ev expect flag 61010512 0
+ev expect objanim 1011312 1 1
+wait 2.7
+ev expect objanim 1011312 1 0
+check near -12.32 -13.38 -70.73 0.05
+shot closed
+spawn -12.83 -13.4 -70.49 -1.13
+wait 0.5
+pickup expect act 2
+ev action
+wait 3
+spawn -13.17 -13.4 -70.4 1.05
+wait 0.5
+pickup expect act 2
+ev action
+wait 3
+ev expect flag 61010512 0
+check near -13.94 -13.46 -69.98 0.08
+spawn -18.64 9.5 -103.24 -1.05
+wait 4
+pickup expect act 2
+ev action
+wait 0.6
+menu ask 1
+ev expect flag 61010511 0
+shot locked
+pad cross
+wait 0.4
+menu ask 0
+pickup expect act 0
+wait 0.7
+pickup expect act 2
+spawn -16.73 8.9 -103.35 1.57
+wait 0.5
+pickup item 0x400007D1 1
+wait 0.7
+pickup expect act 6
+ev action
+wait 2.5
+pickup expect act 7
+ev action
+wait 0.5
+ev expect inv 0x400007D1 1
+spawn -18.64 9.5 -103.24 -1.05
+wait 0.5
+pickup expect act 2
+ev action
+wait 1
+shot used_key
+ev expect flag 61010511 1
+ev expect flag 11010172 1
+ev expect inv 0x400007D1 1
+wait 2.5
+spawn -18.05 9.5 -103.46 -0.28
+wait 0.5
+pickup expect act 0
+spawn -6.54 -9.9 -103.36 2.36
+wait 4
+pickup expect act 2
+ev action
+wait 0.6
+menu ask 1
+ev expect flag 61010514 0
+shot wrong_side
+pad circle
+wait 0.4
+menu ask 0
+spawn -5.34 -9.9 -104.55 -0.79
+wait 1.5
+pickup expect act 2
+ev action
+wait 1
+menu ask 0
+ev expect flag 61010514 1
+shot right_side
+ev summary
+end
