@@ -17,6 +17,7 @@ enum {
     HUD_HUM_BG, HUD_HUM_RING1, HUD_HUM_RING0,
     HUD_HUM_NUM,                   /* + d: units digit d (humanNum_0d); + 10 + d: tens digit d (humanNum_1d) */
     HUD_HUM_STONE = HUD_HUM_NUM + 20, HUD_LOCK,
+    HUD_NAME_LINE, HUD_NAME_TEXT,  /* a place's name (placename.c) */
     HUD_LAYOUT_COUNT
 };
 /* menu.bin strings: the Warrior's kit (CharaInitParam 3000 + Estus), then menu words from the FMGs */
@@ -60,6 +61,10 @@ void hud_solid_depth(int on);  /* (between hud_begin and hud_end) only what is n
 /* DRB GouraudRect: c = r, g, b, a (a 0..0x80) of the top left, top right, bottom right, bottom left corners; a scales */
 void hud_gradient(float x, float y, float w, float h, const unsigned char c[16], int a);
 int hud_icon(int kit);
+/* A place's name: its texels (w x h, atlas 0's colours, aligned to 64) into the atlas's room for one, and that drawn */
+#define HUD_NAME_BYTES (336 * 46)  /* tools/export_menu.py NAME */
+void hud_name_send(const void *pix, int w, int h);
+void hud_name(float x, float y, int w, int h, int a);
 void hud_layout(int layout, int a);  /* a layout entry (HUD_*) at its place, alpha a (0x80 = as exported) */
 /* DSFont24 text; returns the width. align: 0 left, 1 right of x */
 float hud_text(float x, float y, const char *s, int r, int g, int b, int align);

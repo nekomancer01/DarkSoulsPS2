@@ -79,7 +79,7 @@ const char *drb_button_tag(const char *tag);
 struct ItemCard;
 void drb_icon_send(const struct ItemCard *c, u32 vram, int tbw, int x, int y, u32 clut);
 /* PATH3 upload of a T8 / CT32 image to VRAM (the fixed chain above drb_tex_send) */
-void drb_tex_send(const void *mem, int w, int h, u32 vram, int psm, int tbw);
+void drb_tex_send(const void *mem, int x, int y, int w, int h, u32 vram, int psm, int tbw);
 
 typedef struct { int vram_kb, ram_kb, icon_misses; } DrbStats;  /* misses: an icon not drawn, once a frame */
 extern DrbStats drb_stats;

@@ -528,6 +528,8 @@ void loading_frame(void)
     }
 }
 
+int loading_covers(void) { return depth || held || post_t >= 0; }
+
 void loading_overlay(float dt)
 {
     if (post_t < 0 || !gs)

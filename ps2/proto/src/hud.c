@@ -15,6 +15,7 @@
 #include "menu.h"
 #include "chunk.h"
 #include "combat.h"
+#include "placename.h"
 
 static void slots_init(void);  /* the HUD slots' icon textures (below) */
 
@@ -96,6 +97,7 @@ int hud_init(GSGLOBAL *g, const void *menu_bin, unsigned size)
     }
     ok = 1;
     slots_init();
+    placename_init();
     return 0;
 }
 
@@ -161,6 +163,21 @@ static void draw_layout(int i, int a)
 }
 
 void hud_layout(int i, int a) { draw_layout(i, a); }
+
+void hud_name_send(const void *pix, int w, int h)
+{
+    const Sprite *p = &spr[lay[HUD_NAME_TEXT].sprite];
+    if (ok && w <= p->w && h <= p->h)
+        drb_tex_send(pix, p->u, p->v, w, h, atlas[p->atlas].Vram, GS_PSM_T8, atlas[p->atlas].TBW);
+}
+
+void hud_name(float x, float y, int w, int h, int a)
+{
+    const Sprite *p = &spr[lay[HUD_NAME_TEXT].sprite];
+    if (ok)
+        g2d_prim_sprite_texture(gs, &atlas[p->atlas], R_HX(x), y, p->u + 0.5f, p->v + 0.5f, R_HX(x + w), y + h,
+                                p->u + w - 0.5f, p->v + h - 0.5f, HUD_Z, rgba(0x80, 0x80, 0x80, a));
+}
 
 /* PS2 face buttons for prompts and key guides (hud.h HUD_BTN_*): DSR's PC files carry keyboard / pad prompts in
  * neither menu.tpf nor the fonts, so the symbols are drawn: a dark round plate with the symbol in its usual colour
@@ -581,6 +598,7 @@ void hud_draw(const Player *p, float dt)
     snprintf(buf, sizeof buf, "%d", (int)prog.souls);
     hud_text(st->x + st->w, st->y, buf, 0x80, 0x80, 0x80, 1);
     boss_bars();
+    placename_draw(dt);
     /* YOU DIED while the player is dead, gone after the respawn. menu.drb scene F23_open_YouDied (90 frames): BG, the
      * gradients and the band run ANIM F23_fead (alpha key 0 -> 255 at frame 30), main_text_youdied runs
      * F23_Died_main_text (alpha keys 0, 20 at frame 30, 255 at 90; scale 85 % -> 100 % over 90 frames about its SHPR

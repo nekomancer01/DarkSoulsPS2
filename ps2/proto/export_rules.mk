@@ -41,9 +41,9 @@ $(D)/weapons.pak: src/weapres.h $(TS)/export_weapons.py.sum $(TS)/export_model.p
 	python3 -I ../../tools/stepcache.py $(BUILD) 'weapons' $(D)/weapons.pak :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_weapons.py "$(GAME)" $(D)/weapons.pak
 
 # menu (shared): tools/export_menu.py
-$(G)/menu.bin: $(TS)/chunkfile.py.sum $(TS)/export_menu.py.sum $(TS)/resample.py.sum $(TS)/octree.py.sum $(TS)/souls.py.sum
+$(G)/menu.bin $(G)/names.bin &: $(TS)/chunkfile.py.sum $(TS)/export_menu.py.sum $(TS)/resample.py.sum $(TS)/octree.py.sum $(TS)/souls.py.sum
 	@mkdir -p $(@D)
-	$(PY) -I ../../tools/stepcache.py $(BUILD) 'menu' $(G)/menu.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_menu.py "$(GAME)" $(G)/menu.bin
+	$(PY) -I ../../tools/stepcache.py $(BUILD) 'menu' $(G)/menu.bin $(G)/names.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_menu.py "$(GAME)" $(G)/menu.bin $(G)/names.bin
 
 # items (shared): tools/export_items.py
 $(G)/items/.stamp: $(TS)/chunkfile.py.sum $(TS)/export_items.py.sum $(TS)/export_menu.py.sum $(TS)/octree.py.sum $(TS)/resample.py.sum $(TS)/souls.py.sum
@@ -89,9 +89,9 @@ $(G)/shine.bin: $(A)/map.bin $(TS)/export_effects.py.sum $(TS)/material.py.sum $
 	$(PY) -I ../../tools/stepcache.py $(BUILD) 'treasure shine' $(G)/shine.bin :: $^ :: $(A)/fx_tone.json :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_effects.py "$(GAME)" --shine $(G)/shine.bin $(MAP) --tone $(A)/fx_tone.json
 
 # menu pack (shared): tools/pack.py
-$(D)/menu.pak: $(G)/menu.bin $(G)/items/items.bin $(G)/items/cards.bin $(G)/items/desc.bin $(foreach n,$(SCREEN_NAMES),$(G)/screens/scr_$(n).bin) $(G)/loading.bin $(G)/shine.bin $(G)/help.bin $(TS)/pack.py.sum $(TS)/native/lz4pack.c.sum
+$(D)/menu.pak: $(G)/menu.bin $(G)/items/items.bin $(G)/items/cards.bin $(G)/items/desc.bin $(G)/names.bin $(foreach n,$(SCREEN_NAMES),$(G)/screens/scr_$(n).bin) $(G)/loading.bin $(G)/shine.bin $(G)/help.bin $(TS)/pack.py.sum $(TS)/native/lz4pack.c.sum
 	@mkdir -p $(@D)
-	python3 -I ../../tools/pack.py $(D)/menu.pak menu.bin=$(G)/menu.bin items.bin=$(G)/items/items.bin cards.bin=raw:$(G)/items/cards.bin desc.bin=raw:$(G)/items/desc.bin $(foreach n,$(SCREEN_NAMES),scr_$(n).bin=$(G)/screens/scr_$(n).bin) loading.bin=$(G)/loading.bin shine.bin=$(G)/shine.bin help.bin=$(G)/help.bin
+	python3 -I ../../tools/pack.py $(D)/menu.pak menu.bin=$(G)/menu.bin items.bin=$(G)/items/items.bin cards.bin=raw:$(G)/items/cards.bin desc.bin=raw:$(G)/items/desc.bin names.bin=raw:$(G)/names.bin $(foreach n,$(SCREEN_NAMES),scr_$(n).bin=$(G)/screens/scr_$(n).bin) loading.bin=$(G)/loading.bin shine.bin=$(G)/shine.bin help.bin=$(G)/help.bin
 
 # objects (area): tools/export_objects.py
 $(A)/objects.bin: $(TS)/chunkfile.py.sum $(TS)/export_objects.py.sum $(TS)/material.py.sum $(TS)/resample.py.sum $(TS)/export_model.py.sum $(TS)/souls.py.sum $(TS)/export_chr.py.sum $(TS)/emevd.py.sum $(TS)/havok_anim.py.sum $(TS)/horizon.py.sum $(TS)/native/meshopt/simplifier.cpp.sum $(TS)/vu1layout.py.sum $(TS)/vu1/layout.py.sum $(AREA_SIG)

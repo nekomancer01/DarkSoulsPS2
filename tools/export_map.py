@@ -339,7 +339,7 @@ def main():
     import export_collision
     dgn = drawgroups.write(os.path.join(os.path.dirname(os.path.abspath(out)), "dg.bin"), mapchunks.DG, mapchunks.CHUNK_DG,
                            souls.msb1(souls.read(f"{game}/map/MapStudio/{map_id}.msb")),
-                           export_collision.area_collision(game, map_id)[0], mapchunks.CHUNK_ENT)
+                           export_collision.area_collision(game, map_id)[0], map_id, mapchunks.CHUNK_ENT)
     print(f"dg.bin: {dgn[0]} piece / {dgn[1]} collision draw-group sets, {dgn[3]} switched entities in "
           f"{sum(1 for e in mapchunks.CHUNK_ENT if e)} chunks, {dgn[2]} bytes")
     dsr_light.write_tone(os.path.join(os.path.dirname(os.path.abspath(out)), "fx_tone.json"), mapcfg.MAIN_TONE[0])

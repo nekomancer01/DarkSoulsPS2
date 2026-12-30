@@ -30,7 +30,14 @@ Output menu.bin: a chunk file (tools/chunkfile.py, file id 'MENU'; src/hud.c rea
   GRAD v1 {u8 r, g, b, a} x 4 corners: top left, top right, bottom right, bottom left (a 0..0x80)
   STRS v1 u32 offset per string (into this payload), then NUL-terminated ASCII, in the order of STRINGS
   (before Polaris 3.3: one 'DSMN' version 2 blob of the same tables behind a 64-byte header, offsets from its start)
-Usage: export_menu.py <game dir> <out.bin> [preview.png]"""
+Output names.bin (src/placename.c): the place names, menu.drb F23_MapName's sprites mapname_AA_BB_n on the language's own
+sheets (menu/ENGLISH/menu_local.tpf), cut to their ink. A chunk file 'PNAM', stored raw in menu.pak and read a name at a
+time into menu.bin's "name_text" sprite, whose texels are kept for it:
+  NHDR v1 u32 names; u16 widest, tallest (texels)
+  NREC v1 {u32 id; s16 x, y (640x448 pixels); u16 w, h (texels = pixels; w a multiple of 16); u32 offset into NPIX} per
+          name, by id: AABBn as an integer (m10_01's 1 = 1011), the place's id in dg.bin's CNAM and in Place_name_.fmg
+  NPIX v1 (64-byte aligned, each name too) PSMT8 texels in menu.bin's atlas 0 colours
+Usage: export_menu.py <game dir> <out.bin> <names.bin> [preview.png]"""
 import math, os, re, struct, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -91,13 +98,16 @@ LAYOUT = [
     # the lock-on marker (F20_LockCursor's one sprite; additive: DRB sprite flag 0x200), placed at run time on the lock
     # point (hud.c lock_marker)
     ("lock", "F20-00/F20_LockCursor", "lock"),
+    # an area's name on entering it (src/placename.c): the line under it, and the room one name is read into (NAME)
+    ("name_line", "F23/F23_MapName", "line_white"), ("name_text", "F23/F23_MapName", "mapname_10_01_0"),
 ]
+NAME = (336, 46)  # texels: the widest and the tallest name's ink is 333 x 45
 # MenuColorTableParam rows put into a sprite entry's r, g, b, a (a tint the runtime may apply; sprites are otherwise
 # drawn untinted): the humanity digits' FrpgMenuDlgObjFeColorPlate colour while Hollow (row 60 "FE人間性数値 亡者時グレーアウト用")
 TINT = {f"hum_num{k:02d}": 60 for k in range(20)}
 # stored size factors (x, y) for long / large sprites that are drawn stretched (fits the atlas in 512x256)
 STORE = {"frame_hp": (0.5, 1), "frame_sp": (0.5, 1), "fill_hp": (0.5, 1), "fill_sp": (0.5, 1), "died_text": (0.5, 0.5),
-         "lit_text": (0.5, 0.5), "rev_text": (0.5, 0.5), "regain_text": (0.5, 0.5)}
+         "lit_text": (0.5, 0.5), "rev_text": (0.5, 0.5), "regain_text": (0.5, 0.5), "name_line": (0.5, 1)}
 # sub-dialogs DSR draws fitted into their parent's element box: the lock-on marker's dialog F20_LockCursor (102 x 102)
 # into F20-00's F20_LockCursor element (46 x 46). Layout name -> (parent dialog, element)
 FIT = {"lock": ("F20-00", "F20_LockCursor")}
@@ -210,6 +220,49 @@ def load_textures(game, names):
     return out
 
 
+def place_names(game, dlgs, tex_names):
+    """[(id, x, y in 640x448, alpha image cut to its ink)] of F23_MapName's names, by Place_name_.fmg id"""
+    from PIL import Image
+    sheets = {}
+    for n, d in souls.tpf(souls.read(os.path.join(game, "menu", "ENGLISH", "menu_local.tpf.dcx"))).items():
+        if n in ("Menu20", "Menu21", "Menu30"):
+            w, h, px = souls.dds_decode_rgba(d, 4096)
+            sheets[n] = Image.frombytes("RGBA", (w, h), px).split()[3]  # (all white: the alpha is the name)
+    out = []
+    for el in dlgs["F23_MapName"]:
+        m = re.fullmatch(r"mapname_(\d\d)_(\d\d)_(\d)", el)
+        if not m:
+            continue
+        _, raw, x0, y0, x1, y1 = find(dlgs, "F23/F23_MapName", el)
+        tl, tt, tr, tb, ti = struct.unpack_from("<5h", raw, 16)
+        x, y = round(x0 * SX), round(y0 * SY)
+        img = resample.resize(sheets[tex_names[ti]].crop((tl, tt, tr, tb)).convert("RGBA"),
+                              (round(x1 * SX) - x, round(y1 * SY) - y), Image.LANCZOS).split()[0]
+        l, t, r, b = img.point(lambda a: 255 * (a > 4)).getbbox()
+        aa, bb, n = map(int, m.groups())
+        out.append((aa * 100 + bb * 10 + n, x + l, y + t, img.crop((l, t, r, b))))
+    return sorted(out, key=lambda e: e[0])
+
+
+def write_names(path, names, clut_img):
+    """names.bin; clut_img: atlas 0 quantized (its palette takes the names' white by the nearest alpha)"""
+    pal = list(clut_img.getpalette("RGBA"))[:1024]
+    white = [(pal[4 * i + 3], i) for i in range(len(pal) // 4) if min(pal[4 * i:4 * i + 3]) >= 250 or not pal[4 * i + 3]]
+    near = bytes(min(white, key=lambda e: (abs(e[0] - a), e[1]))[1] for a in range(256))
+    recs, pix = b"", bytearray()
+    for i, x, y, img in names:
+        w, h = (img.size[0] + 15) & ~15, img.size[1]
+        assert w <= NAME[0] and h <= NAME[1], f"place name {i}: {w} x {h}"
+        row = img.tobytes()
+        recs += struct.pack("<I2h2HI", i, x, y, w, h, len(pix))
+        for k in range(h):
+            pix += row[k * img.size[0]:(k + 1) * img.size[0]].translate(near) + near[:1] * (w - img.size[0])
+        pix += b"\0" * (-len(pix) % 64)
+    n = chunkfile.write(path, b"PNAM", [(b"NHDR", 1, struct.pack("<I2H", len(names), *NAME)), (b"NREC", 1, recs),
+                                        (b"NPIX", 1, pix, 64)])
+    print(f"names.bin: {len(names)} place names, {len(white)} of the atlas's colours are theirs, {n} bytes")
+
+
 class Packer:
     """Shelf packer for one atlas: add() places at once; defer() collects images and place_all() packs them tallest
     first (much denser than insertion order)"""
@@ -239,11 +292,14 @@ class Packer:
         return p
 
 
+def quantized(img):
+    import octree  # Pillow's FASTOCTREE, the same on every platform (TECH_DEBT build-7)
+    return octree.quantize(img, 256)
+
+
 def quantize(img):
     """RGBA image -> (CSM1 CLUT bytes with alpha 0..0x80, PSMT8 pixels)"""
-    from PIL import Image
-    import octree  # Pillow's FASTOCTREE, the same on every platform (TECH_DEBT build-7)
-    q = octree.quantize(img, 256)
+    q = quantized(img)
     return clut_bytes(list(q.getpalette("RGBA") or [])[:1024]), q.tobytes()
 
 
@@ -332,8 +388,8 @@ def main():
     if sys.argv[2] == "--help":  # export_menu.py <game> --help <out help.bin>
         export_help(sys.argv[1], sys.argv[3])
         return
-    game, out = sys.argv[1], sys.argv[2]
-    preview = sys.argv[3] if len(sys.argv) > 3 else None
+    game, out, out_names = sys.argv[1:4]
+    preview = sys.argv[4] if len(sys.argv) > 4 else None
     drb_bytes = souls.read(os.path.join(game, "menu", "menu.drb.dcx"))
     dlgs, tex_names = drb_elements(drb_bytes)
     sizes = dlg_sizes(drb_bytes)
@@ -375,7 +431,13 @@ def main():
             h = max(1, round(fh * SY))
             x, y, w = 0, 0, max(1, round(fh * SY * ROUND_X * fw / fh))
         spr, col = -1, (255, 255, 255, 0x80)
-        if t == "Sprite":
+        if name == "name_text":  # a place kept for one of names.bin; a ramp of its white, so the colours have it
+            spr, (w, h) = len(sprites), NAME
+            sprites.append([0, 0, 0, w, h])
+            ramp = Image.new("RGBA", NAME)
+            ramp.putdata([(255, 255, 255, 255 * k // (w - 1)) for k in range(w)] * h)
+            pk.defer(ramp, lambda x, y, e=sprites[-1]: e.__setitem__(slice(1, 3), [x, y]))
+        elif t == "Sprite":
             tl, tt, tr, tb, ti = struct.unpack_from("<5h", raw, 16)
             if 0 <= ti < len(tex_names) and tr > tl:
                 kx, ky = STORE.get(name, (1, 1))
@@ -414,6 +476,7 @@ def main():
     strings = names + [souls.fmg(menu_msg[f]).get(i, "") for f, i in UI_STRINGS]
 
     atlases = [quantize(atlas), quantize(icons)]
+    write_names(out_names, place_names(game, dlgs, tex_names), quantized(atlas))
     texl, atls = bytearray(), b""
     for (clut, pix), img in zip(atlases, (atlas, icons)):
         texl += b"\0" * (-len(texl) % 128)

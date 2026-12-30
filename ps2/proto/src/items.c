@@ -55,12 +55,15 @@ static int nwant;
 #define SPAN (32 * 1024 / (int)sizeof(ItemCard))
 static struct { int tk, n; unsigned bytes; u8 k[PACK_SEGS]; } rd[READS];
 
-/* bytes [0, n) of a raw entry at offset off into dst (64-byte aligned, n a multiple of 64) */
-static int read_head(unsigned off, void *dst, unsigned n)
+Pack *menu_pack(void) { return &mp; }
+
+int menu_pack_head(const char *name, void *dst, unsigned n, unsigned *off, unsigned *size)
 {
     int r = -1;
+    if (!pack_entry_raw(&mp, name, off, size))
+        return 0;
     pack_async_wait();
-    if (pack_read_async(&mp, off, dst, n)) {
+    if (pack_read_async(&mp, *off, dst, n)) {
         pack_async_wait();
         pack_async_done(&r);
         InvalidDCache(dst, (char *)dst + n - 1);
@@ -101,7 +104,7 @@ int items_init(void)
         cell[k].c = -1;
     static u32 ch[32] __attribute__((aligned(64)));  /* cards.bin 'CARD': its header, CHDR and CARD's place */
     unsigned off, csize;
-    if (pack_entry_raw(&mp, "cards.bin", &off, &csize) && read_head(off, ch, sizeof ch) &&
+    if (menu_pack_head("cards.bin", ch, sizeof ch, &off, &csize) &&
         chunk_open_part(&f, ch, sizeof ch, csize, CHUNK_ID('C', 'A', 'R', 'D'), "cards.bin")) {
         const u32 *h = chunk_get(&f, CHUNK_ID('C', 'H', 'D', 'R'), 1, NULL);
         const void *c = chunk_get(&f, CHUNK_ID('C', 'A', 'R', 'D'), 3, NULL);
@@ -112,7 +115,7 @@ int items_init(void)
         printf("TEST error: items: cards.bin unreadable: no names, stats or icons\n");
     for (int k = 0; k < TEXT_CELLS; k++)
         tcell[k].b = -1;
-    if (pack_entry_raw(&mp, "desc.bin", &off, &csize) && read_head(off, ch, sizeof ch) &&
+    if (menu_pack_head("desc.bin", ch, sizeof ch, &off, &csize) &&
         chunk_open_part(&f, ch, sizeof ch, csize, CHUNK_ID('D', 'E', 'S', 'C'), "desc.bin")) {
         const void *t = chunk_get(&f, CHUNK_ID('T', 'E', 'X', 'T'), 2, NULL);
         text_off = t ? off + chunk_offset(&f, t) : 0;

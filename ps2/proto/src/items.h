@@ -6,6 +6,7 @@
 #define ITEMS_H
 
 #include <tamtypes.h>
+#include "pack.h"
 #include "progress.h"
 
 /* Inventory tabs, the order of DSR's eight (menu.drb I01_tab_select) */
@@ -133,6 +134,10 @@ int item_weapon_count(void);            /* the WEPN rows (every base weapon of t
 const ItemWeapon *item_weapon_at(int i);  /* the i-th of them, by row id (NULL out of range) */
 
 int items_init(void);              /* boot: items.bin from menu.pak; 0 when missing (every item then stacks to 99) */
+/* menu.pak, open since items_init, for the entries read in place (names.bin: placename.c), and the first n bytes of the raw
+ * entry name into dst (64-byte aligned, n a multiple of 64), waited for; its file offset and size. 1 when read */
+Pack *menu_pack(void);
+int menu_pack_head(const char *name, void *dst, unsigned n, unsigned *off, unsigned *size);
 int item_max(u32 id);              /* stack size: goods maxNum, ammunition 999, else 1 (each weapon / armour / ring
                                     * is its own entry, as in DSR's inventory) */
 int item_goods_type(u32 id);       /* goodsType of a goods id, -1 other */

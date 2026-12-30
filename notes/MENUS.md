@@ -415,6 +415,25 @@ One texture on three layers that drift down at different speeds.
 
 A good's number less 9000 plus 22 is the request the player's state machine takes (states 257 to 271, DATA).
 
+## Place names (LIVE, 60 pictures a second, 2026-12-30)
+
+An area's name in large letters over a thin line, across the middle of the screen (`menu.drb` F23_MapName; each name is
+a picture of its own).
+
+- **Which.** Every collision part of a map has a `MapNameID` (DATA). -1 is the map's own name (the Undead Burg's floors), a
+  number below that names a place by its number (-1011 the Undead Parish). A number above 0, on the parts where two places
+  meet, changes nothing: standing there one is still in the place one came from.
+- **When.** 0.8 s after the first step onto a part of another place. It fades in over 1.2 s, stays 2.3 s and fades out over
+  0.5 s. The next name waits until this one is gone, and then its 0.8 s. After a load the 0.8 s start when the picture is
+  fully there.
+- Going on with a saved game says nothing. When that is on a part where two places meet, the next place says its name,
+  also the one the player had come from.
+- Coming back in the same place after a death says nothing (DERIVED: the place has not changed), in another place it does.
+  A name that is up goes on while the player dies.
+
+The port reads one name at a time from the disc (`names.bin`, 251 KB for 32 names) into a corner of the HUD's texture, in
+those 0.8 s.
+
 ## 11. How the port does it
 
 DSR keeps every menu texture, icon and text in memory. The PS2 cannot, and does not need to: what a menu shows next is
@@ -464,9 +483,8 @@ With a full screen open some map textures are drawn a level softer; the screen c
 | Rings change attack, stealth, regeneration, item discovery ... | Only what section 7 lists | items-2 |
 | Attune Magic at the bonfire | Listed with its key item, does nothing | menu-11 |
 | A warp can go to any of the 21 bonfires | Those whose map is in the build | menu-11 |
-| An area's name shows on entering it, after a warp too | Missing | hud-9 |
 | A choice made while still sitting down | Waits until the character sits (DSR not measured) | menu-11 |
-| System's Options | Does nothing | menu-8 |
+| System's five settings open a screen each | The rows are there and lead nowhere | menu-8 |
 
 ## Not looked at
 

@@ -38,6 +38,13 @@ enum { BAR_INV, BAR_EQUIP, BAR_STATUS, BAR_SYSTEM, BAR_N };
 /* the bar's help line (R04-02 text_help0) and lineHelp on the bar: Single_line_help_ 10001 .. 10004 */
 static const char *const bar_help[BAR_N] = {"Browse and use items", "Change equipment", "View status",
                                             "Configure options or quit the game"};
+/* System's rows and their help lines (live DSR 2026-12-30; the help is
+ * Single_line_help_ 16500 to 16506). The settings lead nowhere: this port has none */
+#define SYS_N 6
+static const char *const sys_rows[SYS_N][2] = {
+    {"Options", "Change options"}, {"Brightness", "Change brightness"}, {"Key settings", "Change Button settings"},
+    {"Network settings", "Change network settings"}, {"PC settings", "Change PC settings"},
+    {"Quit Game", "Save the game and return to Title Menu"}};
 #define LIST_MAX INV_MAX
 #define INV_ROWS 4   /* rows a list shows */
 #define PICK_ROWS 5
@@ -60,10 +67,10 @@ static int inv_sel, tab_top[TAB_COUNT];
 static u16 inv_list[LIST_MAX];      /* prog.inv indices of the tab, DSR order */
 static const Player *player;
 static float pos_keep[3];
-/* open fade: menu.drb scene R00_open_menutab runs ANIM FadeIn60 (alpha 0 -> 255) over a 10-frame scene key; DSR's bar
- * is fully open <= 0.67 s after the key press (reference capture 2026-11-03), so the anim is fitted to the key
- * (1/6 s), not played at its own 59 frames. The other screens' open scenes (I01, I02, R02, I06) have no keys: drawn
- * at once. ASSUMED linear, TECH_DEBT menu-6 */
+/* The bar comes up see-through once and is whole 3 frames of 60 later; it goes, alone or with a screen, in one frame, and
+ * the screens come and go at once (live DSR 2026-12-30, filmed at 20 pictures a second: whole 5 frames after the press,
+ * a quarter to a half 2 to 3 after it) */
+#define OPEN_FRAMES 4
 static int open_frames, fade_a = 0x80;
 
 /* I02 slot grid: DRB cursor element -> progress.h slot (cursor0_*: right hand, quick items; cursor1_*: left hand,
@@ -251,9 +258,7 @@ const char *menu_tag_text(int node, const char *tag, void *ctx)
         case M_PLACE: return "Select a new spot for selected item";                         /* 11003 */
         case M_EQUIP: case M_PICK: case M_BREAK: return "Select item to equip";                           /* 12000 */
         case M_STATUS: return "Check status";                                               /* 14000 */
-        case M_SYSTEM: case M_SYS_CONFIRM: if (sys_sel == 1) return "Save the game and return to Title Menu";
-            /* fall through */
-        default: return "Change options";                                                   /* 16500 */
+        default: return sys_rows[sys_sel][1];
         }
     }
     if (!strcmp(tag, "keyGuide")) {
@@ -577,10 +582,10 @@ static void menu_input(u16 hit)
         if (back) set_mode(M_BAR);
         break;
     case M_SYSTEM:
-        if (hit & PAD_UP) sys_sel = menu_move(sys_sel, 2, -1);
-        if (hit & PAD_DOWN) sys_sel = menu_move(sys_sel, 2, 1);
+        if (hit & PAD_UP) sys_sel = menu_move(sys_sel, SYS_N, -1);
+        if (hit & PAD_DOWN) sys_sel = menu_move(sys_sel, SYS_N, 1);
         if (back) set_mode(M_BAR);
-        if (ok && sys_sel == 1) { confirm_sel = 1; mode = M_SYS_CONFIRM; }
+        if (ok && sys_sel == SYS_N - 1) { confirm_sel = 1; mode = M_SYS_CONFIRM; }
         break;
     case M_SYS_CONFIRM:
         if (turn) confirm_sel ^= 1;
@@ -822,25 +827,26 @@ static void draw_status(void)
 
 /* System: DSR's I06 screen (reference capture 2026-11-03: the wide parchment titled "System" over the top of the
  * view, the list centred in it, the world not dimmed: BG_dim off). I06 has three parchments, 6r (PC: 6 rows), 5r and
- * 4r (console); two rows here take the shortest, 4r, with its key guide line _3 (ASSUMED) */
+ * 4r (console); the header's bar has System in gold */
 static void draw_system(void)
 {
     int root = node_of("I06");
     int lst = drb_find(root, "I06-00");
-    menu_show(root, "BG_dim", 0), menu_show(root, "BG", 0), menu_show(root, "BG_2", 0);
-    for (int k = 2; k <= 5; k++) {
-        char nm[12];
-        snprintf(nm, sizeof nm, "button%d_0", k);
-        menu_show(lst, nm, 0);
-    }
+    menu_show(root, "BG_dim", 0), menu_show(root, "BG_2", 0), menu_show(root, "BG_3", 0);
     menu_show(lst, "grayout_loadgame2", 0), menu_show(lst, "grayout_loadgame3", 0);
-    menu_show(lst, "text_key-guide", 0), menu_show(lst, "text_key-guide_2", 0);
-    char nm[12];
+    menu_show(lst, "text_key-guide_2", 0), menu_show(lst, "text_key-guide_3", 0);
+    char nm[24];
+    for (int k = 0; k < BAR_N; k++) {
+        snprintf(nm, sizeof nm, "Start_icon_selected_%d", k);
+        menu_show(lst, nm, k == BAR_N - 1);
+    }
     snprintf(nm, sizeof nm, "button%d_0", sys_sel);
     drb_place(drb_child(lst, "cursor"), drb_child(lst, nm));
     drb_draw(root, 0, 0, 0x80, menu_tag_text, 0);
-    drb_text(drb_child(lst, "button0_0"), 0, 0, "Options", 0x80);   /* Ingame_menu 115000 */
-    drb_text(drb_child(lst, "button1_0"), 0, 0, "Quit Game", 0x80); /* Ingame_menu 115002 */
+    for (int k = 0; k < SYS_N; k++) {
+        snprintf(nm, sizeof nm, "button%d_0", k);
+        drb_text(drb_child(lst, nm), 0, 0, sys_rows[k][0], 0x80);
+    }
     if (mode == M_SYS_CONFIRM)
         menu_box("Are you sure you want to save the game\nand return to Title Menu?", 0, confirm_sel);
 }
@@ -853,7 +859,7 @@ void menu_draw(const Player *p)
     if (mode == M_CLOSED || !drb_ready())
         return;
     open_frames += 2;  /* 2 DRB frames (1/60 s) per 30 fps frame */
-    fade_a = mode != M_BAR || open_frames >= 10 ? 0x80 : 0x80 * open_frames / 10;
+    fade_a = mode != M_BAR || open_frames >= OPEN_FRAMES ? 0x80 : 0x80 * open_frames / OPEN_FRAMES;
     if (mode != M_BAR)
         shared_parts();
     hud_begin();

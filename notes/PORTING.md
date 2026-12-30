@@ -543,7 +543,8 @@ area.
   tc_pin) and RAM from the near-cell arena, draws one, places cursors on their targets, and fills text from FMG tags / element names. DRB colours are
   a, r, g, b (Text +24, Sprite tint +32, MonoRect +24). tools/export_items.py: items.bin (resident, 40 KB) for stack
   sizes, kinds and list order, cards.bin: a 704 B card per item and desc.bin: the long texts, both read when needed (src/items.c,
-  notes/MENUS.md); src/itempage.c words an item's numbers.
+  notes/MENUS.md); src/itempage.c words an item's numbers. names.bin: the areas' names as pictures, one read at a time
+  (src/placename.c).
 - tools/export_menu.py -> src/menu.bin (packed as data/menu.pak): sprites resampled to their exact 640x448 size
   (x 0.5, y 0.622), packed tallest-first with the 95 ASCII glyphs (17 px lines) into one 512x256 PSMT8 atlas
   (256-colour CLUT with alpha), long bars and YOU DIED stored at half size and stretched; 9 icons (64 px) in a
