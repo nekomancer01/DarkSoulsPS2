@@ -18,13 +18,13 @@ You build it from your own copy of the game and play it in PCSX2. Real PS2 hardw
 | Works (partly, see `notes/PLAYTHROUGH.md`) | Not yet |
 |---|---|
 | Firelink Shrine, Undead Burg and the Undead Asylum as one world, with no loading screens between them. Scenery streams from the disc, nearest first. Each block's enemies, navmeshes, effects, objects and AI scripts load with it and unload when you leave | Every other area. Some scenery still pops in late |
-| The Warrior: walking, running, rolling, dashing, R1 attacks, falling | Lock-on, blocking, parries, magic, two-handing, levelling |
-| Enemies with their own AI scripts and navmesh routes, damage both ways, ragdoll deaths | Line of sight, guarding, item drops, most enemy types |
-| Chests, item pickups, fog walls, doors, levers, gates, event warps (the crow to Firelink), boss fog walls and health bar | Boss fights as in DSR, NPC dialogue, shops, cutscenes |
-| Bonfires: lighting, resting, kindling, Reverse Hollowing | Level up, attune, warp |
+| The Warrior: walking, running, rolling, dashing, light and strong attacks, two-handing, blocking, parries, lock-on, falling | Magic |
+| Enemies with their own AI scripts and navmesh routes, damage both ways, ragdoll deaths | Line of sight, most enemy types |
+| Chests, item pickups and drops, fog walls, doors, levers, gates, event warps (the crow to Firelink), boss fog walls and health bar | Boss fights as in DSR, NPC dialogue, shops, cutscenes |
+| Bonfires: lighting, resting, kindling, Reverse Hollowing, levelling, reinforcing, repairs, the Bottomless Box, warping | Attuning magic |
 | Death: YOU DIED, Hollowing, respawn at the bonfire, bloodstains | The Hollow look, a full area reload on death |
-| Souls and humanity from kills, humanity items, the HUD counter | Stats in combat, rings and other SpEffects |
-| DSR's Start menu: Equipment, Inventory, Status, System. DSR's loading screen | Title screen, pickup prompts, other menus |
+| Souls and humanity from kills, humanity items, the HUD counter | Most rings and other SpEffects |
+| DSR's Start menu: Equipment, Inventory, Status, System. DSR's loading screen | Title screen, shops |
 | Saving and loading on the memory card | Saving in the background |
 | Sound effects, footsteps by floor, music, boss music, ambience | Higher sample rate (8 kHz now), reverb, voices |
 | HUD, 30 fps in PCSX2. Tests fail if any spot gets slower than its recorded frame times | Testing on a real PS2 |
@@ -147,10 +147,16 @@ When you close PCSX2 it writes a zip to `build/play-reports/`. Attach that. It n
 
 | Button | Action |
 |---|---|
-| Left stick or d-pad | Move (tilt lightly to walk) |
+| Left stick | Move (tilt lightly to walk) |
 | Right stick | Camera |
+| R3 | Lock on |
 | Circle | Tap to roll, hold to dash |
-| R1 | Attack |
+| R1 / R2 | Attack / strong attack |
+| L1 / L2 | Guard / parry, or the left weapon's attacks |
+| Triangle | Hold the right weapon in both hands |
+| Square | Use the selected item |
+| D-pad left / right | Switch the left / right hand's weapon |
+| D-pad down | Next quick item |
 | Cross | Open chests, pick up items, go through fog walls |
 | Start | Menu |
 | Select | Gestures; in a menu, what its numbers mean |

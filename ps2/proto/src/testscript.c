@@ -146,7 +146,7 @@ static int parse(Prog *p, char *text)
         {"ev", C_EV, 0},
         /* world items (pickup.c pickup_test_cmd): drop NPC X Y Z, expect drops / dialog / shines N, summary */
         {"pickup", C_PICKUP, 0},
-        /* menus (menu.c menu_test_cmd): go ITEM, at MODE ITEM ROW, qty N, ask N */
+        /* menus (menu.c menu_test_cmd): go ITEM, at MODE ITEM ROW, qty N, ask N, ok N, row N, can OPTION N */
         {"menu", C_MENU, 0},
         {"rest", C_REST, 0},  /* the bonfire's (restmenu.c restmenu_test_cmd) */
         {"gesture", C_GESTURE, 0},  /* the gesture bar's (gesture.c gesture_test_cmd) */

@@ -27,6 +27,7 @@ typedef struct {
     const unsigned char *chunk_ent;  /* per chunk: 1 + index into ent, 0 none */
     unsigned n_ents, gen;
     unsigned char ent_off[256];  /* per switched entity: hidden (from the list below at generation gen) */
+    const int *fire;           /* CBFR: per collision mask, the bonfire a hostile standing there puts out (0 none, or NULL) */
     const short (*lcam)[2];    /* CLCM: per collision mask, the part's LockCamParamID 1 / 2 (NULL: none in this file) */
 } Dg;
 static Dg dg[DG_INST];
@@ -107,8 +108,9 @@ int dg_block_init(int k, const void *blob, unsigned size, unsigned chunks, unsig
     d->chars = chunk_get(&f, ID('C', 'H', 'R', 'S'), 1, &nch);
     d->ent = chunk_get(&f, ID('E', 'N', 'T', 'S'), 1, &nen);
     d->chunk_ent = chunk_get(&f, ID('C', 'H', 'E', 'N'), 1, &nce);
-    unsigned nlc;
+    unsigned nlc, nbf;
     d->lcam = chunk_opt(&f, ID('C', 'L', 'C', 'M'), 1, &nlc);
+    d->fire = chunk_opt(&f, ID('C', 'B', 'F', 'R'), 1, &nbf);
     if (!h || !d->piece || !d->coll || !d->chunk_dg || !d->tri_dg || !d->chars || !d->ent || !d->chunk_ent ||
         np != 16 * h->pieces || nc != 16 * h->colls || ncd != h->chunks || ntd != h->tris || nch != sizeof(DgChar) * h->chars ||
         nen != 4 * h->ents || nce != h->chunks || h->chunks < chunks || h->tris != col_tris || h->pieces > 256) {
@@ -121,6 +123,8 @@ int dg_block_init(int k, const void *blob, unsigned size, unsigned chunks, unsig
     }
     if (d->lcam && nlc != 4 * h->colls)
         d->lcam = NULL;
+    if (d->fire && nbf != 4 * h->colls)
+        d->fire = NULL;
     d->n_chars = h->chars;
     d->n_pieces = h->pieces;
     d->n_chunks = h->chunks;
@@ -381,6 +385,13 @@ int dg_same_map(int j, int k)
     return !a || !b || !strcmp(a, b);
 }
 
+
+int dg_tri_bonfire(int block, int tri)
+{
+    const int k = map_inst_of(block);
+    const Dg *d = k >= 0 && k < DG_INST ? &dg[k] : NULL;
+    return d && d->fire && d->n_chunks && (unsigned)tri < d->n_tris ? d->fire[d->tri_dg[tri]] : 0;
+}
 
 void dg_floor_lockcam(int ids[2]) { ids[0] = floor_lc[0], ids[1] = floor_lc[1]; }
 

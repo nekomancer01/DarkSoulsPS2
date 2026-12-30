@@ -1,6 +1,6 @@
 /* Select on the status screen, an item's page, Level Up or Reinforce: everything darkens but one row, and what its number
  * means stands under it. The rows and texts are the screen's own (drb.h DrbHelp). Rules, live DSR 2026-12-29: notes/MENUS.md
- * section 11. For menu.c and restmenu.c only. */
+ * section 9. For menu.c and restmenu.c only. */
 #ifndef MENUHELP_H
 #define MENUHELP_H
 

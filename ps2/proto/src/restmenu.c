@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "restmenu.h"
+#include "menu.h"
 #include "menu_i.h"
 #include "menuhelp.h"
 #include "hud.h"
@@ -13,9 +14,10 @@
 #include "progress.h"
 #include "save.h"
 
-enum { R_CLOSED, R_LIST, R_LINE, R_NOTE, R_LEVEL, R_FORGE, R_REPAIR, R_BOX, R_WARP };
+enum { R_CLOSED, R_LIST, R_LINE, R_NOTE, R_LEVEL, R_FORGE, R_REPAIR, R_BOX, R_WARP, R_BACK };
 #define ROWS 4          /* a list of items shows */
 #define LIST_ROWS 11    /* F04's button0_0 .. button10_0 */
+#define LIST_BACK 0.43f  /* from its button to the list (live DSR: 26 frames of 60; NO ASSUMED the same) */
 #define BOX_FADE 0.25f  /* an answered one-line box fades out */
 
 static int mode;
@@ -23,6 +25,7 @@ static const char *const *list;
 static int list_n, list_sel;
 static const char *line;      /* R_LINE, R_NOTE: the text */
 static int line_sel;          /* its cursor, -1: OK alone */
+static float back_t;          /* R_BACK: since the button */
 static float line_out;        /* > 0: answered, going */
 static int out_warp;          /* what goes is Warp's question */
 static const char *const *warps;  /* R_WARP: the bonfires' names */
@@ -302,7 +305,7 @@ static void warp_input(u16 hit)
     if (hit & PAD_CIRCLE)
         to_list();
     else if (hit & PAD_CROSS) {
-        box = BOX_WARP, box_sel = 1;
+        box = BOX_WARP, box_sel = menu_warp_sel;
         snprintf(box_text, sizeof box_text, "Warp to selected bonfire");  /* Dialogue_ 18000 */
     }
 }
@@ -350,7 +353,7 @@ static int answer(void)  /* OK */
 
 static int box_input(u16 hit)
 {
-    if (box_sel >= 0 && (hit & (PAD_LEFT | PAD_RIGHT)))
+    if (box_sel >= 0 && !menu_again() && (hit & (PAD_LEFT | PAD_RIGHT)))
         box_sel ^= 1;
     if (!(hit & (PAD_CROSS | PAD_CIRCLE)))
         return REST_NONE;
@@ -408,7 +411,7 @@ static void explain(void)
 
 static int line_input(u16 hit)
 {
-    if (line_sel >= 0 && (hit & (PAD_LEFT | PAD_RIGHT)))
+    if (line_sel >= 0 && !menu_again() && (hit & (PAD_LEFT | PAD_RIGHT)))
         line_sel ^= 1;
     if (!(hit & (PAD_CROSS | PAD_CIRCLE)))
         return REST_NONE;
@@ -418,7 +421,7 @@ static int line_input(u16 hit)
         mode = R_CLOSED;
         return REST_YES;
     }
-    to_list();
+    mode = R_BACK, back_t = 0;
     return REST_NONE;
 }
 
@@ -457,6 +460,10 @@ int restmenu_update(u16 pressed, u16 held, float dt)
         explain();
     else
         switch (mode) {
+        case R_BACK:
+            if ((back_t += dt) >= LIST_BACK)
+                to_list();
+            break;
         case R_LIST:
             if (hit & PAD_UP) list_sel = menu_move(list_sel, list_n, -1);
             if (hit & PAD_DOWN) list_sel = menu_move(list_sel, list_n, 1);
@@ -950,7 +957,7 @@ void restmenu_draw(void)
 
 void restmenu_test_cmd(const char *cmd)
 {
-    static const char *const NAMES[] = {"closed", "list", "line", "note", "level", "forge", "repair", "box", "warp"};
+    static const char *const NAMES[] = {"closed", "list", "line", "note", "level", "forge", "repair", "box", "warp", "back"};
     char w[12], name[32], text[48];
     int n, ok = 0;
     if (sscanf(cmd, "at %11s %d", w, &n) == 2) {

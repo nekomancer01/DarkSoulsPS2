@@ -112,7 +112,7 @@ int item_weapon_count(void);            /* the WEPN rows (every base weapon of t
 const ItemWeapon *item_weapon_at(int i);  /* the i-th of them, by row id (NULL out of range) */
 
 int items_init(void);              /* boot: items.bin from menu.pak; 0 when missing (every item then stacks to 99) */
-int item_max(u32 id);              /* stack size: goods maxNum, ammunition 99, else 1 (each weapon / armour / ring
+int item_max(u32 id);              /* stack size: goods maxNum, ammunition 999, else 1 (each weapon / armour / ring
                                     * is its own entry, as in DSR's inventory) */
 int item_goods_type(u32 id);       /* goodsType of a goods id, -1 other */
 int item_goods_flags(u32 id);      /* IF_* of a goods id, 0 other */

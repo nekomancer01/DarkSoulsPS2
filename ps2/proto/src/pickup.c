@@ -114,6 +114,13 @@ static void player_drop(void)
     falling.n = 0;
 }
 
+void pickup_clear(void)
+{
+    while (ndrops)
+        drop_remove(ndrops - 1);
+    falling.n = 0;
+}
+
 void pickup_player_drop(u32 item, int n, int wear)
 {
     if (falling.n)

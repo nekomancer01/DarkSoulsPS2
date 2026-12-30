@@ -269,11 +269,10 @@ def build(game):
             m = magic[f["magicId"]][1]
             st += [m["slotLength"], m["requirementIntellect"], m["requirementFaith"], m["maxQuantity"],
                    m["ezStateBehaviorType"]]
-        sp = P["SpEffectParam"].get(f["refId"]) if f["refCategory"] == 1 else None
+        sp = P["SpEffectParam"].get(f["refId"]) if f["refCategory"] == 2 else None
         if sp and sp[1]["soul"] > 0:  # soul items: SpEffectParam.soul souls on use
             st = (st + [0] * 16)[:16]
             st[9], st[10] = s16(sp[1]["soul"] & 0xFFFF), s16(sp[1]["soul"] >> 16)
-        sp = P["SpEffectParam"].get(f["refId"]) if f["refCategory"] == 2 else None
         if sp and sp[1]["changeHpPoint"] < 0:  # healing items: -changeHpPoint of refId (Estus 201: SpEffect 3020, 300)
             st = (st + [0] * 16)[:16]
             st[12] = min(-sp[1]["changeHpPoint"], 0x7FFF)

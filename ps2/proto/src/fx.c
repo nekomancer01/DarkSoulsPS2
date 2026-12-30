@@ -23,7 +23,7 @@
 #include "g2d.h"
 #include "drawgrp.h"  /* dg_entity_hidden: the list of entities events switched off (event-5) */
 #include "hud.h"
-#include "ev_misc.h"  /* ev_bonfire_level: a bonfire instance shows by its bonfire's state */
+#include "ev_misc.h"  /* ev_bonfire_fire: a bonfire instance shows by its bonfire's state */
 #include "vu1.h"
 #include "gs.h"
 #include "ot.h"
@@ -798,7 +798,7 @@ static int inst_state(int ii)
         return shine_on && shine_on[ii] == 2;  /* placed and among the SHINE_ACTIVE nearest (fx_update) */
     if (!in->flags)
         return !(in->entity && dg_entity_hidden(in->entity));  /* Delete Map SFX (event.c) */
-    int lv = ev_bonfire_level(in->entity);  /* -1: not registered (2009[03] creates the fire) */
+    int lv = ev_bonfire_fire(in->entity);  /* -1: not registered (2009[03] creates the fire) */
     if (in->flags & FXI_FIRE)
         return lv == (in->flags & 0xFF);
     if (in->flags & FXI_LIGHT)

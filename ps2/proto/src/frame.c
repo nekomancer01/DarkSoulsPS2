@@ -314,10 +314,6 @@ static void phase_input(Frame *f)
         pressed &= ~PAD_SELECT;
         helm ^= 1;  /* (the L3 before it was not for the helm) */
     }
-    if (helm && !restmenu_open()) {
-        static int helm_off;
-        model_helmet(!(helm_off = !helm_off));
-    }
     int seated, menu = 0;
     MEM_LEGACY(UI) {
         items_step();
@@ -327,6 +323,10 @@ static void phase_input(Frame *f)
         else if (!seated)
             menu = gesture_update(pressed, f->prev | test_pad_held(), dt, pl) ||
                    menu_update(pressed, f->prev | test_pad_held(), dt);
+    }
+    if (helm && !seated && !menu) {
+        static int helm_off;
+        model_helmet(!(helm_off = !helm_off));
     }
     if (seated || menu)
         f->idle = 0;

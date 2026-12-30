@@ -6,8 +6,8 @@ option godmode
 wait 3
 item 0x000186A0 1  # Dagger
 dur 100000 77
-item 0x1001D4C0 1  # Standard Helm
-item 0x20000064 1  # Tiny Being's Ring
+item 0x1001D4C0 1  # Stone Helm
+item 0x20000064 1  # Havel's Ring
 item 0x40000124 5  # Firebomb
 wait 1
 cam 0.5 0.35

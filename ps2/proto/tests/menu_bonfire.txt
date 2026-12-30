@@ -48,14 +48,14 @@ rest ask -1
 rest box Cannot kindle while Hollowed
 shot line_ok
 pad cross
-wait 0.4
+wait 0.5
 rest at list 0
 ev bf pick 11
 pad cross
 wait 0.3
 rest box No humanity
 pad circle
-wait 0.4
+wait 0.5
 rest at list 0
 ev humanity 2
 ev bf pick 11
@@ -65,7 +65,7 @@ rest at line
 rest ask 1
 shot line_ask
 pad cross  # NO
-wait 0.4
+wait 0.5
 rest at list 0
 ev expect hollow 1
 # 3 Level Up
@@ -150,7 +150,7 @@ shot level_weapon2
 souls 100
 wait 0.2
 pad circle
-wait 0.4
+wait 0.5
 rest at list 0
 # (the screen takes the souls as they are when it opens)
 ev bf pick 1
@@ -214,7 +214,7 @@ pad cross
 wait 0.2
 souls 9000000
 pad circle
-wait 0.4
+wait 0.5
 rest at list 0
 # 5 Reinforce Armor
 item 0x100449A8 1  # Eastern Armor
@@ -239,7 +239,7 @@ rest box No equipment requires repair
 rest ask -1
 shot repair_none
 pad cross
-wait 0.3
+wait 0.5
 rest at list 0
 dur 100001 20
 wait 0.3

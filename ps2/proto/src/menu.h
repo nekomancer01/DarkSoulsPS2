@@ -15,5 +15,10 @@ int menu_open(void);  /* 1 while any menu screen is up */
 /* Test runner: "go ITEM" puts the inventory's cursor on an item, "at MODE ITEM ROW" checks the screen (menu.c
  * MODE_NAMES), the item under the cursor and its place in the tab, "qty N" the quantity box, "ask N" an item's question */
 void menu_test_cmd(const char *cmd);
+/* A new load (death, warp, Quit Game): nothing lies on the ground any more, whoever dropped it, and the warp's question
+ * starts on OK again (live DSR 2026-12-29) */
+void menu_loaded(void);
+/* where "Warp to selected bonfire" starts: 0 OK, 1 CANCEL once a Drop box was open since the last load (live DSR) */
+extern int menu_warp_sel;
 
 #endif

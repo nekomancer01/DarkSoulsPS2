@@ -58,7 +58,7 @@ shot equip
 pad cross
 wait 0.8
 shot equip_pick
-pad up  # the list opens on the equipped Longsword: (Remove), Dagger, Longsword
+pad up  # the list opens on the equipped Longsword: Dagger, Longsword
 wait 0.3
 pad cross
 wait 0.8

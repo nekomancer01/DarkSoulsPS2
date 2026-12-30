@@ -11,6 +11,15 @@ wait 2
 ev action
 wait 3
 ev expect bfstate 3
+# where event 706 forbids it (the Painted World)
+flag 706 0
+ev bf pick 7
+pad cross
+wait 0.4
+rest box This bonfire is cut off from the others. Cannot warp.
+pad cross
+wait 0.5
+flag 706 1
 # none but this one
 ev bf pick 7
 pad cross
@@ -19,7 +28,7 @@ rest at note
 rest box No bonfires available for warping
 shot none
 pad cross
-wait 0.4
+wait 0.5
 flags 201 220 1  # every one of them
 ev bf pick 7
 pad cross
@@ -43,16 +52,18 @@ wait 0.2
 rest at warp 0
 pad cross
 wait 0.3
-rest ask 1
+rest ask 0  # (on OK until a Drop box was open)
 rest box Warp to selected bonfire
 shot question
+pad right
+wait 0.1
+rest ask 1
 pad cross  # CANCEL
 wait 0.3
 rest at warp 0
 pad cross
-wait 0.2
-pad left
-wait 0.1
+wait 0.3
+rest ask 0
 ev hurt 100
 pad cross
 wait 0.1
@@ -72,5 +83,6 @@ shot arrival2
 wait 2
 shot arrival3
 ev expect respawn 1022960
+ev expect hp 494
 log
 end

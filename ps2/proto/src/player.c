@@ -980,6 +980,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
      * has a throw (the engine plays it: combat_throw_hook): it ends with its clip. (It ran on for ever: the next R1
      * was lost) */
     if (player_event_anim_playing(p) && ((p->t >= anims[p->anim].length && !anims[p->anim].loop) ||
+        (anims[p->anim].loop && p->hp <= 0) ||  /* (dead while seated at a bonfire: the ESD's death anim takes over) */
         (anims[p->anim].id == STAND_UP_ID && moving && (p->ctx_a0 & CTX_A0_MOVE_CANCEL))))
         p->state = ST_IDLE;
     if (p->throw_cc && p->state == ST_ATTACK && p->anim == p->throw_anim && p->t >= anims[p->anim].length)

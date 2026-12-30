@@ -260,6 +260,8 @@ typedef struct {
     EsdCtx esd;
     CombatChr cc;
     int hits_seen, damaged, registered, hostile;
+    int fire;                 /* the bonfire the floor part at fire_at names (fires_update), 0 none */
+    float fire_at[3];
     float dmg_latch;  /* a hit stays visible to the ESD (f206 / f236) until group 0 reacts or this runs out */
     int dmg_state0;
     int req;  /* the AI's request this frame (ctx+0x528 in the exe): attack / step / combo anim, -1 none */
@@ -2266,9 +2268,8 @@ static void attack_sweeps(Enemy *e)
     }
 }
 
-/* EMEVD team types the character fights the player in: enemy, strong enemy, angry ally, decoy, intruder (ASSUMED
- * from the TeamType names) */
-static int team_hostile(int team) { return team == 6 || team == 7 || team == 9 || team == 10 || team == 13; }
+/* EMEVD team types that fight the player: the exe's table by team type (0x141a2b033) */
+static int team_hostile(int team) { return team >= 0 && team < 24 && (0x476EC8u >> team & 1); }
 
 /* What events changed since the last frame (ev_chr.c) */
 static void ev_apply(Enemy *e, int new_hit)
@@ -3043,6 +3044,7 @@ int enemy_throw_try(const float pos[3], float yaw, ThrowStart *out)
     return 0;
 }
 
+static void fires_update(const Player *pl);
 void enemy_update(Player *pl, float dt)
 {
     last_player = pl;
@@ -3211,6 +3213,7 @@ void enemy_update(Player *pl, float dt)
 #endif
     for (int i = 0; i < na; i++)
         memcpy(act[i]->cc.pos, &act[i]->pos, 12);
+    fires_update(pl);
     px_player_prev = pl->pos, px_player_ok = 1;  /* the next frame's enemies see the player here */
     px_bones_build(pl->pos, dt);  /* ... and the next frame's proxies the big creatures' bodies as posed now */
     for (int i = 0; i < na; i++)
@@ -3402,6 +3405,39 @@ float enemy_entity_anim_length(int entity, int anim)
             const ChrAnim *a = anim_info(enemies[i].ct, anim);
             return a ? a->length : 0;
         }
+    return 0;
+}
+
+/* a dying body still counts: live DSR 2026-12-29, 118 frames of 60 after a hollow's HP was 0. ASSUMED the same for all */
+#define FIRE_DEAD_T 1.95f
+#define FIRE_STEP 0.25f
+static int fire_moved(const Enemy *e, float d)
+{
+    return fabsf(e->pos.x - e->fire_at[0]) > d || fabsf(e->pos.y - e->fire_at[1]) > 4 * d ||
+           fabsf(e->pos.z - e->fire_at[2]) > d;
+}
+
+/* The floor part under each character near the player, looked up again once it moved FIRE_STEP: its proxy knows the ground
+ * only while it moves (pxproxy.c: a still one casts nothing) */
+static void fires_update(const Player *pl)
+{
+    for (int i = 0; i < nenemies; i++) {
+        Enemy *e = &enemies[i];
+        ColHit h;
+        if (!e->hostile || e->dead_t > 0 || ev_off[i] || !near(e, v3sub(e->pos, pl->pos)) || !fire_moved(e, FIRE_STEP) ||
+            !enemy_floor(e, e->pos.x, e->pos.z, e->pos.y + 0.5f, e->pos.y - 2, COL_CHAR_ENEMY, &h))
+            continue;
+        e->fire = dg_tri_bonfire(h.block, h.tri);
+        e->fire_at[0] = e->pos.x, e->fire_at[1] = e->pos.y, e->fire_at[2] = e->pos.z;
+    }
+}
+
+int enemy_at_bonfire(int bonfire)
+{
+    for (int i = 0; i < nenemies; i++)
+        if (enemies[i].fire == bonfire && enemies[i].hostile && enemies[i].dead_t < FIRE_DEAD_T && !ev_off[i] &&
+            !fire_moved(&enemies[i], FIRE_STEP * 2))  /* (not put elsewhere since) */
+            return 1;
     return 0;
 }
 
