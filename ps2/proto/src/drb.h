@@ -32,7 +32,7 @@ void *ui_alloc(unsigned n);
 void ui_free(void *p, unsigned n);
 
 /* Show screen `name` ("I02") in place of the open one, this frame if it is here. The screens of a group (the Start
- * menu's R00, I01, I02, R02, I06; the bonfire's F04, C01, S02, S01) stay in memory once read, until drb_close or a
+ * menu's R00, I01, I02, R02, I06; the bonfire's F04, C01, S02, S01, C07) stay in memory once read, until drb_close or a
  * screen of another; everything on a screen is at its default again. */
 void drb_open(const char *name);
 void drb_near(int on);  /* a bonfire is in reach (each frame it changes): have its list's file here */

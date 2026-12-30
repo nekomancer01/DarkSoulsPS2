@@ -269,6 +269,8 @@ int save_load(void)
     memcpy(&prog, buf + HDR, h[5] < sizeof prog ? h[5] : sizeof prog);
     if (prog.inv_count < 0 || prog.inv_count > INV_MAX)
         prog.inv_count = 0;
+    if (prog.box_count < 0 || prog.box_count > BOX_MAX)
+        prog.box_count = 0;
     if (h[5] < offsetof(Progress, inv_order) + sizeof prog.inv_order)
         inv_order_reset();  /* (from before the lists had an order of their own) */
     if (flags_load(buf + HDR + h[5], h[6]) < 0)

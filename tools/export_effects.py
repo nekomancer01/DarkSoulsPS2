@@ -74,6 +74,7 @@ FX_VERSION = 2  # 2: FxSys orient + quad axes (FX_ORIENT)
 EVENT_SFX = os.environ.get("FX_EVENT_SFX", "1") == "1"  # MSB SFX with an entity id (event-owned) included
 BONFIRE_FIRE, BONFIRE_LIGHT = 90000, 90006   # fire = 90000 + kindle index 0..4, light (see the docstring)
 BONFIRE_BURSTS = (90007, 90010)              # one-shots: ignite (index change into 1..4), rest
+SMOKE = 90010   # not run as particles: fx.c fx_smoke draws its texture over the picture (smoke_tex)
 # FxInst.flags (= fx.c FXI_*): which runtime bonfire state shows an instance; 0 = always (MSB SFX)
 BF_FIRE, BF_LIGHT, BF_BURST = 0x100, 0x200, 0x400  # | kindle index / | burst number (BONFIRE_BURSTS order)
 CLASS_IDS = range(2000, 2200)  # EffectCall ids that are engine node classes, not effect files
@@ -234,6 +235,20 @@ def _node_val(n, default=0.0):
         v = n["values"][0]
         return v[0] if isinstance(v, list) else v
     return default
+
+
+def smoke_tex(img):
+    """The rest smoke's texture (opaque grey, the same 256 x 256 four times over): one of the four at 128 x 128, its
+    brightness as the palette index; the palette: that grey and, for the layers that darken what is there (fx.c), what
+    is missing to white in alpha. DSR multiplies the three layers by 2; its two darkening ones take 1.2 of it.
+    -> (w, h, CLUT, pixels)"""
+    from PIL import Image
+    g = resample.resize(img.crop((0, 0, img.width // 2, img.height // 2)).convert("L"), (128, 128), Image.LANCZOS)
+    clut = bytearray(1024)
+    for i in range(256):
+        j = (i & 0xE7) | ((i & 0x08) << 1) | ((i & 0x10) >> 1)
+        clut[4 * j:4 * j + 4] = bytes([i, i, i, max(1, round(0x80 * (1 - min(1, 1.2 * i / 255))))])
+    return 128, 128, bytes(clut), g.tobytes()
 
 
 def system(cc, xf, pxf, tone, tex_of, coverage, model_of=lambda mid: None):
@@ -705,8 +720,8 @@ def export(game, map_id, out_path, tone_path=None, describe=False, shine=False):
     fx_tone.__dict__.update(tone.__dict__)
     fx_tone.exposure = FX_EXPOSURE
 
-    def tex_of(tid, fpr, nfr):
-        key = (tid, fpr, nfr)
+    def tex_of(tid, fpr, nfr, smoke=False):
+        key = (tid, fpr, nfr, smoke)
         if key in tex_index:
             return tex_index[key]
         dec = lib.texture(tid) if tid >= 0 else None
@@ -715,6 +730,12 @@ def export(game, map_id, out_path, tone_path=None, describe=False, shine=False):
             return None
         w, h, px = dec
         img = Image.frombytes("RGBA", (w, h), bytes(px))
+        if smoke:
+            tw, th, clut, pix = smoke_tex(img)
+            tex_index[key] = len(texs)
+            texs.append((tw, th, fpr, nfr, pix, clut, tid))
+            covs.append(1.0)  # (never drawn as particles)
+            return tex_index[key]
         s = min(1.0, TEX_MAX / max(w, h))
         # PSMT8 needs a buffer width of 128 (TBW 2): every effect texture is 128 wide, height by aspect
         tw, th = 128, max(8, min(TEX_H_MAX, 1 << round(math.log2(max(1, 128 * h / w)))))
@@ -741,7 +762,7 @@ def export(game, map_id, out_path, tone_path=None, describe=False, shine=False):
         lod_seen = set()
         for kind, cc, xf, pxf in found:
             if kind == "ps" and len(refs) - first < MAX_SYS_PER_EFFECT:
-                s = system(cc, xf, pxf, fx_tone, tex_of, lambda i: covs[i], lib.model)
+                s = system(cc, xf, pxf, fx_tone, lambda *a, f=fid: tex_of(*a, smoke=f == SMOKE), lambda i: covs[i], lib.model)
                 if s and FX_LOD_ONE:
                     key = _lod_key(s)
                     if key in lod_seen:

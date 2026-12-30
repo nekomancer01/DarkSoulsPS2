@@ -3,6 +3,7 @@
  * shared state. */
 #include "mapfile.h"
 #include "world_i.h"
+#include "progress.h"
 #if MAP_LZ4
 #include "mslz.h"
 #endif
@@ -531,6 +532,14 @@ static int settled(const float *feet)
             (w_rt[i].state == W_ON && w_rt[i].lean && (w_want_m >> i & 1 || i == w_cur)))
             return 0;
     return 1;
+}
+
+int world_has_map(unsigned map)
+{
+    for (int i = 0; i < w_nblk && w_cur >= 0; i++)
+        if (progress_map_id(w_tab[i].map) == map)
+            return 1;
+    return 0;
 }
 
 int world_settled(const float *feet) { return w_cur < 0 || settled(feet); }

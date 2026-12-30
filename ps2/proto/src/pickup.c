@@ -90,22 +90,28 @@ static void drop_lot(s32 npc, s32 lot, const float pos[3])
            (unsigned)d.it[0].item, d.it[0].num, pos[0], pos[1], pos[2]);
 }
 
-static struct { u32 item; int n, wear; float t; } falling;  /* the player's, not on the ground yet */
 static Player *prompt_pl;
+
+void pickup_leave(const PickItem *it, int n)
+{
+    if (n <= 0 || !prompt_pl)
+        return;
+    Drop d;
+    memset(&d, 0, sizeof d);
+    d.n = n < PICK_ITEMS ? n : PICK_ITEMS;
+    memcpy(d.it, it, d.n * sizeof *it);
+    const float at[3] = {prompt_pl->pos.x, prompt_pl->pos.y, prompt_pl->pos.z};
+    const u32 cat = ITEM_CAT(it->item);
+    drop_add(d, cat == ITEM_WEAPON ? 2 : cat == ITEM_PROTECTOR ? 3 : cat == ITEM_ACCESSORY ? 4 : 5, at);
+    printf("pickup: %08x x%d on the ground at %.1f %.1f %.1f\n", (unsigned)it->item, it->num, at[0], at[1], at[2]);
+}
+
+static struct { u32 item; int n, wear; float t; } falling;  /* the player's, not on the ground yet */
 
 static void player_drop(void)
 {
-    Drop d;
-    memset(&d, 0, sizeof d);
-    d.n = 1;
-    d.it[0] = (PickItem){.item = falling.item, .num = falling.n, .wear = falling.wear};
+    pickup_leave(&(PickItem){.item = falling.item, .num = falling.n, .wear = falling.wear}, 1);
     falling.n = 0;
-    if (prompt_pl) {
-        const float at[3] = {prompt_pl->pos.x, prompt_pl->pos.y, prompt_pl->pos.z};
-        const u32 cat = ITEM_CAT(d.it[0].item);
-        drop_add(d, cat == ITEM_WEAPON ? 2 : cat == ITEM_PROTECTOR ? 3 : cat == ITEM_ACCESSORY ? 4 : 5, at);
-        printf("pickup: player dropped %08x x%d at %.1f %.1f %.1f\n", (unsigned)d.it[0].item, d.it[0].num, at[0], at[1], at[2]);
-    }
 }
 
 void pickup_player_drop(u32 item, int n, int wear)
@@ -135,8 +141,10 @@ int pickup_action(Player *p)
     if (best < 0)
         return 0;
     printf("pickup: drop at %.1f %.1f %.1f picked up\n", drops[best].pos[0], drops[best].pos[1], drops[best].pos[2]);
-    event_lot_give(drops[best].it, drops[best].n);  /* flags set now: a one-off drop does not come again */
-    drop_remove(best);
+    /* flags set now: a one-off drop does not come again. What does not fit stays where it lies (live DSR) */
+    drops[best].n = event_lot_give(drops[best].it, drops[best].n);
+    if (!drops[best].n)
+        drop_remove(best);
     pickup_anim(p);
     pickup_stats.taken++;
     return 1;

@@ -91,6 +91,7 @@ static int pad_mask(const char *s, int line)
         {"start", PAD_START}, {"select", PAD_SELECT}, {"cross", PAD_CROSS}, {"circle", PAD_CIRCLE},
         {"square", PAD_SQUARE}, {"triangle", PAD_TRIANGLE}, {"up", PAD_UP}, {"down", PAD_DOWN}, {"left", PAD_LEFT},
         {"right", PAD_RIGHT}, {"l1", PAD_L1}, {"r1", PAD_R1}, {"l2", PAD_L2}, {"r2", PAD_R2},
+        {"l3", PAD_L3}, {"r3", PAD_R3},
     };
     int mask = 0, n;
     char w[16];

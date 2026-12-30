@@ -17,6 +17,10 @@
 #include "fx.h"
 #include "hud.h"
 #include "progress.h"
+#include "progress_data.h"
+#include "loading.h"
+#include "bullet.h"
+#include "world.h"
 #include "restmenu.h"
 #include "save.h"
 
@@ -47,25 +51,29 @@ static int armed;      /* the player has been away from the stain since it was d
  *   still sits down (live DSR). Then the sit loop (+1); leaving plays the stand-up (+2: Lua_BonfireLoopAnimEnd).
  * Kindle (menu): Lua_BonfireInjectAnim a00 7699, message 10 (OnEvent_BonfireLvUp): Util_RequestLevelUp = 1 humanity
  *   -> 10 points (FUN_1404ccf20) and Regene (the Estus of the new count), then the sit loop again.
- * Reverse Hollowing plays the same anim, the character human and the humanity gone at its message (live DSR). */
-enum { BF_IDLE, BF_LIGHT, BF_SIT, BF_LOOP, BF_KINDLE, BF_STAND };
+ * Reverse Hollowing plays the same anim, the character human and the humanity gone at its message (live DSR).
+ * Warp (menu): a00 7725, the smoke of a rest at 2.533 s (its TAE's SFX 90016), message 40 at 4 s: the loading screen,
+ *   then the character stands up at the other bonfire's spawn point. HP and the respawn point stay as they were: a death
+ *   goes back to the last bonfire rested at (live DSR). */
+enum { BF_IDLE, BF_LIGHT, BF_SIT, BF_LOOP, BF_KINDLE, BF_STAND, BF_WARP };
 #define ANIM_LIGHT 7698
 #define ANIM_KINDLE 7699
 #define ANIM_SIT 7700      /* + 10 x variant; loop + 1, stand + 2 */
+#define ANIM_WARP 7725
 #define MSG_LIGHT 30       /* OnCheckEzStateMessage(4080, ..., 30) */
 #define MSG_KINDLE 10      /* (4081, 10) */
 #define MSG_REST 20        /* (4082, 20) */
+#define MSG_WARP 40
+#define WARP_SMOKE_T (76 / 30.0f)
 #define LIT_TEXT_DELAY 0.6f   /* OnEvent_BonfireFirstLvUp: OnKeyTime2(..., 0.6) */
 #define RESPAWN_DELAY 1.3333334f  /* FUN_1404ccf20: param_1 + 0x88 = 0x3faaaaab after the respawn request */
-/* BONFIRE LIT on screen: fade in, held until, fade out. ASSUMED (TECH_DEBT a4-7): the text effect's own timing is not
- * decoded. HUMANITY RESTORED: live DSR, to a tenth of a second (a4-6) */
-#define LIT_IN 0.5f
-#define LIT_HOLD 3.0f
-#define LIT_OUT 1.0f
-#define REV_DELAY 0.1f
-#define REV_IN 0.4f
-#define REV_HOLD 1.5f
-#define REV_OUT 0.4f
+/* The banners: fade in, held until, fade out. Live DSR 2026-12-29, to a tenth of a second */
+#define LIT_IN 0.8f
+#define LIT_HOLD 2.3f
+#define LIT_OUT 0.5f
+#define REV_IN 0.8f
+#define REV_HOLD 1.3f
+#define REV_OUT 0.8f
 #define FLAG_RITE 257      /* the talk ESD's Kindle gate past stage 2 (Rite of Kindling) */
 
 static int bf_state;
@@ -73,8 +81,10 @@ static s32 bf_entity;
 static int bf_variant;
 static float bf_t;          /* time in the current anim */
 static int bf_msg_done;     /* this anim's message handled */
-static int bf_next;         /* chosen while still sitting down, done once sat: BF_KINDLE, BF_STAND; 0 none */
+static int bf_next;         /* chosen while still sitting down, done once sat: BF_KINDLE, BF_STAND, BF_WARP; 0 none */
 static int bf_reverse;      /* BF_KINDLE: Reverse Hollowing's offer */
+static s32 warp_to;         /* BF_WARP: the bonfire */
+static int warp_due;        /* its loading screen comes next frame */
 static float respawn_t;     /* > 0: world respawn pending */
 static float lit_t;         /* BONFIRE LIT banner clock (starts at -LIT_TEXT_DELAY) */
 static int lit_on;
@@ -92,6 +102,32 @@ static const struct { int index, str; s32 flag; } MENU[] = {
 #define MENU_N ((int)(sizeof MENU / sizeof MENU[0]))
 static int menu_rows[MENU_N], menu_n;
 static const char *menu_text[MENU_N];
+
+static const char *warp_names[32];
+static s32 warp_ids[32];
+
+/* The bonfires a warp goes to: rested at, in this build, not the one the player sits at; the exe's order */
+static void warp_list(void)
+{
+    int n = 0;
+    for (int i = 0; i < WARP_POINTS && n < 32; i++) {
+        const WarpPoint *w = &warp_points[i];
+        u32 map;
+        float p[3], yaw;
+        if (w->entity == bf_entity || !flag_get(w->flag) || !progress_spawn(w->entity + SPAWN_OFFSET, &map, p, &yaw) ||
+            (map != area_id && !world_has_map(map)))
+            continue;
+        warp_ids[n] = w->entity, warp_names[n++] = w->name;
+    }
+    restmenu_warps(warp_names, n);
+}
+
+/* A spawn point's place; its block need not be loaded (the move there loads it: world.h WORLD_WARP) */
+static int spawn_at(s32 entity, float p[3], float *yaw)
+{
+    u32 map;
+    return event_entity(entity, p, yaw) || progress_spawn(entity, &map, p, yaw);
+}
 
 void bonfire_init(const char *area)
 {
@@ -112,7 +148,10 @@ static void rest_world(s32 entity)
 {
     float p[3], yaw;
     prog.bonfire = entity;
-    if (event_entity(entity + SPAWN_OFFSET, p, &yaw))
+    for (int i = 0; i < WARP_POINTS; i++)  /* it can be warped to from now on (live DSR) */
+        if (warp_points[i].entity == entity)
+            flag_set(warp_points[i].flag, 1);
+    if (spawn_at(entity + SPAWN_OFFSET, p, &yaw))
         prog.respawn = entity + SPAWN_OFFSET;
     else
         printf("bonfire %d: no spawn point %d, respawn point stays %d\n", (int)entity, (int)(entity + SPAWN_OFFSET),
@@ -156,7 +195,7 @@ void bonfire_death(const Player *p)
 int bonfire_spawn(V3 *pos, float *yaw)
 {
     float p[3];
-    if (!prog.respawn || !event_entity(prog.respawn, p, yaw))
+    if (!prog.respawn || !spawn_at(prog.respawn, p, yaw))
         return 0;
     *pos = v3(p[0], p[1], p[2]);  /* the spawn point regions sit on the floor (Firelink 復活ポイント00 = c0000_0000) */
     return 1;
@@ -180,6 +219,31 @@ void bonfire_revive(Player *p)
     ground = p->pos, ground_ok = 1;
     talk_end();
     respawn_t = 0;
+    player_event_anim(p, STAND_UP_ID);
+}
+
+static void warp(void)
+{
+    float p[3], yaw;
+    warp_due = 0;
+    if (!spawn_at(warp_to + SPAWN_OFFSET, p, &yaw)) {
+        talk_end();
+        return;
+    }
+    printf("bonfire %d: warp to %d at %.1f %.1f %.1f\n", (int)bf_entity, (int)warp_to, p[0], p[1], p[2]);
+    loading_hold();  /* (world_update loads the blocks there under it, this frame) */
+    bullet_clear();
+    pl->pos = v3(p[0], p[1], p[2]), pl->yaw = yaw;
+    player_stand(pl);
+    if (respawn_t > 0)  /* (chosen before the rest was through) */
+        rest_world(bf_entity), respawn_t = 0;
+    enemy_respawn();
+    event_rest();
+    ground = pl->pos, ground_ok = 1;
+    fx_smoke(0);
+    talk_end();
+    player_event_anim(pl, STAND_UP_ID);
+    save_request();
 }
 
 static int anim_sit(int k) { return ANIM_SIT + 10 * bf_variant + k; }
@@ -243,7 +307,9 @@ static void begin(int state)
         return;
     }
     bf_state = state, bf_next = 0;
-    play(state == BF_KINDLE ? ANIM_KINDLE : anim_sit(2));
+    if (state == BF_WARP)
+        face_bonfire(bf_entity);
+    play(state == BF_KINDLE ? ANIM_KINDLE : state == BF_WARP ? ANIM_WARP : anim_sit(2));
 }
 
 static void dialog(int str, int ask)
@@ -271,7 +337,7 @@ static void menu_pick(int index)
         bf_reverse = 0;
         if (prog.chr_type == CHR_HOLLOW)
             dialog(STR_BF_KINDLE_HOLLOW, 0);
-        else if (prog.humanity < 1)  /* ESD: GetStatus(10) <= 1 -> "No humanity"; DSR kindles with 1 (TECH_DEBT a4-7) */
+        else if (prog.humanity < 1)  /* (the last one will do: live DSR) */
             dialog(STR_BF_NO_HUMANITY, 0);
         else if (lv >= 4)
             dialog(STR_BF_KINDLE_MAX, 0);
@@ -289,7 +355,9 @@ static void menu_pick(int index)
         else
             dialog(STR_BF_ASK_REVERSE, 1);
         break;
-    default:  /* Attune Magic, Bottomless Box, Warp, Covenant: nothing yet (TECH_DEBT menu-11) */
+    case 10: restmenu_go(REST_BOX); break;
+    case 7: case 12: warp_list(); break;
+    default:  /* Attune Magic, Covenant: nothing yet (TECH_DEBT menu-11) */
         printf("bonfire: menu %d not in this build\n", index);
     }
 }
@@ -302,10 +370,15 @@ int bonfire_input(unsigned short pressed, unsigned short held, float dt)
         return 0;
     if (pl)
         ui_set_pos((const float[3]){pl->pos.x, pl->pos.y, pl->pos.z});
+    if (warp_due && pl) {
+        warp();
+        return 1;
+    }
     switch (restmenu_update(pressed, held, dt)) {
     case REST_PICK: menu_pick(MENU[menu_rows[restmenu_row()]].index); break;
     case REST_BACK: begin(BF_STAND); break;
     case REST_YES: begin(BF_KINDLE); break;
+    case REST_WARP: warp_to = warp_ids[restmenu_row()]; begin(BF_WARP); break;
     }
     return 1;
 }
@@ -324,6 +397,7 @@ static void use_update(float dt)
     if (bf_state == BF_IDLE || !pl)
         return;
     if (pl->hp <= 0) {  /* IsPlayerDead: the talk ends */
+        warp_due = 0;
         talk_end();
         return;
     }
@@ -346,7 +420,7 @@ static void use_update(float dt)
         if (!bf_msg_done && bf_t >= m) {  /* OnEvent_BonfireRespawn */
             bf_msg_done = 1;
             regene(bf_entity);
-            fx_bonfire_burst(bf_entity, 1);
+            fx_smoke(1);
             respawn_t = RESPAWN_DELAY;
         }
         if (id != anim_sit(0)) {  /* OnChrAnimEnd -> Lua_BonfireLoopAnimBegin_1: the loop */
@@ -365,7 +439,7 @@ static void use_update(float dt)
             prog.humanity--;
             prog.chr_type = CHR_HUMAN;
             progress_touch();
-            lit_t = -REV_DELAY, lit_on = 1, lit_text = HUD_REV_TEXT;  /* DisplayBanner(3) = F23_YouRevived */
+            lit_t = 0, lit_on = 1, lit_text = HUD_REV_TEXT;  /* DisplayBanner(3) = F23_YouRevived */
             printf("bonfire: hollowing reversed, humanity %d\n", (int)prog.humanity);
         } else if (!bf_msg_done && bf_t >= m) {  /* OnEvent_BonfireLvUp: 1 humanity -> 10 points, and Regene */
             bf_msg_done = 1;
@@ -391,6 +465,14 @@ static void use_update(float dt)
     case BF_STAND:
         if (id != anim_sit(2))
             bf_state = BF_IDLE;
+        break;
+    case BF_WARP:
+        if (!bf_msg_done && bf_t >= WARP_SMOKE_T)
+            bf_msg_done = 1, fx_smoke(1);
+        if (bf_t >= player_anim_message(ANIM_WARP, MSG_WARP))
+            warp_due = 1;
+        else if (id != ANIM_WARP)  /* (a hit) */
+            talk_end();
         break;
     }
 }
@@ -532,7 +614,7 @@ int bonfire_test_cmd(const char *cmd, int *pass, int *fail)
         got = prog.estus_max;
     else if (!strcmp(what, "hollow"))
         got = prog.chr_type == CHR_HOLLOW;
-    else if (!strcmp(what, "bfstate"))  /* 0 idle 1 light 2 sit 3 loop (menu) 4 kindle 5 stand */
+    else if (!strcmp(what, "bfstate"))  /* 0 idle 1 light 2 sit 3 loop (menu) 4 kindle 5 stand 6 warp */
         got = bf_state;
     else if (!strcmp(what, "menu"))  /* rest menu rows shown, 0 closed */
         got = restmenu_open() ? menu_n : 0;

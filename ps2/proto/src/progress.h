@@ -25,6 +25,7 @@ enum { ST_VIT, ST_ATT, ST_END, ST_STR, ST_DEX, ST_RES, ST_INT, ST_FAI, ST_COUNT 
 #define CHR_HUMAN 0
 #define CHR_HOLLOW 8
 #define INV_MAX 256  /* ASSUMED (TECH_DEBT save-4): DSR's inventory holds far more entries */
+#define BOX_MAX 256  /* the Bottomless Box's, the same */
 
 typedef struct {
     u32 id;      /* ITEM_* | param row */
@@ -38,7 +39,7 @@ typedef struct {
     u8 stats[ST_COUNT];
     s32 hp;                  /* HP at save time; <= 0 = full on load */
     s32 estus, estus_max;    /* Estus charges (A4 sets the max from the bonfire's kindle level) */
-    u32 bonfire;             /* last bonfire rested at: its MSB object entity id (bonfire warp later), 0 = none */
+    u32 bonfire;             /* last bonfire rested at: its MSB object entity id (notes/MENUS.md section 8), 0 = none */
     u32 map_id;              /* area of the saved position: 0xAABBCCDD for mAA_BB_CC_DD */
     float pos[3], yaw;
     u32 play_time;           /* seconds */
@@ -63,6 +64,10 @@ typedef struct {
     /* The entry of inv[] each slot holds + 1 (of several alike, which one: DSR's slots hold entries); 0 or an entry of
      * another item: the first of equip[]'s item that no other slot holds (equip_entry) */
     s16 equip_inv[EQ_SLOTS];
+    /* The Bottomless Box (notes/MENUS.md section 8): entries as inv[]'s, each with the place it had in the lists */
+    s32 box_count;
+    InvItem box[BOX_MAX];
+    u32 box_order[BOX_MAX];
 } Progress;
 
 extern Progress prog;
@@ -87,7 +92,12 @@ int equip_fits(int slot, u32 id);
 void equip_set(int slot, int i);        /* entry i into the slot, out of the one it is in; -1: empty the slot */
 void equip_put(int slot, int i);        /* the same, not counted as a change (chrstat_preview puts it back) */
 void equip_check(void);                 /* empty the slots whose item is no longer held */
-int inv_give(u32 id, int n, int wear);  /* inv_add of a picked up item with its durability spent */
+int inv_give(u32 id, int n, int wear);  /* a picked up item with its durability spent; returns how many fit */
+/* n of entry prog.inv[i] into the Bottomless Box, n of prog.box[b] out of it: as many as fit there (the held and the
+ * stored each up to item_max), a worn entry down to its last one. Returns how many moved */
+int box_put(int i, int n);
+int box_take(int b, int n);
+int box_find(u32 id);                   /* the box's stack of id, -1 none */
 int inv_worn(int i);                    /* is entry prog.inv[i] equipped */
 int inv_take(int i, int n);             /* n of that entry leave the inventory; returns its wear */
 void inv_reinforce(int i);              /* that weapon or armour piece gets its next level, as new; worn or not */
@@ -95,6 +105,8 @@ void inv_repair(int i);
 void inv_order_reset(void);             /* Reset Order: every list back to sortId order */
 void inv_reorder(const u16 *list, int from, int to);  /* Change Order: list = entries as shown; from goes to to */
 #define ESTUS_ID 200                    /* EquipParamGoods 200 Estus Flask (empty; 201 filled) */
+/* Where MSB SpawnPoint `entity` puts the player, its map loaded or not; 0 if no map has it */
+int progress_spawn(s32 entity, u32 *map, float pos[3], float *yaw);
 u32 progress_map_id(const char *area);  /* "m10_02_00_00" -> 0x0A020000 */
 unsigned progress_changes(void);        /* bumped by every change above (autosave dirty check) */
 void progress_touch(void);              /* direct writes to prog: mark changed */

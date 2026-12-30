@@ -36,8 +36,8 @@ static float ui_pos[3];
  * get dialog. A first screen has the small texture; the art the others share and their layouts are read behind it, so
  * that a choice on it shows at once, and given back when the menu closes. The bar's file is read once and kept (36 KB: it
  * shows in the frame Start is pressed), the list's while a bonfire is in reach (drb_near). */
-enum { S_BAR, S_ART, S_INV, S_EQUIP, S_STATUS, S_SYSTEM, S_LIST, S_ARTB, S_LEVEL, S_FORGE, S_REPAIR, S_DIALOG, S_N };
-static const char *const s_name[S_N] = {"R00", "art", "I01", "I02", "R02", "I06", "F04", "artb", "C01", "S02", "S01", "F25"};
+enum { S_BAR, S_ART, S_INV, S_EQUIP, S_STATUS, S_SYSTEM, S_LIST, S_ARTB, S_LEVEL, S_FORGE, S_REPAIR, S_BOX, S_DIALOG, S_N };
+static const char *const s_name[S_N] = {"R00", "art", "I01", "I02", "R02", "I06", "F04", "artb", "C01", "S02", "S01", "C07", "F25"};
 #define FIRST(k) ((k) < S_LIST ? S_BAR : (k) < S_DIALOG ? S_LIST : S_DIALOG)
 #define IS_ART(k) ((k) == S_ART || (k) == S_ARTB)
 static int near_;         /* drb_near */

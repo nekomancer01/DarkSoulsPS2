@@ -215,7 +215,9 @@ So the first rows shown after opening the menu are always the same ones.
 - The list goes away for a one-line box: a question starting on NO, or a reason with OK alone ("No humanity", "Cannot
   kindle while Hollowed"). NO, Circle or OK bring the list back. An answered box fades out in about 0.25 s.
 - YES plays the same motion for both: up, kneel, sit again. The list is back 7.2 s after the press. The character is human,
-  one humanity poorer, at 4.0 s; HUMANITY RESTORED comes up right after and is gone at about 5.9 s.
+  one humanity poorer, at 4.0 s; HUMANITY RESTORED comes up right after: in over 0.8 s, there for 0.5 s, out over 0.8 s.
+- Kindling takes the last humanity too.
+- (Lighting a bonfire: BONFIRE LIT starts 2.0 s after the press, in over 0.8 s, there for 1.5 s, out over 0.5 s.)
 
 **Level Up**
 
@@ -246,11 +248,46 @@ So the first rows shown after opening the menu are always the same ones.
 - "Repair for N souls?" starts on CANCEL. With nothing damaged: "No equipment requires repair". Crystal weapons (DATA,
   `disableRepair`) are listed and answer "Cannot repair crystal weapon".
 
+**Bottomless Box**
+
+- One list of what is held and what is stored, in the inventory's eight tabs, order and pages, with a Held and a Storage
+  count beside each row. The key item and spell tabs are empty: goods whose `isDeposit` is 0 are not listed (DATA).
+  The icons have no count of their own; what is worn or in a quick slot has its red seal.
+- L1 takes one out and R1 puts one in, held they repeat like the d-pad. L3 takes out all, R3 puts in all, or as many as
+  fit. The row stays where it is, at 0 on one side.
+- Held and stored each go up to the item's stack (99 for most goods, 999 for ammunition, 1 for one-of-a-kind goods). Each
+  weapon, armour piece and ring is a row of its own and keeps its durability, level and place. Over the limit nothing
+  happens.
+- What is worn stays: a stack of equipped arrows or a quick-slotted good goes in down to its last one, a worn piece not
+  at all. No message.
+- Cross moves the cursor onto the counts: Left takes one out, Right puts one in, Up and Down go through the rows, L1, R1,
+  L2, R2, L3, R3 and Square do what they do in the list, Cross nothing. Circle goes back to the list, and from there closes
+  the box.
+
+**A stack that is full**
+
+- What fits is taken and named in the item box (no box if nothing fits). The rest lies on the ground: from a treasure or an
+  award at the player's feet, as something they dropped, right after the motion; from a drop where it was. The treasure
+  counts as taken. Nothing goes to the Bottomless Box by itself.
+
+**Warp**
+
+- Resting at a bonfire makes it one to warp to, if it is one of the exe's 21 (each with an event flag, 200 to 220). They
+  are listed in the exe's order, without the one the player sits at. None: "No bonfires available for warping" and OK.
+- Eleven rows show. Up and Down go round the ends, L2 and R2 move a single row and stop there.
+- "Warp to selected bonfire" starts on CANCEL. OK closes both at once, the box fading over 0.25 s; the character turns to
+  the fire, stands up and raises an arm (motion 7725). From 2.5 s smoke covers the screen while the character fades out,
+  and at 4.0 s the loading screen comes.
+- At the other bonfire's spawn point the character gets up from one knee (motion 6950) as the picture comes back; the stick
+  cuts that short from 1.5 s on. A death ends the same way.
+- HP stays as it was, and so does the respawn point: a death after a warp goes back to the last bonfire rested at.
+
+**The smoke** (effect 90010) covers the whole screen at every rest too, from 0.7 s after the press for 3 s, under the list.
+One texture on three layers that drift down at different speeds.
+
 **Not in the port yet**
 
 - **Attune Magic**: the slots on top, pick a slot then a spell, Square removes.
-- **Bottomless Box**: eight tabs, Held and Storage columns; the key item and spell tabs are empty.
-- **Warp**: a list of bonfires, confirmation starting on OK.
 
 ## 9. How the port does it
 
@@ -294,7 +331,9 @@ With a full screen open some map textures are drawn a level softer; the screen c
 | The status screen's second page (looks, equipment, the character) | Missing | menu-9 |
 | Select in the world opens the gesture bar | Missing, its icons are not exported | menu-9 |
 | Rings change attack, stealth, regeneration, item discovery ... | Only what section 7 lists | items-2 |
-| Attune Magic, Bottomless Box and Warp at the bonfire | Listed with their key item, do nothing | menu-11 |
+| Attune Magic at the bonfire | Listed with its key item, does nothing | menu-11 |
+| A warp can go to any of the 21 bonfires | Those whose map is in the build | menu-11 |
+| An area's name shows on entering it, after a warp too | Missing | hud-9 |
 | A choice made while still sitting down | Waits until the character sits (DSR not measured) | menu-11 |
 
 ## Not looked at

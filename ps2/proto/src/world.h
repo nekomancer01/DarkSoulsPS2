@@ -54,6 +54,8 @@ int world_wait(const float *feet);
 int world_settled(const float *feet);
 /* Block whose collision the player stood on last (0 = boot block), -1 without a world */
 int world_current(void);
+/* 1 when a block of map (progress.h map_id: 0xAABBCCDD) is in this build's world */
+int world_has_map(unsigned map);
 /* a wanted block's lite set is loading outside a warp (wplan.c lite_pending: map reads are held for it) */
 int world_lite_busy(void);
 /* Streaming sources (Polaris 4.3): every place the world streams for, each with a position and a velocity (from

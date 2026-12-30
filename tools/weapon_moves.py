@@ -187,6 +187,9 @@ MOVES = [
     ("BONFIRE_SIT_2", 3, 7720, False, "CC"),
     ("BONFIRE_LOOP_2", 3, 7721, True, "CC"),
     ("BONFIRE_STAND_2", 3, 7722, False, "CC"),
+    # Warp from a bonfire (smoke at 2.533 s, message 40 at 4 s), and standing up where a warp or a death puts the player
+    ("BONFIRE_WARP", 3, 7725, False, "CC"),
+    ("SPAWN_STAND", 3, 6950, False, "CC"),
     # Item pickup (src/pickup.c PICKUP_ANIM: treasures, enemy drops): a00 7520, the standing right-hand swipe, one of
     # the two a00 anims with the TAE item acquisition flags 75 / 80 / 81 (the other, 7522, is the kneeling reach into a
     # chest after its lid anim 7521; TECH_DEBT item-2). Was 7503 until 2026-11-30: the Orange Guidance Soapstone's use

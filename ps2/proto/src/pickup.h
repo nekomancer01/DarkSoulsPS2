@@ -30,6 +30,8 @@ void pickup_anim(Player *p);
 void pickup_enemy_drop(s32 npc, const float pos[3]);
 /* The player drops n of an item from the menu: it lies where they are half a second later */
 void pickup_player_drop(u32 item, int n, int wear);
+/* n items at the player's feet at once: what a full stack had no room for (event_lot_give) */
+void pickup_leave(const PickItem *it, int n);
 /* How far an item on the ground is picked up from, any direction (live DSR 2026-12-29, 0.025 m steps: from 1.400 m, not
  * from 1.425 m; the prompt shows from there too); its height ASSUMED within 2 m */
 #define PICKUP_REACH 1.4f

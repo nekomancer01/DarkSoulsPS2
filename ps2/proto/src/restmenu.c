@@ -12,7 +12,7 @@
 #include "progress.h"
 #include "save.h"
 
-enum { R_CLOSED, R_LIST, R_LINE, R_NOTE, R_LEVEL, R_FORGE, R_REPAIR };
+enum { R_CLOSED, R_LIST, R_LINE, R_NOTE, R_LEVEL, R_FORGE, R_REPAIR, R_BOX, R_WARP };
 #define ROWS 4          /* a list of items shows */
 #define LIST_ROWS 11    /* F04's button0_0 .. button10_0 */
 #define BOX_FADE 0.25f  /* an answered one-line box fades out */
@@ -23,17 +23,22 @@ static int list_n, list_sel;
 static const char *line;      /* R_LINE, R_NOTE: the text */
 static int line_sel;          /* its cursor, -1: OK alone */
 static float line_out;        /* > 0: answered, going */
+static int out_warp;          /* what goes is Warp's question */
+static const char *const *warps;  /* R_WARP: the bonfires' names */
+static int warp_n;
 
 /* The box over a screen: what it asks, the cursor (1 CANCEL, where they all start); BOX_SAY: OK alone */
-enum { BOX_NONE, BOX_SAY, BOX_ACCEPT, BOX_UNDO, BOX_LEAVE, BOX_FORGE, BOX_REPAIR };
+enum { BOX_NONE, BOX_SAY, BOX_ACCEPT, BOX_UNDO, BOX_LEAVE, BOX_FORGE, BOX_REPAIR, BOX_WARP };
 static int box, box_sel;
 static char box_text[160];
 
 static int sel, top, page;     /* the item lists' cursor, first row and page (Square) */
-static u16 inv[INV_MAX];       /* prog.inv indices */
+static u16 inv[INV_MAX + BOX_MAX];  /* menu_entry's; prog.inv indices but in the Bottomless Box */
 static int inv_n;
-static int kind;               /* R_FORGE: 0 weapons, 1 armour; R_REPAIR: the tab */
-static int tab_top[2];
+static int kind;               /* R_FORGE: 0 weapons, 1 armour; R_REPAIR, R_BOX: the tab */
+static int tab_top[TAB_COUNT];
+static int edit;               /* R_BOX: the cursor is on the counts */
+static unsigned opened;        /* progress_changes when the box was opened */
 
 static u8 up[ST_COUNT];        /* Level Up: the stats as raised, */
 static int lv, left, stat;     /* the level and souls they would leave, the cursor (ST_COUNT: ACCEPT) */
@@ -52,7 +57,7 @@ static void screen(const char *name)
 
 static void to_list(void)
 {
-    mode = R_LIST, list_sel = 0, box = BOX_NONE, menu_with = NULL;  /* (always back on its first row, Leave) */
+    mode = R_LIST, list_sel = 0, box = BOX_NONE, menu_with = NULL, warps = NULL;  /* (always back on its first row, Leave) */
     screen("F04");
 }
 
@@ -62,9 +67,18 @@ void restmenu_list(const char *const *rows, int n)
     to_list();
 }
 
+static void note(const char *text) { mode = R_NOTE, line = text, line_sel = -1, line_out = 0; }
+
+void restmenu_warps(const char *const *names, int n)
+{
+    warps = names, warp_n = n, sel = top = 0, mode = R_WARP;
+    if (!n)
+        note("No bonfires available for warping");  /* Dialogue_ 18001 */
+}
+
 void restmenu_say(const char *text) { mode = R_LINE, line = text, line_sel = -1, line_out = 0; }
 void restmenu_ask(const char *text) { mode = R_LINE, line = text, line_sel = 1, line_out = 0; }
-int restmenu_row(void) { return list_sel; }
+int restmenu_row(void) { return warps ? sel : list_sel; }
 void restmenu_row_set(int row) { list_sel = row; }
 int restmenu_open(void) { return mode != R_CLOSED || line_out > 0; }
 
@@ -118,11 +132,41 @@ static void level_input(u16 hit)
 
 /* ---- the lists of items ---- */
 
-static u32 cur_id(void) { return sel < inv_n ? prog.inv[inv[sel]].id : 0; }
+static u32 cur_id(void) { return sel < inv_n ? menu_entry(inv[sel])->id : 0; }
+
+static void list_sort(void)
+{
+    qsort(inv, inv_n, sizeof inv[0], menu_by_order);
+    /* an entry gone, the next one is in its row and the window stays while it is full (live DSR) */
+    if (sel >= inv_n)
+        sel = inv_n ? inv_n - 1 : 0;
+    if (top > inv_n - ROWS)
+        top = inv_n > ROWS ? inv_n - ROWS : 0;
+}
+
+/* the Bottomless Box: what is held and what is stored in one list, a stack of both in one row */
+static void box_build(void)
+{
+    for (int i = 0; i < prog.inv_count; i++) {
+        const u32 id = prog.inv[i].id;
+        if (item_tab(id) == kind && (ITEM_CAT(id) != ITEM_GOODS || item_goods_flags(id) & IF_DEPOSIT))
+            inv[inv_n++] = i;
+    }
+    for (int b = 0; b < prog.box_count; b++) {
+        const u32 id = prog.box[b].id;
+        if (item_tab(id) == kind && (item_max(id) <= 1 || !inv_count(id)))
+            inv[inv_n++] = INV_MAX + b;
+    }
+    list_sort();
+}
 
 static void list_build(void)
 {
     inv_n = 0;
+    if (mode == R_BOX) {
+        box_build();
+        return;
+    }
     for (int i = 0; i < prog.inv_count; i++) {
         const u32 id = prog.inv[i].id;
         u32 mat;
@@ -131,12 +175,7 @@ static void list_build(void)
             (mode == R_FORGE ? item_forge(id, &mat, &n) : prog.inv[i].wear > 0 && item_dur_max(id) != 0))
             inv[inv_n++] = i;
     }
-    qsort(inv, inv_n, sizeof inv[0], menu_by_order);
-    /* an entry gone, the next one is in its row and the window stays while it is full (live DSR) */
-    if (sel >= inv_n)
-        sel = inv_n ? inv_n - 1 : 0;
-    if (top > inv_n - ROWS)
-        top = inv_n > ROWS ? inv_n - ROWS : 0;
+    list_sort();
 }
 
 /* What the item in row k costs: souls, *mat x *n; what is short of it: 1 souls, 2 materials */
@@ -185,15 +224,19 @@ static void choose(void)
     }
 }
 
+static void tab_go(int n, int d)
+{
+    const int row = sel - top;
+    tab_top[kind] = top;
+    kind = menu_move(kind, n, d);
+    top = tab_top[kind], sel = top + row;
+    list_build();
+}
+
 static void items_input(u16 hit)
 {
-    if (mode == R_REPAIR && (hit & (PAD_LEFT | PAD_RIGHT))) {
-        const int row = sel - top;
-        tab_top[kind] = top;
-        kind = menu_move(kind, 2, hit & PAD_RIGHT ? 1 : -1);
-        top = tab_top[kind], sel = top + row;
-        list_build();
-    }
+    if (mode == R_REPAIR && (hit & (PAD_LEFT | PAD_RIGHT)))
+        tab_go(2, hit & PAD_RIGHT ? 1 : -1);
     if (hit & PAD_SQUARE)
         page = (page + 1) % (mode == R_FORGE ? 2 : 3);
     menu_list_move(&sel, &top, inv_n, ROWS, hit);
@@ -203,9 +246,68 @@ static void items_input(u16 hit)
         choose();
 }
 
+/* ---- the Bottomless Box ---- */
+
+/* a row's entry in the box, -1 none; how many are held and stored */
+static int stored_at(int k) { return inv[k] >= INV_MAX ? inv[k] - INV_MAX : box_find(prog.inv[inv[k]].id); }
+static int held(int k) { return inv[k] < INV_MAX ? prog.inv[inv[k]].num : 0; }
+static int stored(int k) { return stored_at(k) >= 0 ? prog.box[stored_at(k)].num : 0; }
+
+static void box_input_row(u16 hit)
+{
+    const int put = hit & PAD_R3 ? 999 : hit & (edit ? PAD_R1 | PAD_RIGHT : PAD_R1) ? 1 : 0;
+    const int take = hit & PAD_L3 ? 999 : hit & (edit ? PAD_L1 | PAD_LEFT : PAD_L1) ? 1 : 0;
+    if (!inv_n)
+        return;
+    if (put && held(sel) && box_put(inv[sel], put))
+        list_build();
+    else if (!put && take && stored(sel) && box_take(stored_at(sel), take))
+        list_build();
+}
+
+static void store_input(u16 hit)
+{
+    if (!edit && (hit & (PAD_LEFT | PAD_RIGHT))) {
+        tab_go(TAB_COUNT, hit & PAD_RIGHT ? 1 : -1);
+        if (page >= menu_pages(kind))
+            page = menu_pages(kind) - 1;
+    }
+    if (hit & PAD_SQUARE)
+        page = (page + 1) % menu_pages(kind);
+    menu_list_move(&sel, &top, inv_n, ROWS, hit);
+    box_input_row(hit);
+    if ((hit & PAD_CROSS) && inv_n)
+        edit = 1;
+    else if ((hit & PAD_CIRCLE) && edit)
+        edit = 0;
+    else if (hit & PAD_CIRCLE) {
+        if (opened != progress_changes())
+            save_request();
+        to_list();
+    }
+}
+
+/* ---- Warp: the bonfires ---- */
+
+static void warp_input(u16 hit)
+{
+    if (hit & PAD_UP) sel = menu_move(sel, warp_n, -1);
+    if (hit & PAD_DOWN) sel = menu_move(sel, warp_n, 1);
+    if ((hit & PAD_L2) && sel) sel--;  /* (one row, no further than the ends: live DSR) */
+    if ((hit & PAD_R2) && sel < warp_n - 1) sel++;
+    if (sel < top) top = sel;
+    if (sel > top + LIST_ROWS - 1) top = sel - LIST_ROWS + 1;
+    if (hit & PAD_CIRCLE)
+        to_list();
+    else if (hit & PAD_CROSS) {
+        box = BOX_WARP, box_sel = 1;
+        snprintf(box_text, sizeof box_text, "Warp to selected bonfire");  /* Dialogue_ 18000 */
+    }
+}
+
 /* ---- the boxes over a screen ---- */
 
-static void answer(void)  /* OK */
+static int answer(void)  /* OK */
 {
     int souls, n;
     u32 mat;
@@ -237,31 +339,42 @@ static void answer(void)  /* OK */
         snprintf(box_text, sizeof box_text, "%s\nreinforced into %s.", a, b);  /* 32020, 32023 */
         break;
     }
+    case BOX_WARP:
+        mode = R_CLOSED, line_out = BOX_FADE, out_warp = 1;
+        return REST_WARP;
     }
+    return REST_NONE;
 }
 
-static void box_input(u16 hit)
+static int box_input(u16 hit)
 {
     if (box_sel >= 0 && (hit & (PAD_LEFT | PAD_RIGHT)))
         box_sel ^= 1;
     if (!(hit & (PAD_CROSS | PAD_CIRCLE)))
-        return;
+        return REST_NONE;
     const int was = box;
-    if ((hit & PAD_CROSS) && !box_sel)
-        answer();
+    const int ev = (hit & PAD_CROSS) && !box_sel ? answer() : REST_NONE;
     if (box == was)
         box = BOX_NONE;
+    return ev;
 }
 
 /* ---- once a frame ---- */
 
 void restmenu_go(int what)
 {
-    page = sel = top = box = tab_top[0] = tab_top[1] = 0;
+    page = sel = top = box = edit = kind = 0;
+    memset(tab_top, 0, sizeof tab_top);
     if (what == REST_LEVEL) {
         mode = R_LEVEL, stat = 0;
         level_reset();
         screen("C01");
+        return;
+    }
+    if (what == REST_BOX) {
+        mode = R_BOX, opened = progress_changes();
+        list_build();
+        screen("C07");
         return;
     }
     mode = what == REST_REPAIR ? R_REPAIR : R_FORGE, kind = what == REST_ARMOR;
@@ -269,9 +382,8 @@ void restmenu_go(int what)
     if (!inv_n && what == REST_REPAIR)
         kind = 1, list_build();  /* (on the first tab that holds something) */
     if (!inv_n) {
-        mode = R_NOTE, line_sel = -1;
-        line = what == REST_REPAIR ? "No equipment requires repair" : what == REST_WEAPON ? "No weapons for reinforcement" :
-               "No armor for reinforcing";  /* Dialogue_ 31002, 32003, 32010 */
+        note(what == REST_REPAIR ? "No equipment requires repair" : what == REST_WEAPON ? "No weapons for reinforcement" :
+             "No armor for reinforcing");  /* Dialogue_ 31002, 32003, 32010 */
         return;
     }
     screen(what == REST_REPAIR ? "S01" : "S02");
@@ -284,7 +396,7 @@ static int line_input(u16 hit)
     if (!(hit & (PAD_CROSS | PAD_CIRCLE)))
         return REST_NONE;
     if (mode == R_LINE)
-        line_out = BOX_FADE;
+        line_out = BOX_FADE, out_warp = 0;
     if (line_sel == 0 && (hit & PAD_CROSS)) {
         mode = R_CLOSED;
         return REST_YES;
@@ -296,20 +408,20 @@ static int line_input(u16 hit)
 /* the cards of the rows shown and of the next ones either way */
 static void prefetch(void)
 {
-    if (mode != R_FORGE && mode != R_REPAIR)
+    if (mode != R_FORGE && mode != R_REPAIR && mode != R_BOX)
         return;
     for (int d = 0; d < 2 * ROWS; d++)
         if (top + d < inv_n)
-            item_want(prog.inv[inv[top + d]].id);
+            item_want(menu_entry(inv[top + d])->id);
     for (int d = 1; d <= ROWS && top - d >= 0; d++)
-        item_want(prog.inv[inv[top - d]].id);
+        item_want(menu_entry(inv[top - d])->id);
     if (page && cur_id())
         item_text(cur_id());
 }
 
 int restmenu_update(u16 pressed, u16 held, float dt)
 {
-    const u16 hit = menu_repeat(pressed, held, dt);
+    const u16 hit = menu_repeat(pressed, held, mode == R_BOX ? PAD_L1 | PAD_R1 : 0, dt);
     int ev = REST_NONE;
     if (line_out > 0 && (line_out -= dt) <= 0 && mode == R_CLOSED)
         drb_close();
@@ -321,7 +433,7 @@ int restmenu_update(u16 pressed, u16 held, float dt)
         return REST_NONE;
     chrstat_recalc();  /* what was raised, reinforced or repaired counts at once */
     if (box)
-        box_input(hit);
+        ev = box_input(hit);
     else
         switch (mode) {
         case R_LIST:
@@ -336,6 +448,8 @@ int restmenu_update(u16 pressed, u16 held, float dt)
         case R_LINE: case R_NOTE: ev = line_input(hit); break;
         case R_LEVEL: level_input(hit); break;
         case R_FORGE: case R_REPAIR: items_input(hit); break;
+        case R_BOX: store_input(hit); break;
+        case R_WARP: warp_input(hit); break;
         }
     if (mode == R_LEVEL)
         with_ok = chrstat_preview_stats(up, &with);
@@ -354,18 +468,19 @@ static const char *num(const char *colour, int v)
 
 static int is(int node, const char *name) { return drb_node(node) && drb_node(node)->hash == menu_hash(name); }
 
-static void draw_list(void)
+static void draw_list(const char *const *text, int n, int at, int first)
 {
     const int root = node_of("F04-01");
     char nm[24];
-    snprintf(nm, sizeof nm, "cursor%d_0", list_sel);
+    snprintf(nm, sizeof nm, "cursor%d_0", at - first);
     drb_place(drb_child(root, "cursor"), drb_child(root, nm));
-    drb_show(drb_child(root, "scrollbar"), 0);  /* (every row fits) */
+    const int sb = menu_scroll_hide(root);
     itempage_item(0, 0, 0);
     drb_draw(root, 0, 0, 0x80, menu_tag_text, 0);
-    for (int k = 0; k < list_n; k++) {
+    menu_scroll_draw(sb, first, LIST_ROWS, n, 0x80);
+    for (int k = 0; k < LIST_ROWS && first + k < n; k++) {
         snprintf(nm, sizeof nm, "button%d_0", k);
-        drb_text(drb_child(root, nm), 0, 0, list[k], 0x80);
+        drb_text(drb_child(root, nm), 0, 0, text[first + k], 0x80);
     }
 }
 
@@ -559,7 +674,7 @@ static const char *cell_text(int k, int after)
     if (after && !need)
         itempage_compare(id, 0);
     if (dur)
-        return snprintf(tbuf, sizeof tbuf, "%d.0", item_dur_max(id)), tbuf;
+        return snprintf(tbuf, sizeof tbuf, kind ? "%d.0" : "%d", item_dur_max(id)), tbuf;  /* (live DSR) */
     const char *s = itempage_text(menu_hash(CELL[k].text));
     if (s && !strcmp(CELL[k].text, "text_param_tolerance_sa")) {  /* (poise alone without its tenth) */
         snprintf(tbuf, sizeof tbuf, "%s", s);
@@ -664,7 +779,7 @@ static void draw_forge(void)
         const int i = inv[top + r], out = price(top + r, &souls, &mat, &n) != 0;
         snprintf(nm, sizeof nm, "button%d_0", r);
         const int b = drb_child(lst, nm);
-        menu_item_button(b, i, 1);
+        menu_item_button(b, i, BTN_COUNT | BTN_SEAL);
         if (out)
             drb_draw(drb_child(b, "grayout"), 0, 0, 0x80, NULL, 0);
         forge_row(rows, r, i, out);
@@ -718,9 +833,66 @@ static void draw_repair(void)
         u32 mat;
         const int no = price(top + r, &souls, &mat, &n);
         snprintf(nm, sizeof nm, "button%d_0", r);
-        menu_item_button(drb_child(lst, nm), inv[top + r], 1);
+        menu_item_button(drb_child(lst, nm), inv[top + r], BTN_COUNT | BTN_SEAL);
         if (item_row(prog.inv[inv[top + r]].id))
             drb_text(drb_child(drb_child(shop, nm), "text_param_price"), 0, 0, num(no ? HUD_S_RED : "", souls), 0x80);
+        snprintf(nm, sizeof nm, "list%d", r);
+        if (!pg)
+            menu_list_row(drb_child(rows, nm), inv[top + r], 0);
+    }
+    if (pg)
+        menu_item_page(lst, inv[sel], pg);
+}
+
+static const char *store_text(int node, const char *tag, void *ctx)
+{
+    (void)ctx;
+    int r;
+    if (tag && (sscanf(tag, "inventoryNum%d", &r) == 1 || sscanf(tag, "repositoryNum%d", &r) == 1))
+        return top + r < inv_n ? num("", tag[0] == 'i' ? held(top + r) : stored(top + r)) : NULL;
+    if (tag && !strncmp(tag, "page", 4))
+        return !strcmp(tag, "pageUp") ? "L1" : "R1";
+    return common_text(node, tag, "Move items in and out of box", edit ?
+                       "D-pad:Select/Change " HUD_S_CIRCLE ":Back " HUD_S_SQUARE ":Toggle Display "
+                       "L3:Remove all from box R3:Deposit all to box" :
+                       "D-pad:Select " HUD_S_CROSS ":Enter " HUD_S_CIRCLE ":Close " HUD_S_SQUARE ":Toggle Display "
+                       "L1 R1:Change L3:Remove all from box R3:Deposit all to box");
+}
+
+static void draw_store(void)
+{
+    const int root = node_of("C07"), lst = drb_find(root, "I02-02"), tabs = drb_child(lst, "tab_select");
+    const int counts = drb_find(root, "C07-00"), rows = drb_child(lst, "data_list");
+    char nm[24];
+    menu_show(lst, "repository_tab_select", 0), menu_show(lst, "repair_tab_select", 0), menu_show(lst, "I01_arrow_test", 0);
+    for (int t = 0; t < TAB_COUNT; t++) {
+        snprintf(nm, sizeof nm, "tab_changeover_%d", t);
+        menu_show(tabs, nm, t == kind);
+        snprintf(nm, sizeof nm, "blackout0_%d", t);
+        menu_show(tabs, nm, 0);
+    }
+    snprintf(nm, sizeof nm, "tab_cursor0_%d", kind);
+    drb_place(drb_child(tabs, "tab_cursor"), drb_child(tabs, nm));
+    for (int r = 0; r < ROWS; r++) {
+        snprintf(nm, sizeof nm, "list%d", r);
+        menu_show(rows, nm, 0);
+        snprintf(nm, sizeof nm, "button%d_0", r);
+        menu_show(lst, nm, 0);
+    }
+    menu_pages_hide(lst);
+    const int pg = inv_n ? menu_page_of(kind, page) : PAGE_LIST;
+    snprintf(nm, sizeof nm, "cursor%d_0", sel - top);  /* one cursor: on the row, or on its counts */
+    drb_place(drb_child(lst, "cursor"), inv_n && !edit ? drb_child(lst, nm) : -1);
+    drb_place(drb_child(counts, "cursor"), edit ? drb_child(counts, nm) : -1);
+    snprintf(nm, sizeof nm, "list_cursor%d_0", sel - top);
+    drb_place(drb_child(lst, "list_cursor"), inv_n && !pg && !edit ? drb_child(lst, nm) : -1);
+    itempage_item(0, 0, 0);
+    const int sb = menu_scroll_hide(lst);
+    drb_draw(root, 0, 0, 0x80, store_text, 0);
+    menu_scroll_draw(sb, top, ROWS, inv_n, 0x80);
+    for (int r = 0; r < ROWS && top + r < inv_n; r++) {
+        snprintf(nm, sizeof nm, "button%d_0", r);
+        menu_item_button(drb_child(lst, nm), inv[top + r], BTN_SEAL);
         snprintf(nm, sizeof nm, "list%d", r);
         if (!pg)
             menu_list_row(drb_child(rows, nm), inv[top + r], 0);
@@ -735,14 +907,18 @@ void restmenu_draw(void)
         return;
     hud_begin();
     switch (mode) {
-    case R_LIST: draw_list(); break;
+    case R_LIST: draw_list(list, list_n, list_sel, 0); break;
+    case R_WARP: draw_list(warps, warp_n, sel, top); break;
     case R_LEVEL: draw_level(); break;
     case R_FORGE: draw_forge(); break;
     case R_REPAIR: draw_repair(); break;
+    case R_BOX: draw_store(); break;
     case R_LINE: menu_line_box(line, line_sel, 0x80); break;
     case R_NOTE: menu_box(line, 0, -1); break;
     }
-    if (line_out > 0 && mode != R_LINE)
+    if (line_out > 0 && out_warp)
+        menu_box_alpha(box_text, 0, 0, (int)(0x80 * line_out / BOX_FADE));
+    else if (line_out > 0 && mode != R_LINE)
         menu_line_box(line, line_sel, (int)(0x80 * line_out / BOX_FADE));
     if (box)
         menu_box(box_text, 0, box_sel);
@@ -753,7 +929,7 @@ void restmenu_draw(void)
 
 void restmenu_test_cmd(const char *cmd)
 {
-    static const char *const NAMES[] = {"closed", "list", "line", "note", "level", "forge", "repair"};
+    static const char *const NAMES[] = {"closed", "list", "line", "note", "level", "forge", "repair", "box", "warp"};
     char w[12], name[32], text[48];
     int n, ok = 0;
     if (sscanf(cmd, "at %11s %d", w, &n) == 2) {
@@ -764,8 +940,18 @@ void restmenu_test_cmd(const char *cmd)
     } else if (sscanf(cmd, "row %d", &n) == 1) {
         if (mode == R_LEVEL)
             stat = n;
+        else if (mode == R_WARP)
+            sel = n < warp_n ? n : sel, top = sel < LIST_ROWS ? 0 : sel - LIST_ROWS + 1;
         else if (n < inv_n)
             sel = n, top = n < ROWS ? 0 : n - ROWS + 1;
+    } else if (sscanf(cmd, "find %i", &n) == 1) {  /* the box's cursor onto that item */
+        for (int k = inv_n - 1; k >= 0; k--)
+            if (menu_entry(inv[k])->id == (u32)n)
+                sel = k, top = k < ROWS ? 0 : k - ROWS + 1, ok = 1;
+        printf("TEST rest %s: %s\n", cmd, ok ? "PASS" : "FAIL");
+    } else if (sscanf(cmd, "counts %d %d", &n, &ok) == 2) {  /* held and stored of the row under the cursor */
+        const int h = inv_n ? held(sel) : -1, s = inv_n ? stored(sel) : -1;
+        printf("TEST rest %s: %s (%d %d)\n", cmd, h == n && s == ok ? "PASS" : "FAIL", h, s);
     } else if (sscanf(cmd, "ask %d", &n) == 1) {  /* the box's cursor; 2 no box, -1 OK alone */
         const int at = box ? box_sel : mode == R_LINE || mode == R_NOTE ? line_sel : 2;
         printf("TEST rest %s: %s (%d)\n", cmd, at == n ? "PASS" : "FAIL", at);
@@ -794,6 +980,7 @@ void restmenu_test_cmd(const char *cmd)
             } else if (el)
                 nd = drb_child(node_of(drb_screen()), name);
             s = mode == R_LEVEL ? level_text(nd, el ? NULL : name, 0) : mode == R_REPAIR ? repair_text(nd, el ? NULL : name, 0) :
+                mode == R_BOX ? store_text(nd, el ? NULL : name, 0) :
                 forge_text(nd, el ? NULL : name, 0);
         }
         char got[64];

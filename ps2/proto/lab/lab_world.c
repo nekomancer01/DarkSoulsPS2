@@ -139,6 +139,7 @@ unsigned fx_head_bytes(const void *blob, unsigned size)
 int fx_block_tables(int block, const void *head, unsigned size) { (void)block, (void)head, (void)size; return 1; }
 void fx_block_drop(int block) { (void)block; }
 void fx_bonfire_burst(int entity, int n) { (void)entity, (void)n, LAB_COUNT("fx_bonfire_burst"); }
+void fx_smoke(int on) { (void)on, LAB_COUNT("fx_smoke"); }
 int fx_entity_particles(int id, int kill) { (void)id, (void)kill, LAB_COUNT("fx_entity_particles"); return 0; }
 static int shines;
 int fx_shine_add(int effect, const float pos[3]) { (void)effect, (void)pos; return ++shines; }
@@ -160,6 +161,7 @@ void ui_set_pos(const float *p) { (void)p; }
 /* the bonfire's menu (restmenu.c) without its screens: the list and its one-line questions, for bonfire.c */
 static int rest_n, rest_sel, rest_ask;  /* rest_ask: 0 the list, 1 OK alone, 2 on YES, 3 on NO */
 void restmenu_list(const char *const *rows, int n) { (void)rows, rest_n = n, rest_sel = rest_ask = 0; }
+void restmenu_warps(const char *const *names, int n) { (void)names, (void)n, LAB_COUNT("restmenu_warps (Warp's list)"); }
 void restmenu_say(const char *text) { (void)text, rest_ask = 1; }
 void restmenu_ask(const char *text) { (void)text, rest_ask = 3; }
 void restmenu_go(int what) { (void)what, LAB_COUNT("restmenu_go (a bonfire screen: back on the list)"); }

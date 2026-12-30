@@ -68,10 +68,11 @@ GROUPS = [
         "R02": ["R02"],                                        # status: DSR's three R02 columns
         "I06": ["I06", "R03-02"]}),                            # System
     ("artb", {                                                 # the bonfire (src/restmenu.c)
-        "F04": ["F04-01", "R03-01", "R03-21", "R03-22"],       # its list, the boxes that take the list's place
+        "F04": ["F04-01", "R03-01", "R03-02", "R03-21", "R03-22"],  # its lists (Warp's looks the same: F09-06), the boxes
         "C01": ["C01", "R03-02"],                              # Level Up
         "S02": ["S02", "R03-01", "R03-02"],                    # Reinforce Weapon / Armor
-        "S01": ["S01", "R03-01", "R03-02"]}),                  # Repair
+        "S01": ["S01", "R03-01", "R03-02"],                    # Repair
+        "C07": ["C07"]}),                                      # the Bottomless Box
     (None, {"F25": ["F25", "R03-22"]}),                        # item get dialog (src/pickup.c; FrpgMenuDlgItemGet), an
                                                                # item's YES / NO (src/itemuse.c)
 ]
@@ -253,29 +254,29 @@ def place_in(k, c, x, y, w, h):
     img = lambda q: (q[1] - c[1], q[2] - c[2], q[3] - c[1], q[4] - c[2])
     l, t, r, b = img(k)
     cw, ch = c[3] - c[1], c[4] - c[2]
-    for _ in range(c[5] & 3):  # orient_sprite's quarter turns clockwise, then its mirrors
+    if c[5] & 8:  # orient_sprite's mirrors, then its quarter turns clockwise
+        l, r = cw - r, cw - l
+    if c[5] & 4:
+        t, b = ch - b, ch - t
+    for _ in range(c[5] & 3):
         l, t, r, b = ch - b, l, ch - t, r
         cw, ch = ch, cw
-    if c[5] & 4:
-        l, r = cw - r, cw - l
-    if c[5] & 8:
-        t, b = ch - b, ch - t
     return [round(16 * v) for v in (x + l * w / cw, y + t * h / ch, (r - l) * w / cw, (b - t) * h / ch)]
 
 
 def orient_sprite(img, o):
-    """Sprite +26 flags >> 4: bits 0-1 quarter turns clockwise, 2 (0x40) mirror left-right, 3 (0x80) mirror top-bottom,
-    after the turn. The I01 / I02 status frame (R02_status_frame_r) draws its top and bottom edges from upright strips
-    with flags 0x1b0, its sides from flat ones with 0x110: three turns and a top-bottom mirror put the corner curls
-    inward as DSR shows them (reference capture 2026-11-03); clockwise and the mirror axes are ASSUMED (a
-    counter-clockwise turn with a left-right mirror looks the same on those strips), TECH_DEBT menu-7"""
+    """Sprite +26 flags >> 4: bit 3 (0x80) mirror left-right, bit 2 (0x40) top-bottom, then bits 0-1 quarter turns
+    clockwise. 0x80 alone: the Bottomless Box's lower arrow points left where the upper one, the same crop, points right
+    (live DSR 2026-12-29). The I01 / I02 status frame (R02_status_frame_r) draws its top and bottom edges from upright
+    strips with flags 0x1b0, its sides from flat ones with 0x110: that way round the corner curls point inward as DSR
+    shows them (reference capture 2026-11-03). 0x40 is ASSUMED (no exported screen has it), TECH_DEBT menu-7"""
     from PIL import Image
+    if o & 8:
+        img = img.transpose(Image.FLIP_LEFT_RIGHT)
+    if o & 4:
+        img = img.transpose(Image.FLIP_TOP_BOTTOM)
     for _ in range(o & 3):
         img = img.transpose(Image.ROTATE_270)  # PIL: 270 degrees counter-clockwise = a quarter turn clockwise
-    if o & 4:
-        img = img.transpose(Image.FLIP_LEFT_RIGHT)
-    if o & 8:
-        img = img.transpose(Image.FLIP_TOP_BOTTOM)
     return img
 
 

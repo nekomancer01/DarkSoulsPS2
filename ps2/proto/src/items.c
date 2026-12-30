@@ -191,7 +191,7 @@ int item_max(u32 id)
         return g ? (g->max ? g->max : 1) : 1;
     }
     if (ITEM_CAT(id) == ITEM_WEAPON && find_ammo(ITEM_ROW(ITEM_BASE(id))))
-        return 99;
+        return 999;  /* (live DSR) */
     return 1;
 }
 
