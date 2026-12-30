@@ -66,9 +66,9 @@ static int quick_fill(ChrQuick *q, u32 id)
     *q = (ChrQuick){.id = id, .anim = -1};
     if (!r || ITEM_CAT(id) != ITEM_GOODS)
         return 0;
-    q->anim = r->st[1] == 254 || r->st[1] == 255 ? -1 : r->st[1];
-    q->heal = r->st[12], q->hum = r->st[11] < 0 ? -r->st[11] : 0;
-    q->souls = (u16)r->st[9] | (int)(u16)r->st[10] << 16;
+    q->anim = r->st[GST_USE_ANIM] == 254 || r->st[GST_USE_ANIM] == 255 ? -1 : r->st[GST_USE_ANIM];
+    q->heal = r->st[GST_HEAL], q->hum = r->st[GST_HUMANITY] < 0 ? -r->st[GST_HUMANITY] : 0;
+    q->souls = (u16)r->st[GST_SOULS] | (int)(u16)r->st[GST_SOULS + 1] << 16;
     q->consume = (item_goods_flags(id) & IF_CONSUME) != 0;
     return 1;
 }
@@ -173,7 +173,7 @@ float chrstat_dur_factor(int dur, int max)
 unsigned chrstat_ammo_of(unsigned bow)
 {
     const ItemWeapon *w = item_weapon(bow);
-    const int s = !w ? 0 : w->category == 10 ? EQ_ARROW : w->category == 11 ? EQ_BOLT : 0;
+    const int s = !w ? 0 : w->category == WC_BOW ? EQ_ARROW : w->category == WC_CROSSBOW ? EQ_BOLT : 0;
     return s ? equip_item(s) : 0;
 }
 
@@ -183,10 +183,11 @@ float chrstat_mag_adjust(unsigned id)
     const ItemWeapon *w = item_weapon(id);
     if (!r || !w)
         return 0;
-    const ItemReinforce *rf = item_reinforce(r->x2, ITEM_LEVEL(id));
-    const float *g = chrstat_graph(r->x3);
-    const float a = stat_factor(prog.stats[ST_INT], r->st[10], r->st[6] * (rf ? rf->cor[2] / 1000.0f : 1), g);
-    const float b = stat_factor(prog.stats[ST_FAI], r->st[11], r->st[7] * (rf ? rf->cor[3] / 1000.0f : 1), g);
+    const ItemReinforce *rf = item_reinforce(r->reinforce, ITEM_LEVEL(id));
+    const float *g = chrstat_graph(r->graph);
+    const s16 *need = r->st + WST_REQ, *cor = r->st + WST_COR;
+    const float a = stat_factor(prog.stats[ST_INT], need[2], cor[2] * (rf ? rf->cor[2] / 1000.0f : 1), g);
+    const float b = stat_factor(prog.stats[ST_FAI], need[3], cor[3] * (rf ? rf->cor[3] / 1000.0f : 1), g);
     return (a - 1 + b - 1 + 1) * 100;
 }
 
@@ -206,7 +207,7 @@ int chrstat_shown_ar(unsigned id, float ar[EL_COUNT])
 {
     const ItemWeapon *w = item_weapon(id);
     const unsigned ammo = chrstat_ammo_of(id);
-    return chr_two_hand || (w && w->category == 10) ? two_handed_ar(id, ammo, ar) : chrstat_shot_ar(id, ammo, ar);
+    return chr_two_hand || (w && w->category == WC_BOW) ? two_handed_ar(id, ammo, ar) : chrstat_shot_ar(id, ammo, ar);
 }
 
 int chrstat_shot_ar(unsigned id, unsigned ammo, float ar[EL_COUNT])
@@ -215,17 +216,19 @@ int chrstat_shot_ar(unsigned id, unsigned ammo, float ar[EL_COUNT])
     const ItemRow *r = id ? item_row(id) : 0, *a = ammo ? item_row(ammo) : 0;
     if (!r || ITEM_CAT(id) != ITEM_WEAPON)
         return 0;
-    const ItemReinforce *rf = item_reinforce(r->x2, ITEM_LEVEL(id));
-    const float *g = chrstat_graph(r->x3);
+    const ItemReinforce *rf = item_reinforce(r->reinforce, ITEM_LEVEL(id));
+    const float *g = chrstat_graph(r->graph);
     const u8 *s = prog.stats;
     float c[4];
     for (int k = 0; k < 4; k++)  /* correctStrength / Agility / Magic / Faith x the level's correct rate */
-        c[k] = r->st[4 + k] * (rf ? rf->cor[k] / 1000.0f : 1);
-    float phys = combine(stat_factor(s[ST_STR], r->st[8], c[0], g), stat_factor(s[ST_DEX], r->st[9], c[1], g));
-    float mag = combine(stat_factor(s[ST_INT], r->st[10], c[2], g), stat_factor(s[ST_FAI], r->st[11], c[3], g));
-    const float hum = r->x4 >> 28 & 1 ? humanity_factor(prog.humanity) : 1;
+        c[k] = r->st[WST_COR + k] * (rf ? rf->cor[k] / 1000.0f : 1);
+    const s16 *need = r->st + WST_REQ;
+    float phys = combine(stat_factor(s[ST_STR], need[0], c[0], g), stat_factor(s[ST_DEX], need[1], c[1], g));
+    float mag = combine(stat_factor(s[ST_INT], need[2], c[2], g), stat_factor(s[ST_FAI], need[3], c[3], g));
+    const float hum = ROW_LUCK(r) ? humanity_factor(prog.humanity) : 1;
     for (int k = 0; k < EL_COUNT; k++)
-        ar[k] = (near_mul(r->st[k], RATE(rf ? rf->atk[k] : 1000)) + (a ? a->st[k] : 0)) * (k == EL_PHYS ? phys : mag) * hum;
+        ar[k] = (near_mul(r->st[WST_ATK + k], RATE(rf ? rf->atk[k] : 1000)) + (a ? a->st[WST_ATK + k] : 0)) *
+                (k == EL_PHYS ? phys : mag) * hum;
     return 1;
 }
 
@@ -239,14 +242,15 @@ static const float DEF_W[EL_COUNT][9] = {
 
 void chrstat_armour(unsigned id, const ItemRow *r, float def[EL_COUNT], float typed[3], float res[4])
 {
-    const ItemReinforceArmour *rf = item_reinforce_armour(r->x2, ITEM_LEVEL(id));
-    static const u8 el[EL_COUNT] = {0, 4, 5, 6};  /* card protector st: physics, blow, slash, thrust, magic, fire, thunder, */
-    for (int k = 0; k < EL_COUNT; k++)            /* resists poison, toxic, bleed, curse, saDurability */
+    const ItemReinforceArmour *rf = item_reinforce_armour(r->reinforce, ITEM_LEVEL(id));
+    static const u8 el[EL_COUNT] = {AST_DEF, AST_MAG, AST_FIRE, AST_THUN};
+    for (int k = 0; k < EL_COUNT; k++)
         def[k] = near_mul(r->st[el[k]], RATE(rf ? rf->def[k] : 1000));
     for (int k = 0; k < 3; k++)  /* % on top of the physical one */
-        typed[k] = near_mul(near_mul(def[EL_PHYS], near_mul(r->st[1 + k] + 100, 0.01f)), RATE(rf ? rf->typed[k] : 1000));
+        typed[k] = near_mul(near_mul(def[EL_PHYS], near_mul(r->st[AST_TYPED + k] + 100, 0.01f)),
+                            RATE(rf ? rf->typed[k] : 1000));
     for (int k = 0; k < 4; k++)
-        res[k] = near_mul(r->st[7 + k], RATE(rf ? rf->res[k] : 1000));
+        res[k] = near_mul(r->st[AST_RES + k], RATE(rf ? rf->res[k] : 1000));
 }
 
 /* a slot's durability factor */
@@ -299,7 +303,7 @@ static int compute(ChrStats *out)
             c.def[e] += def[e] * f, armour_res[e] += rs[e] * f;
         for (int t = 0; t < 4; t++)
             c.def_typed[t] += (t ? typed[typed_of[t]] : def[EL_PHYS]) * f;
-        c.poise += r->st[11] * f;
+        c.poise += r->st[AST_POISE] * f;
     }
     /* the rings (tools/export_items.py ring_stats): rates cut to whole points, flat defences, resistance rates on the
      * stats' part alone */
@@ -309,12 +313,13 @@ static int compute(ChrStats *out)
         const ItemRow *r = item_row(equip_item(k));
         if (!r)
             continue;
-        c.hp_max = c.hp_max * r->st[1] / 100, c.stamina_max = c.stamina_max * r->st[2] / 100;
-        c.equip_max = c.equip_max * r->st[3] / 100;
+        c.hp_max = c.hp_max * r->st[RST_HP] / 100, c.stamina_max = c.stamina_max * r->st[RST_STAMINA] / 100;
+        c.equip_max = c.equip_max * r->st[RST_LOAD] / 100;
         for (int t = 0; t < 4; t++)
-            c.def_typed[t] += r->st[0], res[t] = res[t] * r->st[7 + t] / 100;
-        c.def[EL_PHYS] += r->st[0], c.def[EL_MAG] += r->st[4], c.def[EL_FIRE] += r->st[5], c.def[EL_THUN] += r->st[6];
-        c.poise += r->st[11], c.ring_slots += r->st[12];
+            c.def_typed[t] += r->st[AST_DEF], res[t] = res[t] * r->st[AST_RES + t] / 100;
+        c.def[EL_PHYS] += r->st[AST_DEF], c.def[EL_MAG] += r->st[AST_MAG];
+        c.def[EL_FIRE] += r->st[AST_FIRE], c.def[EL_THUN] += r->st[AST_THUN];
+        c.poise += r->st[AST_POISE], c.ring_slots += r->st[RST_SLOTS];
     }
     /* both weapon slots of each hand (the active one is picked by chrstat_select) */
     for (int h = 0; h < 2; h++)
@@ -332,13 +337,13 @@ static int compute(ChrStats *out)
             w->shown = (int)((ar[0] + ar[1] + ar[2] + ar[3]) * slot_factor(slot));
             const ItemRow *r = id ? item_row(id) : 0;
             if (r) {
-                w->poise_dmg = r->x4 & 0xFFFF, w->types = (r->x4 >> 16) & 0xFF, w->guard_level = (r->x4 >> 24) & 0xF;
-                w->str_req = r->st[8];  /* properStrength (the heavy-weapon anims: player_weapon.c weapon_too_heavy) */
-                w->luck = r->x4 >> 28 & 1;
-                const ItemReinforce *rf = item_reinforce(r->x2, ITEM_LEVEL(id));
+                w->poise_dmg = ROW_POISE_DMG(r), w->types = ROW_ATK_TYPES(r), w->guard_level = ROW_GUARD_LEVEL(r);
+                w->str_req = r->st[WST_REQ];  /* properStrength (the heavy-weapon anims: player_weapon.c weapon_too_heavy) */
+                w->luck = ROW_LUCK(r);
+                const ItemReinforce *rf = item_reinforce(r->reinforce, ITEM_LEVEL(id));
                 for (int e = 0; e < EL_COUNT; e++)
-                    w->guard_cut[e] = r->st[12 + e] * (rf ? rf->cut[e] / 1000.0f : 1);
-                w->guard_stab = (int)(r->x0 * (rf ? rf->stab / 1000.0f : 1));
+                    w->guard_cut[e] = r->st[WST_CUT + e] * (rf ? rf->cut[e] / 1000.0f : 1);
+                w->guard_stab = (int)(r->stab * (rf ? rf->stab / 1000.0f : 1));
             }
         }
     /* the ammo slots: each one's attack (its correctType 0: the attack base) for a bow / crossbow shot (player_bow.c) */

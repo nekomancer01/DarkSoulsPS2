@@ -155,7 +155,7 @@ static void ev_split(BlockRt *r)
     if (full < 96 || !w_read_sync(&r->pk, r->off[E_EV], hd, 128))
         return;
     memcpy(r->evhdr, hd, sizeof r->evhdr);
-    if (memcmp(r->evhdr, "EVB1", 4) || r->evhdr[1] != 5)
+    if (memcmp(r->evhdr, "EVB1", 4) || r->evhdr[1] != EV_VERSION)
         return;
     unsigned m0 = r->evhdr[4 + 2 * 3], m1 = r->evhdr[4 + 2 * 6];  /* sections: entities .. colliders, then treasures */
     if (!(96 <= m0 && m0 <= m1 && m1 <= full))

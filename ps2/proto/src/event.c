@@ -922,21 +922,29 @@ static void award_lot(s32 id)
         pickup_rest(g, event_lot_give(g, n));
 }
 
-int event_treasure_near(const float pp[3])
+/* the treasure in the action button's reach of pp, its set and index (one map's blocks share theirs: the live set's) */
+static const EvTreasure *treasure_near(const float pp[3], int *set, int *at)
 {
     for (int k = 0; k < EV_SETS; k++) {
         const Set *s = &sets[k];
-        if (!s->blob)
+        if (!s->blob || !s->live)
             continue;
         const EvTreasure *t = SEC(s, S_TREASURES, EvTreasure);
         for (int i = 0; i < NSEC(s, S_TREASURES); i++) {
-            float dx = t[i].pos[0] - pp[0], dz = t[i].pos[2] - pp[2];
-            if (s->live && s->tr_state[i] == 1 && dx * dx + dz * dz <= PICKUP_REACH * PICKUP_REACH &&
+            const float dx = t[i].pos[0] - pp[0], dz = t[i].pos[2] - pp[2];
+            if (s->tr_state[i] == 1 && dx * dx + dz * dz <= PICKUP_REACH * PICKUP_REACH &&
                 fabsf(t[i].pos[1] - pp[1]) <= 2)
-                return 1 + t[i].in_chest;  /* the reach of use_action */
+                return *set = k, *at = i, &t[i];
         }
     }
-    return 0;
+    return NULL;
+}
+
+int event_treasure_near(const float pp[3])
+{
+    int k, i;
+    const EvTreasure *t = treasure_near(pp, &k, &i);
+    return t ? 1 + t->in_chest : 0;
 }
 
 s32 event_npc_lot(s32 npc)
@@ -1326,8 +1334,8 @@ static int load_set(Set *s, const void *blob, int block, const EvHdr *h, const u
 {
     const EvHdr *bh = blob;
     h = h ? h : bh;
-    if (!h || !bh || memcmp(h->magic, "EVB1", 4) || h->version != 5 || memcmp(bh->magic, "EVB1", 4) ||
-        bh->version != 5 || memcmp(h->map, bh->map, 4)) {  /* export_emevd.py VERSION */
+    if (!h || !bh || memcmp(h->magic, "EVB1", 4) || h->version != EV_VERSION || memcmp(bh->magic, "EVB1", 4) ||
+        bh->version != EV_VERSION || memcmp(h->map, bh->map, 4)) {
         printf("EVT bad events blob\n");
         return 0;
     }
@@ -1683,40 +1691,40 @@ static void objact_use(void)
     printf("EVT objact %d (part %d, ObjActParam %d) %s\n", (int)o->entity, (int)o->part, (int)o->param, close ? "closed" : "used");
 }
 
-static void use_action(void)
+static int treasure_take(const float pp[3])
 {
-    const float *pp = &pl->pos.x;
-    const int act = act_shown = pickup_choice();  /* what the prompt says */
-    if (bonfire_busy() || act == ACT_OK) {  /* sitting / lighting: the button is the menu's; the item get dialog's */
-        act_used = 1;
-        return;
+    int k, i;
+    const EvTreasure *t = treasure_near(pp, &k, &i);
+    if (!t)
+        return 0;
+    sets[k].tr_state[i] |= 2;
+    printf("EVT treasure at %.1f %.1f %.1f picked up\n", t->pos[0], t->pos[1], t->pos[2]);
+    pickup_anim(pl, t->in_chest);
+    for (int j = 0; j < 5; j++)
+        if (t->lot[j] > 0)
+            award_lot(t->lot[j]);
+    return 1;
+}
+
+/* Cross does what the prompt says; 1 if that used the press up. An event's action (ACT_EVENT) takes it itself, in its
+ * condition (OP_C_ACTION) */
+static int use_action(void)
+{
+    const float pp[3] = {pl->pos.x, pl->pos.y, pl->pos.z};
+    const int act = act_shown = pickup_choice();
+    if (act == ACT_OK)
+        pickup_ok();
+    if (bonfire_busy())  /* sitting / lighting: the button is the menu's */
+        return 1;
+    switch (act) {
+    case ACT_OK: return 1;
+    case ACT_OBJECT: return objact_use(), 1;
+    case ACT_STAIN: return bonfire_stain_take(), 1;
+    case ACT_TREASURE: return treasure_take(pp);
+    case ACT_DROP: return pickup_action(pl);
+    case ACT_BONFIRE: return ev_bonfire_action(pp, pl->yaw);  /* 2009[03] */
     }
-    if (act == ACT_OBJECT)
-        objact_use(), act_used = 1;
-    if (!act_used && act == ACT_STAIN)
-        bonfire_stain_take(), act_used = 1;
-    for (int k = 0; k < EV_SETS && !act_used && act == ACT_TREASURE; k++) {
-        Set *s = &sets[k];
-        if (!s->blob)
-            continue;
-        const EvTreasure *t = SEC(s, S_TREASURES, EvTreasure);
-        for (int i = 0; i < NSEC(s, S_TREASURES) && !act_used; i++) {
-            float dx = t[i].pos[0] - pp[0], dz = t[i].pos[2] - pp[2];
-            if (!s->live || s->tr_state[i] != 1 || dx * dx + dz * dz > PICKUP_REACH * PICKUP_REACH || fabsf(t[i].pos[1] - pp[1]) > 2)
-                continue;  /* (one map's blocks share its treasures: its live set's) */
-            s->tr_state[i] |= 2;
-            act_used = 1;
-            printf("EVT treasure at %.1f %.1f %.1f picked up\n", t[i].pos[0], t[i].pos[1], t[i].pos[2]);
-            pickup_anim(pl, t[i].in_chest);
-            for (int j = 0; j < 5; j++)
-                if (t[i].lot[j] > 0)
-                    award_lot(t[i].lot[j]);
-        }
-    }
-    if (!act_used && act == ACT_DROP && pickup_action(pl))  /* enemy drops (src/pickup.c) */
-        act_used = 1;
-    if (!act_used && act == ACT_BONFIRE && ev_bonfire_action((const float[3]){pl->pos.x, pl->pos.y, pl->pos.z}, pl->yaw))  /* 2009[03] */
-        act_used = 1;
+    return 0;
 }
 
 void event_update(Player *p, float dt)
@@ -1725,13 +1733,11 @@ void event_update(Player *p, float dt)
         return;
     unsigned t0 = ticks(), t0c = frame_budget_clock();
     pl = p, dtime = dt;
-    act_used = 0;
     ev_frame++;
     ev_chr_update(dt);
     ev_misc_update(dt);
     event_stats.prompt = -1;
-    if (act_press)
-        use_action();
+    act_used = act_press && use_action();
     /* EV_BUDGET_US per frame: a map's constructors (300+ instances at a block load, 12-20 ms) spread over a few
      * frames, round robin from where the last frame stopped (TECH_DEBT event-14); the instances an InitializeEvent
      * adds behind the cursor run in the same pass */

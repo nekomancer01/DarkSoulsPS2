@@ -218,9 +218,12 @@ void pickup_got(u32 item, int num)
 
 static void dialog_close(void) { nrows = 0, pickup_stats.dialog_rows = 0; }
 
-/* What Cross can do here, one entry a kind, in DSR's order (live 2026-12-29: the bloodstain first, a chest to open or a lever and a corpse's treasure before a drop however near,
- * a bonfire before a drop too; where an event's action stands and an object against the bloodstain, a corpse or a bonfire is ASSUMED), then the dialog's OK. The first one shows;
- * Triangle goes round. */
+static int box_up(void) { return !strcmp(drb_screen(), "F25"); }
+
+/* What Cross can do here, one entry a kind, in DSR's order (live 2026-12-29: the bloodstain first, a chest to open or a
+ * lever and a corpse's treasure before a drop however near, a bonfire before a drop too; ASSUMED: where an event's
+ * action stands, and an object against the bloodstain, a corpse or a bonfire), then the dialog's OK. The first one
+ * shows; Triangle goes round. */
 static int treasure;       /* the one in reach: 1 a corpse's, 2 a chest's */
 static int chosen, shown, nkinds;  /* Triangle's choice, 0 the first; what the prompt says; of how many */
 static int kinds(int k[ACT_OK])
@@ -243,7 +246,7 @@ static int kinds(int k[ACT_OK])
         if (drop_near(p) >= 0)
             k[n++] = ACT_DROP;
     }
-    if (nrows && drb_ready() && !strcmp(drb_screen(), "F25"))  /* (not before it shows) */
+    if (nrows && drb_ready() && box_up())  /* (not before it shows) */
         k[n++] = ACT_OK;
     return n;
 }
@@ -278,12 +281,8 @@ static const char *act_text(int act)
 
 void pickup_prompt_after(float t) { prompt_wait = t; }
 
-int pickup_choice(void)
-{
-    if (shown == ACT_OK)
-        dialog_close();
-    return shown;
-}
+int pickup_choice(void) { return shown; }
+void pickup_ok(void) { dialog_close(); }
 
 int pickup_toggle(void)
 {
@@ -311,7 +310,7 @@ void pickup_update(float dt)
     choose();
     if (menu_open() || restmenu_open())  /* a menu has the screen (drb holds one at a time): back when it closes */
         return;
-    const int up = !strcmp(drb_screen(), "F25");
+    const int up = box_up();
     if (!nrows && !itemuse_asking()) {
         if (up)
             ui_req_dialog_close();
@@ -376,8 +375,7 @@ void pickup_draw(void)
 {
     if (menu_open() || restmenu_open())
         return;
-    const int box = drb_ready() && !strcmp(drb_screen(), "F25");
-    if (nrows && box)
+    if (nrows && drb_ready() && box_up())
         dialog_draw();
     itemuse_draw();
     if (shown && !itemuse_asking()) {

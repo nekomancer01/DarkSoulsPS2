@@ -4,6 +4,8 @@
 # 2 near while seated: the list closes, the character stands up
 # 3 near while Level Up is open: what was raised is lost, no souls spent
 # 4 near during the sit-down: HP is still refilled, the skeleton is still put back
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/rest_enemy.txt <out> --iso build/proto.iso --timeout 600
 option nodemo
 wait 3
 wipe

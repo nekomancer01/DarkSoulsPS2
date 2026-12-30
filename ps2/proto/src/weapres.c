@@ -205,8 +205,8 @@ static int wanted(int kind[], int key[], int req[], int max)
             kind[n] = k[j], key[n] = v[j], req[n++] = i < 2;
         /* a held bow / crossbow shoots by its ammo's rows (FUN_140341670: the ammo's behaviorVariationId): every ammo
          * slot's variation (arrows for a bow, bolts for a crossbow) with it */
-        for (int a = 0; i < 2 && (w[i]->category == 10 || w[i]->category == 11) && a < 2 && n < max; a++) {
-            const u32 aid = equip_item((w[i]->category == 10 ? EQ_ARROW : EQ_BOLT) + a * 2);
+        for (int a = 0; i < 2 && (w[i]->category == WC_BOW || w[i]->category == WC_CROSSBOW) && a < 2 && n < max; a++) {
+            const u32 aid = equip_item((w[i]->category == WC_BOW ? EQ_ARROW : EQ_BOLT) + a * 2);
             const ItemWeapon *am = aid ? item_weapon(aid) : 0;
             if (!am)
                 continue;

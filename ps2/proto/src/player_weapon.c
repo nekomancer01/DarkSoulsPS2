@@ -189,7 +189,7 @@ int weapon_too_heavy(const Player *p)
     const int h = left ? HAND_L : HAND_R;
     const ItemWeapon *w = hand_weapon(h);
     int str = prog.stats[ST_STR];
-    if (p->hold_style == 2 || p->hold_style == 3 || (w && w->category == 10))
+    if (p->hold_style == 2 || p->hold_style == 3 || (w && w->category == WC_BOW))
         str = (int)(str * 1.5f);
     return str < chr_stats.wep[h][chr_hand_slot[h] & 1].str_req;
 }

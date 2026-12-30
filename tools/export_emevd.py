@@ -12,7 +12,7 @@ to a real system are exported as op 0 (unsupported, bank / id kept; the runtime 
 Substitutions (event args, X<src>_<n>) are resolved at InitializeEvent time on the PS2: each instance keeps its raw arg
 bytes, and before an instruction runs the runtime patches the substituted words from them (subst records below).
 
-Layout (little-endian, offsets from the start of the file, version 1):
+Layout (little-endian, offsets from the start of the file, version VERSION):
   header   char magic[4] "EVB1", u32 version, u8 map[4] (AA BB CC DD; ff ff ff ff = common), u32 flags (bit 0 common),
            9 x (u32 offset, u32 count): events, instrs (count = bytes), substs, entities, hit ranges, colliders,
            treasures, objacts, item lots; pad to 96 bytes
@@ -57,7 +57,7 @@ import collections, math, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emevd, gamepath, souls
 
-VERSION = 5
+VERSION = 5  # = event.h EV_VERSION
 # Ops: (name, (bank, id) or None, class). class: "real" = wired to a system of the port, "noop" = no effect in DSR
 # offline single player either (network / achievements), "stub" = accepted and logged, its system does not exist yet.
 # Index = op number; keep in the same order as enum Op in ps2/proto/src/event.c.

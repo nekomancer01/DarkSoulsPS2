@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include "drb.h"
 #include "itempage.h"
 #include "items.h"
 #include "hud.h"
@@ -61,7 +62,11 @@ const char *better(float v, float w, int less)
 int itempage_set(u32 id)
 {
     const ItemWeapon *w = item_weapon(id);
-    return !w ? SET_NORMAL : w->category == 10 || w->category == 11 ? SET_BOW : w->flags & WF_CAST ? SET_CAST : SET_NORMAL;
+    if (!w)
+        return SET_NORMAL;
+    if (w->category == WC_BOW || w->category == WC_CROSSBOW)
+        return SET_BOW;
+    return w->flags & WF_CAST ? SET_CAST : SET_NORMAL;
 }
 
 static float factor(Piece p)
@@ -70,7 +75,7 @@ static float factor(Piece p)
     return mx ? chrstat_dur_factor(mx - p.wear, mx) : 1;
 }
 
-static const ItemReinforce *level(u32 id, const ItemRow *r) { return item_reinforce(r->x2, ITEM_LEVEL(id)); }
+static const ItemReinforce *level(u32 id, const ItemRow *r) { return item_reinforce(r->reinforce, ITEM_LEVEL(id)); }
 
 /* p's attack rows in the order of an icon set */
 static void rows(Rows *o, Piece p, int set)
@@ -86,7 +91,7 @@ static void rows(Rows *o, Piece p, int set)
     float ar[EL_COUNT], *add = o->add + first;
     chrstat_shown_ar(p.id, ar);
     for (int k = 0; k < EL_COUNT; k++) {
-        o->own[first + k] = near_mul(r->st[k], near_div(rf ? rf->atk[k] : 1000, 1000));  /* (as chrstat.c) */
+        o->own[first + k] = near_mul(r->st[WST_ATK + k], near_div(rf ? rf->atk[k] : 1000, 1000));  /* (as chrstat.c) */
         add[k] = ar[k] * f - o->own[first + k];
     }
     o->own[first + 4] = 100 + w->throw_rate;
@@ -138,21 +143,21 @@ static int bonus(Piece p, int k)
 {
     const ItemRow *r = item_row(p.id);
     const ItemReinforce *rf = r ? level(p.id, r) : 0;
-    return !r || ITEM_CAT(p.id) != ITEM_WEAPON ? 0 : (int)(r->st[4 + k] * (rf ? rf->cor[k] / 1000.0f : 1));
+    return !r || ITEM_CAT(p.id) != ITEM_WEAPON ? 0 : (int)(r->st[WST_COR + k] * (rf ? rf->cor[k] / 1000.0f : 1));
 }
 
 static float cut(Piece p, int k)
 {
     const ItemRow *r = item_row(p.id);
     const ItemReinforce *rf = r ? level(p.id, r) : 0;
-    return r ? r->st[12 + k] * (rf ? rf->cut[k] / 1000.0f : 1) : 0;
+    return r ? r->st[WST_CUT + k] * (rf ? rf->cut[k] / 1000.0f : 1) : 0;
 }
 
 static int stability(Piece p)
 {
     const ItemRow *r = item_row(p.id);
     const ItemReinforce *rf = r ? level(p.id, r) : 0;
-    return r ? (int)(r->x0 * (rf ? rf->stab / 1000.0f : 1)) : 0;
+    return r ? (int)(r->stab * (rf ? rf->stab / 1000.0f : 1)) : 0;
 }
 
 static float armour_own(Piece p, int k)  /* the armour card's st[k] at its level */
@@ -196,7 +201,8 @@ static const char *weapon(int what, int k, const ItemRow *r)
     case V_REQ: {
         const ItemWeapon *w = item_weapon(it.id);
         static const u8 stat[4] = {ST_STR, ST_DEX, ST_INT, ST_FAI};
-        const int need = !k && w && w->category == 10 ? (int)ceilf(r->st[8] * 0.666f) : r->st[8 + k];  /* (both hands) */
+        const int bow = !k && w && w->category == WC_BOW;  /* (both hands) */
+        const int need = bow ? (int)ceilf(r->st[WST_REQ] * 0.666f) : r->st[WST_REQ + k];
         return say(comparing && prog.stats[stat[k]] < need ? HUD_S_RED : "", "%d", need);
     }
     case V_BONUS:
@@ -236,7 +242,7 @@ const char *itempage_attack_type(void)
     int n = 0;
     out[0] = 0;
     for (int k = 0; r && k < 4; k++)
-        if (r->x4 >> 16 & t[k].bit)
+        if (ROW_ATK_TYPES(r) & t[k].bit)
             n += snprintf(out + n, sizeof out - n, "%s%s", n ? "/" : "", t[k].name);
     return n ? out : "None";
 }
@@ -244,11 +250,8 @@ const char *itempage_attack_type(void)
 const char *itempage_text(u32 h)
 {
     if (!el[0].h)
-        for (int i = 0; i < EL_N; i++) {
-            el[i].h = 0x811C9DC5u;
-            for (const char *s = el[i].name; *s; s++)
-                el[i].h = (el[i].h ^ (u8)*s) * 0x01000193u;
-        }
+        for (int i = 0; i < EL_N; i++)
+            el[i].h = drb_hash(el[i].name);
     int i = 0;
     while (i < EL_N && el[i].h != h)
         i++;
@@ -258,7 +261,7 @@ const char *itempage_text(u32 h)
     const int k = el[i].k, mx = item_dur_max(it.id);
     switch (el[i].what) {
     case V_NAME: return item_name(it.id, out, sizeof out);
-    case V_CAPTION:  /* a row's help line, a weapon's kind; the long text is menu.c's */
+    case V_CAPTION:  /* a row's help line, a weapon's kind; the long text is menukit.c's */
         return page == PAGE_LIST || (page == PAGE_STATS && ITEM_CAT(it.id) == ITEM_WEAPON) ? item_help(it.id) : NULL;
     case V_NUM: {
         const int flask = it.id == (ITEM_GOODS | ESTUS_ID) || it.id == (ITEM_GOODS | (ESTUS_ID + 1));
@@ -276,12 +279,16 @@ const char *itempage_text(u32 h)
         snprintf(out, sizeof out, "%s%d/%d", comparing ? better(mx, worn.id ? item_dur_max(worn.id) : 0, 0) : "", mx - it.wear,
                  mx);
         return out;
-    case V_SLOTS: return say("", "%d", r->st[5]);
-    case V_USES: return say("", "%d", r->st[8]);
-    case V_MAGIC: return r->st[9] == 2 ? "Pyromancy" : r->st[9] == 1 ? "Miracle" : "Magic";  /* Menu_general_text 103010 .. */
+    case V_SLOTS: return say("", "%d", r->st[GST_SLOTS]);
+    case V_USES: return say("", "%d", r->st[GST_USES]);
+    case V_MAGIC: {  /* Menu_general_text 103010 .. */
+        static const char *const school[3] = {"Magic", "Miracle", "Pyromancy"};
+        const int s = r->st[GST_SCHOOL];
+        return school[s == 1 || s == 2 ? s : 0];
+    }
     case V_REQ:
         if (item_tab(it.id) == TAB_SPELL)
-            return k >= 2 ? say("", "%d", r->st[4 + k]) : NULL;
+            return k >= 2 ? say("", "%d", r->st[GST_REQ + k - 2]) : NULL;
         /* fall through */
     default:
         return ITEM_CAT(it.id) == ITEM_WEAPON ? weapon(el[i].what, k, r) :

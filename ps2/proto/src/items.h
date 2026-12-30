@@ -29,7 +29,7 @@ enum { GOODS_NORMAL = 0, GOODS_KEY = 1, GOODS_MATERIAL = 2, GOODS_HUMANITY = 4, 
 #define GR_VOW 128    /* for members of some covenants */
 #define GR_WORLD 256  /* only in another world (the Black Separation Crystal) */
 #define GR_MANY 512   /* the menu asks how many */
-/* weapon slot bits (item_slots, row x1) */
+/* weapon slot bits (item_slots) */
 #define WS_RIGHT 1
 #define WS_LEFT 2
 #define WS_BOTH 4
@@ -39,17 +39,38 @@ enum { GOODS_NORMAL = 0, GOODS_KEY = 1, GOODS_MATERIAL = 2, GOODS_HUMANITY = 4, 
 #define ITEM_LEVEL(id) (ITEM_CAT(id) <= ITEM_PROTECTOR ? (int)(ITEM_ROW(id) % 100) : 0)
 #define ITEM_BASE(id) ((id) - ITEM_LEVEL(id))
 
-/* cards.bin: an item's row (export_items.py; x2 reinforceTypeId, weapon x3 correctType) */
+/* weaponCategory, where a rule asks for it */
+enum { WC_BOW = 10, WC_CROSSBOW = 11, WC_ARROW = 13, WC_BOLT = 14 };
+
+/* places in ItemRow.st, by kind of item (export_items.py's cards.bin) */
+/* weapon: attack per element; scaling and need by STR / DEX / INT / FTH; guard cut per element */
+enum { WST_ATK = 0, WST_COR = 4, WST_REQ = 8, WST_CUT = 12 };
+/* armour, and a ring where it changes these: physical, strike / slash / thrust, the elements, resistances, poise */
+enum { AST_DEF = 0, AST_TYPED = 1, AST_MAG = 4, AST_FIRE, AST_THUN, AST_RES = 7, AST_POISE = 11 };
+/* ring: rates in %, attunement slots */
+enum { RST_HP = 1, RST_STAMINA, RST_LOAD, RST_SLOTS = 12 };
+/* goods. A spell: slots, need by INT / FTH, uses, school. Others, what a use gives: souls (low, high 16 bits), humanity
+ * lost, HP */
+enum { GST_USE_ANIM = 1, GST_SLOTS = 5, GST_REQ = 6, GST_USES = 8, GST_SCHOOL = 9,
+       GST_SOULS = 9, GST_HUMANITY = 11, GST_HEAL = 12 };
+
+/* cards.bin: an item's row (export_items.py, whose x0 .. x3 are the four after dur) */
 typedef struct ItemRow {
     u32 id, sort, text;
     u16 help_at;       /* the help line's place in the card's text */
     u16 price, fix;    /* souls: to reinforce it once, to repair it from durability 0 (item_fix_price) */
     u16 desc_len, icon;
     u8 tab, sub;
-    u16 weight, dur, x0, x1, x2, x3;
-    s16 st[16];
+    u16 weight, dur;
+    union { u16 stab, breaks; };  /* weapon: stability; ring: gone when taken off */
+    u16 slots, reinforce, graph;  /* graph: a weapon's scaling curve */
+    s16 st[16];  /* WST_*, AST_*, RST_*, GST_* */
     u32 x4;   /* weapon: saWeaponDamage | attack type bits << 16 (WT_*) | guardLevel << 24 | isLuckCorrect << 28 */
 } ItemRow;
+#define ROW_POISE_DMG(r) ((r)->x4 & 0xFFFF)
+#define ROW_ATK_TYPES(r) ((r)->x4 >> 16 & 0xFF)
+#define ROW_GUARD_LEVEL(r) ((r)->x4 >> 24 & 0xF)
+#define ROW_LUCK(r) ((r)->x4 >> 28 & 1)  /* its attack scales with humanity */
 #define ITEM_ICON 32  /* icon size */
 typedef struct ItemCard {
     ItemRow r;

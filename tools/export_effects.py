@@ -53,7 +53,7 @@ FFX interpretation (tools/ffx.py has the layout; the semantics below are read of
 
 fx.bin (version FX_VERSION, little endian):
   header 64 B: 'DSFX', u32 version, n_tex, n_sys, n_eff, n_inst, n_light, n_eff_ref, off_tex, off_sys, off_eff,
-               off_inst, off_light, off_ref, 2 x u32 pad
+               off_inst, off_light, off_ref, off_model (0: none), u32 pad
   tex   16 B: u16 w, h, u16 frames per row, u16 frame count, u32 pixel offset (PSMT8), u32 CLUT offset (CSM1 CT32,
               alpha 0..0x80)
   sys  SYS_FMT: see fx.h FxSys (same order)
@@ -62,6 +62,7 @@ fx.bin (version FX_VERSION, little endian):
   inst 60 B: u16 effect, u16 flags, f32 pos[3], f32 frame[9] (columns = local x, y, z in world), s32 MSB entity id
              (0: none, always on), f32 pad
   light LIGHT_FMT: see fx.h FxLight
+  models (shine.bin only): the dropped items' models, laid out as drop_models says
 """
 import json, math, os, random, struct, sys
 
@@ -70,7 +71,7 @@ import area, dsr_light, ffx, material, palette, souls, srcsum
 import resample  # Image.resize with a fixed pass order (TECH_DEBT build-7)
 from dsr_light import cubic_light, load_tone, write_tone  # moved there: export_map.py uses them without this file
 
-FX_VERSION = 2  # 2: FxSys orient + quad axes (FX_ORIENT)
+FX_VERSION = 3  # = fx.h. 2: FxSys orient + quad axes (FX_ORIENT). 3: the models (off_model)
 EVENT_SFX = os.environ.get("FX_EVENT_SFX", "1") == "1"  # MSB SFX with an entity id (event-owned) included
 BONFIRE_FIRE, BONFIRE_LIGHT = 90000, 90006   # fire = 90000 + kindle index 0..4, light (see the docstring)
 BONFIRE_BURSTS = (90007, 90010)              # one-shots: ignite (index change into 1..4), rest

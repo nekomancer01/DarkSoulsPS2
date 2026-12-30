@@ -24,7 +24,7 @@ enum { KIND_NONE, KIND_BOW, KIND_XBOW };
 
 static int bow_kind(const ItemWeapon *w)
 {
-    return !w ? KIND_NONE : w->category == 10 ? KIND_BOW : w->category == 11 ? KIND_XBOW : KIND_NONE;
+    return !w ? KIND_NONE : w->category == WC_BOW ? KIND_BOW : w->category == WC_CROSSBOW ? KIND_XBOW : KIND_NONE;
 }
 
 int bow_hand(int h) { return bow_kind(hand_weapon(h)) != KIND_NONE; }

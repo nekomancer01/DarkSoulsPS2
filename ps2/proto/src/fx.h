@@ -5,6 +5,8 @@
 #ifndef FX_H
 #define FX_H
 
+#define FX_VERSION 3  /* fx.bin, shine.bin: export_effects.py FX_VERSION */
+
 #include <gsKit.h>
 #include "render.h"
 

@@ -48,6 +48,7 @@ const char *drb_screen(void);  /* name of the open screen, "" none */
 int drb_find(int root, const char *path);
 int drb_child(int parent, const char *name);  /* direct or nested: the first node of that name in parent's subtree */
 const DrbNode *drb_node(int i);
+unsigned drb_hash(const char *name);  /* DrbNode.hash of an element's name */
 const char *drb_string(int s);
 /* The rows of numbers that a layout of cursor places (a dialog of help_cursor... elements) explains: HELP of the screen's
  * file, in the order Down goes; returns how many */

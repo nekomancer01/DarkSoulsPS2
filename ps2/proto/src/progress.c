@@ -21,7 +21,7 @@ void progress_test_loadout(void)
     for (int i = 0; i < item_weapon_count(); i++) {
         const ItemWeapon *w = item_weapon_at(i);
         if (w->row != ITEM_FISTS && !inv_count(ITEM_WEAPON | w->row))  /* (what is held already stays as it is) */
-            inv_add(ITEM_WEAPON | w->row, w->category == 13 || w->category == 14 ? 99 : 1);
+            inv_add(ITEM_WEAPON | w->row, w->category == WC_ARROW || w->category == WC_BOLT ? 99 : 1);
     }
 #if START_ALL_WEAPONS >= 2
     prog.stats[ST_STR] = prog.stats[ST_DEX] = prog.stats[ST_INT] = prog.stats[ST_FAI] = 99;

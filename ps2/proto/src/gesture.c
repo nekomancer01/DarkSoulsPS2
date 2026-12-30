@@ -79,12 +79,7 @@ static void input(u16 hit)
             list_open();
         return;
     }
-    if (hit & PAD_UP) sel = menu_move(sel, list_n, -1);
-    if (hit & PAD_DOWN) sel = menu_move(sel, list_n, 1);
-    if ((hit & PAD_L2) && sel) sel--;  /* (one row, no further than the ends) */
-    if ((hit & PAD_R2) && sel < list_n - 1) sel++;
-    if (sel < top) top = sel;
-    if (sel > top + ROWS - 1) top = sel - ROWS + 1;
+    menu_row_move(&sel, &top, list_n, ROWS, hit);
     if (hit & PAD_CROSS)
         assign(list[sel]);
     if (hit & (PAD_CROSS | PAD_CIRCLE))
