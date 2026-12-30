@@ -834,10 +834,11 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     /* item use: the item anim's TAE 65 ConsumeCurrentGoods window applies the quick item once per play of the anim
      * (Estus: a charge for goods 201's heal; drinking again restarts 7586, so a restart re-arms it). Not while an
      * event anim plays: a00 7503 (goodsUseAnim 8, the pickup anim until 2026-11-30) carries TAE 65 too, and in DSR a
-     * pickup uses no item; the item anims come from the ESD, never through player_event_anim */
+     * pickup uses no item; the item anims come from the ESD, never through player_event_anim. Over the time since the last
+     * frame, as DSR tests its events: the window is short, and a slow frame would step over it */
     if (!esd_action(p) || p->t < p->item_t)
         p->item_used = 0;
-    if (esd_action(p) && !player_event_anim_playing(p) && in_window(p->anim, ITEM_USE, p->t) &&
+    if (esd_action(p) && !player_event_anim_playing(p) && in_window_range(p->anim, ITEM_USE, p->item_prev, p->t) &&
         p->item_used != p->anim + 1 && chr_stats.valid) {
         p->item_used = p->anim + 1, p->item_t = p->t;
         int estus = chr_stats.item_id == (ITEM_GOODS | ESTUS_ID);
@@ -858,6 +859,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                    prog.estus);
         }
     }
+    p->item_prev = p->t;
     /* parry: an AttackBehavior window of AttackType 64 "Parry" (export_player.py PARRY_AT; the shields' a48 5100) */
     bow_events(p);  /* the ammo swap and the hold style (player_bow.c; the shot: combat.c's BulletBehavior) */
     p->parrying = esd_action(p) && in_window(p->anim, PARRY_AT, p->t);
