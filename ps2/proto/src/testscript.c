@@ -22,6 +22,7 @@
 #include "enemy.h"
 #include "save.h"
 #include "event.h"
+#include "menu.h"
 #include "loading.h"
 #include "combat.h"
 #include "status.h"
@@ -35,7 +36,7 @@ volatile TestMailbox test_mb __attribute__((aligned(64))) = {.magic = 0x4D545354
 int test_god;
 
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_BEHIND, C_FRONT, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
-       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_PADHOLD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE, C_AI,
+       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_PADHOLD, C_LOADSCR, C_PARK, C_PICKUP, C_MENU, C_SND, C_TAPE, C_AI,
        C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY };
 
 /* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
@@ -142,6 +143,8 @@ static int parse(Prog *p, char *text)
         {"ev", C_EV, 0},
         /* world items (pickup.c pickup_test_cmd): drop NPC X Y Z, expect drops / dialog / shines N, summary */
         {"pickup", C_PICKUP, 0},
+        /* menus (menu.c menu_test_cmd): go ITEM, at MODE ITEM ROW, qty N, ask N */
+        {"menu", C_MENU, 0},
         {"snd", C_SND, 0},  /* TEST snd line: sound.c counters (events started / not found / dropped), for muted runs */
         {"tape", C_TAPE, 0},  /* tape FILE [cam]: a recorded Input per frame (frame.c record format), below */
     };
@@ -210,7 +213,7 @@ static int parse(Prog *p, char *text)
                     c->a[3] = c->op == C_SPAWN ? SPAWN_KEEP_YAW : NAN;  /* spawn without yaw keeps the facing */
                     if (c->op == C_CAM && !strcmp(rest, "off"))
                         c->op = C_CAMOFF;
-                    else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP || c->op == C_TAPE
+                    else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP || c->op == C_MENU || c->op == C_TAPE
                              || c->op == C_CHRWARP || c->op == C_CHRDROP)
                         c->text = dupstr(rest, len);
                     else if (c->op == C_GAME)  /* the whole line: 8-digit flag ids do not fit a float */
@@ -579,6 +582,7 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_GAME: save_test_cmd(c->text, pl); break;
         case C_EV: event_test_cmd(c->text); break;
         case C_PICKUP: pickup_test_cmd(c->text); break;
+        case C_MENU: menu_test_cmd(c->text); break;
         case C_KILL: pl->hp = -1; break;
         case C_CHRWARP:
         case C_CHRDROP: {

@@ -12,6 +12,7 @@
 #include "testscript.h"
 #include "progress.h"
 #include "items.h"
+#include "itemuse.h"
 #include "combat_data.h"
 #include "enemy.h"
 #include "esd.h"
@@ -432,11 +433,14 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
     case 232: v = 0; break;
     case 231:   /* goodsUseAnim of the quick item; DSR swaps an empty Estus Flask for goods 200 (goodsUseAnim 254) */
         v = !chr_stats.valid || chr_stats.item_anim < 0 ? 255 :
-            chr_stats.item_id == (ITEM_GOODS | ESTUS_ID) && prog.estus <= 0 ? 254 : chr_stats.item_anim;
+            chr_stats.item_id == (ITEM_GOODS | ESTUS_ID) && prog.estus <= 0 ? 254 :
+            item_usable(chr_stats.item_id) ? chr_stats.item_anim : 255;
         break;
-    case 233:   /* HasUsableItem: a quick item with a use (the Estus Flask always: empty it plays 7588) */
+    case 233:   /* HasUsableItem: a quick item that can be used now (the Estus Flask always: empty it plays 7588); not
+                 * usable, the refusing a00 7510 plays (live DSR: the eye orbs offline) */
         v = chr_stats.valid && chr_stats.item_anim >= 0 &&
-            (chr_stats.item_id == (ITEM_GOODS | ESTUS_ID) || inv_count(chr_stats.item_id) > 0);
+            (chr_stats.item_id == (ITEM_GOODS | ESTUS_ID) ||
+             (inv_count(chr_stats.item_id) > 0 && item_usable(chr_stats.item_id)));
         break;
     case 238: case 239: case 240: v = gate(p, id - 219) && p->trig[id - 219]; break;  /* f100(19 / 20 / 21) */
     case 241: case 242: v = requested(p, id - 241 + 19); break;                 /* f102(19 / 20) */

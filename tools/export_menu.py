@@ -31,7 +31,7 @@ Output menu.bin: a chunk file (tools/chunkfile.py, file id 'MENU'; src/hud.c rea
   STRS v1 u32 offset per string (into this payload), then NUL-terminated ASCII, in the order of STRINGS
   (before Polaris 3.3: one 'DSMN' version 2 blob of the same tables behind a 64-byte header, offsets from its start)
 Usage: export_menu.py <game dir> <out.bin> [preview.png]"""
-import math, os, struct, sys
+import math, os, re, struct, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import souls
@@ -247,14 +247,18 @@ def quantize(img):
     from PIL import Image
     import octree  # Pillow's FASTOCTREE, the same on every platform (TECH_DEBT build-7)
     q = octree.quantize(img, 256)
-    pal = list(q.getpalette("RGBA") or [])[:1024]
-    pal += [0] * (1024 - len(pal))
+    return clut_bytes(list(q.getpalette("RGBA") or [])[:1024]), q.tobytes()
+
+
+def clut_bytes(pal):
+    """[r, g, b, a, ...] -> the CSM1 CLUT"""
+    pal = pal + [0] * (1024 - len(pal))
     clut = bytearray(1024)
     for i in range(256):
         j = (i & 0xE7) | ((i & 0x08) << 1) | ((i & 0x10) >> 1)
         r, g, b, a = pal[4 * i:4 * i + 4]
         clut[4 * j:4 * j + 4] = bytes([r, g, b, (a * 0x80 + 127) // 255])
-    return bytes(clut), q.tobytes()
+    return bytes(clut)
 
 
 def font(game, atlas, packer):
@@ -303,12 +307,18 @@ def icon_image(game, sheets, cells, icon_id):
 
 def export_help(game, out):
     """help.bin for src/hud.c hud_help: the one-line action prompts (Event_text_.fmg 10010000-10010999: ActionButton
-    help ids of the event scripts, "Open", "Examine", "Pick up item" ...) as a chunk file 'HELP': HIDX v1 (u32 id, u32
-    offset into HTXT) per prompt sorted by id, HTXT v1 NUL-terminated ASCII (non-ASCII dropped)"""
+    help ids of the event scripts, "Open", "Examine", "Pick up item" ...) and the questions items ask before they are
+    used (EquipParamGoods.yesNoDialogMessageId, the same table) as a chunk file 'HELP': HIDX v1 (u32 id, u32 offset
+    into HTXT) per prompt sorted by id, HTXT v1 NUL-terminated ASCII (non-ASCII dropped)"""
     msg = {souls.basename(n): d for _, n, d in souls.bnd3(souls.read(os.path.join(game, "msg", "ENGLISH",
                                                                                    "menu.msgbnd.dcx")))}
     f = souls.fmg(msg["Event_text_.fmg"])
-    rows = sorted((k, v) for k, v in f.items() if v and 10010000 <= k < 10011000)
+    ask = {g["yesNoDialogMessageId"] for _, g in souls.game_params(game)["EquipParamGoods"].values()}
+    names = {souls.basename(n): d for _, n, d in souls.bnd3(souls.read(os.path.join(game, "msg", "ENGLISH",
+                                                                                     "item.msgbnd.dcx")))}
+    names = souls.fmg(names["Item_name_.fmg"])
+    goods = lambda s: re.sub(r"<\?gdsparam@(\d+)\?>", lambda m: names.get(int(m[1])) or "", s)  # "Use <?gdsparam@700?>?"
+    rows = sorted((k, goods(v)) for k, v in f.items() if v and (10010000 <= k < 10011000 or k in ask))
     body, tab = b"", b""
     for k, v in rows:
         tab += struct.pack("<II", k, len(body))

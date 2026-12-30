@@ -286,14 +286,16 @@ const char *hud_help(int id)
     return NULL;
 }
 
-void hud_prompt(float cx, float y, int btn, const char *text)
+/* DSR's place for it (live, 4:3): 300 of 640 wide, its top at 569 of 720 */
+void hud_prompt(const char *a, const char *b)
 {
-    char s[96];
-    snprintf(s, sizeof s, "%c %s", btn, text);
-    int lh = hud_line_height();
-    float w = hud_text_width(s) + 40;
-    hud_fill(cx - w / 2, y, w, lh + 10, 0, 0, 0, 0x60);  /* bonfire.c's prompt box */
-    hud_text(cx - w / 2 + 20, y + 5, s, 0x80, 0x80, 0x80, 0);
+    const int lh = hud_line_height();
+    const float y = 569 * 448 / 720.0f, wa = hud_text_width(a), wb = b ? hud_text_width(b) : 0;
+    const float w = fmaxf(300, fmaxf(wa, wb) + 40);
+    hud_fill(320 - w / 2, y, w, lh * (b ? 2 : 1) + 12, 0, 0, 0, 0x60);  /* bonfire.c's prompt box */
+    hud_text(320 - wa / 2, y + 6, a, 0x80, 0x80, 0x80, 0);
+    if (b)
+        hud_text(320 - wb / 2, y + 6 + lh, b, 0x80, 0x80, 0x80, 0);
 }
 
 float hud_text(float x, float y, const char *s, int r, int g, int b, int align)
@@ -581,11 +583,6 @@ void hud_draw(const Player *p, float dt)
         hud_sprite(e->sprite, cx + (e->x - cx) * s, cy + (e->y - cy) * s, e->w * s, e->h * s, 0x80, 0x80, 0x80,
                    (int)(0x80 * powf(ta, 1 / 2.2f)));
     }
-    bonfire_hud(dt);  /* bonfire prompt, rest menu, dialogs, BONFIRE LIT (src/bonfire.c) */
-    /* an event's action button in reach (IfActionButton's help message id: "Open", "Examine" ...), with the PS2
-     * action button's symbol (Cross) */
-    const char *ht = event_stats.prompt >= 0 && p->hp > 0 && !menu_open() ? hud_help(event_stats.prompt) : NULL;
-    if (ht)
-        hud_prompt(320, 330, HUD_BTN_CROSS, ht);
+    bonfire_hud(dt);  /* rest menu, dialogs, BONFIRE LIT (src/bonfire.c) */
     hud_end();
 }

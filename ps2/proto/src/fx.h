@@ -47,7 +47,7 @@ int fx_entity_particles(int id, int kill);
 void fx_bonfire_burst(int entity, int n);
 
 /* Treasure shine (src/pickup.c): menu.pak shine.bin as its own set, textures resident; fx_shine_add places one of
- * its instances of effect (0 white 99001, 1 gold 99046) at pos and returns it (-1 all in use), fx_shine_del frees it
+ * its instances of effect (0 white 99001, 1 gold 99046; a player's drop: 2 weapon, 3 armour, 4 ring, 5 goods) at pos and returns it (-1 all in use), fx_shine_del frees it
  * and its particles. The SHINE_ACTIVE nearest placed shines emit. */
 int fx_shine_init(GSGLOBAL *gs, const void *blob, unsigned size);
 int fx_shine_add(int effect, const float pos[3]);

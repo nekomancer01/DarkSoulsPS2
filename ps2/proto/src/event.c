@@ -887,7 +887,7 @@ int event_lot_roll(s32 id, PickItem *out, int max)
 void event_lot_give(const PickItem *g, int n)
 {
     for (int i = 0; i < n; i++) {
-        int held = inv_add(g[i].item, g[i].num);
+        int held = inv_give(g[i].item, g[i].num, g[i].wear);
         printf("EVT item lot: item %08x x%d (now %d), flag %d\n", (unsigned)g[i].item, g[i].num, held, (int)g[i].flag);
         pickup_got(g[i].item, g[i].num);
     }
@@ -915,7 +915,7 @@ int event_treasure_near(const float pp[3])
         const EvTreasure *t = SEC(s, S_TREASURES, EvTreasure);
         for (int i = 0; i < NSEC(s, S_TREASURES); i++) {
             float dx = t[i].pos[0] - pp[0], dz = t[i].pos[2] - pp[2];
-            if (s->live && s->tr_state[i] == 1 && !t[i].in_chest && dx * dx + dz * dz <= 1.5f * 1.5f &&
+            if (s->live && s->tr_state[i] == 1 && !t[i].in_chest && dx * dx + dz * dz <= PICKUP_REACH * PICKUP_REACH &&
                 fabsf(t[i].pos[1] - pp[1]) <= 2)
                 return 1;  /* the reach of use_action */
         }
@@ -1529,6 +1529,10 @@ static void treasure_shines(void)
 static void use_action(void)
 {
     const float *pp = &pl->pos.x;
+    if (pickup_ok()) {  /* the item get dialog's */
+        act_used = 1;
+        return;
+    }
     for (int k = 0; k < EV_SETS && !act_used; k++) {
         Set *s = &sets[k];
         if (!s->blob)
@@ -1569,8 +1573,8 @@ static void use_action(void)
         const EvTreasure *t = SEC(s, S_TREASURES, EvTreasure);
         for (int i = 0; i < NSEC(s, S_TREASURES) && !act_used; i++) {
             float dx = t[i].pos[0] - pp[0], dz = t[i].pos[2] - pp[2];
-            if (!s->live || s->tr_state[i] != 1 || dx * dx + dz * dz > 1.5f * 1.5f || fabsf(t[i].pos[1] - pp[1]) > 2)
-                continue;  /* ASSUMED 1.5 m pickup reach (event-4); one map's blocks share its treasures: its live set's */
+            if (!s->live || s->tr_state[i] != 1 || dx * dx + dz * dz > PICKUP_REACH * PICKUP_REACH || fabsf(t[i].pos[1] - pp[1]) > 2)
+                continue;  /* (one map's blocks share its treasures: its live set's) */
             s->tr_state[i] |= 2;
             act_used = 1;
             printf("EVT treasure at %.1f %.1f %.1f picked up\n", t[i].pos[0], t[i].pos[1], t[i].pos[2]);

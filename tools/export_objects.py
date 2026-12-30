@@ -378,7 +378,7 @@ def lod_pick(F, tol=LOD_TOL, far=LOD_FAR, samples=600):
     return 0
 
 
-def mo_simplify(pos, idx, target, error):
+def mo_simplify(pos, idx, target, error, options=0):
     """meshoptimizer's edge collapse (relative error, no attributes / locks) -> simplified triangle list. The tracked
     copy in tools/native/meshopt, built by horizon.py's _native (c++ on first use), as the far horizon uses it: the
     tools/meshopt binding wants tools/ext/meshoptimizer, which only a local checkout has (a clean clone or the
@@ -393,7 +393,7 @@ def mo_simplify(pos, idx, target, error):
     idx = np.ascontiguousarray(idx, np.uint32)
     out = np.empty_like(idx)
     n = L.meshopt_simplifyWithAttributes(out.ctypes.data, idx.ctypes.data, len(idx), pos.ctypes.data, len(pos), 12,
-                                         None, 0, None, 0, None, 3 * int(target), ctypes.c_float(error), 0, None)
+                                         None, 0, None, 0, None, 3 * int(target), ctypes.c_float(error), options, None)
     return out[:n].copy()
 
 

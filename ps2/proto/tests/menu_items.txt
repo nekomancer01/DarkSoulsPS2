@@ -1,0 +1,134 @@
+# The inventory's item list against what DSR does (notes/MENUS.md): the option list with its struck entries, the quantity
+# box, a drop lying at the player's feet and picked up again, Humanity eaten three at a time, a question before a use,
+# Change Order and Reset Order. Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_items.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+wait 3
+item 0x40000124 5  # Firebomb
+item 0x400001F4 4  # Humanity
+item 0x40000190 2  # Soul of a Lost Undead
+item 0x400002BC 1  # Soul of Quelaag (its use asks first)
+item 0x40000066 1  # Red Eye Orb (online: never usable)
+item 0x000186A0 1  # Dagger
+humanity 0
+wait 1
+pad start
+wait 0.5
+menu at bar
+pad cross
+wait 1
+menu at inv
+menu go 0x40000124
+wait 0.5
+shot list
+pad cross
+wait 0.3
+menu at popup
+shot popup
+pad down
+wait 0.2
+pad cross
+wait 0.3
+menu at qty
+menu qty 1
+shot qty_drop
+pad down  # 01 wraps to all of them
+wait 0.2
+menu qty 5
+pad up
+wait 0.2
+pad up
+wait 0.2
+menu qty 2
+pad left
+wait 0.2
+pad cross
+wait 1
+menu at inv
+check item 0x40000124 3
+pickup expect drops 1
+menu go 0x40000066
+wait 0.2
+pad cross
+wait 0.3
+shot popup_struck
+pad up
+wait 0.2
+pad cross  # Use is struck out: nothing
+wait 0.3
+menu at popup
+pad circle
+wait 0.3
+menu at inv
+# the drop: the prompt is there with the menu closed, one action takes both; the box stays until its OK
+pad start
+wait 1
+shot drop_prompt
+ev action
+wait 1.5
+pickup expect drops 0
+pickup expect dialog 1
+check item 0x40000124 5
+shot drop_taken
+wait 4
+pickup expect dialog 1
+ev action
+wait 0.5
+pickup expect dialog 0
+# Humanity: three at once, one motion
+pad start
+wait 0.3
+pad cross
+wait 0.5
+menu go 0x400001F4
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+menu at qty
+pad up
+wait 0.2
+pad up
+wait 0.2
+menu qty 3
+shot qty_use
+pad cross
+wait 0.3
+menu at closed
+wait 3
+check item 0x400001F4 1
+# a boss soul asks; NO keeps it, YES uses it
+pad start
+wait 0.3
+pad cross
+wait 0.5
+menu go 0x400002BC
+pad cross
+wait 0.3
+pad cross
+wait 0.5
+menu at closed
+menu ask 1
+shot question
+pad right
+wait 0.3
+pad cross
+wait 0.5
+menu ask 0
+check item 0x400002BC 1
+wait 1
+pad start
+wait 0.3
+pad cross
+wait 0.5
+menu go 0x400002BC
+pad cross
+wait 0.3
+pad cross
+wait 0.5
+pad cross
+wait 3
+menu ask 0
+check item 0x400002BC 0
+end

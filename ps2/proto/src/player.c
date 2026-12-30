@@ -23,6 +23,7 @@
 #include "testscript.h"
 #include "progress.h"
 #include "items.h"
+#include "itemuse.h"
 #include "combat_data.h"
 #include "enemy.h"
 #include "esd.h"
@@ -744,8 +745,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     }
     /* Square: item use, request slot 14 (group 1 state 0 tests f100(14) && f233() and branches on f231; TAE flag 30
      * "Item Key Input" opens slot 14). Slots 2 / 3 are the spell slots (flag 10 "Magic Key Input", f227 / f232). */
-    if (in->square && !p->aim && p->state != ST_FALL && p->state != ST_DEAD && !p->airborne)
-        p->trig[14] = 1;
+    if (itemuse_request(p, in->square && !p->aim, dt) && p->state != ST_FALL && p->state != ST_DEAD && !p->airborne)
+        p->trig[14] = 1;  /* (src/itemuse.c: also what the menu's Use Item asked for) */
     if (p->state != ST_FALL && p->state != ST_DEAD && !p->airborne) {
         static const unsigned char slots[] = {REQ_R2,    REQ_L1,     REQ_GUARD,  REQ_L2,    REQ_L_ATK,
                                               REQ_L1_ATK, REQ_L2_ATK, REQ_CAST_R, REQ_CAST_L};
@@ -835,19 +836,20 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         p->item_used != p->anim + 1 && chr_stats.valid) {
         p->item_used = p->anim + 1, p->item_t = p->t;
         int estus = chr_stats.item_id == (ITEM_GOODS | ESTUS_ID);
-        if (estus ? prog.estus > 0 : inv_count(chr_stats.item_id) > 0) {
+        const int n = chr_stats.item_n;
+        if (estus ? prog.estus > 0 : inv_count(chr_stats.item_id) >= n) {
             if (estus)
                 prog.estus--;
             else if (chr_stats.item_consume)
-                inv_add(chr_stats.item_id, -1);
+                inv_add(chr_stats.item_id, -n), equip_check();
             if (chr_stats.item_heal && p->hp > 0)
                 p->hp = p->hp + chr_stats.item_heal > p->hp_max ? p->hp_max : p->hp + chr_stats.item_heal;
             if (chr_stats.item_hum)
-                progress_add_humanity(chr_stats.item_hum);
+                progress_add_humanity(chr_stats.item_hum * n);
             if (chr_stats.item_souls)
-                progress_add_souls(chr_stats.item_souls);
+                progress_add_souls(chr_stats.item_souls * n);
             progress_touch();
-            printf("player: used item %08x (heal %d), HP %d, Estus %d\n", chr_stats.item_id, chr_stats.item_heal, p->hp,
+            printf("player: used item %08x x%d (heal %d), HP %d, Estus %d\n", chr_stats.item_id, n, chr_stats.item_heal, p->hp,
                    prog.estus);
         }
     }

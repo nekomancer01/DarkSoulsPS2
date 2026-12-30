@@ -66,7 +66,7 @@ fx.bin (version FX_VERSION, little endian):
 import json, math, os, random, struct, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import area, dsr_light, ffx, material, souls, srcsum
+import area, dsr_light, ffx, material, palette, souls, srcsum
 import resample  # Image.resize with a fixed pass order (TECH_DEBT build-7)
 from dsr_light import cubic_light, load_tone, write_tone  # moved there: export_map.py uses them without this file
 
@@ -595,11 +595,11 @@ def static_lights(game, map_id):
 
 
 # ---- textures ----
-def quantize(img):
+def quantize(img, how=None):
     """RGBA image -> (CSM1 CLUT, alpha 0..0x80; PSMT8 pixels) (same scheme as export_menu.quantize)."""
     from PIL import Image
     import octree  # Pillow's FASTOCTREE, the same on every platform (TECH_DEBT build-7)
-    q = octree.quantize(img, 256)
+    q = how(img) if how else octree.quantize(img, 256)
     pal = list(q.getpalette("RGBA") or [])[:1024]
     pal += [0] * (1024 - len(pal))
     clut = bytearray(1024)
@@ -615,14 +615,83 @@ def quantize(img):
 # (ChrShineTreasureSlot / ObjShineTreasureSlot); 99000, 99002 and 99003 only call 99001 (the white glow) through action
 # 14, 99004.. call 99003: every rarity draws 99001, so the set has one white effect. 99046 is the gold glow (drop flags
 # & 3 == 1). SHINE_N instances of each, flagged SHINE_FLAG (= fx.c FXI_DYN).
-SHINE_FX = ((99000, 24), (99046, 4))
+SHINE_FX = ((99000, 24), (99046, 4), (99042, 8), (99041, 8), (99040, 8), (99044, 8))
+# What a player drops shows its kind (live DSR 2026-12-29): 99042 weapons and ammunition (a sword and shield), 99041
+# armour, 99040 rings, 99044 goods (a bag); each a spinning additive model, a faint glow and rising sparks. Their frame
+# has local Z up (glow 0.25 m, sparks 0.125 m along it); the models are Y up and stand on the ground.
+DROP_FX = (99042, 99041, 99040, 99044)
+DROP_TRIS = 260  # per model at most (the armour has 4367)
+# every model's picture in one texture: texture id -> x, y, w, h
+DROP_ATLAS = {4010: (0, 0, 64, 64), 4040: (64, 0, 64, 64), 4021: (0, 64, 64, 64), 4011: (64, 64, 32, 32),
+              4020: (96, 64, 32, 48), "ring": (96, 112, 32, 16), "glow": (64, 96, 32, 32)}
 SHINE_FLAG = 0x800
 
 
 class ShineArea:
     def __init__(self, game, map_id):
         I3 = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))  # local Y = world up (the systems rise along +Y)
-        self.inst = [(fid, (0.0, 0.0, 0.0), I3, f"shine{fid}", SHINE_FLAG, 0) for fid, n in SHINE_FX for _ in range(n)]
+        Z_UP = ((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0))
+        self.inst = [(fid, (0.0, 0.0, 0.0), Z_UP if fid in DROP_FX else I3, f"shine{fid}", SHINE_FLAG, 0)
+                     for fid, n in SHINE_FX for _ in range(n)]
+
+
+def drop_models(lib):
+    """The dropped items' models -> (atlas RGBA image, model chunk). Texels carry what the effect adds to the screen, so
+    the port adds them as they are: (texel x alpha x colour x 2.5) ^ 1.4, and the glow's peak, both fitted to a live DSR
+    frame with and without a dropped bag (2026-12-29; TECH_DEBT item-1). Chunk: u32 n; per model (DROP_FX order)
+    u16 first vertex, vertices, first index, indices, f32 half width of the glow; then the vertices (s16 x, y, z in
+    1/4096 m, u8 u, v in texels), then the triangles' u16 indices, clockwise from the front as Direct3D has them"""
+    from PIL import Image
+    import numpy as np
+    import export_objects
+    atlas = Image.new("RGBA", (128, 128), (0, 0, 0, 255))
+
+    def tile(key, tid, rgb, power=1.4):
+        x, y, w, h = DROP_ATLAS[key]
+        tw, th, px = lib.texture(tid)
+        img = resample.resize(Image.frombytes("RGBA", (tw, th), bytes(px)), (w, h), Image.LANCZOS)
+        px = np.asarray(img).astype(np.float64) / 255
+        out = np.minimum(px[..., :3] * px[..., 3:] * np.array(rgb), 1) ** power
+        atlas.paste(Image.fromarray(np.round(out * 255).astype(np.uint8)), (x, y))
+
+    heads, verts, idx = [], [], []
+    for fid in DROP_FX:
+        ap = {d["sub"]: d for d in lib.effect(fid).datas.values() if d.get("sub") in (59, 61)}
+        mdl, glow = ap[61], ap[59]
+        num = lambda d, k: _f(d, k)["value"]
+        mul = num(mdl, "ColorModMult")
+        rgb = [num(mdl, "Color" + c) * mul for c in "RGB"]
+        if fid == DROP_FX[0]:  # the same glow for all, at its strongest (alpha 0.75 .. 1 every 0.2 s: src/fx.c)
+            tile("glow", glow["TextureID"], (0.26, 0.085, 0.03), 1)
+        F, k = souls.flver(lib._flver[f"s{mdl['ModelID']:05d}"]), num(mdl, "ScaleX")
+        bw = souls.flver_bind_world(F)
+        total = sum(len(souls.triangles(m["facesets"][0])) for m in F["meshes"])
+        v0, i0 = len(verts), len(idx)
+        for m in F["meshes"]:
+            key = "ring" if mdl["ModelID"] == 4000 else int(m["diffuse"][1:])
+            tile(key, int(m["diffuse"][1:]), rgb)
+            x, y, w, h = DROP_ATLAS[key]
+            P, U = [], np.array(m["verts"]["uv"], np.float64)
+            for p, b in zip(m["verts"]["pos"], m["verts"]["bone_idx"]):
+                t, q = bw[m["bones"][b[0]] if m["bones"] else b[0]]
+                P.append([c + d for c, d in zip(souls._qrot(q, p), t)])
+            P = np.array(P) * k
+            tris = np.array(souls.triangles(m["facesets"][0]), np.uint32)
+            uniq, back = np.unique(np.concatenate([P.round(5), U.round(4)], 1), axis=0, return_inverse=True)
+            tri = back.reshape(-1)[tris]
+            want = max(24, round(DROP_TRIS * len(tris) / total))
+            if len(tri) > want:  # 8 | 32: small pieces go, across the texture's seams (meshoptimizer.h Prune, Permissive)
+                tri = export_objects.mo_simplify(uniq[:, :3], tri.reshape(-1).astype(np.uint32), want, 1.0, 8 | 32).reshape(-1, 3)
+            used, tri = np.unique(tri, return_inverse=True)
+            base = len(verts) - v0
+            for p in uniq[used]:
+                u, v = (p[3] % 1.0 if not 0 <= p[3] <= 1 else p[3]), (p[4] % 1.0 if not 0 <= p[4] <= 1 else p[4])
+                verts.append(struct.pack("<3h2B", *[round(c * 4096) for c in p[:3]], round(x + 0.5 + u * (w - 1)),
+                                         round(y + 0.5 + v * (h - 1))))
+            idx += [base + int(i) for i in tri.reshape(-1)]
+        heads.append(struct.pack("<4Hf", v0, len(verts) - v0, i0, len(idx) - i0, num(glow, "ScaleX") / 2))
+        print(f"  drop {fid}: model s{mdl['ModelID']:05d}, {total} -> {(len(idx) - i0) // 3} tris, {len(verts) - v0} vertices")
+    return atlas, struct.pack("<I", len(heads)) + b"".join(heads) + b"".join(verts) + struct.pack(f"<{len(idx)}H", *idx)
 
 
 def export(game, map_id, out_path, tone_path=None, describe=False, shine=False):
@@ -718,6 +787,11 @@ def export(game, map_id, out_path, tone_path=None, describe=False, shine=False):
         light_recs.append(struct.pack(LIGHT_FMT, 0, *L["off"], L["radius"], L["begin"], L["period"],
                                       *[sum(s[c] for s in L["hdr"]) / N_CURVE for c in range(3)], 0, 0, 0, 0, 0,
                                       *amb, 0.0))
+    models = b""
+    if shine:
+        img, models = drop_models(lib)
+        clut, pix = quantize(img, palette.quantize)
+        texs.append((*img.size, 1, 1, pix, clut, -1))  # the set's last texture
     # layout
     HDR = 64
     tex_tab, pix_blob = b"", b""
@@ -734,7 +808,8 @@ def export(game, map_id, out_path, tone_path=None, describe=False, shine=False):
     off_ref = off_eff + len(body_eff)
     off_inst = off_ref + len(body_ref)
     off_light = off_inst + len(body_inst)
-    off_pix = (off_light + len(body_light) + 127) & ~127
+    off_model = off_light + len(body_light)
+    off_pix = (off_model + len(models) + 127) & ~127
     for tw, th, fpr, nfr, pix, clut, _ in texs:
         po = off_pix + len(pix_blob)
         pix_blob += clut
@@ -742,9 +817,9 @@ def export(game, map_id, out_path, tone_path=None, describe=False, shine=False):
         pix_blob += b"\0" * (-len(pix_blob) % 128)
         tex_tab += struct.pack("<4H2I", tw, th, fpr, nfr, po + len(clut), po)
     head = struct.pack("<4s7I6I2I", b"DSFX", FX_VERSION, len(texs), len(sys_recs), len(effects), len(insts),
-                       len(lights), len(refs), off_tex, off_sys, off_eff, off_inst, off_light, off_ref, 0, 0)
+                       len(lights), len(refs), off_tex, off_sys, off_eff, off_inst, off_light, off_ref, off_model if models else 0, 0)
     assert len(head) == HDR
-    blob = head + tex_tab + body_sys + body_eff + body_ref + body_inst + body_light
+    blob = head + tex_tab + body_sys + body_eff + body_ref + body_inst + body_light + models
     blob += b"\0" * (off_pix - len(blob)) + pix_blob
     with open(out_path, "wb") as f:
         f.write(blob)

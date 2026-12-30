@@ -10,8 +10,11 @@ id - id % 100, ReinforceParamWeapon row reinforceTypeId + level.
 Output: three chunk files (tools/chunkfile.py; src/items.c reads them in place), little-endian, that tools/pack.py puts
 into menu.pak:
   items.bin   'ITEM', resident (src/items.c, boot): what the inventory needs on a pickup
-      GOOD v1 {u32 row; u16 maxNum; u8 goodsType; u8 flags} sorted by row  (flags: 1 isConsume, 2 isDrop,
-              4 isDeposit, 8 isOnlyOne, 16 isEquip)
+      GOOD v2 {u32 row; u16 maxNum; u8 goodsType; u8 flags; u16 rules; u8 goodsUseAnim; u8 0; u32
+              yesNoDialogMessageId (0 none)} sorted by row  (flags: 1 isConsume, 2 isDrop, 4 isDeposit, 8 isOnlyOne,
+              16 isEquip; rules: goods_rules, when it can be used: notes/MENUS.md section 2)
+      INVA v1 {u32 goods row; f32 x, y, z, radius; s32 event flag} per NPC invasion of the
+              game's maps (MSB event type 12): where its item can be used
       AMMO v1 {u32 weapon row; u16 stack max; u16 0} sorted by row (weaponCategory 13 arrows / 14 bolts)
       IDX  v2 {u32 item id (category | row); u32 bits 0-10 card (its number in cards.bin), 11-21 place in the menus'
               lists (tab, sortId, id), 22-24 tab (TAB_*), 25-29 slots} sorted by id. slots: a weapon's x1 bits 1-16
@@ -98,6 +101,37 @@ def s16(v):
 def goods_flags(f):
     return (1 if f["isConsume"] else 0) | (2 if f["isDrop"] else 0) | (4 if f["isDeposit"] else 0) | \
            (8 if f["isOnlyOne"] else 0) | (16 if f["isEquip"] else 0)
+
+
+# goods_rules bits (= src/items.h GR_*)
+GR_USE, GR_ONLINE, GR_LIVE, GR_GRAY, GR_WHITE, GR_BLACK, GR_HAND, GR_VOW, GR_WORLD, GR_MANY = (1 << k for k in range(10))
+
+
+def goods_rules(f):
+    """when Use Item is allowed (notes/MENUS.md section 2: fitted to live DSR, every consumable of the game tried)"""
+    use = f["goodsUseAnim"] != 254 and (f["refId"] not in (0, -1) or f["goodsUseAnim"] or f["opmeMenuType"])
+    ask = f["yesNoDialogMessageId"] > 0
+    bits = [(GR_USE, use), (GR_ONLINE, f["disable_offline"]), (GR_LIVE, f["enable_live"]), (GR_GRAY, f["enable_gray"]),
+            (GR_WHITE, f["enable_white"]), (GR_BLACK, f["enable_black"]), (GR_HAND, f["isDisableHand"]),
+            (GR_VOW, not all(f[f"vowType{k}"] for k in range(16))), (GR_WORLD, f["opmeMenuType"] == 4),
+            (GR_MANY, f["goodsUseAnim"] == 9 and f["goodsType"] == 0 and not ask)]  # "Use item. Specify quantity."
+    return sum(b for b, on in bits if on)
+
+
+def invasions(game):
+    """the maps' NPC invasion events (MSB type 12): the item works inside the event's region, a sphere in both"""
+    out = []
+    folder = os.path.join(game, "map", "MapStudio")
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".msb") or name.startswith("m99"):  # (m99: the developers' test maps)
+            continue
+        msb = souls.msb1(souls.read(os.path.join(folder, name)))
+        for e in msb["events"]:
+            if e["type"] != 12 or e["activate_goods_id"] <= 0:
+                continue
+            r = next(r for r in msb["regions"] if r["name"] == e["region"])
+            out.append((e["activate_goods_id"], *r["pos"], r["radius"], e["event_flag_id"]))
+    return sorted(out)
 
 
 def goods_tab(f):
@@ -210,8 +244,10 @@ def build(game):
         raise ValueError(f"{len(order)} items: IDX holds 2048")
     slots = lambda r: r[11] & 31 if r[0] >> 28 == CAT_WEAPON else r[11] if r[0] >> 28 == CAT_PROTECTOR >> 28 else 0
     items = chunkfile.pack(b"ITEM", [
-        (b"GOOD", 1, b"".join(struct.pack("<IHBB", i, min(f["maxNum"], 0xFFFF), f["goodsType"], goods_flags(f))
+        (b"GOOD", 2, b"".join(struct.pack("<IHBBHBxI", i, min(f["maxNum"], 0xFFFF), f["goodsType"], goods_flags(f),
+                                          goods_rules(f), f["goodsUseAnim"], max(0, f["yesNoDialogMessageId"]))
                               for i, f in goods)),
+        (b"INVA", 1, b"".join(struct.pack("<I4fi", *v) for v in invasions(game))),
         (b"AMMO", 1, b"".join(struct.pack("<IHH", i, m, 0) for i, m in ammo)),
         (b"IDX ", 2, b"".join(struct.pack("<2I", r[0], card_of[r[0]] | place_of[r[0]] << 11 | r[6] << 22 | slots(r) << 25)
                               for r in rows)),

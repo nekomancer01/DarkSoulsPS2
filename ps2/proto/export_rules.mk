@@ -53,14 +53,14 @@ $(G)/items/.stamp: $(TS)/chunkfile.py.sum $(TS)/export_items.py.sum $(TS)/resamp
 $(G)/items/items.bin $(G)/items/cards.bin $(G)/items/desc.bin: $(G)/items/.stamp ;
 
 # menu screens (shared): tools/export_screens.py
-$(G)/screens/.stamp: $(TS)/chunkfile.py.sum $(TS)/export_screens.py.sum $(TS)/export_menu.py.sum $(TS)/export_items.py.sum $(TS)/resample.py.sum $(TS)/octree.py.sum $(TS)/souls.py.sum
+$(G)/screens/.stamp: $(TS)/chunkfile.py.sum $(TS)/export_screens.py.sum $(TS)/export_menu.py.sum $(TS)/export_items.py.sum $(TS)/resample.py.sum $(TS)/octree.py.sum $(TS)/palette.py.sum $(TS)/souls.py.sum
 	@mkdir -p $(@D)
 	$(PY) -I ../../tools/stepcache.py $(BUILD) 'menu screens' $(foreach n,$(SCREEN_NAMES),$(G)/screens/scr_$(n).bin) :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_screens.py "$(GAME)" $(G)/screens
 	@touch $@
 $(foreach n,$(SCREEN_NAMES),$(G)/screens/scr_$(n).bin): $(G)/screens/.stamp ;
 
 # loading screen (shared): tools/export_loading.py
-$(G)/loading.bin: $(TS)/chunkfile.py.sum $(TS)/export_loading.py.sum $(TS)/export_screens.py.sum $(TS)/export_menu.py.sum $(TS)/export_items.py.sum $(TS)/resample.py.sum $(TS)/octree.py.sum $(TS)/souls.py.sum
+$(G)/loading.bin: $(TS)/chunkfile.py.sum $(TS)/export_loading.py.sum $(TS)/export_screens.py.sum $(TS)/export_menu.py.sum $(TS)/export_items.py.sum $(TS)/resample.py.sum $(TS)/octree.py.sum $(TS)/palette.py.sum $(TS)/souls.py.sum
 	@mkdir -p $(@D)
 	$(PY) -I ../../tools/stepcache.py $(BUILD) 'loading screen' $(G)/loading.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_loading.py "$(GAME)" $(G)/loading.bin
 
@@ -84,7 +84,7 @@ $(A)/snd.stamp: $(TS)/export_audio.py.sum $(TS)/audio_rate.py.sum $(TS)/fev.py.s
 	touch $@
 
 # treasure shine (shared): tools/export_effects.py
-$(G)/shine.bin: $(A)/map.bin $(TS)/export_effects.py.sum $(TS)/material.py.sum $(TS)/resample.py.sum $(TS)/octree.py.sum $(TS)/ffx.py.sum $(TS)/dsr_light.py.sum $(TS)/souls.py.sum | $(A)/fx_tone.json
+$(G)/shine.bin: $(A)/map.bin $(TS)/export_effects.py.sum $(TS)/material.py.sum $(TS)/resample.py.sum $(TS)/octree.py.sum $(TS)/palette.py.sum $(TS)/ffx.py.sum $(TS)/dsr_light.py.sum $(TS)/souls.py.sum $(TS)/export_objects.py.sum $(TS)/horizon.py.sum $(TS)/native/meshopt/simplifier.cpp.sum | $(A)/fx_tone.json
 	@mkdir -p $(@D)
 	$(PY) -I ../../tools/stepcache.py $(BUILD) 'treasure shine' $(G)/shine.bin :: $^ :: $(A)/fx_tone.json :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_effects.py "$(GAME)" --shine $(G)/shine.bin $(MAP) --tone $(A)/fx_tone.json
 

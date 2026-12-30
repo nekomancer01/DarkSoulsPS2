@@ -401,6 +401,14 @@ static void use_update(float dt)
  * a4-7: the dialogs' DRB layouts are A11's) */
 static void box(float x, float y, float w, float h) { hud_fill(x, y, w, h, 0, 0, 0, 0x60); }
 
+const char *bonfire_prompt(void)
+{
+    if (bf_state != BF_IDLE || !pl || pl->hp <= 0)
+        return NULL;
+    const s32 e = ev_bonfire_near((const float[3]){pl->pos.x, pl->pos.y, pl->pos.z}, pl->yaw);
+    return e ? hud_string(ev_bonfire_level(e) ? STR_BF_REST : STR_BF_LIGHT) : NULL;  /* DisplayOneLineHelp 10010182 / 3 */
+}
+
 void bonfire_hud(float dt)
 {
     (void)dt;
@@ -413,13 +421,6 @@ void bonfire_hud(float dt)
             for (int i = HUD_LIT_BG; i < HUD_LIT_TEXT; i++)
                 hud_layout(i, (int)(0x80 * a));
             hud_layout(lit_text, (int)(0x80 * a));
-        }
-    }
-    if (bf_state == BF_IDLE && pl && pl->hp > 0) {  /* DisplayOneLineHelp 10010182 / 10010183 */
-        s32 e = ev_bonfire_near((const float[3]){pl->pos.x, pl->pos.y, pl->pos.z}, pl->yaw);
-        if (e) {
-            /* DSR shows the action button's symbol before the help text (PS2: Cross, the port's action button) */
-            hud_prompt(320, 330, HUD_BTN_CROSS, hud_string(ev_bonfire_level(e) ? STR_BF_REST : STR_BF_LIGHT));
         }
     }
     if (menu_open) {

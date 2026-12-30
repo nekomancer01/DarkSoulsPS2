@@ -333,7 +333,7 @@ tool = "export_screens.py"
 queue = 12
 args = ["{GAME}", "{G}/screens"]
 out = [{ foreach = "SCREEN_NAMES", as = "n", do = "{G}/screens/scr_{n}.bin" }]
-tools = ["chunkfile.py", "export_screens.py", "export_menu.py", "export_items.py", "resample.py", "octree.py", "souls.py"]
+tools = ["chunkfile.py", "export_screens.py", "export_menu.py", "export_items.py", "resample.py", "octree.py", "palette.py", "souls.py"]
 make = { target = "{G}/screens/.stamp", outs = "stamp", post = ["@touch $@"] }
 
 # Loading screen (src/loading.c): menu.drb E00_00, the nowloading.tpf bonfire cells, DSFont24, the exe's hint table with
@@ -345,7 +345,7 @@ tool = "export_loading.py"
 queue = 12
 args = ["{GAME}", "{G}/loading.bin"]
 out = ["{G}/loading.bin"]
-tools = ["chunkfile.py", "export_loading.py", "export_screens.py", "export_menu.py", "export_items.py", "resample.py", "octree.py",
+tools = ["chunkfile.py", "export_loading.py", "export_screens.py", "export_menu.py", "export_items.py", "resample.py", "octree.py", "palette.py",
          "souls.py"]
 
 # One-line action prompts (src/hud.c hud_help: Event_text 10010000-10010999, e.g. "Open", "Pick up item")
@@ -389,7 +389,7 @@ tools = ["export_audio.py", "audio_rate.py", "fev.py", "fsb4.py", "souls.py", "p
 make = { target = "{A}/snd.stamp", outs = "none", mkdir = ["{D}/snd"], vars = { SHELL = "/bin/bash", ".SHELLFLAGS" = "-o pipefail -c" }, pre = ["@echo \"sound: exporting every bank of {SND_MAPS} (log in {A}/snd.log)\""], wrap = "{cmd} | tee {A}/snd.log", post = ["touch $@"] }
 
 # Treasure shine (src/fx.c fx_shine_*, src/pickup.c): DSR's item glow SFX 99001 / 99046, placed at run time on corpse
-# treasures and enemy drops; the boot area's tone map
+# treasures and enemy drops, and what a player's own drops show (spinning models); the boot area's tone map
 [[step]]
 name = "treasure shine"
 scope = "shared"
@@ -400,7 +400,8 @@ args = ["{GAME}", "--shine", "{G}/shine.bin", "{MAP}", "--tone", "{A}/fx_tone.js
 out = ["{G}/shine.bin"]
 inputs = ["{A}/map.bin"]
 reads = ["{A}/fx_tone.json"]
-tools = ["export_effects.py", "material.py", "resample.py", "octree.py", "ffx.py", "dsr_light.py", "souls.py"]
+tools = ["export_effects.py", "material.py", "resample.py", "octree.py", "palette.py", "ffx.py", "dsr_light.py", "souls.py",
+         "export_objects.py", "horizon.py", "native/meshopt/simplifier.cpp"]
 
 [[step]]
 name = "menu pack"

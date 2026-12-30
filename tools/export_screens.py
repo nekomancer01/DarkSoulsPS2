@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import souls
 import export_menu as em
 import export_items
+import palette
 import resample
 import chunkfile
 
@@ -59,11 +60,12 @@ MENU_COLORS = {}  # MenuColorTableParam row -> (r, g, b, a), set in main
 BAR_H, ART_H = 64, 448
 SCREENS = {
     "R00": (["R00", "cursor02", "cursor03"], BAR_H),          # start menu icon bar (top right, the game keeps running)
-    "I02": (["I02", "cursor00", "cursor01", "C07", "list_item", "list_arms", "list_armor", "I01-01", "F05"], 0),
-    "I01": (["I01", "cursor00", "cursor01", "cursor07", "button_item_select", "I01-01", "F05", "C07"], 0),
+    "I02": (["I02", "cursor00", "cursor01", "C07", "list_item", "list_arms", "list_armor", "I01-01", "R03-02"], 0),
+    "I01": (["I01", "cursor00", "cursor01", "cursor07", "button_item_select", "I01-01", "R03-02", "R03-03", "C07"], 0),
     "R02": (["R02"], 0),                                 # status: DSR's three R02 columns (C01 is Level Up)
-    "I06": (["I06", "F05"], 0),                          # System (F04 is the talk / bonfire list), yes / no
-    "F25": (["F25"], 64),                                 # item get dialog (src/pickup.c; FrpgMenuDlgItemGet)
+    "I06": (["I06", "R03-02"], 0),                       # System (F04 is the talk / bonfire list)
+    "F25": (["F25", "R03-22"], 64),                       # item get dialog (src/pickup.c; FrpgMenuDlgItemGet), an
+                                                         # item's YES / NO (src/itemuse.c)
 }
 
 
@@ -78,6 +80,61 @@ def ascii_text(s):
     return export_items.ascii_text(s).decode("ascii")
 
 
+# The boxes R03-02 / -03 take their parchment and rules from an Icon sheet (R03_bg_normal_new, the dialog R03_note_line),
+# large pictures much like the ones every other panel is made of: those stand in, the texture has no room for both
+# (TECH_DEBT menu-3). The rules: Menu07_5's, as many as the box has.
+STAND_IN = {"R03_bg_normal_new": "R03_bg_normal"}
+RULES = (4, 320, 1192, 740)
+RULE_MIN = 12  # mean alpha of a row of texels that is part of a line
+
+
+def rules_sprite(dlgs, raw):
+    s = bytearray(dlgs["R03-12"]["R03_note_line"][1])
+    s[:8] = raw[:8]
+    struct.pack_into("<4h", s, 16, *RULES)
+    return bytes(s)
+
+
+def rule_rects(nodes, root_idx, tex_names, texs):
+    """The ruled sheets (Menu07_5's thin brown lines, several to a crop) as one-pixel rectangles instead of a picture:
+    shrunk into the texture the lines were gone, and these cost no texels. A sheet's node stays, its lines under it"""
+    import numpy as np
+    out, at = [], []
+    for el, t, raw, x0, y0, x1, y1, h, end in nodes:
+        at.append(len(out))
+        out.append([el, t, raw, x0, y0, x1, y1, h, end])
+        if t != "Sprite":
+            continue
+        l, tp, r, b, ti = struct.unpack_from("<5h", raw, 16)
+        if not (0 <= ti < len(tex_names)) or tex_names[ti] != "Menu07_5" or r > 1192 or tp < 300 or b - tp < 80 or l > r:
+            continue
+        px = np.asarray(texs["Menu07_5"].crop((max(0, l), tp, r, b)).convert("RGBA")).astype(np.float64)
+        row = px[..., 3].mean(1)
+        out[-1][1] = "Dialog"
+        lines, y = [], 0
+        while y < len(row):
+            e = y
+            while e < len(row) and row[e] > RULE_MIN:
+                e += 1
+            if e > y:
+                lines.append((y, e))
+            y = e + 1
+        for y, e in lines:
+            a = px[y:e, :, 3]
+            mid = (row[y:e] * np.arange(y, e)).sum() / row[y:e].sum() + 0.5
+            col = [round((px[y:e, :, c] * a).sum() / a.sum()) for c in range(3)]
+            solid = np.nonzero(a.max(0) > a.max() / 4)[0]  # the ends fade
+            kx, ky = (x1 - x0) / (r - l), (y1 - y0) / (b - tp)
+            cover = min(255, row[y:e].sum() * ky * SY)  # the light of a line thinner than a pixel, in one
+            top = round((y0 + mid * ky) * SY - 0.5) / SY
+            out.append([f"rule{y}", "Rule", (*col, round(cover)), x0 + solid[0] * kx, top, x0 + solid[-1] * kx, top + 1 / SY,
+                        h, len(out) + 1])
+    at.append(len(out))
+    for k, n in enumerate(nodes):
+        out[at[k]][8] = at[n[8]]
+    return out, [at[k] for k in root_idx]
+
+
 def flatten(dlgs, names, roots):
     """-> nodes [(name, type, raw, x0, y0, x1, y1, hidden)], root indices; DFS, end filled in"""
     nodes, root_idx = [], []
@@ -87,6 +144,8 @@ def flatten(dlgs, names, roots):
             return
         for el, (t, raw) in dlgs[dname].items():
             l, tp, r, bt = struct.unpack_from("<4h", raw)
+            if t == "Dialog" and names[struct.unpack_from("<H", raw, 16)[0]:][:1] == ["R03_note_line"]:
+                t, raw = "Sprite", rules_sprite(dlgs, raw)
             x0, y0, x1, y1 = ox + l * kx, oy + tp * ky, ox + r * kx, oy + bt * ky
             h = hidden or el.startswith(("bk_", "mg_")) or x1 <= 0 or y1 <= 0 or x0 >= 1280 or y0 >= 720
             k = len(nodes)
@@ -94,18 +153,19 @@ def flatten(dlgs, names, roots):
             if t == "Dialog":
                 ci = struct.unpack_from("<H", raw, 16)[0]
                 if ci < len(names):
+                    child = STAND_IN.get(names[ci], names[ci])
                     # a cursor template (cursor00..) or a panel background (R03_bg_*) fills the dialog that places
                     # it: drawn at the template's own size (cursor00's ink 36 x 36, R03_bg_normal's parchment taller
                     # than any popup) and stretched to the placing dialog's box, as DSR's cursors cover their slot /
                     # row and its popups end at their box (ASSUMED from the layouts, TECH_DEBT menu-3)
                     cx = cy = 1.0
-                    if names[ci].startswith(("cursor", "R03_bg")):
-                        ext = [struct.unpack_from("<4h", v[1]) for v in dlgs[names[ci]].values()]
+                    if child.startswith(("cursor", "R03_bg")):
+                        ext = [struct.unpack_from("<4h", v[1]) for v in dlgs[child].values()]
                         ew = max((e[2] for e in ext), default=0)
                         eh = max((e[3] for e in ext), default=0)
                         if ew > 0 and eh > 0:
                             cx, cy = (x1 - x0) / ew, (y1 - y0) / eh
-                    walk(names[ci], x0, y0, h, depth + 1, cx, cy)
+                    walk(child, x0, y0, h, depth + 1, cx, cy)
             nodes[k][8] = len(nodes)
 
     for r in roots:
@@ -254,7 +314,8 @@ def texture(want, texs, ah, png=None):
     for c, (x, y) in at.items():
         img = orient_sprite(texs[c[0]].crop(c[1:5]), c[5])
         atlas.alpha_composite(resample.resize(img, size[c], Image.LANCZOS), (x, y))
-    clut, pix = em.quantize(atlas)
+    q = palette.quantize(atlas)
+    clut, pix = em.clut_bytes(q.getpalette("RGBA")), q.tobytes()
     if png:
         atlas.save(png)
     print(f"  texture {aw}x{ah}: {len(want)} crops in {len(cl)} pieces, {sum(w * h for w, h in cl.values()) // 1024} KB "
@@ -278,7 +339,7 @@ def export(name, nodes, root_idx, spr_key, places, own, fmgs, out_dir):
     body, grads = bytearray(), []
     for k, (el, t, raw, x0, y0, x1, y1, h, end) in enumerate(nodes):
         typ = {"Dialog": T_DIALOG, "Sprite": T_SPRITE, "MonoRect": T_RECT, "GouraudRect": T_RECT,
-               "Text": T_TEXT, "ScrollText": T_TEXT}.get(t, T_NULL)
+               "Text": T_TEXT, "ScrollText": T_TEXT, "Rule": T_RECT}.get(t, T_NULL)
         spr, font, align, col = -1, 0, 0, (0x80, 0x80, 0x80, 0x80)
         if typ == T_SPRITE:
             if k in spr_key:
@@ -298,10 +359,15 @@ def export(name, nodes, root_idx, spr_key, places, own, fmgs, out_dir):
                 col = em.ui_rgb(r, g, b) + ((a * 0x80 + 127) // 255,)
             else:
                 typ = T_NULL  # an icon placeholder (texture -1 or an IconNN sheet): filled in by the code
+        elif t == "Rule":
+            col = raw[:3] + ((raw[3] * 0x80 + 127) // 255,)
         elif typ == T_RECT:
             at = 20 if t == "GouraudRect" else 24
             cs = [raw[at + 4 * j:at + 4 + 4 * j] for j in range(4 if t == "GouraudRect" else 1)]
             a, b, g, r = (sum(c[j] for c in cs) // len(cs) for j in range(4))
+            row = t == "MonoRect" and MENU_COLORS.get(struct.unpack_from("<I", raw, 20)[0])  # 20 / 21 the grey-outs
+            if row:
+                r, g, b, a = row
             col = em.ui_rgb(r, g, b) + ((a * 0x80 + 127) // 255,)
             if len({bytes(c) for c in cs}) > 1:
                 spr = len(grads)
@@ -345,10 +411,11 @@ def main():
     names = list(dlgs)
     scr = {}
     for name, (roots, _) in SCREENS.items():
-        nodes, root_idx = flatten(dlgs, names, roots)
+        scr[name] = flatten(dlgs, names, roots)
+    texs = em.load_textures(game, {k[0] for nodes, _ in scr.values() for k in wanted(nodes, tex_names)[0]})
+    for name, s in scr.items():
+        nodes, root_idx = rule_rects(*s, tex_names, texs)
         scr[name] = (nodes, root_idx) + wanted(nodes, tex_names)
-    needed = {k[0] for s in scr.values() for k in s[2]}
-    texs = em.load_textures(game, needed)
     MENU_COLORS.update({k: (v["r"], v["g"], v["b"], v["a"]) for k, (_, v) in
                         souls.game_params(game)["MenuColorTableParam"].items() if k})
     fmgs = {}

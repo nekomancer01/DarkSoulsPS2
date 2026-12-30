@@ -1,0 +1,119 @@
+# Change Order and Reset Order, the option list's memory, the cursor's place across the tabs, and Quit Game's box
+# (notes/MENUS.md; DSR 2026-12-28 / 29). Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_order.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+wait 3
+item 0x40000124 5  # Firebomb
+item 0x40000190 2  # Soul of a Lost Undead
+item 0x400001F4 4  # Humanity
+item 0x000186A0 1  # Dagger
+wait 1
+pad start
+wait 0.5
+pad cross
+wait 1
+menu at inv 0x400000C8 0  # Estus Flask, then Black Separation Crystal, Firebomb, Soul of a Lost Undead, Humanity
+menu go 0x40000124
+menu at inv 0x40000124 2
+pad cross
+wait 0.3
+pad down
+wait 0.2
+pad down
+wait 0.2
+pad cross
+wait 0.5
+menu at move 0x40000124 2
+shot move
+pad left  # the tabs are out of reach
+wait 0.2
+menu at move 0x40000124 2
+pad cross
+wait 0.3
+menu at place 0x40000124 2
+pad down
+wait 0.2
+pad down
+wait 0.5
+menu at place 0x400001F4 4
+shot place
+pad cross  # below: the ones between move up
+wait 0.5
+menu at move 0x40000124 4
+menu go 0x400001F4
+menu at move 0x400001F4 3
+menu go 0x40000190
+menu at move 0x40000190 2
+pad cross
+wait 0.3
+pad circle  # back to the choice of the item, then to the list
+wait 0.3
+menu at move
+pad circle
+wait 0.3
+menu at inv 0x40000190 2
+pad cross
+wait 0.3
+menu at popup
+pad down  # from Change Order, remembered, to Reset Order
+wait 0.2
+pad cross
+wait 0.3
+menu at confirm
+shot reset
+pad cross  # starts on CANCEL
+wait 0.3
+menu at inv 0x40000190 2
+menu go 0x40000124
+menu at inv 0x40000124 4
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+pad left
+wait 0.2
+pad cross
+wait 0.3
+menu go 0x40000124
+menu at inv 0x40000124 2
+# the cursor's row over the tabs: the weapons tab has 3 (Dagger, Longsword, Heater Shield), a tab with fewer moves it up
+pad right
+wait 0.3
+pad right
+wait 0.3
+pad right
+wait 0.3
+pad right
+wait 0.8
+shot weapons
+pad left
+wait 0.3
+pad left
+wait 0.3
+pad left
+wait 0.3
+pad left
+wait 0.3
+menu at inv 0x400000C8 0
+pad circle
+wait 0.3
+pad right
+wait 0.2
+pad right
+wait 0.2
+pad right
+wait 0.2
+pad cross
+wait 0.5
+menu at system
+pad down
+wait 0.2
+pad cross
+wait 0.5
+menu at quit
+shot quit
+pad cross  # starts on CANCEL
+wait 0.3
+menu at system
+end

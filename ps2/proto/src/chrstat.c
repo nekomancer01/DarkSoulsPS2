@@ -31,6 +31,8 @@
 
 ChrStats chr_stats;
 int chr_hand_slot[2], chr_quick, chr_two_hand;
+static ChrQuick use_item;  /* chrstat_use_item: its id 0 for the quick slot's */
+static int use_n = 1;
 
 void chrstat_select(void)
 {
@@ -44,9 +46,36 @@ void chrstat_select(void)
         memcpy(c->guard_cut[h], w->guard_cut, sizeof c->guard_cut[h]);
         c->guard_stab[h] = w->guard_stab;
     }
-    int q = chr_quick >= 0 && chr_quick < 5 ? chr_quick : 0;
-    c->item_id = c->quick[q].id, c->item_anim = c->quick[q].anim, c->item_heal = c->quick[q].heal;
-    c->item_hum = c->quick[q].hum, c->item_souls = c->quick[q].souls, c->item_consume = c->quick[q].consume;
+    const ChrQuick *q = use_item.id ? &use_item : &c->quick[chr_quick >= 0 && chr_quick < 5 ? chr_quick : 0];
+    c->item_id = q->id, c->item_anim = q->anim, c->item_heal = q->heal;
+    c->item_hum = q->hum, c->item_souls = q->souls, c->item_consume = q->consume;
+    c->item_n = use_item.id ? use_n : 1;
+}
+
+/* a use's numbers from the item's card; 0 without it */
+static int quick_fill(ChrQuick *q, u32 id)
+{
+    const ItemRow *r = id ? item_row(id == (ITEM_GOODS | ESTUS_ID) ? ITEM_GOODS | (ESTUS_ID + 1) : id) : 0;
+    *q = (ChrQuick){.id = id, .anim = -1};
+    if (!r || ITEM_CAT(id) != ITEM_GOODS)
+        return 0;
+    q->anim = r->st[1] == 254 || r->st[1] == 255 ? -1 : r->st[1];
+    q->heal = r->st[12], q->hum = r->st[11] < 0 ? -r->st[11] : 0;
+    q->souls = (u16)r->st[9] | (int)(u16)r->st[10] << 16;
+    q->consume = (item_goods_flags(id) & IF_CONSUME) != 0;
+    return 1;
+}
+
+int chrstat_use_item(unsigned id, int n)
+{
+    if (id == use_item.id && n == use_n)
+        return 1;
+    const int here = quick_fill(&use_item, id);
+    if (!here)
+        use_item.id = 0;
+    use_n = n;
+    chrstat_select();
+    return here;
 }
 
 /* DS1: a hand's weapon button switches to its other slot; an empty slot is the bare hand (ASSUMED) */
@@ -236,17 +265,8 @@ int chrstat_recalc(void)
         for (int i = 0; r && i < 4; i++)
             c.resist[i] += r->st[7 + i];
     }
-    for (int q = 0; q < 5; q++) {  /* the five quick slots */
-        u32 id = equip_item(EQ_QUICK1 + q);
-        const ItemRow *r = id ? item_row(id == (ITEM_GOODS | ESTUS_ID) ? ITEM_GOODS | (ESTUS_ID + 1) : id) : 0;
-        c.quick[q].id = id, c.quick[q].anim = -1;
-        if (r && ITEM_CAT(id) == ITEM_GOODS) {
-            c.quick[q].anim = r->st[1] == 254 || r->st[1] == 255 ? -1 : r->st[1];
-            c.quick[q].heal = r->st[12], c.quick[q].hum = r->st[11] < 0 ? -r->st[11] : 0;
-            c.quick[q].souls = (u16)r->st[9] | (int)(u16)r->st[10] << 16;
-            c.quick[q].consume = (item_goods_flags(id) & IF_CONSUME) != 0;
-        }
-    }
+    for (int q = 0; q < 5; q++)  /* the five quick slots */
+        quick_fill(&c.quick[q], equip_item(EQ_QUICK1 + q));
     c.valid = 1;
     c.hum_at = prog.humanity;
     chr_stats = c;

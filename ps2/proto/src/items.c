@@ -10,7 +10,8 @@
 #include "pack.h"
 #include "chunk.h"
 
-typedef struct { u32 row; u16 max; u8 type, flags; } Goods;
+typedef struct { u32 row; u16 max; u8 type, flags; u16 rules; u8 anim, pad; u32 ask; } Goods;
+typedef struct { u32 row; float pos[3], radius; s32 flag; } Invasion;
 typedef struct { u32 row; u16 max, pad; } Ammo;
 typedef struct { u32 id, card : 11, order : 11, tab : 3, slots : 5; } Idx;
 
@@ -18,7 +19,8 @@ static Pack mp;               /* menu.pak, kept open for the raw entries (cards.
 static unsigned char *core;   /* items.bin */
 static const Goods *goods;
 static const Ammo *ammo;
-static int ngoods, nammo, nidx, nrein;
+static const Invasion *inva;  /* items.bin INVA: where the NPC invasions' items work */
+static int ngoods, nammo, nidx, nrein, ninva;
 static const ItemWeapon *wepn;  /* items.bin WEPN: per base weapon row, sorted */
 static int nwepn;
 static const Idx *idx;        /* items.bin IDX: every item, sorted by id */
@@ -60,23 +62,24 @@ int items_init(void)
         printf("items: no menu.pak\n");
         return 0;
     }
-    unsigned size, n1, n2, n3, n4 = 0, n5 = 0;
+    unsigned size, n1, n2, n3, n4 = 0, n5 = 0, n6 = 0;
     core = pack_load_static(&mp, "items.bin", &size);  /* boot lifetime (src/mem.h) */
     ChunkFile f;  /* items.bin: chunk file 'ITEM' (tools/export_items.py), read in place */
     if (chunk_open(&f, core, size, CHUNK_ID('I', 'T', 'E', 'M'), "items.bin")) {
-        goods = chunk_get(&f, CHUNK_ID('G', 'O', 'O', 'D'), 1, &n1);
+        goods = chunk_get(&f, CHUNK_ID('G', 'O', 'O', 'D'), 2, &n1);
+        inva = chunk_get(&f, CHUNK_ID('I', 'N', 'V', 'A'), 1, &n6);
         ammo = chunk_get(&f, CHUNK_ID('A', 'M', 'M', 'O'), 1, &n2);
         idx = chunk_get(&f, CHUNK_ID('I', 'D', 'X', ' '), 2, &n3);
         rein = chunk_get(&f, CHUNK_ID('R', 'E', 'I', 'N'), 1, &n5);
         wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 3, &n4);
     }
-    if (!core || !goods || !ammo || !idx || !rein || !wepn) {
+    if (!core || !goods || !inva || !ammo || !idx || !rein || !wepn) {
         printf("items: items.bin missing or bad\n");
         mem_release(core), core = 0;
-        goods = 0, ammo = 0, idx = 0, rein = 0, wepn = 0;
+        goods = 0, inva = 0, ammo = 0, idx = 0, rein = 0, wepn = 0;
         return 0;
     }
-    ngoods = n1 / sizeof(Goods), nammo = n2 / sizeof(Ammo), nidx = n3 / sizeof(Idx);
+    ninva = n6 / sizeof(Invasion), ngoods = n1 / sizeof(Goods), nammo = n2 / sizeof(Ammo), nidx = n3 / sizeof(Idx);
     nwepn = n4 / sizeof(ItemWeapon), nrein = n5 / sizeof(ItemReinforce);
     for (int k = 0; k < ITEM_CELLS; k++)
         cell[k].c = -1;
@@ -170,6 +173,31 @@ int item_goods_flags(u32 id)
 {
     const Goods *g = ITEM_CAT(id) == ITEM_GOODS && core ? find_goods(ITEM_ROW(id)) : 0;
     return g ? g->flags : 0;
+}
+
+int item_goods_rules(u32 id)
+{
+    const Goods *g = ITEM_CAT(id) == ITEM_GOODS && core ? find_goods(ITEM_ROW(id)) : 0;
+    return g ? g->rules : 0;
+}
+
+int item_goods_ask(u32 id)
+{
+    const Goods *g = ITEM_CAT(id) == ITEM_GOODS && core ? find_goods(ITEM_ROW(id)) : 0;
+    return g ? (int)g->ask : 0;
+}
+
+int item_place(u32 id, const float p[3])
+{
+    int r = -1;
+    for (int i = 0; ITEM_CAT(id) == ITEM_GOODS && i < ninva; i++)
+        if (inva[i].row == ITEM_ROW(id)) {
+            const float *c = inva[i].pos, x = p[0] - c[0], y = p[1] - c[1], z = p[2] - c[2];
+            if (x * x + y * y + z * z <= inva[i].radius * inva[i].radius)
+                return 1;
+            r = 0;
+        }
+    return r;
 }
 
 int item_tab(u32 id)

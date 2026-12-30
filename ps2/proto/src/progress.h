@@ -56,6 +56,10 @@ typedef struct {
      * DAT_141c8a9a0+0xb68, read back by FUN_1407a37a0); points 0 unlit, 10 lit, +10 per kindling, cap 40 */
     struct { u32 entity; s16 points, pad; } kindle[KINDLE_SAVE_MAX];
     s32 chr_type;            /* talk ESD GetPlayerChrType: 0 human, 8 Hollow */
+    /* The place of inv[i] in the menus' lists, lowest first (notes/MENUS.md section 4): the item's sortId rank << 12 |
+     * a number of its own, the lowest free one; Change Order hands these numbers round. An older save has none: made
+     * on load */
+    u32 inv_order[INV_MAX];
 } Progress;
 
 extern Progress prog;
@@ -78,8 +82,11 @@ u32 equip_item(int slot);
 int equip_fits(int slot, u32 id);
 int equip_set(int slot, u32 id);
 void equip_check(void);                 /* empty the slots whose item is no longer held */
-int inv_use(u32 id);                    /* Use Item from the inventory: 1 if it did something */
-int inv_discard(u32 id, int n);         /* 0 if the item cannot be discarded (EquipParamGoods isDrop) */
+int inv_give(u32 id, int n, int wear);  /* inv_add of a picked up item with its durability spent */
+int inv_worn(int i);                    /* is entry prog.inv[i] equipped (of several alike, the first are) */
+int inv_take(int i, int n);             /* n of that entry leave the inventory; returns its wear */
+void inv_order_reset(void);             /* Reset Order: every list back to sortId order */
+void inv_reorder(const u16 *list, int from, int to);  /* Change Order: list = entries as shown; from goes to to */
 #define ESTUS_ID 200                    /* EquipParamGoods 200 Estus Flask (empty; 201 filled) */
 u32 progress_map_id(const char *area);  /* "m10_02_00_00" -> 0x0A020000 */
 unsigned progress_changes(void);        /* bumped by every change above (autosave dirty check) */
