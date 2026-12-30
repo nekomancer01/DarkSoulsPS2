@@ -1219,6 +1219,29 @@ int objects_entity_restore(int entity)
     return n;
 }
 
+void objects_restart(void)
+{
+    unsigned char on[OBJ_BLOCKS] = {0};
+    for (int i = 0; i < ninst; i++) {
+        if (inst[i].block < 0)  /* (a free slot stays "broken": nothing looks at its block) */
+            continue;
+        if (inst[i].broken) {
+            retire(&inst[i]);
+            objects_stats.broken--;
+        }
+        inst[i].broken = 0, inst[i].t = 0, inst[i].off = 0;
+    }
+    for (int i = 0; i < nainst; i++)
+        if (ainst[i].block >= 0)
+            on[ainst[i].block] = 1, ainst[i].block = -1;
+    for (int j = 0; j < MAX_ASTATIC; j++)
+        if (astatic[j].entity && astatic[j].block >= 0)
+            on[astatic[j].block] = 1;
+    for (int b = 0; b < OBJ_BLOCKS; b++)
+        if (on[b])
+            anim_add(b);
+}
+
 int objects_entity_enable(int entity, int on)
 {
     int n = 0;

@@ -24,7 +24,7 @@ You build it from your own copy of the game and play it in PCSX2. Real PS2 hardw
 | Bonfires: lighting, resting, kindling, Reverse Hollowing, levelling, reinforcing, repairs, the Bottomless Box, warping | Attuning magic |
 | Death: YOU DIED, Hollowing, respawn at the bonfire, bloodstains | The Hollow look, a full area reload on death |
 | Souls and humanity from kills, humanity items, the HUD counter | Most rings and other SpEffects |
-| DSR's Start menu: Equipment, Inventory, Status, System. DSR's loading screen | Title screen, shops |
+| DSR's title, saved games and character creation. Its Start menu: Equipment, Inventory, Status, System. Its loading screen | Shops |
 | Saving and loading on the memory card | Saving in the background |
 | Sound effects, footsteps by floor, music, boss music, ambience | Higher sample rate (8 kHz now), reverb, voices |
 | HUD, 30 fps in PCSX2. Tests fail if any spot gets slower than its recorded frame times | Testing on a real PS2 |

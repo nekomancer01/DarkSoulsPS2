@@ -5,6 +5,7 @@
  * it: the menu clears the plate's part of the depth buffer (portrait_hole; a text it draws over the plate afterwards stays
  * in front), the player's model is drawn into it with a camera of its own, its middle moved to the plate's with XYOFFSET,
  * and the plate's depth set to the nearest again, which keeps the far depth of field off it (main.c dof_regs). */
+#include <math.h>
 #include <stddef.h>
 #include "portrait.h"
 #include "render.h"
@@ -22,6 +23,10 @@
 #define EYE_H 1.0f
 #define FILL 132.0f
 #define FEET 0.92f
+/* A face to choose, DSR's picture: the shoulders as wide as the plate, the eyes' height over the feet at that of the plate */
+#define HEAD_FILL 510.0f
+#define HEAD_Y 1.55f
+#define HEAD_AT 0.52f
 /* The light, 0x80 = 1.0: EMPIRICAL, by eye against DSR's picture */
 #define AMB 0x48
 #define KEY 0x70
@@ -29,13 +34,16 @@
 #define ENV_DOWN 0x28
 #define SPEC 0x60
 
-static struct { int on; float x0, y0, x1, y1, light; } want;
+static struct { int on, head; float x0, y0, x1, y1, light, yaw; } want;
 static float idle_t;
 
 void portrait_show(float x0, float y0, float x1, float y1, float light)
 {
     want.on = 1, want.x0 = x0, want.y0 = y0, want.x1 = x1, want.y1 = y1, want.light = light;
+    want.yaw = 0, want.head = 0;
 }
+
+void portrait_view(float yaw, int head) { want.yaw = yaw, want.head = head; }
 
 void portrait_hole(void)
 {
@@ -48,7 +56,8 @@ int portrait_on(void) { return want.on; }
 void portrait_draw(GSGLOBAL *gs, const Player *p, float dt)
 {
     const int x0 = (int)R_HX(want.x0), x1 = (int)R_HX(want.x1), y0 = (int)want.y0, y1 = (int)want.y1;
-    const int cx = (x0 + x1) / 2, cy = (int)(y0 + (y1 - y0) * FEET - EYE_H * FILL);
+    const float fill = want.head ? HEAD_FILL : FILL, eye_h = want.head ? HEAD_Y : EYE_H;
+    const int cx = (x0 + x1) / 2, cy = (int)(want.head ? y0 + (y1 - y0) * HEAD_AT : y0 + (y1 - y0) * FEET - EYE_H * FILL);
     want.on = 0, idle_t += dt;
     u64 r[2 * 12];
     int n = 0;
@@ -66,11 +75,12 @@ void portrait_draw(GSGLOBAL *gs, const Player *p, float dt)
     vu1_gs_regs(n, r);
 
     /* the figure at the origin faces +z; the camera looks back at it, its right on the figure's left */
-    const V3 eye[4] = {v3(0, EYE_H, VIEW_D), v3(-1, 0, 0), v3(0, 1, 0), v3(0, 0, -1)};
-    const float fy = FILL * VIEW_D;
+    const float sn = sinf(want.yaw), cs = cosf(want.yaw);  /* turned: the camera and the light go round it */
+    const V3 eye[4] = {v3(sn * VIEW_D, eye_h, cs * VIEW_D), v3(-cs, 0, sn), v3(0, 1, 0), v3(-sn, 0, -cs)};
+    const float fy = fill * VIEW_D;
     r_camera_override(eye, fy * (R_SCREEN_W / (float)R_SCREEN_H) * 0.75f, fy);
     const float l = want.light, a = AMB * l, k = KEY * l, u = ENV_UP * l, d = ENV_DOWN * l, s = SPEC * l;
-    const MdlLight light = {{a, a, a}, {k, k, k}, {-0.35f, 0.5f, 0.79f}, {u, u, u}, {d, d, d}, {s, s, s}};
+    const MdlLight light = {{a, a, a}, {k, k, k}, {-0.35f * cs + 0.79f * sn, 0.5f, 0.35f * sn + 0.79f * cs}, {u, u, u}, {d, d, d}, {s, s, s}};
     mdl_light_fixed(&light);
     vu1_skin_fog_off(1);
     player_draw_standing(p, idle_t);

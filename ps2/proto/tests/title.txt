@@ -1,0 +1,350 @@
+# The title, character creation, Quit Game and the saved games against what DSR does (notes/MENUS.md, "The title").
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/title.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+option save host titletest
+wait 2
+wipe
+title open
+wait 0.5
+title at press
+shot press
+wait 6
+shot logo
+pad cross
+wait 0.3
+title at offline
+shot offline
+pad cross
+wait 0.3
+# no saved game: neither Continue nor Load Game; no wrap
+title at list 0
+title row New Game
+shot list_new
+pad up
+wait 0.2
+title row New Game
+pad down
+wait 0.2
+pad down
+wait 0.2
+pad down
+wait 0.2
+pad down
+wait 0.2
+title row Quit Game
+pad up
+wait 0.2
+pad up
+wait 0.2
+pad up
+wait 0.2
+pad cross
+wait 1.5
+title at make 0
+title says pcName -
+title says pcFeature -
+title says pcLevel 4
+title says lineHelp Enter name
+shot make_empty
+# the cursor's ways
+pad up
+wait 0.2
+title at make 4
+pad left
+wait 0.2
+title at make 8
+pad up
+wait 0.2
+title at make 7
+pad down
+wait 0.2
+title at make 9
+pad cross
+wait 0.2
+title at make 9
+pad left
+wait 0.2
+title at make 4
+pad down
+wait 0.2
+title at make 0
+pad cross
+wait 0.2
+title at name
+shot name
+pad cross
+wait 0.2
+title at keys
+pad right
+wait 0.2
+pad cross
+wait 0.2
+title says pcName b
+shot keys
+title name Solaire
+pad start
+wait 0.2
+title at make 1
+title says pcName Solaire
+# a list shows its row at once, Circle puts back what was there
+pad cross
+wait 0.2
+title at choice 0
+title says pcGender Male
+pad down
+wait 0.2
+title says pcGender Female
+shot sex
+pad circle
+wait 0.2
+title at make 1
+title says pcGender -
+pad cross
+wait 0.2
+pad cross
+wait 0.2
+title at make 2
+pad cross
+wait 0.2
+pad down
+wait 0.5
+title says pcFeature Knight
+title says pcLevel 5
+shot class
+pad cross
+wait 0.2
+title at make 3
+pad cross
+wait 0.2
+pad down
+wait 0.2
+pad cross
+wait 0.2
+title at make 4
+pad cross
+wait 0.2
+pad cross
+wait 0.2
+title at make 5
+wait 0.5
+pad cross
+wait 0.5
+shot face
+pad cross
+wait 0.2
+title at make 6
+pad cross
+wait 0.2
+pad cross
+wait 0.2
+title at make 7
+pad cross
+wait 0.2
+pad cross
+wait 0.2
+title at make 9
+wait 0.5
+shot made
+pad right
+wait 0.2
+title at make 8
+pad cross
+wait 0.5
+title at face 0
+shot custom
+pad down
+wait 0.2
+pad cross
+wait 0.2
+pad up
+wait 0.2
+pad up
+wait 0.2
+title at face 9
+pad right
+wait 0.2
+title at face 8
+pad right
+wait 0.2
+title at face 9
+shot custom_moved
+pad cross
+wait 0.2
+title at parts 0
+shot parts
+pad cross
+wait 0.2
+title at sliders 0
+pad right
+wait 0.2
+shot part_tone
+pad right
+wait 0.2
+pad up
+wait 0.2
+title at sliders 7
+pad right
+wait 0.2
+shot part_balance
+pad circle
+wait 0.2
+pad up
+wait 0.2
+title at parts 8
+pad cross
+wait 0.2
+shot part_hair
+pad circle
+wait 0.2
+pad circle
+wait 0.2
+title at face 9
+pad circle
+wait 0.5
+title at make 8
+title says pcGender Male
+pad circle
+wait 0.2
+title at cancel
+title ok 1
+shot cancel
+pad circle
+wait 0.2
+pad left
+wait 0.2
+title at make 9
+pad cross
+wait 0.2
+title at accept
+title ok 1
+shot accept
+pad left
+wait 0.2
+title ok 0
+pad cross
+wait 4
+title at off
+title says pcName Solaire
+title says pcLevel 5
+shot world
+# Status' second page, then Quit Game
+pad start
+wait 0.5
+pad right
+wait 0.2
+pad right
+wait 0.2
+pad cross
+wait 0.7
+pad triangle
+wait 0.7
+menu at status
+shot status
+pad circle
+wait 0.5
+pad right
+wait 0.2
+pad cross
+wait 0.7
+menu at system
+pad down
+wait 0.2
+pad cross
+wait 0.3
+menu at quit
+pad left
+wait 0.2
+pad cross
+wait 1
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title at list 0
+title row Continue
+title used 0 Solaire
+title used 1 -
+shot list
+pad down
+wait 0.2
+pad down
+wait 0.2
+pad down
+wait 0.2
+title row System
+shot list_down
+pad up
+wait 0.2
+pad up
+wait 0.2
+title row Load Game
+pad cross
+wait 1
+title at data 0
+shot data
+pad triangle
+wait 1.5
+title at page
+shot page
+pad triangle
+wait 0.5
+title at data 0
+pad down
+wait 0.2
+pad cross
+wait 0.2
+title at data 1
+pad up
+wait 0.2
+pad cross
+wait 4
+title at off
+title says pcName Solaire
+shot loaded
+# a second game beside it, then the first deleted
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+pad down
+wait 0.2
+pad down
+wait 0.2
+title row New Game
+pad cross
+wait 1
+title at make 0
+title says pcName -
+pad circle
+wait 0.2
+pad left
+wait 0.2
+pad cross
+wait 0.5
+title at list 0
+pad down
+wait 0.2
+pad cross
+wait 1
+title at data 0
+pad square
+wait 0.2
+title at delete
+title ok 1
+shot delete
+pad left
+wait 0.2
+pad cross
+wait 0.3
+title at data 0
+title used 0 -
+pad circle
+wait 0.5
+title row New Game
+end

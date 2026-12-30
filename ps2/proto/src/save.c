@@ -17,6 +17,7 @@
 #include "pack.h"
 #include "progress.h"
 #include "ticks.h"
+#include "world.h"
 
 #define SAVE_MAGIC 0x53525344u  /* 'DSRS' */
 #define HDR 32
@@ -25,6 +26,8 @@
 
 static u8 buf[SAVE_BUF] __attribute__((aligned(64)));
 static int device = -1, mc_loaded, mc_lib, loaded, request;
+static int game, half = 1;  /* the game in use, which of its two files is written next */
+static int kept;        /* it is in them */
 static char host_name[32] = "dsrsave";
 static u32 seq;
 static const char *area;
@@ -43,6 +46,7 @@ static u32 crc32(const u8 *p, int n)
     return ~c;
 }
 
+#define FILE_OF(k, h) (2 * (k) + (h))
 static void slot_path(char *out, int n, int slot)
 {
     if (device == SAVE_MC)
@@ -244,28 +248,28 @@ static int read_slot(int slot)
     return h[2];
 }
 
-int save_load(void)
+/* The newer valid file of game k into buf: its number, -1 none */
+static int read_game(int k)
 {
-    if (device <= SAVE_OFF)
-        return 0;
     u32 best = 0;
     int best_slot = -1;
-    for (int s = 0; s < 2; s++)
+    for (int s = FILE_OF(k, 0); s <= FILE_OF(k, 1) && device > SAVE_OFF; s++)
         if (read_slot(s)) {
             u32 q;
             memcpy(&q, buf + 16, 4);
             if (best_slot < 0 || q > best)
                 best = q, best_slot = s;
         }
-    if (best_slot < 0)
-        return 0;
-    int n = read_slot(best_slot);
-    if (!n)  /* (buf holds the other slot when the second read of this one failed) */
-        return 0;
+    return best_slot >= 0 && read_slot(best_slot) ? best_slot : -1;  /* (buf may hold the other one) */
+}
+
+/* buf's Progress into prog. Older / newer layouts: fields present in both are kept, the rest stay at their new-game
+ * values */
+static void take_progress(void)
+{
     u32 h[8];
     memcpy(h, buf, HDR);
-    /* older / newer Progress layouts: fields present in both are kept, the rest stay at their new-game values */
-    progress_new_game();
+    progress_new_game(0, 0);
     memcpy(&prog, buf + HDR, h[5] < sizeof prog ? h[5] : sizeof prog);
     if (prog.inv_count < 0 || prog.inv_count > INV_MAX)
         prog.inv_count = 0;
@@ -273,16 +277,106 @@ int save_load(void)
         prog.box_count = 0;
     if (h[5] < offsetof(Progress, inv_order) + sizeof prog.inv_order)
         inv_order_reset();  /* (from before the lists had an order of their own) */
+    prog.name[CHR_NAME] = 0;
+}
+
+int save_look(int k)
+{
+    if (read_game(k) < 0)
+        return 0;
+    take_progress();
+    return 1;
+}
+
+int save_enter(int k)
+{
+    const int slot = read_game(k);
+    if (slot < 0)
+        return 0;
+    u32 h[8];
+    memcpy(h, buf, HDR);
+    game = k, half = !(slot & 1), kept = 1, request = 0;
+    take_progress();
     if (flags_load(buf + HDR + h[5], h[6]) < 0)
         printf("save: flag pages invalid\n");
-    seq = h[4];
-    seen_flags = flags_changes(), seen_prog = progress_changes();
+    if (h[4] > seq)
+        seq = h[4];
+    seen_flags = flags_changes(), seen_prog = progress_changes(), loaded = 1;
     char path[64];
-    slot_path(path, sizeof path, best_slot);
-    printf("save: loaded %s (%d B, seq %u, v%u): souls %d, level %d, %d items, %d flag pages\n", path, n,
+    slot_path(path, sizeof path, slot);
+    printf("save: loaded %s (%d B, seq %u, v%u): souls %d, level %d, %d items, %d flag pages\n", path, (int)h[2],
            (unsigned)seq, (unsigned)(h[1] & 0xFFFF), (int)prog.souls, (int)prog.level, (int)prog.inv_count,
            flags_pages_used());
     return 1;
+}
+
+int save_load(void) { return save_enter(game); }
+
+/* the game with the highest sequence into use; the headers alone, so ten games cost no more than a few reads */
+static void last_played(void)
+{
+    u32 best = 0;
+    game = 0;
+    for (int s = 0; s < 2 * SAVE_GAMES && device > SAVE_OFF; s++) {
+        char path[64];
+        u32 h[8] = {0};
+        slot_path(path, sizeof path, s);
+        pack_async_wait();
+        const int fd = fioOpen(path, FIO_O_RDONLY);
+        if (fd < 0)
+            continue;
+        const int n = fioRead(fd, buf, HDR);
+        fioClose(fd);
+        memcpy(h, buf, HDR);
+        if (n == HDR && h[0] == SAVE_MAGIC && h[4] > best)
+            best = h[4], game = s / 2;
+    }
+    seq = best;
+}
+
+void save_info(int k, SaveInfo *out)
+{
+    memset(out, 0, sizeof *out);
+    for (int s = FILE_OF(k, 0); s <= FILE_OF(k, 1) && device > SAVE_OFF; s++) {
+        u32 h[8];
+        if (!read_slot(s))
+            continue;
+        memcpy(h, buf, HDR);
+        if (out->used && h[4] < out->seq)
+            continue;
+        const Progress *p = (const Progress *)(buf + HDR);
+        *out = (SaveInfo){.used = 1, .level = p->level, .play_time = p->play_time, .seq = h[4]};
+        if (h[5] >= offsetof(Progress, face))  /* (else from before a game had a name) */
+            snprintf(out->name, sizeof out->name, "%.*s", CHR_NAME, p->name), out->place = p->place;
+    }
+}
+
+void save_use(int k)
+{
+    mc_flush();
+    game = k, half = 1, request = 0, kept = 0;
+}
+
+int save_game(void) { return game; }
+int save_off(void) { return device <= SAVE_OFF; }
+int save_kept(void) { return kept; }
+
+/* a zeroed header reads as no save (no fioRemove, see open_write) */
+void save_delete(int k)
+{
+    mc_flush();
+    for (int s = FILE_OF(k, 0); s <= FILE_OF(k, 1) && device > SAVE_OFF; s++) {
+        char path[64];
+        slot_path(path, sizeof path, s);
+        pack_async_wait();
+        const int fd = fioOpen(path, FIO_O_WRONLY);  /* (not made when it is not there) */
+        if (fd >= 0) {
+            memset(buf, 0, HDR);
+            fioWrite(fd, buf, HDR);
+            fioClose(fd);
+        }
+    }
+    kept = k == game ? 0 : kept;
 }
 
 int save_boot(int argc, char **argv, const char *boot_area)
@@ -305,7 +399,8 @@ int save_boot(int argc, char **argv, const char *boot_area)
         device = SAVE_OFF;
     }
     flags_init();
-    progress_new_game();
+    progress_new_game(0, 0);
+    last_played();
     loaded = save_load();
 #if START_ALL_WEAPONS
     if (loaded)  /* (a save from before: its inventory gets the test loadout too) */
@@ -338,6 +433,8 @@ static int snapshot(const Player *pl)
 {
     if (pl) {
         prog.map_id = progress_map_id(area);
+        const u32 m = progress_map_id(world_current() >= 0 ? world_map(world_current()) : area);
+        prog.place = (m >> 24) * 100 + (m >> 16 & 0xFF) * 10;  /* the map's own name (TECH_DEBT menu-12) */
         prog.pos[0] = pl->pos.x, prog.pos[1] = pl->pos.y, prog.pos[2] = pl->pos.z, prog.yaw = pl->yaw;
         prog.hp = pl->hp, prog.deaths = pl->deaths;
     }
@@ -367,7 +464,7 @@ static void w_open(int file, int n)
     static const char *const icon[2] = {"/DSRPS2/icon.sys", "/DSRPS2/icon.ico"};
     w_file = file, w_n = n;
     if (file == F_SAVE)
-        snprintf(w_path, sizeof w_path, "/DSRPS2/SAVE%u.BIN", (unsigned)(seq & 1));
+        snprintf(w_path, sizeof w_path, "/DSRPS2/SAVE%d.BIN", FILE_OF(game, half));
     else
         snprintf(w_path, sizeof w_path, "%s", icon[file - F_ICON_SYS]);
     mcOpen(0, 0, w_path, FIO_O_WRONLY | FIO_O_CREAT);  /* no O_TRUNC: a longer old file keeps its tail (open_write) */
@@ -421,7 +518,7 @@ static void w_step(int r)
             w_state = W_IDLE;
             return;
         }
-        seen_flags = w_flags, seen_prog = w_prog, w_result = 0;
+        seen_flags = w_flags, seen_prog = w_prog, w_result = 0, half ^= 1, kept = 1;
         printf("save: wrote mc0:%s %d B (seq %u, %d flag pages) in %u ms over %u frames\n", w_path, w_n,
                (unsigned)seq, flags_pages_used(), ms, w_frames);
         if (mc_icon_ok > 0) {
@@ -501,7 +598,7 @@ int save_write(const Player *pl)
     if (n < 0)
         return -1;
     char path[64];
-    slot_path(path, sizeof path, seq & 1);
+    slot_path(path, sizeof path, FILE_OF(game, half));
     pack_async_wait();
     int fd = open_write(path);
     int w = fd >= 0 ? fioWrite(fd, buf, n) : -1;
@@ -513,7 +610,7 @@ int save_write(const Player *pl)
         seq--;
         return -1;
     }
-    seen_flags = flags_changes(), seen_prog = progress_changes();
+    seen_flags = flags_changes(), seen_prog = progress_changes(), half ^= 1, kept = 1;
     since = 0;
     printf("save: wrote %s %d B (seq %u, %d flag pages) in %u ms\n", path, n, (unsigned)seq, flags_pages_used(), ms);
     return 0;
@@ -627,19 +724,9 @@ int save_test_cmd(const char *line, const Player *pl)
     else if (!strcmp(w, "load"))
         return save_load() ? 0 : (printf("TEST error load: no valid save\n"), -1);
     else if (!strcmp(w, "wipe")) {
-        mc_flush();
-        for (int s = 0; s < 2 && device > SAVE_OFF; s++) {
-            char path[64];
-            slot_path(path, sizeof path, s);
-            pack_async_wait();
-            int fd = open_write(path);  /* a zeroed header reads as no save (no fioRemove, see open_write) */
-            if (fd >= 0) {
-                memset(buf, 0, HDR);
-                fioWrite(fd, buf, HDR);
-                fioClose(fd);
-            }
-        }
-        seq = 0;
+        for (int k = 0; k < SAVE_GAMES; k++)
+            save_delete(k);
+        seq = 0, game = 0, half = 1, kept = 0;
     } else if (!strcmp(w, "check") && sscanf(r, " %15s%n", what, &k) == 1) {
         r += k;
         if (!strcmp(what, "flag") && sscanf(r, "%lu %lu", &a, &b) == 2) {

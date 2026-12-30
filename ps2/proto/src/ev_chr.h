@@ -39,6 +39,7 @@ typedef struct EvChr {
 
 /* Record of an entity (create: make one if missing; NULL when the table is full or entity <= 0) */
 EvChr *ev_chr_get(int entity, int create);
+void ev_chr_restart(void);  /* no event has touched anyone yet (event_restart) */
 /* Event ops: 1 = handled, 0 = not for a character the port has (event.c logs it as a stub) */
 int ev_chr_enable(int entity, int on, int bit);
 int ev_chr_kill(int entity, int award);  /* award: the kill gives souls / humanity points */

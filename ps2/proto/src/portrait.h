@@ -9,6 +9,8 @@
 /* menu.c, in every frame that shows it: the plate's box on the 640x448 screen; light: 1, less while an explanation
  * darkens the screen */
 void portrait_show(float x0, float y0, float x1, float y1, float light);
+/* of the figure asked for in this frame: turned by yaw, or its head and shoulders alone (character creation) */
+void portrait_view(float yaw, int head);
 void portrait_hole(void);  /* where the figure goes, once the plate is drawn: what is drawn after this stays in front of it */
 int portrait_on(void);  /* asked for in this frame */
 /* in an open segment of the characters' buffer, after the menus (frame.c phase_present) */

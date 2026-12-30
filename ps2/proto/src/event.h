@@ -42,6 +42,10 @@ int event_push_player(float pos[3], float r, float h);
 /* Bonfire rest (src/ev_misc.c bonfires, A4 later): the temporary flags of every area are cleared, Restart-on-rest
  * events start over, End-on-rest ones stop */
 void event_rest(void);
+/* Another game goes on in the loaded maps (bonfire.c game_enter; its flags are in): their events, characters, objects and
+ * treasures as if the maps had just been loaded; the next event_update runs what that starts, all at once. Before
+ * enemy_respawn, which places what ev_chr knows of */
+void event_restart(Player *pl);
 /* Position and yaw of an MSB entity of a loaded map (part, region, spawn point); 0 if none has that id */
 int event_entity(s32 id, float pos[3], float *yaw);
 /* Test scripts ("ev <cmd>", testscript.c): flag ID 0|1, obj destroy|restore|enable|disable ID (breakables),

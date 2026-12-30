@@ -2,7 +2,7 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef PROGRESS_DATA_H
 #define PROGRESS_DATA_H
-#define PROGRESS_LAYOUT 0xb127d65cu
+#define PROGRESS_LAYOUT 0xac8864a2u
 
 #include <stddef.h>
 
@@ -12,6 +12,66 @@ typedef struct {
     int count;
 } StartItem;
 _Static_assert(sizeof(StartItem) == 8 && offsetof(StartItem, id) == 0 && offsetof(StartItem, count) == 4, "StartItem layout differs from tools/gamedata.py");
+
+/* CharaInitParam row of a class: stats VIT ATT END STR DEX RES INT FAI, equip and ammo (how many of equip[4..7]) in progress.h EQ_* order */
+typedef struct {
+    int souls;
+    int level;
+    int humanity;
+    unsigned char stats[8];
+    int equip[14];
+    int ammo[4];
+    const StartItem *items;
+    int nitems;
+} StartClass;
+_Static_assert(sizeof(StartClass) == 100 && offsetof(StartClass, souls) == 0 && offsetof(StartClass, level) == 4 && offsetof(StartClass, humanity) == 8 && offsetof(StartClass, stats) == 12 && offsetof(StartClass, equip) == 20 && offsetof(StartClass, ammo) == 76 && offsetof(StartClass, items) == 92 && offsetof(StartClass, nitems) == 96, "StartClass layout differs from tools/gamedata.py");
+
+/* A gift: item id (progress.h ITEM_*), how many; 0 none */
+typedef struct {
+    int id;
+    int count;
+} StartGift;
+_Static_assert(sizeof(StartGift) == 8 && offsetof(StartGift, id) == 0 && offsetof(StartGift, count) == 4, "StartGift layout differs from tools/gamedata.py");
+
+/* A row of a creation list, and the sheet's text on it */
+typedef struct {
+    const char *name;
+    const char *text;
+} LookRow;
+_Static_assert(sizeof(LookRow) == 8 && offsetof(LookRow, name) == 0 && offsetof(LookRow, text) == 4, "LookRow layout differs from tools/gamedata.py");
+
+/* One list of the creation screen (progress.h LK_*) */
+typedef struct {
+    const LookRow *rows;
+    int n;
+} LookList;
+_Static_assert(sizeof(LookList) == 8 && offsetof(LookList, rows) == 0 && offsetof(LookList, n) == 4, "LookList layout differs from tools/gamedata.py");
+
+/* A slider of Customize's pages: its ends, and where it stands on an unedited face, of 50 */
+typedef struct {
+    const char *name;
+    const char *low;
+    const char *high;
+    int start;
+} FaceSlider;
+_Static_assert(sizeof(FaceSlider) == 16 && offsetof(FaceSlider, name) == 0 && offsetof(FaceSlider, low) == 4 && offsetof(FaceSlider, high) == 8 && offsetof(FaceSlider, start) == 12, "FaceSlider layout differs from tools/gamedata.py");
+
+/* A page of sliders, one of its part's; help: the part's line */
+typedef struct {
+    const char *part;
+    const char *name;
+    const char *help;
+    const FaceSlider *rows;
+    int n;
+} FacePage;
+_Static_assert(sizeof(FacePage) == 20 && offsetof(FacePage, part) == 0 && offsetof(FacePage, name) == 4 && offsetof(FacePage, help) == 8 && offsetof(FacePage, rows) == 12 && offsetof(FacePage, n) == 16, "FacePage layout differs from tools/gamedata.py");
+
+/* Place_name_: AABBn, the map's number and one of its places */
+typedef struct {
+    int id;
+    const char *name;
+} PlaceName;
+_Static_assert(sizeof(PlaceName) == 8 && offsetof(PlaceName, id) == 0 && offsetof(PlaceName, name) == 4, "PlaceName layout differs from tools/gamedata.py");
 
 /* GameAreaParam humanity row of a zone: humanityPointCountFlagIdTop, the two end flags, humanityDropPoint1..10 (u16 stored as s16: 65535 = -1 none) */
 typedef struct {
@@ -39,16 +99,18 @@ typedef struct {
 } SpawnPos;
 _Static_assert(sizeof(SpawnPos) == 24 && offsetof(SpawnPos, entity) == 0 && offsetof(SpawnPos, map) == 4 && offsetof(SpawnPos, pos) == 8 && offsetof(SpawnPos, yaw) == 20, "SpawnPos layout differs from tools/gamedata.py");
 
-/* CharaInitParam row of the starting class; humanity-from-kills zones */
+/* Character creation's classes and gifts; humanity-from-kills zones; warps; spawn points */
 typedef struct {
-    int start_class;
-    int start_souls;
-    int start_level;
-    int start_humanity;
-    unsigned char start_stats[8];
-    int start_equip[14];
-    const StartItem *start_items;
-    int nitems;
+    const StartClass *classes;
+    int nclasses;
+    const StartGift *gifts;
+    int ngifts;
+    const LookList *looks;
+    int nlooks;
+    const PlaceName *places;
+    int nplaces;
+    const FacePage *faces;
+    int nfaces;
     const HumanityZone *zones;
     int nzones;
     const WarpPoint *warps;
@@ -56,17 +118,18 @@ typedef struct {
     const SpawnPos *spawns;
     int nspawns;
 } ProgressData;
-_Static_assert(sizeof(ProgressData) == 112 && offsetof(ProgressData, start_class) == 0 && offsetof(ProgressData, start_souls) == 4 && offsetof(ProgressData, start_level) == 8 && offsetof(ProgressData, start_humanity) == 12 && offsetof(ProgressData, start_stats) == 16 && offsetof(ProgressData, start_equip) == 24 && offsetof(ProgressData, start_items) == 80 && offsetof(ProgressData, nitems) == 84 && offsetof(ProgressData, zones) == 88 && offsetof(ProgressData, nzones) == 92 && offsetof(ProgressData, warps) == 96 && offsetof(ProgressData, nwarps) == 100 && offsetof(ProgressData, spawns) == 104 && offsetof(ProgressData, nspawns) == 108, "ProgressData layout differs from tools/gamedata.py");
+_Static_assert(sizeof(ProgressData) == 64 && offsetof(ProgressData, classes) == 0 && offsetof(ProgressData, nclasses) == 4 && offsetof(ProgressData, gifts) == 8 && offsetof(ProgressData, ngifts) == 12 && offsetof(ProgressData, looks) == 16 && offsetof(ProgressData, nlooks) == 20 && offsetof(ProgressData, places) == 24 && offsetof(ProgressData, nplaces) == 28 && offsetof(ProgressData, faces) == 32 && offsetof(ProgressData, nfaces) == 36 && offsetof(ProgressData, zones) == 40 && offsetof(ProgressData, nzones) == 44 && offsetof(ProgressData, warps) == 48 && offsetof(ProgressData, nwarps) == 52 && offsetof(ProgressData, spawns) == 56 && offsetof(ProgressData, nspawns) == 60, "ProgressData layout differs from tools/gamedata.py");
 
 extern const ProgressData *progress_data;  /* NULL until gamedata_init() */
-#define START_CLASS (progress_data->start_class)
-#define START_SOULS (progress_data->start_souls)
-#define START_LEVEL (progress_data->start_level)
-#define START_HUMANITY (progress_data->start_humanity)
-#define start_stats (progress_data->start_stats)  /* VIT ATT END STR DEX RES INT FAI */
-#define start_equip (progress_data->start_equip)  /* progress.h EQ_* slot order */
-#define START_ITEMS (progress_data->nitems)
-#define start_items (progress_data->start_items)
+#define START_CLASSES (progress_data->nclasses)
+#define start_classes (progress_data->classes)  /* in character creation's order: 0 the Warrior */
+#define START_GIFTS (progress_data->ngifts)
+#define start_gifts (progress_data->gifts)  /* 0 none */
+#define look_lists (progress_data->looks)  /* progress.h LK_* */
+#define FACE_PAGES (progress_data->nfaces)
+#define face_pages (progress_data->faces)
+#define PLACES (progress_data->nplaces)
+#define places (progress_data->places)
 #define HUM_ZONES (progress_data->nzones)
 #define hum_zones (progress_data->zones)
 #define WARP_POINTS (progress_data->nwarps)

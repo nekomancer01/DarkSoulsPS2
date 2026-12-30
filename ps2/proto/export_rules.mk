@@ -26,7 +26,7 @@ $(G)/combat.gd: $(TS)/export_combat.py.sum $(TS)/havok_ragdoll.py.sum $(TS)/weap
 	python3 -I ../../tools/stepcache.py $(BUILD) 'combat values' $(G)/combat.gd :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_combat.py "$(GAME)" $(G)/combat.gd
 
 # progress values (shared): tools/export_progress.py
-$(G)/progress.gd: $(TS)/export_progress.py.sum $(TS)/gamedata.py.sum $(TS)/params.py.sum $(TS)/souls.py.sum
+$(G)/progress.gd: $(TS)/export_progress.py.sum $(TS)/export_items.py.sum $(TS)/resample.py.sum $(TS)/chunkfile.py.sum $(TS)/gamedata.py.sum $(TS)/params.py.sum $(TS)/souls.py.sum
 	@mkdir -p $(@D)
 	python3 -I ../../tools/stepcache.py $(BUILD) 'progress values' $(G)/progress.gd :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_progress.py "$(GAME)" $(G)/progress.gd
 

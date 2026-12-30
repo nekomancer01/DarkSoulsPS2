@@ -30,13 +30,36 @@ void progress_test_loadout(void)
 }
 #endif
 
-void progress_new_game(void)
+/* look_lists: sex, class, gift, physique, face m / f, hair m / f, colour */
+int look_list(const u8 *look, int k)
 {
+    const int f = look[LK_SEX] == 2;
+    return k < LK_FACE ? k : k == LK_FACE ? LK_FACE + f : k == LK_HAIR ? LK_FACE + 2 + f : LK_FACE + 4;
+}
+
+const char *look_name(const u8 *look, int k)
+{
+    const LookList *l = &look_lists[look_list(look, k)];
+    return look[k] && look[k] <= l->n ? l->rows[look[k] - 1].name : "";
+}
+
+const char *place_name(int id)
+{
+    for (int i = 0; i < PLACES; i++)
+        if (places[i].id == id)
+            return places[i].name;
+    return "";
+}
+
+void progress_new_game(int cls, int gift)
+{
+    const StartClass *c = &start_classes[cls < START_CLASSES ? cls : 0];
+    const StartGift *g = &start_gifts[gift < START_GIFTS ? gift : 0];
     memset(&prog, 0, sizeof prog);
-    prog.souls = START_SOULS;
-    prog.humanity = START_HUMANITY;
-    prog.level = START_LEVEL;
-    memcpy(prog.stats, start_stats, sizeof prog.stats);
+    prog.souls = c->souls;
+    prog.humanity = c->humanity;
+    prog.level = c->level;
+    memcpy(prog.stats, c->stats, sizeof prog.stats);
     prog.estus = prog.estus_max = START_ESTUS;
     /* what a new character knows, all of it on the bar (live DSR 2026-12-29): Point forward, up and down, Beckon, Wave,
      * Bow, Joy */
@@ -46,15 +69,21 @@ void progress_new_game(void)
     prog.chr_type = CHR_HOLLOW;  /* ASSUMED (TECH_DEBT a4-6): a new DS1 character is Hollow until it reverses it */
     for (int i = 0; i < EQ_SLOTS; i++)
         prog.equip[i] = -1;
-    for (int i = 0; i < (int)(sizeof start_equip / sizeof start_equip[0]) && i < EQ_SLOTS; i++)
-        prog.equip[i] = start_equip[i];
+    for (int i = 0; i < (int)(sizeof c->equip / sizeof c->equip[0]); i++)
+        prog.equip[i] = c->equip[i];
     for (int i = 0; i < EQ_QUICK1; i++)  /* equipped items are in the inventory too */
         if (prog.equip[i] >= 0)
-            inv_add((i < EQ_HELM ? ITEM_WEAPON : i < EQ_RING1 ? ITEM_PROTECTOR : ITEM_ACCESSORY) | prog.equip[i], 1);
+            inv_add((i < EQ_HELM ? ITEM_WEAPON : i < EQ_RING1 ? ITEM_PROTECTOR : ITEM_ACCESSORY) | prog.equip[i],
+                    i >= EQ_ARROW && i <= EQ_BOLT2 ? c->ammo[i - EQ_ARROW] : 1);
     inv_add(ITEM_GOODS | ESTUS_ID, 1);
     prog.equip[EQ_QUICK1] = ESTUS_ID;
-    for (int i = 0; i < START_ITEMS; i++)
-        inv_add(ITEM_GOODS | start_items[i].id, start_items[i].count);
+    for (int i = 0; i < c->nitems; i++)
+        inv_add(ITEM_GOODS | c->items[i].id, c->items[i].count);
+    if (g->id)
+        inv_add(g->id, g->count);
+    /* a game begun without character creation (tests): what it stands on when DSR shows a Warrior (live DSR) */
+    memcpy(prog.look, (const u8[LK_N]){1, 1, 1, 1, 1, 2, 3}, sizeof prog.look);
+    prog.look[LK_CLASS] = 1 + cls, prog.look[LK_GIFT] = 1 + gift;
 #if START_ALL_WEAPONS
     progress_test_loadout();
 #endif

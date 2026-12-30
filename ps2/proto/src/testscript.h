@@ -10,6 +10,7 @@
  *                           ended or has no commands (off otherwise; "nodemo" is still accepted, a no-op) / a spawn
  *                           without collision floor skips to the next spawn / the player's HP stays full (enemies
  *                           on, for routes the walker cannot fight; combat.c)
+ *   option title            boot into the title as without a script (with "option save": warmstate.py boots it cold)
  *   option set NAME VALUE   a runtime switch (src/cvar.h) for this run; an unknown name fails the run
  *   spawn x y z [yaw]       teleport the player onto the collision floor under (x, y, z) (y + 3 .. y - 10 m)
  *   cam yaw pitch           camera yaw / pitch in rad (absolute), held until "cam off"; "cam off" = pad/script stick
@@ -59,6 +60,7 @@
 #define TEST_HUD 2
 #define TEST_HOLES 4
 #define TEST_DEMO 8  /* "option demo": idle demo walk on (off by default) */
+#define TEST_TITLE 32  /* "option title" */
 #define TEST_OBJ_AFTER_FX 16  /* "option objafterfx": the objects' segment after the effects (frame.c; Polaris 2.6: the
                                * character programs reload after vu1fx went over them, tests/fx_order.txt) */
 

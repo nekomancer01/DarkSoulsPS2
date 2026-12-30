@@ -829,6 +829,8 @@ static int ent_on(int entity)
     return 1;  /* on unless an event switched it off */
 }
 
+void snd_entity_reset(void) { nents = 0; }
+
 int snd_entity(int entity, int state)
 {
     if (!on)

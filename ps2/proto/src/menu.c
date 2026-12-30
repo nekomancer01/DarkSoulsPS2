@@ -16,6 +16,7 @@
 #include "menu_i.h"
 #include "menuhelp.h"
 #include "portrait.h"
+#include "front.h"
 #include "gesture.h"
 #include "hud.h"
 #include "items.h"
@@ -276,13 +277,6 @@ const char *menu_tag_text(int node, const char *tag, void *ctx)
         default: return HUD_S_TRIANGLE ":Toggle Display " HUD_S_CIRCLE ":Close SELECT:Explanation";  /* M_STATUS */
         }
     }
-    /* what character creation chose: none here yet, so what DSR's Warrior starts with (TECH_DEBT menu-5) */
-    static const struct { const char *tag, *text; } made[] = {
-        {"pcName", ""}, {"pcOath", "None"}, {"pcGender", "Male"}, {"pcFeature", "Warrior"}, {"pcGift", "None"}, {"pcAppearance", "Average"},
-        {"pcFaceType", "Commoner"}, {"pcHairType", "Receding"}, {"pcHairEyeColor", "Light Brown"}};
-    for (unsigned k = 0; k < sizeof made / sizeof made[0]; k++)
-        if (!strcmp(tag, made[k].tag))
-            return made[k].text;
     if (!strcmp(tag, "wpAtkType"))
         return itempage_attack_type();
     return menu_value(tag, NULL, player);  /* (NULL: equipMagicInfo* ... come with attunement) */
@@ -587,10 +581,11 @@ static void menu_input(u16 hit)
         if (back) mode = M_SYSTEM;
         if (ok) {
             mode = M_SYSTEM;
-            if (!confirm_sel) {  /* Quit Game: DSR saves and returns to the title (no title screen yet: menu-5) */
-                save_write(player);
+            if (!confirm_sel) {  /* Quit Game: DSR saves and returns to the title */
+                const int saved = save_write(player) == 0;
                 menu_loaded();
                 set_mode(M_CLOSED);
+                front_open(saved);
             }
         }
         break;
@@ -789,6 +784,24 @@ static void draw_inventory(void)
         menu_box(popup_sel == OPT_DROP ? "Drop item" : "Reset item order?", 0, confirm_sel);
 }
 
+void menu_worn(int list, int draw)
+{
+    char nm[20];
+    for (int k = 0; k < 12 && !draw; k++) {  /* the list's attunement slots do not show (live DSR) */
+        snprintf(nm, sizeof nm, "icon_frame0_%d", k);
+        drb_show(drb_child(list, nm), 0);
+        snprintf(nm, sizeof nm, "icon_plate_0_%d", k);
+        drb_show(drb_child(list, nm), 0);
+    }
+    for (int i = 0; i < EQ_N; i++) {
+        const int b = drb_child(list, EQ_CELLS[i].button);
+        if (draw)
+            menu_item_button(b, equip_entry(EQ_CELLS[i].slot), 0);
+        else
+            drb_show(b, 0);
+    }
+}
+
 /* Status: DSR's R02 screen (reference capture 2026-11-03: title "Status", the three R02 columns side by side in
  * R02_frame_three), not C01, which is the bonfire's Level Up / Restore Humanity screen. The columns fill through
  * tag_text and their labels as in the inventory's side column. Triangle: the second page, what the character is and
@@ -798,23 +811,15 @@ static void draw_status(void)
     static const char *const values[] = {"R02-03", "R02-04", "R02-00"}, *const made[] = {"T02-00", "T02-03"},
                       *const off[] = {"T02_cover_body", "T02_cover_face", "black_plate_model"};
     const int root = node_of("R02"), list = drb_child(root, "T02_equip_list");
-    char nm[20];
     for (int k = 0; k < 3; k++)
         menu_show(root, values[k], !looks), drb_show(drb_child(root, off[k]), 0);  /* (off: the creation screens') */
     for (int k = 0; k < 2; k++)
         menu_show(root, made[k], looks);
-    for (int k = 0; k < 12; k++) {  /* the list's attunement slots do not show (live DSR) */
-        snprintf(nm, sizeof nm, "icon_frame0_%d", k);
-        drb_show(drb_child(list, nm), 0);
-        snprintf(nm, sizeof nm, "icon_plate_0_%d", k);
-        drb_show(drb_child(list, nm), 0);
-    }
-    for (int i = 0; i < EQ_N; i++)
-        drb_show(drb_child(list, EQ_CELLS[i].button), 0);  /* (menu_item_button) */
+    menu_worn(list, 0);
     itempage_item(0, 0, 0);
     drb_draw(root, 0, 0, 0x80, menu_tag_text, 0);
-    for (int i = 0; i < EQ_N && looks; i++)
-        menu_item_button(drb_child(list, EQ_CELLS[i].button), equip_entry(EQ_CELLS[i].slot), 0);
+    if (looks)
+        menu_worn(list, 1);
     const DrbNode *plate = looks ? drb_node(drb_child(root, "model_plate")) : NULL;
     if (plate)
         portrait_show(plate->x0, plate->y0, plate->x1, plate->y1, help_on() ? HELP_LIGHT : 1);

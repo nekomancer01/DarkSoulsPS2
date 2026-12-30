@@ -43,6 +43,12 @@ EvChr *ev_chr_get(int entity, int create)
     return c;
 }
 
+void ev_chr_restart(void)
+{
+    for (int i = 0; i < nchr; i++)  /* (the records stay: the placed characters point at theirs) */
+        init_rec(&chr[i], chr[i].entity);
+}
+
 /* Record of a character op: the player (10000) has none (its state is player.c's) */
 static EvChr *rec(int entity)
 {

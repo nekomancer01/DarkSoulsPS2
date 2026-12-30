@@ -33,16 +33,16 @@ DrbStats drb_stats;
 static float ui_pos[3];
 
 /* The files, in groups that open on their first screen: the Start menu's on the bar, the bonfire's on its list, the item
- * get dialog, the gesture bar. A first screen has the small texture; the art the others share and their layouts are
+ * get dialog, the gesture bar, the title's on the title. A first screen has the small texture; the art the others share and their layouts are
  * read behind it, so that a choice on it shows at once, and given back when the menu closes. The bar's file and the
  * gesture bar's are read once and kept (36 and 76 KB: they show in the frame of the press), the list's while a bonfire
  * is in reach (drb_near). */
 enum { S_BAR, S_ART, S_INV, S_EQUIP, S_STATUS, S_SYSTEM, S_LIST, S_ARTB, S_LEVEL, S_FORGE, S_REPAIR, S_BOX, S_DIALOG,
-       S_GESTURE, S_N };
+       S_GESTURE, S_TITLE, S_ARTT, S_LOAD, S_CHARA, S_FACE, S_N };
 static const char *const s_name[S_N] = {"R00", "art", "I01", "I02", "R02", "I06", "F04", "artb", "C01", "S02", "S01",
-                                        "C07", "F25", "F15"};
-#define FIRST(k) ((k) < S_LIST ? S_BAR : (k) < S_DIALOG ? S_LIST : (k))
-#define IS_ART(k) ((k) == S_ART || (k) == S_ARTB)
+                                        "C07", "F25", "F15", "T00", "artt", "T01", "T02", "T03"};
+#define FIRST(k) ((k) < S_LIST ? S_BAR : (k) < S_DIALOG ? S_LIST : (k) < S_TITLE ? (k) : S_TITLE)
+#define IS_ART(k) ((k) == S_ART || (k) == S_ARTB || (k) == S_ARTT)
 #define KEPT(k) ((k) == S_BAR || (k) == S_GESTURE)
 static int near_;         /* drb_near */
 typedef struct {
@@ -83,9 +83,8 @@ static int nplace;
 #define ART_BYTES (224 * 1024)
 #define V_BAR (TEX0_BYTES + 8 * 1024)
 #define V_ICONS (V_BAR + SHEET_BYTES + ITEM_CELLS * 256)
-#define V_ALL (V_ICONS + ART_BYTES)
-#define TEXG_BYTES (64 * 1024)  /* the gesture bar's own texture, twice as high, below the icons */
-#define V_GESTURE (V_ICONS + TEXG_BYTES)
+/* the gesture bar's and the title's own texture, higher, lie below the icons instead (tools/export_screens.py FIRST_H) */
+#define BIG_BYTES(first) ((first) == S_GESTURE ? 64 * 1024 : (first) == S_TITLE ? 128 * 1024 : 0)
 static int lent;           /* bytes borrowed */
 static GSTEXTURE tex[2];   /* the first screen's, the shared art; Vram 0: not uploaded */
 
@@ -404,7 +403,8 @@ static int screen_setup(void)
         return fail("load failed");
     if (scr[cur].st != 2 || scr[base_k].st != 2 || (art && !tex[1].Vram && scr[art].st != 2))
         return 0;
-    const int need = art ? V_ALL : cur == S_GESTURE ? V_GESTURE : cur == S_DIALOG ? V_ICONS : V_BAR;
+    const int big = BIG_BYTES(base_k), own = big ? V_ICONS + big : TEX0_BYTES;  /* own: from the end to texture 0 */
+    const int need = art ? V_ICONS + big + ART_BYTES : big || cur == S_DIALOG ? V_ICONS + big : V_BAR;
     if (need > lent) {
         const u32 base = tc_pin_more(need);
         if (!base)
@@ -420,12 +420,11 @@ static int screen_setup(void)
             memset(sheet_gen, 0, sizeof sheet_gen);
         }
         tables(base_k);
-        const int big = cur == S_GESTURE;
-        if (!tex[0].Vram && (!hdr || !tex_up(0, base_k, CHUNK_ID('S', 'C', 'R', 'N'), end - (big ? V_GESTURE : TEX0_BYTES),
-                                             big ? TEXG_BYTES : TEX0_BYTES, end - V_BAR)))
+        if (!tex[0].Vram && (!hdr || !tex_up(0, base_k, CHUNK_ID('S', 'C', 'R', 'N'), end - own, big ? big : TEX0_BYTES,
+                                             end - V_BAR)))
             return fail("bad screen file");
         if (art) {
-            if (!tex_up(1, art, CHUNK_ID('S', 'A', 'R', 'T'), end - V_ALL, ART_BYTES, end - V_BAR + 1024))
+            if (!tex_up(1, art, CHUNK_ID('S', 'A', 'R', 'T'), end - need, ART_BYTES, end - V_BAR + 1024))
                 return fail("bad art file");
             file_free(art);  /* in VRAM until the menu closes */
         }

@@ -134,7 +134,7 @@ WORLD_BUDGET_ARGS = "--strict"
 DEFAULT_MAP = "m10_02_00_00"
 # Menu screens (src/drb.c): DSR's menu.drb dialog trees (tools/export_screens.py GROUPS), and the art each group shares;
 # in the order the menus read them
-SCREEN_NAMES = "R00 art I01 I02 R02 I06 F25 F15 F04 artb C01 S02 S01 C07"
+SCREEN_NAMES = "R00 art I01 I02 R02 I06 F25 F15 F04 artb C01 S02 S01 C07 T00 artt T01 T02 T03"
 
 # Map export tuning (tools/export_map.py): BUDGET (triangles after quadric simplification, foliage not counted),
 # SPAWN_K (detail falloff with distance from the spawn), GRASS_KEEP (1 foliage tuft in N kept, ivy 1 in N / 2),
@@ -270,14 +270,14 @@ out = ["{G}/combat.gd"]
 tools = ["export_combat.py", "havok_ragdoll.py", "weapon_moves.py", "export_effects.py", "export_model.py", "ffx.py", "gamedata.py", "havok_anim.py",
          "resample.py", "souls.py"]
 
-# New-game progression (src/progress.c): CharaInitParam of the starting class
+# New-game progression (src/progress.c): the classes and gifts of character creation (CharaInitParam) and its lists
 [[step]]
 name = "progress values"
 scope = "shared"
 tool = "export_progress.py"
 args = ["{GAME}", "{G}/progress.gd"]
 out = ["{G}/progress.gd"]
-tools = ["export_progress.py", "gamedata.py", "params.py", "souls.py"]
+tools = ["export_progress.py", "export_items.py", "resample.py", "chunkfile.py", "gamedata.py", "params.py", "souls.py"]
 
 [[step]]
 name = "player pack"

@@ -282,6 +282,8 @@ int dg_area(int k)
     return k >= 0 && k < DG_INST && dg[k].n_chunks ? (int)dg[k].area : 0;
 }
 
+void dg_entity_reset(void) { n_hidden = 0, hidden_gen++; }
+
 int dg_entity_hidden(int id)
 {
     for (int i = 0; i < n_hidden; i++)
