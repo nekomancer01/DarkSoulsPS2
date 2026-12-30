@@ -11,6 +11,8 @@
 #include "player.h"
 #include "render.h"
 #include "drb.h"
+#include "restmenu.h"
+#include <libpad.h>
 #include "mapstream.h"
 #include "ev_chr.h"
 #include "lpass.h"
@@ -152,6 +154,44 @@ void *ui_alloc(unsigned n) { return malloc(n); }
 void ui_free(void *p, unsigned n) { (void)n, free(p); }
 int menu_open(void) { return 0; }
 void menu_test_cmd(const char *cmd) { (void)cmd; }
+void menu_line_box(const char *text, int sel, int alpha) { (void)text, (void)sel, (void)alpha; }
+void drb_near(int on) { (void)on; }
+void ui_set_pos(const float *p) { (void)p; }
+/* the bonfire's menu (restmenu.c) without its screens: the list and its one-line questions, for bonfire.c */
+static int rest_n, rest_sel, rest_ask;  /* rest_ask: 0 the list, 1 OK alone, 2 on YES, 3 on NO */
+void restmenu_list(const char *const *rows, int n) { (void)rows, rest_n = n, rest_sel = rest_ask = 0; }
+void restmenu_say(const char *text) { (void)text, rest_ask = 1; }
+void restmenu_ask(const char *text) { (void)text, rest_ask = 3; }
+void restmenu_go(int what) { (void)what, LAB_COUNT("restmenu_go (a bonfire screen: back on the list)"); }
+int restmenu_row(void) { return rest_sel; }
+void restmenu_row_set(int row) { rest_sel = row; }
+int restmenu_open(void) { return rest_n != 0; }
+void restmenu_close(void) { rest_n = rest_ask = 0; }
+void restmenu_test_cmd(const char *cmd) { (void)cmd, lab_unsupported("rest", "the bonfire's screens (UI)"); }
+int restmenu_update(unsigned short pressed, unsigned short held, float dt)
+{
+    (void)held, (void)dt;
+    if (!rest_n)
+        return REST_NONE;
+    if (rest_ask) {
+        if (rest_ask > 1 && (pressed & (PAD_LEFT | PAD_RIGHT)))
+            rest_ask ^= 1;
+        if (rest_ask == 2 && (pressed & PAD_CROSS)) {
+            restmenu_close();
+            return REST_YES;
+        }
+        if (pressed & (PAD_CROSS | PAD_CIRCLE))
+            rest_ask = rest_sel = 0;
+        return REST_NONE;
+    }
+    if (pressed & (PAD_UP | PAD_DOWN))
+        rest_sel = (rest_sel + (pressed & PAD_DOWN ? 1 : rest_n - 1)) % rest_n;
+    if (pressed & PAD_CIRCLE) {
+        restmenu_close();
+        return REST_BACK;
+    }
+    return pressed & PAD_CROSS ? REST_PICK : REST_NONE;
+}
 /* the dialog screens (drb.c): one open at a time, ready at once (the screen's load is the only wait the Lab leaves
  * out); nothing is drawn, so finding nodes fails and the item dialog's rows show nothing */
 static char drb_open_name[16];

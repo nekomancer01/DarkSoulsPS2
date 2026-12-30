@@ -1,6 +1,6 @@
 # A4 bonfire use (src/bonfire.c, ev_misc.c, fx.c): Firelink (lit, kindled to 20 points by 2009[03]) and the Burg
 # bonfire 1011961 (unlit). Light (7698, BONFIRE LIT), sit (7700/10/20, rest at 0.667 s, respawn 1.333 s later), the
-# rest menu (Reverse Hollowing, Kindle, Leave), kindle points saved.
+# rest menu (Reverse Hollowing, Kindle, Leave; its other screens: menu_bonfire.txt), kindle points saved.
 #   rm -f build/save/a4bf*.bin
 #   tools/q -m 4 python3 tools/test-run.py build/proto.sym.elf ps2/proto/tests/a4_bonfire.txt build/test/a4bf
 option save host a4bf
@@ -47,13 +47,25 @@ ev humanity 2
 ev bf pick 11
 wait 0.1
 ev bf pad cross
+wait 0.3
+ev bf pad left
 wait 0.1
-wait 0.2
 ev bf pad cross
-wait 0.1
-wait 0.2
+wait 0.5
+ev expect bfstate 4
+ev expect menu 0
+ev expect hollow 1
+wait 3
+ev expect hollow 1
+wait 1
 ev expect hollow 0
 ev expect humanity 1
+ev expect banner 2
+shot a4bf_restored
+wait 4
+ev expect banner 0
+ev expect bfstate 3
+ev expect menu 4
 # 3 Kindle: past stage 2 needs the Rite of Kindling (flag 257): refused; with it 20 -> 30 points, stage 3, Estus 15
 ev bf pick 8
 wait 0.1
@@ -68,6 +80,8 @@ ev bf pick 8
 wait 0.1
 ev bf pad cross
 wait 0.2
+ev bf pad left
+wait 0.1
 ev bf pad cross
 wait 1
 ev expect bfstate 4

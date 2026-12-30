@@ -1,11 +1,12 @@
 """Export DSR's item database for the PS2 prototype's inventory and menus (src/items.c, src/menu.c).
 
-Sources: EquipParamWeapon / Protector / Accessory / Goods, Magic, ReinforceParamWeapon (GameParam), item names and
+Sources: EquipParamWeapon / Protector / Accessory / Goods, Magic, ReinforceParamWeapon / Protector, EquipMtrlSetParam
+(GameParam), item names and
 descriptions (msg/ENGLISH/item.msgbnd), item icons (menu/menu_N.tpf IconNN sheets, cells as tools/export_menu.py).
 
 Item ids are DSR's: category in the top nibble (progress.h ITEM_*), the param row below. A weapon id carries its
 reinforcement level in the last two digits (Dagger 100000, Dagger+3 100003, Crystal Dagger 100100): the param row is
-id - id % 100, ReinforceParamWeapon row reinforceTypeId + level.
+id - id % 100, ReinforceParamWeapon row reinforceTypeId + level. So does an armour piece's (ReinforceParamProtector).
 
 Output: three chunk files (tools/chunkfile.py; src/items.c reads them in place), little-endian, that tools/pack.py puts
 into menu.pak:
@@ -24,6 +25,13 @@ into menu.pak:
       REIN v2 {u32 row; u16 physicsAtkRate, magicAtkRate, fireAtkRate, thunderAtkRate, correctStrengthRate,
               correctAgilityRate, correctMagicRate, correctFaithRate, physicsGuardCutRate, magicGuardCutRate,
               fireGuardCutRate, thunderGuardCutRate, staminaGuardDefRate (all x1000); u16 0} sorted by row
+      REIP v1 {u32 row; u16 physicsDefRate, magicDefRate, fireDefRate, thunderDefRate, blowDefRate, slashDefRate,
+              thrustDefRate, resistPoisonRate, resistDiseaseRate, resistBloodRate, resistCurseRate (all x1000); u16 0}
+              sorted by row: an armour piece's levels
+      FORG v1 per way to reinforce {u16 material (goods id) for the step from level 0 .. 15, 0: no such step (the end, or
+              a blacksmith's ascension); u8 how many of it x 16}: notes/MENUS.md section 8
+      FKND v1 u8 per IDX row: 0 cannot be reinforced, else the number of its FORG entry + 1; + 128 disableRepair (the
+              crystal weapons)
       WEPN v3 {u32 base weapon row; u8 wepmotionCategory, OneHandId, BothHandId, spAtkcategory; u16
               behaviorVariationId; u8 weaponCategory, flags (1 isDragonSlayer, 2 arrowSlotEquipable, 4
               boltSlotEquipable, 8 enableGuard, 16 enableParry, 32 any of enableMagic / Sorcery / Miracle /
@@ -33,9 +41,10 @@ into menu.pak:
               base rows only (items.h ItemWeapon)
   cards.bin   'CARD', stored raw: everything a menu row shows of an item in one read (src/items.c keeps a few dozen)
       CHDR v1 {u32 cards; u32 bytes per card; u32 icon size (ICON); u32 0}
-      CARD v2 (64-byte aligned in the file) CARD_BYTES per item (weapons at level 0), in list order:
-        72 B: u32 id, u32 sortId, u32 text offset (into desc.bin's TEXT), u16 help line's place in the card's text, u16 0,
-              u16 help bytes, u16 description bytes (with the NUL), u16 icon id, u8 tab (TAB_*), u8 sub, u16 weight x100,
+      CARD v3 (64-byte aligned in the file) CARD_BYTES per item (weapons at level 0), in list order:
+        72 B: u32 id, u32 sortId, u32 text offset (into desc.bin's TEXT), u16 help line's place in the card's text, u16
+              basicPrice (souls to reinforce it once), u16 fixPrice (to repair it from 0), u16 description bytes (with
+              the NUL), u16 icon id, u8 tab (TAB_*), u8 sub, u16 weight x100,
               u16 durabilityMax, u16 x0, u16 x1, u16 x2, u16 x3, s16 st[16], u32 x4
         TEXT_BYTES: the name, then the help line, ASCII, NUL-terminated each
         8 B: u16 aux[4] (aux_effects): bleed, poison, the rates against demons and saints as the weapon pages show
@@ -49,7 +58,7 @@ into menu.pak:
                     (CalcCorrectGraph row of its stat scaling), x4 saWeaponDamage (poise damage) | atkAttribute
                     types << 16 (bit 0 normal, 1 slash, 2 blow, 3 thrust: isNormal/Slash/Blow/ThrustAttackType) |
                     guardLevel << 24 | isLuckCorrect << 28 (the attack scales with humanity: FUN_1402dae50)
-        protector:  sub protectorCategory, x1 slot 0 head / 1 body / 2 arms / 3 legs, st: defense physics, blow
+        protector:  sub protectorCategory, x1 slot 0 head / 1 body / 2 arms / 3 legs, x2 reinforceTypeId, st: defense physics, blow
                     (strike), slash, thrust, magic, fire, thunder, resist poison, disease (toxic), blood, curse,
                     saDurability (poise)
         accessory:  x0 isEquipOutBrake (it breaks when taken off), st (ring_stats): what its SpEffect changes of the
@@ -161,6 +170,29 @@ def aux_effects(f, sp):
     return [int(max(0, bleed) + 0.5), int(max(0, poison) + 0.5), rate(f["antiDemonDamageRate"]), rate(f["antSaintDamageRate"])]
 
 
+def ways(P):
+    """How items are reinforced at a bonfire -> [(material goods ids, counts)] x 16 steps, {item id: its number}. A step is
+    in when the item's origin stays the same row (originEquipWep<level>): it changes, or ends, where a blacksmith's
+    ascension comes; live DSR 2026-12-29"""
+    out, of = [], {}
+    for cat, items, levels, origin in ((CAT_WEAPON, "EquipParamWeapon", "ReinforceParamWeapon", "originEquipWep"),
+                                       (CAT_PROTECTOR, "EquipParamProtector", "ReinforceParamProtector", "originEquipPro")):
+        for i, (_, f) in sorted(P[items].items()):
+            chain = [f[origin]] + [f[f"{origin}{k}"] for k in range(1, 16)]
+            way = []
+            for k in range(16):
+                r = P[levels].get(f["reinforceTypeId"] + k + 1) if k < 15 and chain[k] == chain[k + 1] != -1 else None
+                m = P["EquipMtrlSetParam"].get(f["materialSetId"] + r[1]["materialSetId"]) if r else None
+                if m and m[1]["materialId02"] != -1:
+                    raise ValueError(f"item {i}: two materials for one step")
+                way.append((m[1]["materialId01"], m[1]["itemNum01"]) if m else (0, 0))
+            if any(g for g, _ in way):
+                if way not in out:
+                    out.append(way)
+                of[cat | i] = out.index(way) + 1
+    return out, of
+
+
 def invasions(game):
     """the maps' NPC invasion events (MSB type 12): the item works inside the event's region, a sphere in both"""
     out = []
@@ -187,6 +219,8 @@ def build(game):
     msg = {souls.basename(n): souls.fmg(d) for _, n, d in
            souls.bnd3(souls.read(os.path.join(game, "msg", "ENGLISH", "item.msgbnd.dcx")))}
     aux = {CAT_WEAPON | i: aux_effects(f, P["SpEffectParam"]) for i, (_, f) in P["EquipParamWeapon"].items()}
+    price = {c | i: (f["basicPrice"], f["fixPrice"]) for c, t in ((CAT_WEAPON, "EquipParamWeapon"),
+             (CAT_PROTECTOR, "EquipParamProtector")) for i, (_, f) in P[t].items()}
     rows = []  # (id, sort, name, help, desc, icon, tab, sub, weight, dur, x0, x1, st)
 
     def text(kind, i, base=None):
@@ -222,7 +256,7 @@ def build(game):
               f["resistCurse"], f["saDurability"]]
         name, hlp, desc = text("Armor", i, i - i % 1000)
         rows.append((CAT_PROTECTOR | i, f["sortId"], name, hlp, desc, f["iconIdM"], TAB_ARMOR,
-                     f["protectorCategory"], f["weight"], f["durabilityMax"], 0, slot, st, 0, 0, 0))
+                     f["protectorCategory"], f["weight"], f["durabilityMax"], 0, slot, st, f["reinforceTypeId"], 0, 0))
     for i, (_, f) in sorted(P["EquipParamAccessory"].items()):
         name, hlp, desc = text("Accessory", i)
         rows.append((CAT_ACCESSORY | i, f["sortId"], name, hlp, desc, f["iconId"], TAB_RING,
@@ -283,6 +317,12 @@ def build(game):
                                 k("correctMagicRate"), k("correctFaithRate"), k("physicsGuardCutRate"),
                                 k("magicGuardCutRate"), k("fireGuardCutRate"), k("thunderGuardCutRate"),
                                 k("staminaGuardDefRate")))
+    armour = [struct.pack("<I11Hxx", i, *(int(round(f[n] * 1000)) for n in (
+        "physicsDefRate", "magicDefRate", "fireDefRate", "thunderDefRate", "blowDefRate", "slashDefRate", "thrustDefRate",
+        "resistPoisonRate", "resistDiseaseRate", "resistBloodRate", "resistCurseRate")))
+        for i, (_, f) in sorted(P["ReinforceParamProtector"].items())]
+    forge, forge_of = ways(P)
+    no_repair = {CAT_WEAPON | i for i, (_, f) in P["EquipParamWeapon"].items() if f["disableRepair"]}
     order = sorted(rows, key=lambda r: (r[6], r[1] & 0xFFFFFFFF, r[0]))
     place_of = {r[0]: k for k, r in enumerate(order)}
     infused = lambda r: r[0] >> 28 == CAT_WEAPON >> 28 and r[0] % 1000 > 0
@@ -300,6 +340,9 @@ def build(game):
         (b"IDX ", 2, b"".join(struct.pack("<2I", r[0], card_of[r[0]] | place_of[r[0]] << 11 | r[6] << 22 | slots(r) << 25)
                               for r in rows)),
         (b"REIN", 2, b"".join(rein)),
+        (b"REIP", 1, b"".join(armour)),
+        (b"FORG", 1, b"".join(struct.pack("<16H16B", *[g for g, _ in w], *[n for _, n in w]) for w in forge)),
+        (b"FKND", 1, bytes(forge_of.get(r[0], 0) | (128 if r[0] in no_repair else 0) for r in rows)),
         (b"WEPN", 3, b"".join(wepn))])
 
     # cards.bin + desc.bin
@@ -316,7 +359,8 @@ def build(game):
             raise ValueError(f"item {iid:#x}: name + help line {len(nb) + len(hb)} B, a card holds {TEXT_BYTES}")
         if ic not in icon_of:
             icon_of[ic] = icon(ic)
-        body = struct.pack("<3I2H2HHBBHH4H16hI", iid, sort & 0xFFFFFFFF, toff, len(nb), 0, len(hb),
+        buy, fix = price.get(iid, (0, 0))
+        body = struct.pack("<3I2H2HHBBHH4H16hI", iid, sort & 0xFFFFFFFF, toff, len(nb), buy, fix,
                            min(len(db), 0xFFFF), ic & 0xFFFF, tab, sub & 0xFF, min(int(round(weight * 100)), 0xFFFF),
                            min(dur, 0xFFFF), x0 & 0xFFFF, x1 & 0xFFFF, _rt & 0xFFFF, x3 & 0xFFFF,
                            *[i16(v) for v in st], x4 & 0xFFFFFFFF)
@@ -324,7 +368,7 @@ def build(game):
         assert len(body) == CARD_BYTES and not CARD_BYTES % 64
         cards += body
     cards = chunkfile.pack(b"CARD", [(b"CHDR", 1, struct.pack("<4I", len(order), CARD_BYTES, ICON, 0)),
-                                     (b"CARD", 2, cards, 64)])
+                                     (b"CARD", 3, cards, 64)])
     desc += bytes(-len(desc) % DESC_BLOCK)
     desc = chunkfile.pack(b"DESC", [(b"TEXT", 2, desc, 64)])
     return order, bytes(items), bytes(cards), bytes(desc), icon_of

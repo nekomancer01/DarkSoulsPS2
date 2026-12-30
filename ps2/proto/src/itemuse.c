@@ -6,6 +6,7 @@
 #include "drb.h"
 #include "hud.h"
 #include "items.h"
+#include "menu_i.h"
 #include "player_i.h"
 #include "progress.h"
 
@@ -105,46 +106,12 @@ int itemuse_request(Player *p, int square, float dt)
     return 0;
 }
 
-/* ---- the box: menu.drb R03-22 over the bottom of the screen, as wide as its question needs (LIVE) ---- */
-#define BOX_Y (562 * 448 / 720.0f)
-static float box_x, box_k;
-
-static void piece(int node, int at)
-{
-    const DrbNode *n = drb_node(at);
-    if (n && node >= 0)
-        drb_draw_at(node, box_x + n->x0 * box_k, BOX_Y + n->y0, (n->x1 - n->x0) * box_k, n->y1 - n->y0, 0x80);
-}
-
-static void centred(int at, const char *s)
-{
-    const DrbNode *n = drb_node(at);
-    if (n)
-        hud_text_ex(box_x + (n->x0 + n->x1) * box_k / 2 - hud_text_width(s) / 2,
-                    BOX_Y + (n->y0 + n->y1 - hud_line_height()) / 2.0f, s, 0x80, 0x80, 0x80, 0x80, 0, 1, 1);
-}
-
 void itemuse_draw(void)
 {
-    const int f = ask_id && drb_ready() ? drb_find(-1, "R03-22") : -1;
-    if (f < 0)
+    if (!ask_id || !drb_ready())
         return;
     const char *q = hud_help(item_goods_ask(ask_id));
-    const int bg = drb_child(f, "R03_BG_0"), msg = drb_child(f, "text_message"), lines = drb_child(f, "R03_note_line");
-    const DrbNode *b = drb_node(bg), *m = drb_node(msg);
-    if (!b || !m)
-        return;
-    q = q ? q : "";
-    const float need = hud_text_width(q) / (m->x1 - m->x0);
-    box_k = need > 1 ? need : 1;
-    box_x = 320 - (b->x0 + b->x1) * box_k / 2;
     hud_begin();
-    piece(bg, bg);
-    for (int k = lines + 1; lines >= 0 && k < drb_node(lines)->end; k++)
-        piece(k, k);
-    piece(drb_child(f, "cursor_ink_0_0"), drb_child(f, ask_sel ? "cursor_button0_1" : "cursor_button0_0"));
-    centred(msg, q);
-    centred(drb_child(f, "text_button0_0"), "YES");  /* Menu_general_text 3002 / 3003 */
-    centred(drb_child(f, "text_button0_1"), "NO");
+    menu_line_box(q ? q : "", ask_sel, 0x80);
     hud_end();
 }

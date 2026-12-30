@@ -1,9 +1,8 @@
 /* A4: bonfire use and the death loop. The action button at a bonfire (src/ev_misc.c, talk ESD reach) lights it (a00
  * 7698, BONFIRE LIT) or sits down (7700 / 7710 / 7720): HP and Estus to the bonfire's kindle count, enemies respawned,
- * respawn point = its spawn point; the rest menu (Kindle, Reverse Hollowing, Leave; others listed, not built) until
- * the player stands up. Details at the top of src/bonfire.c. A death drops a bloodstain with the
- * souls and humanity held (the older stain is lost), puts the player at the respawn point and resets the world as a
- * rest does; walking over the stain gives them back. */
+ * respawn point = its spawn point; the rest menu (src/restmenu.c) until the player stands up. Details at the top of
+ * src/bonfire.c. A death drops a bloodstain with the souls and humanity held (the older stain is lost), puts the player
+ * at the respawn point and resets the world as a rest does; walking over the stain gives them back. */
 #ifndef BONFIRE_H
 #define BONFIRE_H
 
@@ -16,10 +15,10 @@ void bonfire_rest(s32 entity);
 /* Action button at bonfire `entity` (ev_misc.c): light (unlit) or sit; 1 if the player could start it */
 int bonfire_use(s32 entity);
 int bonfire_busy(void);  /* lighting / sitting / in the menu: movement and the action button are the bonfire's */
-/* main.c: pad buttons pressed this frame (libpad PAD_*) for the rest menu / dialogs; 1 while the bonfire has the
- * player (no movement input) */
-int bonfire_input(unsigned short pressed);
-/* hud.c, inside hud_begin / hud_end: prompt, rest menu, dialogs, BONFIRE LIT */
+/* frame.c: pad buttons pressed this frame and held (libpad PAD_*) for the rest menu; 1 while the bonfire has the player
+ * (no movement input) */
+int bonfire_input(unsigned short pressed, unsigned short held, float dt);
+/* hud.c, inside hud_begin / hud_end: BONFIRE LIT, HUMANITY RESTORED */
 void bonfire_hud(float dt);
 const char *bonfire_prompt(void);  /* the one-line help of a bonfire in reach ("Rest at bonfire"), NULL none */
 /* player_move.c respawn() of a death (HP < 0): bloodstain at the last spot on the ground, souls / humanity to 0. Before

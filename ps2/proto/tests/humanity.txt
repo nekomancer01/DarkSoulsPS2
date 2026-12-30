@@ -58,8 +58,10 @@ ev bf pick 11
 wait 0.1
 ev bf pad cross
 wait 0.3
+ev bf pad left  # (the question starts on NO)
+wait 0.1
 ev bf pad cross
-wait 0.5
+wait 4.7
 ev expect hollow 0
 ev expect humanity 8
 ev expect banner 2

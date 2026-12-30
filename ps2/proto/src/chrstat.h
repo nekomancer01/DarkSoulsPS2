@@ -14,7 +14,7 @@ typedef struct { unsigned id; float ar[EL_COUNT], ar2h[EL_COUNT], poise_dmg, gua
     ChrWep;
 typedef struct { unsigned id; int anim, heal, hum, souls, consume; } ChrQuick;
 
-typedef struct {
+typedef struct ChrStats {
     int valid;                  /* 0 until the first recalc: users fall back to the class start values */
     int hp_max, stamina_max;
     int hp_own;                 /* the HP of the stats, without rings */
@@ -71,10 +71,14 @@ int chrstat_shown_ar(unsigned id, float ar[EL_COUNT]);
 unsigned chrstat_ammo_of(unsigned bow);  /* what the menus count with a bow / crossbow: its first slot's (live DSR) */
 /* "MagAdjust": a catalyst's, talisman's or flame's spell factor for the current stats, % */
 float chrstat_mag_adjust(unsigned id);
+/* An armour piece's own defences (strike, slash, thrust: typed) and resistances at its level */
+struct ItemRow;
+void chrstat_armour(unsigned id, const struct ItemRow *r, float def[EL_COUNT], float typed[3], float res[4]);
 /* how a worn item's durability weakens it: 1, 0.7 from 30 % down, 0.5 at 0 (FUN_1402d9ab0) */
 float chrstat_dur_factor(int dur, int max);
 /* The values with entry i of the inventory in a slot (equip_put), nothing changed; 0: a card is not here */
 int chrstat_preview(int slot, int i, ChrStats *out);
+int chrstat_preview_stats(const unsigned char stats[8], ChrStats *out);  /* the same with other stats (prog.stats) */
 /* humanity changed since the ratings (a death, a kill, an item, kindling): the isLuckCorrect weapons' ratings follow it
  * (each frame, for far less than the full recalc) */
 void chrstat_humanity(void);

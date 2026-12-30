@@ -9,6 +9,7 @@
 #include "items.h"
 #include "pack.h"
 #include "chunk.h"
+#include "vmath.h"
 
 typedef struct { u32 row; u16 max; u8 type, flags; u16 rules; u8 anim, pad; u32 ask; } Goods;
 typedef struct { u32 row; float pos[3], radius; s32 flag; } Invasion;
@@ -20,11 +21,15 @@ static unsigned char *core;   /* items.bin */
 static const Goods *goods;
 static const Ammo *ammo;
 static const Invasion *inva;  /* items.bin INVA: where the NPC invasions' items work */
-static int ngoods, nammo, nidx, nrein, ninva;
+static int ngoods, nammo, nidx, nrein, nreip, nforge, ninva;
 static const ItemWeapon *wepn;  /* items.bin WEPN: per base weapon row, sorted */
 static int nwepn;
 static const Idx *idx;        /* items.bin IDX: every item, sorted by id */
 static const ItemReinforce *rein;
+static const ItemReinforceArmour *reip;
+static const struct { u16 mat[16]; u8 n[16]; } *forge;  /* items.bin FORG: ways to reinforce, a step from each level */
+static const u8 *forge_kind;  /* FKND: per idx row, its way + 1, 0 none; | NO_REPAIR */
+#define NO_REPAIR 128
 
 /* The cards in memory: whatever the player wears, what the menus show and are about to show (item_want), the rest by
  * age. Whoever needs an item asks (item_row, item_cell) and gets NULL until its card is here; items_step turns a
@@ -69,7 +74,7 @@ int items_init(void)
         printf("items: no menu.pak\n");
         return 0;
     }
-    unsigned size, n1, n2, n3, n4 = 0, n5 = 0, n6 = 0;
+    unsigned size, n1, n2, n3, n4 = 0, n5 = 0, n6 = 0, n7 = 0, n8 = 0, n9 = 0;
     core = pack_load_static(&mp, "items.bin", &size);  /* boot lifetime (src/mem.h) */
     ChunkFile f;  /* items.bin: chunk file 'ITEM' (tools/export_items.py), read in place */
     if (chunk_open(&f, core, size, CHUNK_ID('I', 'T', 'E', 'M'), "items.bin")) {
@@ -78,16 +83,20 @@ int items_init(void)
         ammo = chunk_get(&f, CHUNK_ID('A', 'M', 'M', 'O'), 1, &n2);
         idx = chunk_get(&f, CHUNK_ID('I', 'D', 'X', ' '), 2, &n3);
         rein = chunk_get(&f, CHUNK_ID('R', 'E', 'I', 'N'), 2, &n5);
+        reip = chunk_get(&f, CHUNK_ID('R', 'E', 'I', 'P'), 1, &n7);
+        forge = chunk_get(&f, CHUNK_ID('F', 'O', 'R', 'G'), 1, &n8);
+        forge_kind = chunk_get(&f, CHUNK_ID('F', 'K', 'N', 'D'), 1, &n9);
         wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 3, &n4);
     }
-    if (!core || !goods || !inva || !ammo || !idx || !rein || !wepn) {
+    if (!core || !goods || !inva || !ammo || !idx || !rein || !reip || !forge || !wepn || n9 < n3 / sizeof(Idx)) {
         printf("items: items.bin missing or bad\n");
         mem_release(core), core = 0;
-        goods = 0, inva = 0, ammo = 0, idx = 0, rein = 0, wepn = 0;
+        goods = 0, inva = 0, ammo = 0, idx = 0, rein = 0, reip = 0, forge = 0, wepn = 0;
         return 0;
     }
     ninva = n6 / sizeof(Invasion), ngoods = n1 / sizeof(Goods), nammo = n2 / sizeof(Ammo), nidx = n3 / sizeof(Idx);
     nwepn = n4 / sizeof(ItemWeapon), nrein = n5 / sizeof(ItemReinforce);
+    nreip = n7 / sizeof(ItemReinforceArmour), nforge = n8 / sizeof *forge;
     for (int k = 0; k < ITEM_CELLS; k++)
         cell[k].c = -1;
     static u32 ch[32] __attribute__((aligned(64)));  /* cards.bin 'CARD': its header, CHDR and CARD's place */
@@ -95,7 +104,7 @@ int items_init(void)
     if (pack_entry_raw(&mp, "cards.bin", &off, &csize) && read_head(off, ch, sizeof ch) &&
         chunk_open_part(&f, ch, sizeof ch, csize, CHUNK_ID('C', 'A', 'R', 'D'), "cards.bin")) {
         const u32 *h = chunk_get(&f, CHUNK_ID('C', 'H', 'D', 'R'), 1, NULL);
-        const void *c = chunk_get(&f, CHUNK_ID('C', 'A', 'R', 'D'), 2, NULL);
+        const void *c = chunk_get(&f, CHUNK_ID('C', 'A', 'R', 'D'), 3, NULL);
         if (h && c && h[1] == sizeof(ItemCard) && h[2] == ITEM_ICON)
             ncards = h[0], cards_off = off + chunk_offset(&f, c);
     }
@@ -244,7 +253,7 @@ int item_tab(u32 id)
 
 static const Idx *find_idx(u32 id)
 {
-    id = ITEM_BASE(id);  /* a weapon's reinforcement level shares the base row */
+    id = ITEM_BASE(id);  /* the reinforcement levels share the base row */
     int lo = 0, hi = nidx - 1;
     while (lo <= hi) {
         int m = (lo + hi) / 2;
@@ -510,11 +519,46 @@ const ItemReinforce *item_reinforce(int type, int level)
     return 0;
 }
 
+const ItemReinforceArmour *item_reinforce_armour(int type, int level)
+{
+    for (int i = 0; i < nreip; i++)
+        if (reip[i].id == (u32)(type + level))
+            return &reip[i];
+    return 0;
+}
+
+int item_forge(u32 id, u32 *mat, int *n)
+{
+    const Idx *x = ITEM_CAT(id) <= ITEM_PROTECTOR ? find_idx(id) : 0;
+    const int k = x ? forge_kind[x - idx] & ~NO_REPAIR : 0, lv = ITEM_LEVEL(id);
+    if (!k || k > nforge || lv > 15 || !forge[k - 1].mat[lv])
+        return 0;
+    *mat = ITEM_GOODS | forge[k - 1].mat[lv], *n = forge[k - 1].n[lv];
+    return 1;
+}
+
+int item_fixable(u32 id)
+{
+    const Idx *x = find_idx(id);
+    return x && !(forge_kind[x - idx] & NO_REPAIR);
+}
+
+int item_fix_price(const ItemRow *r, int wear)
+{
+    /* price x (1 - durability / max), rounded up, each step rounded as on the PC: live DSR 2026-12-29, 40 of 250 left at
+     * 500 souls costs 421, not 420 */
+    if (!r->dur || wear <= 0)
+        return 0;
+    const float left = wear < r->dur ? near_div(r->dur - wear, r->dur) : 0;
+    const float cost = near_mul(near_sub(1, left), r->fix);
+    return (int)cost + (cost > (int)cost);
+}
+
 const char *item_name(u32 id, char *buf, int n)
 {
     const int k = ask(id, 1);
     if (k >= 0 && ITEM_LEVEL(id))
-        snprintf(buf, n, "%s+%d", card[k].text, ITEM_LEVEL(id));
+        snprintf(buf, n, "%s%s+%d", card[k].text, ITEM_CAT(id) == ITEM_PROTECTOR ? " " : "", ITEM_LEVEL(id));
     else
         snprintf(buf, n, "%s", k >= 0 ? card[k].text : "");
     return buf;

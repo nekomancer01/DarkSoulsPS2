@@ -35,6 +35,7 @@ void vu1_hash_frame(int on);  /* vu1.c: the map chain content hash of this frame
 #include "hud.h"
 #include "items.h"
 #include "menu.h"
+#include "restmenu.h"
 #include "lpass.h"
 #include "prof.h"
 #include "hitch.h"
@@ -314,7 +315,7 @@ static void phase_input(Frame *f)
     int seated, menu = 0;
     MEM_LEGACY(UI) {
         items_step();
-        seated = bonfire_input(pressed);
+        seated = bonfire_input(pressed, f->prev | test_pad_held(), dt);
         if (!seated && itemuse_asking())  /* an item's YES / NO: Start does nothing meanwhile */
             itemuse_input(pressed), menu = 1;
         else if (!seated)
@@ -556,6 +557,7 @@ static void phase_emit(Frame *f)
     pickup_draw();  /* the item get dialog (menu.drb F25) */
     frame_draw_check(FE_MENU_DRAW);
     menu_draw(pl);
+    restmenu_draw();
     loading_overlay(frame_det_dt > 0 && f->frozen ? 0 : dt);  /* the fade-in from black after a loading screen */
     mem_legacy_end(mt_ui);
     PROF_DRAW();

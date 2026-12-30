@@ -13,6 +13,7 @@
 #include "itemuse.h"
 #include "bonfire.h"
 #include "menu.h"
+#include "restmenu.h"
 #include "model.h"
 #include "pickup.h"
 #include "progress.h"
@@ -222,7 +223,7 @@ void pickup_update(float dt)
         player_drop();
     pickup_stats.drops = ndrops;
     pickup_stats.shines = fx_shine_count();
-    if (menu_open())  /* the Start menu has the screen (drb holds one at a time): back when it closes */
+    if (menu_open() || restmenu_open())  /* a menu has the screen (drb holds one at a time): back when it closes */
         return;
     const int up = !strcmp(drb_screen(), "F25");
     if (!nrows && !itemuse_asking()) {
@@ -287,7 +288,7 @@ static void dialog_draw(void)
 
 void pickup_draw(void)
 {
-    if (menu_open())
+    if (menu_open() || restmenu_open())
         return;
     const int box = drb_ready() && !strcmp(drb_screen(), "F25");
     if (nrows && box)

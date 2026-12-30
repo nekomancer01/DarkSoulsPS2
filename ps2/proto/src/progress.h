@@ -90,6 +90,8 @@ void equip_check(void);                 /* empty the slots whose item is no long
 int inv_give(u32 id, int n, int wear);  /* inv_add of a picked up item with its durability spent */
 int inv_worn(int i);                    /* is entry prog.inv[i] equipped */
 int inv_take(int i, int n);             /* n of that entry leave the inventory; returns its wear */
+void inv_reinforce(int i);              /* that weapon or armour piece gets its next level, as new; worn or not */
+void inv_repair(int i);
 void inv_order_reset(void);             /* Reset Order: every list back to sortId order */
 void inv_reorder(const u16 *list, int from, int to);  /* Change Order: list = entries as shown; from goes to to */
 #define ESTUS_ID 200                    /* EquipParamGoods 200 Estus Flask (empty; 201 filled) */
