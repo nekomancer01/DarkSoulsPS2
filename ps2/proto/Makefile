@@ -72,7 +72,7 @@ A = $(AREA_SRC)
 # MAP_LZ4 (knob, tools/recipe.toml): streamed map items as LZ4 frames (src/mslz.c, tools/lz4items.py); 0 = raw, as before
 MAP_LZ4 ?= 0
 EE_OBJS = $(AREA_OBJS) $(addprefix $(O)/,render.o player.o player_loco.o player_stamina.o player_move.o player_esd.o player_draw.o player_weapon.o player_bow.o weapres.o model.o map.o mapvis.o maplight.o mapchunk.o mappass.o maplog.o mapblock.o mapstream.o msplan.o msread.o msevict.o msarena.o vu1.o vu1skin2.o vu1clip.o \
-	vu1map2.o vu1mapi.o vu1mapspec.o vu1skinclip.o vu1fx.o collision.o pxproxy.o pxgeom.o pxsolve.o coltile.o esd.o esd_env_move.o combat.o bullet.o speffect.o trail.o chrstat.o omit.o cvar.o status.o pack.o hud.o menu.o lua0.o ai.o objects.o physics.o \
+	vu1map2.o vu1mapi.o vu1mapspec.o vu1skinclip.o vu1fx.o collision.o pxproxy.o pxgeom.o pxsolve.o coltile.o esd.o esd_env_move.o combat.o bullet.o speffect.o trail.o chrstat.o omit.o cvar.o status.o pack.o hud.o menu.o itempage.o lua0.o ai.o objects.o physics.o \
 	texcache.o gs.o material.o mem.o frame.o cam_input.o camera.o ot.o gstrace.o g2d.o testscript.o debug_hud.o bump.o fx.o chrlight.o shadow.o drawgrp.o pvs.o hitch.o governor.o lpass.o world.o wblock.o wextra.o wplan.o flags.o progress.o save.o event.o ev_chr.o ev_obj.o ev_misc.o bonfire.o npc.o \
 	gamedata.o chunk.o mapfile.o ragdoll.o nav.o items.o drb.o loading.o sound.o sndres.o vmath.o pickup.o itemuse.o)
 ifeq ($(MAP_LZ4),1)

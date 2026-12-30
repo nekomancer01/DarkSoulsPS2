@@ -5,6 +5,9 @@
  *   FUN_1402dbda0 maps each through CalcCorrectGraph row 102 (+0.5, truncated) and adds the armour: per piece
  *   EquipParamProtector defense<element>, and for physical defence against a typed attack (param 1 / 2 / 3)
  *   x (defenseSlash / Blow / Thrust + 100) x 0.01 (0x1412B2334, 0x1412DC48C)
+ *   The armour's part (defence, poise, resists) is x its durability factor, FUN_1402d9ab0: durability / durabilityMax
+ *   <= 0.3 (0x141A2B5C0) -> 0.7 (0x141A2B5C8), <= 0 -> 0.5 (0x141A2B5CC), else 1 (live DSR 2026-12-29: Havel's Helm at
+ *   0 gives poise 9 of its 18)
  * - weapon attack rating: FUN_1402d9cb0: per element base x stat factor; physical scales with STR / DEX, magic, fire
  *   and lightning with INT / FTH (correctMagic / correctFaith); the two factors combine as (a - 1) + (b - 1) + 1, or
  *   the smaller one when either is under 1 (a requirement not met). Factor FUN_1402dacd0: stat >= requirement ->
@@ -157,10 +160,55 @@ static float humanity_factor(int hum)
     return 1.21f;
 }
 
-int chrstat_weapon_ar(unsigned id, float ar[EL_COUNT])
+float chrstat_dur_factor(int dur, int max)
+{
+    const float r = max > 0 ? (float)dur / max : 1;
+    return r > 0.3f ? 1 : r > 0 ? 0.7f : 0.5f;
+}
+
+unsigned chrstat_ammo_of(unsigned bow)
+{
+    const ItemWeapon *w = item_weapon(bow);
+    const int s = !w ? 0 : w->category == 10 ? EQ_ARROW : w->category == 11 ? EQ_BOLT : 0;
+    return s ? equip_item(s) : 0;
+}
+
+float chrstat_mag_adjust(unsigned id)
+{
+    const ItemRow *r = item_row(id);
+    const ItemWeapon *w = item_weapon(id);
+    if (!r || !w)
+        return 0;
+    const ItemReinforce *rf = item_reinforce(r->x2, ITEM_LEVEL(id));
+    const float *g = chrstat_graph(r->x3);
+    const float a = stat_factor(prog.stats[ST_INT], r->st[10], r->st[6] * (rf ? rf->cor[2] / 1000.0f : 1), g);
+    const float b = stat_factor(prog.stats[ST_FAI], r->st[11], r->st[7] * (rf ? rf->cor[3] / 1000.0f : 1), g);
+    return (a - 1 + b - 1 + 1) * 100;
+}
+
+int chrstat_weapon_ar(unsigned id, float ar[EL_COUNT]) { return chrstat_shot_ar(id, 0, ar); }
+
+/* two-handed: STR x 1.5 (0x141A2B5D0), cut to a whole number */
+static int two_handed_ar(unsigned id, unsigned ammo, float ar[EL_COUNT])
+{
+    const int str = prog.stats[ST_STR];
+    prog.stats[ST_STR] = str * 3 / 2;
+    const int ok = chrstat_shot_ar(id, ammo, ar);
+    prog.stats[ST_STR] = str;
+    return ok;
+}
+
+int chrstat_shown_ar(unsigned id, float ar[EL_COUNT])
+{
+    const ItemWeapon *w = item_weapon(id);
+    const unsigned ammo = chrstat_ammo_of(id);
+    return chr_two_hand || (w && w->category == 10) ? two_handed_ar(id, ammo, ar) : chrstat_shot_ar(id, ammo, ar);
+}
+
+int chrstat_shot_ar(unsigned id, unsigned ammo, float ar[EL_COUNT])
 {
     memset(ar, 0, EL_COUNT * sizeof *ar);
-    const ItemRow *r = id ? item_row(id) : 0;
+    const ItemRow *r = id ? item_row(id) : 0, *a = ammo ? item_row(ammo) : 0;
     if (!r || ITEM_CAT(id) != ITEM_WEAPON)
         return 0;
     const ItemReinforce *rf = item_reinforce(r->x2, ITEM_LEVEL(id));
@@ -173,7 +221,7 @@ int chrstat_weapon_ar(unsigned id, float ar[EL_COUNT])
     float mag = combine(stat_factor(s[ST_INT], r->st[10], c[2], g), stat_factor(s[ST_FAI], r->st[11], c[3], g));
     const float hum = r->x4 >> 28 & 1 ? humanity_factor(prog.humanity) : 1;
     for (int k = 0; k < EL_COUNT; k++)
-        ar[k] = r->st[k] * (rf ? rf->atk[k] / 1000.0f : 1) * (k == EL_PHYS ? phys : mag) * hum;
+        ar[k] = (r->st[k] * (rf ? rf->atk[k] / 1000.0f : 1) + (a ? a->st[k] : 0)) * (k == EL_PHYS ? phys : mag) * hum;
     return 1;
 }
 
@@ -185,7 +233,14 @@ static const float DEF_W[EL_COUNT][9] = {
     {1, 1, 1, 1, 1, 1, 1, 1, 1},
 };
 
-int chrstat_recalc(void)
+/* a slot's durability factor */
+static float slot_factor(int slot)
+{
+    const int i = equip_entry(slot), mx = i >= 0 ? item_dur_max(prog.inv[i].id) : 0;
+    return mx ? chrstat_dur_factor(mx - prog.inv[i].wear, mx) : 1;
+}
+
+static int compute(ChrStats *out)
 {
     if (!items_equipped())
         return 0;
@@ -197,7 +252,7 @@ int chrstat_recalc(void)
     c.stamina_max = m < 80 ? 80 : m > 160 ? 160 : m;
     /* equip load: everything in a weapon / ammo / armour / ring slot (as the Status screen); max 40 + END (live DSR
      * 2026-12-04: saves of 13.0 / 26.0 / 47.0 weight at END 11-13 / 6-8 switch movement set exactly at 25 / 50 / 100 %
-     * of 40 + END, player_loco.c move_set; rings that change the load are not checked, TECH_DEBT menu-4) */
+     * of 40 + END, player_loco.c move_set) */
     for (int k = 0; k < EQ_QUICK1; k++) {
         const ItemRow *r = item_row(equip_item(k));
         if (r)
@@ -221,32 +276,51 @@ int chrstat_recalc(void)
         const ItemRow *r = item_row(equip_item(k));
         if (!r)
             continue;
-        c.def[EL_PHYS] += r->st[0], c.def[EL_MAG] += r->st[4], c.def[EL_FIRE] += r->st[5], c.def[EL_THUN] += r->st[6];
+        const float f = slot_factor(k);
+        c.def[EL_PHYS] += r->st[0] * f, c.def[EL_MAG] += r->st[4] * f;
+        c.def[EL_FIRE] += r->st[5] * f, c.def[EL_THUN] += r->st[6] * f;
         for (int t = 0; t < 4; t++)
-            c.def_typed[t] += t ? r->st[0] * (r->st[typed_st[t]] + 100) * 0.01f : r->st[0];
-        c.poise += r->st[11];
+            c.def_typed[t] += (t ? r->st[0] * (r->st[typed_st[t]] + 100) * 0.01f : r->st[0]) * f;
+        c.poise += r->st[11] * f;
+    }
+    /* the rings (tools/export_items.py ring_stats): rates cut to whole points, flat defences, resistance rates on the
+     * stats' part alone */
+    c.hp_own = c.hp_max;
+    int res[4] = {100, 100, 100, 100};
+    for (int k = EQ_RING1; k <= EQ_RING2; k++) {
+        const ItemRow *r = item_row(equip_item(k));
+        if (!r)
+            continue;
+        c.hp_max = c.hp_max * r->st[1] / 100, c.stamina_max = c.stamina_max * r->st[2] / 100;
+        c.equip_max = c.equip_max * r->st[3] / 100;
+        for (int t = 0; t < 4; t++)
+            c.def_typed[t] += r->st[0], res[t] = res[t] * r->st[7 + t] / 100;
+        c.def[EL_PHYS] += r->st[0], c.def[EL_MAG] += r->st[4], c.def[EL_FIRE] += r->st[5], c.def[EL_THUN] += r->st[6];
+        c.poise += r->st[11], c.ring_slots += r->st[12];
     }
     /* both weapon slots of each hand (the active one is picked by chrstat_select) */
     for (int h = 0; h < 2; h++)
         for (int k = 0; k < 2; k++) {
-            const u32 eq = equip_item(h == HAND_R ? (k ? EQ_WEP_R2 : EQ_WEP_R1) : (k ? EQ_WEP_L2 : EQ_WEP_L1));
+            const int slot = h == HAND_R ? (k ? EQ_WEP_R2 : EQ_WEP_R1) : (k ? EQ_WEP_L2 : EQ_WEP_L1);
+            const u32 eq = equip_item(slot);
             const u32 id = eq ? eq : ITEM_WEAPON | ITEM_FISTS;  /* (an empty hand fights with Fists, as in DSR) */
             ChrWep *w = &c.wep[h][k];
             w->id = eq;
             chrstat_weapon_ar(id, w->ar);
-            /* two-handed: STR x 1.5 (FUN_1402db170: STR x 0x141A2B5D0 = 1.5; ASSUMED the cap at 99) */
-            int str = prog.stats[ST_STR];
-            prog.stats[ST_STR] = str * 3 / 2 > 99 ? 99 : str * 3 / 2;
-            chrstat_weapon_ar(id, w->ar2h);
-            prog.stats[ST_STR] = str;
+            two_handed_ar(id, 0, w->ar2h);
+            /* what the Status page shows: every element, ammunition and durability in it (FUN_1406b5db0) */
+            float ar[EL_COUNT];
+            chrstat_shown_ar(id, ar);
+            w->shown = (int)((ar[0] + ar[1] + ar[2] + ar[3]) * slot_factor(slot));
             const ItemRow *r = id ? item_row(id) : 0;
             if (r) {
                 w->poise_dmg = r->x4 & 0xFFFF, w->types = (r->x4 >> 16) & 0xFF, w->guard_level = (r->x4 >> 24) & 0xF;
                 w->str_req = r->st[8];  /* properStrength (the heavy-weapon anims: player_weapon.c weapon_too_heavy) */
                 w->luck = r->x4 >> 28 & 1;
+                const ItemReinforce *rf = item_reinforce(r->x2, ITEM_LEVEL(id));
                 for (int e = 0; e < EL_COUNT; e++)
-                    w->guard_cut[e] = r->st[12 + e];
-                w->guard_stab = r->x0;
+                    w->guard_cut[e] = r->st[12 + e] * (rf ? rf->cut[e] / 1000.0f : 1);
+                w->guard_stab = (int)(r->x0 * (rf ? rf->stab / 1000.0f : 1));
             }
         }
     /* the ammo slots: each one's attack (its correctType 0: the attack base) for a bow / crossbow shot (player_bow.c) */
@@ -257,21 +331,43 @@ int chrstat_recalc(void)
         c.ammo_poise[k] = r ? (r->x4 & 0xFFFF) : 0;
     }
     /* resistances (FUN_1402dddd0): poison graph 110 and toxic 111 at RES (PlayerGameData +0x88), bleed 112 at END
-     * (+0x50), curse 113 at min(humanity, 99) (+0x84), each + the armour's resist (ASSUMED: plain sum) */
+     * (+0x50), curse 113 at min(humanity, 99) (+0x84), each + the armour's resist (live DSR 2026-12-29: END 12 bleed 62,
+     * + the Stone Helm's 17 = 79) */
     c.resist[0] = (int)combat_graph(graph_110, s[ST_RES]), c.resist[1] = (int)combat_graph(graph_111, s[ST_RES]);
     c.resist[2] = (int)combat_graph(graph_112, s[ST_END]), c.resist[3] = (int)combat_graph(graph_113, hum);
+    for (int i = 0; i < 4; i++)
+        c.resist[i] = c.resist[i] * res[i] / 100;
     for (int k = EQ_HELM; k <= EQ_LEG; k++) {
         const ItemRow *r = item_row(equip_item(k));
+        const float f = slot_factor(k);
         for (int i = 0; r && i < 4; i++)
-            c.resist[i] += r->st[7 + i];
+            c.resist[i] += r->st[7 + i] * f;
     }
     for (int q = 0; q < 5; q++)  /* the five quick slots */
         quick_fill(&c.quick[q], equip_item(EQ_QUICK1 + q));
     c.valid = 1;
     c.hum_at = prog.humanity;
-    chr_stats = c;
+    *out = c;
+    return 1;
+}
+
+int chrstat_recalc(void)
+{
+    if (!compute(&chr_stats))
+        return 0;
     chrstat_select();
     return 1;
+}
+
+int chrstat_preview(int slot, int i, ChrStats *out)
+{
+    s32 eq[EQ_SLOTS];
+    s16 inv[EQ_SLOTS];
+    memcpy(eq, prog.equip, sizeof eq), memcpy(inv, prog.equip_inv, sizeof inv);
+    equip_put(slot, i);
+    const int ok = compute(out);
+    memcpy(prog.equip, eq, sizeof eq), memcpy(prog.equip_inv, inv, sizeof inv);
+    return ok;
 }
 
 void chrstat_humanity(void)

@@ -1,6 +1,6 @@
 /* DSR's item database (tools/export_items.py, menu.pak): the inventory's stack sizes, kinds and list order at all times
- * (items.bin, 33 KB), and a card per item on the disc (cards.bin: stats, name, help line, icon), of which the few dozen
- * worn, shown or about to be shown are kept in memory.
+ * (items.bin, 40 KB), and a card per item on the disc (cards.bin: stats, name, help line, icon), of which the few dozen
+ * worn, shown or about to be shown are kept in memory; the long descriptions (desc.bin) a few at a time.
  * Item ids as progress.h: category nibble | param row; a weapon's last two digits are its reinforcement level. */
 #ifndef ITEMS_H
 #define ITEMS_H
@@ -52,7 +52,8 @@ typedef struct {
 #define ITEM_ICON 32  /* icon size */
 typedef struct ItemCard {
     ItemRow r;
-    char text[88];                          /* name, NUL, help line, NUL */
+    char text[80];                          /* name, NUL, help line, NUL */
+    u16 aux[4];                             /* weapons: bleed, poison, rate against demons, saints; 0 none */
     u16 clut[16];                           /* RGB5A1; draw with g2d_prim_icon (its three alpha levels) */
     u8 pix[ITEM_ICON * ITEM_ICON / 2];      /* PSMT4 */
 } ItemCard;
@@ -62,10 +63,11 @@ typedef struct ItemCard {
 #define WT_SLASH 2
 #define WT_BLOW 4
 #define WT_THRUST 8
-/* ReinforceParamWeapon row: atk rates phys / mag / fire / thunder, correct rates str / dex / int / fai, all x1000 */
+/* ReinforceParamWeapon row: atk rates phys / mag / fire / thunder, correct rates str / dex / int / fai, guard cut rates
+ * phys / mag / fire / thunder, stability rate, all x1000 */
 typedef struct {
     u32 id;
-    u16 atk[4], cor[4];
+    u16 atk[4], cor[4], cut[4], stab, pad;
 } ItemReinforce;
 
 /* items.bin WEPN row (export_items.py): per base weapon, what the anim resolver, combat and the bow / ammo rules
@@ -89,6 +91,7 @@ typedef struct {
     u8 pad[3];
 } ItemWeapon;
 #define ITEM_FISTS 900000  /* EquipParamWeapon "Fists": the weapon DSR gives an empty hand */
+#define ITEM_BARE 900000   /* EquipParamProtector: what an empty head slot holds, + 1000 chest, + 2000 hands, + 3000 legs */
 #define WF_DRAGONSLAYER 1  /* isDragonSlayer: greatbows / great arrows (an ammo fits a bow when the two match) */
 #define WF_ARROW_SLOTS 2   /* arrowSlotEquipable: the weapon shoots from the arrow slots */
 #define WF_BOLT_SLOTS 4    /* boltSlotEquipable: from the bolt slots */
@@ -96,6 +99,7 @@ typedef struct {
 #define WF_PARRY 16        /* enableParry: L2 parries with it in the left hand (else L2 attacks with it) */
 #define WF_CAST 32         /* enableMagic / Sorcery / Miracle / VowMagic: a catalyst / talisman / flame */
 const ItemWeapon *item_weapon(u32 id);  /* a weapon id's base row (NULL: not a weapon / no WEPN in items.bin) */
+int item_dur_max(u32 id);                /* durabilityMax; 0 none, or armour whose card is not here (the worn ones' are) */
 int item_weapon_count(void);            /* the WEPN rows (every base weapon of the game, ammunition too) */
 const ItemWeapon *item_weapon_at(int i);  /* the i-th of them, by row id (NULL out of range) */
 
@@ -124,6 +128,10 @@ int items_wait(u32 id);            /* boot and loading screens: wait for one car
 /* "Dagger+3"; "" while the card is not here */
 const char *item_name(u32 id, char *buf, int n);
 const char *item_help(u32 id);     /* the one-line help */
+const u16 *item_aux(u32 id);       /* ItemCard.aux; NULL while the card is not here */
+/* The long description, lines apart with \n: "" none, NULL not here yet (it is then read: ask again each frame). A few
+ * neighbours in list order come with it */
+const char *item_text(u32 id);
 /* Icons as textures: the cell 0..ITEM_CELLS-1 that holds id's card (-1 not here yet), a cell's card and a number that
  * changes when it takes another one (src/drb.c, hud.c upload what changed) */
 int item_cell(u32 id);

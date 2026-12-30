@@ -60,6 +60,9 @@ typedef struct {
      * a number of its own, the lowest free one; Change Order hands these numbers round. An older save has none: made
      * on load */
     u32 inv_order[INV_MAX];
+    /* The entry of inv[] each slot holds + 1 (of several alike, which one: DSR's slots hold entries); 0 or an entry of
+     * another item: the first of equip[]'s item that no other slot holds (equip_entry) */
+    s16 equip_inv[EQ_SLOTS];
 } Progress;
 
 extern Progress prog;
@@ -76,14 +79,16 @@ void progress_add_humanity(int n);      /* clamps at 0 and 99 */
 int progress_enemy_killed(int souls, int points, int zone);
 int inv_count(u32 id);                  /* how many of an item are held (all its entries) */
 int inv_add(u32 id, int n);             /* n < 0 removes; returns the new count, -1 if the inventory is full */
-/* Equipment (prog.equip[EQ_*] holds param rows): the item in a slot (0 empty), whether id fits it (slot type,
- * EquipParamWeapon hand / ammo flags, protector part, quick items isEquip, a piece per slot), set (0 = remove) */
+/* Equipment (prog.equip[EQ_*] holds param rows): the item in a slot (0 empty), its entry in prog.inv (-1: empty, or not
+ * held), whether id fits it (slot type, EquipParamWeapon hand / ammo flags, protector part, quick items isEquip) */
 u32 equip_item(int slot);
+int equip_entry(int slot);
 int equip_fits(int slot, u32 id);
-int equip_set(int slot, u32 id);
+void equip_set(int slot, int i);        /* entry i into the slot, out of the one it is in; -1: empty the slot */
+void equip_put(int slot, int i);        /* the same, not counted as a change (chrstat_preview puts it back) */
 void equip_check(void);                 /* empty the slots whose item is no longer held */
 int inv_give(u32 id, int n, int wear);  /* inv_add of a picked up item with its durability spent */
-int inv_worn(int i);                    /* is entry prog.inv[i] equipped (of several alike, the first are) */
+int inv_worn(int i);                    /* is entry prog.inv[i] equipped */
 int inv_take(int i, int n);             /* n of that entry leave the inventory; returns its wear */
 void inv_order_reset(void);             /* Reset Order: every list back to sortId order */
 void inv_reorder(const u16 *list, int from, int to);  /* Change Order: list = entries as shown; from goes to to */

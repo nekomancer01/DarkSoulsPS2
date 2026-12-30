@@ -9,7 +9,7 @@ Evidence labels: **LIVE** measured in DSR, offline, 2026-12-28 and 29. **DATA** 
 **DERIVED** a rule fitted to LIVE results. **OPEN** not known yet.
 
 The code: `src/menu.c` (screens and input), `src/itemuse.c` (which options an item has, its question, the start of a use),
-`src/pickup.c` (drops, the item box, the prompt line), `src/drb.c` (layouts, their art, icons), `src/items.c` (a card per item: stats,
+`src/itempage.c` (an item's numbers and their colours), `src/pickup.c` (drops, the item box, the prompt line), `src/drb.c` (layouts, their art, icons), `src/items.c` (a card per item: stats,
 name, help line, icon), `src/progress.c` (inventory), `src/bonfire.c`, `src/frame.c` (who gets the pad).
 
 ## 1. The game keeps running
@@ -161,12 +161,42 @@ So the first rows shown after opening the menu are always the same ones.
 
 ## 7. Equipment (all LIVE)
 
-- Equipped items carry a red seal in lists. The pick list opens on the equipped item. There is no "Remove" row.
-- Square unequips. An empty hand reads "Fists".
+**The grid and the pick list**
+
+- The pick list shows every inventory entry that fits the slot and opens on the equipped one. There is no "Remove" row.
+- Equipped items carry a red seal in lists, also those in another slot. Choosing one of those moves it; choosing what the
+  slot already holds does nothing.
+- Square on the grid unequips. An empty hand reads "Fists", an empty armour slot "Head", "Body", "Arms" or "Legs".
 - The Ring of Favor and Protection (`isEquipOutBrake`, the only one) asks "This ring breaks when removed. OK to unequip
-  this ring?", starting on CANCEL, both when removed and when swapped.
-- Detail pages compare with what is equipped: better in blue, worse in red, unmet requirements in red. Weapons, armour,
-  ammunition and spells each have their own layout; goods, key items and rings show text.
+  this ring?", starting on CANCEL, when it is taken off or another ring takes its slot. Moving it to the other ring slot
+  asks nothing.
+
+**The pages (Square, "Toggle Display")**
+
+- Weapons, armour and ammunition: rows, then numbers, then the long description, then rows again. Everything else: rows,
+  then one page. Rings, goods and key items show the description there, spells numbers and description together.
+- The page stays while the cursor moves and, in the inventory, from tab to tab. Going back to the grid, to another screen
+  or into Change Order returns to the rows. The inventory's option list opens over a page and closes back to it.
+- The pick list compares with what the slot holds: better in blue (0, 75, 255), worse in red (180, 0, 0), equal in white,
+  an unmet requirement in red. An empty hand counts as Fists, bare skin as nothing. An empty ammunition slot compares
+  nothing, and the inventory never does.
+- The character columns beside the pick list already count the item under the cursor, in the same colours. With an item
+  another slot holds, that slot counts as empty.
+
+**The numbers**
+
+- Attack: left the weapon's own (base x reinforcement), right what the rest changes: stat scaling, unmet requirements, low
+  durability and, for bows and crossbows, the ammunition in the *first* slot. Rows of a list show the own attack only.
+- While the player holds a weapon in both hands every weapon is shown with strength x 1.5; bows always are, and their
+  strength requirement is shown x 0.666, rounded up.
+- "R Weapon 1" and its kind are the four elements added up, 20 for Fists.
+- Bonus letters by the scaling x reinforcement: over 140 S, 100 A, 80 B, 50 C, 20 D, 0 E.
+- Bows show "ShotRange", catalysts, talismans and flames "MagAdjust" as the first attack row.
+- Durability weakens an item once it is at 30 % (x 0.7) and at 0 (x 0.5): attack, defence, poise and resistances. On a page
+  the worn item's damage reduction, poise and resistances are weakened by the durability of the item it is compared *with*.
+- Rings: HP, stamina and equip load rates are cut to whole points, HP from a ring comes empty, stoneplate rings add to the
+  defences, the bite rings multiply only the resistance that comes from the stats, not the armour's. Attack rings and the
+  tearstone rings change nothing in the columns.
 
 ## 8. Bonfire (all LIVE)
 
@@ -190,6 +220,8 @@ time.
 - **Cards.** Everything a row shows of an item (stats, name, help line, 32 x 32 icon in 16 colours) is one 704 B record
   on the disc (`cards.bin`). 64 are in memory (44 KB): what is worn always, then what is on the screen, then what the
   next presses can reach. Rows next to each other in a list are next to each other on the disc.
+- **Long descriptions** (`desc.bin`, 428 KB) stay on the disc, 2 KB at a time. The one under the cursor is read once the
+  cursor rests, so it is usually there before Square asks for it. Four such pieces are kept.
 - **Layouts and art.** The bar's file stays in memory (36 KB), so the bar shows in the frame Start is pressed. Behind it
   the four screens' layouts and their one shared texture are read; going between screens then loads nothing. Choosing a
   screen 4 frames after Start waits 11 frames, from about half a second on none.
@@ -213,9 +245,10 @@ With a full screen open some map textures are drawn a level softer; the screen c
 | An item's use does something | Only Humanity, soul items and Estus have their effect; the others play their motion and are used up | inv-3 |
 | Rule 7 of section 2 (Black Separation Crystal in another world) | Never usable: there are no other worlds yet | menu-10 |
 | At 4:3 the menus cover the top three quarters of the screen | Stretched over the whole height, for legible text | menu-3 |
-| Seal, Square to unequip, comparison colours, a detail page per kind | Missing; a "(Remove)" row instead | menu-9 |
-| Current durability, base attack in lists | Always full durability, total attack | menu-9 |
-| Gesture icons | Not exported | menu-9 |
+| Select explains the numbers of a page or of the status screen | Missing | menu-9 |
+| The status screen's second page (looks, equipment, the character) | Missing | menu-9 |
+| Select in the world opens the gesture bar | Missing, its icons are not exported | menu-9 |
+| Rings change attack, stealth, regeneration, item discovery ... | Only what section 7 lists | items-2 |
 | The bonfire entries of section 8 | Not all present | menu-11 |
 
 ## Not looked at

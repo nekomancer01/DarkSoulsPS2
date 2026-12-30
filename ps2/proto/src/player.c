@@ -243,6 +243,7 @@ void player_init(Player *p)
 {
     *p = (Player){0};
     p->stamina = p->stamina_max = chr_stats.valid ? chr_stats.stamina_max : stamina_max_for(START_END);
+    p->hp_own = chr_stats.valid ? chr_stats.hp_own : combat_player_hp_max();
     p->hp = p->hp_max = combat_player_hp_max();  /* CalcCorrectGraph row 100 at VIT (FUN_1402df9a0): 594 */
     p->state = ST_IDLE;
     p->ovl_anim = p->motion_mode = -1;
@@ -485,7 +486,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     /* stats / equipment changed in a menu (level up, armour): new maxima at once (chrstat.c) */
     if (chr_stats.valid && (p->hp_max != chr_stats.hp_max || p->stamina_max != chr_stats.stamina_max)) {
         if (p->hp > 0)
-            p->hp = p->hp + (chr_stats.hp_max - p->hp_max) > 0 ? p->hp + (chr_stats.hp_max - p->hp_max) : 1;
+            p->hp = p->hp + (chr_stats.hp_own - p->hp_own) > 0 ? p->hp + (chr_stats.hp_own - p->hp_own) : 1;
+        p->hp_own = chr_stats.hp_own;  /* (a ring's HP comes empty: bCurrHPIndependeMaxHP) */
         p->hp_max = chr_stats.hp_max, p->stamina_max = chr_stats.stamina_max;
         if (p->hp > p->hp_max)
             p->hp = p->hp_max;

@@ -16,6 +16,7 @@
 #include "drb.h"
 #include "hud.h"
 #include "items.h"
+#include "itempage.h"
 #include "progress.h"
 #include "combat.h"
 #include "combat_data.h"
@@ -25,7 +26,7 @@
 #include "pickup.h"
 
 enum { M_CLOSED, M_BAR, M_EQUIP, M_PICK, M_INV, M_POPUP, M_QTY, M_CONFIRM, M_MOVE, M_PLACE, M_STATUS, M_SYSTEM,
-       M_SYS_CONFIRM };
+       M_SYS_CONFIRM, M_BREAK };
 #define IS_INV(m) ((m) >= M_INV && (m) <= M_PLACE)
 /* the option list's entries (I01-01 button0_0 .. 3_0) */
 enum { OPT_USE, OPT_DROP, OPT_MOVE, OPT_RESET, OPT_N };
@@ -41,10 +42,14 @@ static const char *const bar_help[BAR_N] = {"Browse and use items", "Change equi
 static int mode, bar_sel;
 static int eq_sel;                 /* I02 slot cursor: index into EQ_CELLS */
 static int pick_sel, pick_top, pick_n;
-static u32 pick_ids[LIST_MAX + 1];  /* 0 = remove */
+static u16 pick_inv[LIST_MAX];      /* prog.inv indices, DSR order */
 static int inv_tab, inv_n, popup_sel, confirm_sel, sys_sel, status_page;
 static int qty;                    /* M_QTY: how many, of popup_sel's use or drop */
 static int move_from;              /* M_PLACE: the row being moved */
+static int page;                   /* the lists' pages, Square: 0 the rows, then the item under the cursor (pages_of) */
+static int break_from, break_new;  /* M_BREAK: the mode it asked from, the entry to put in the slot (-1 none) */
+static ChrStats with;              /* the values with the pick list's item worn, while with_on */
+static int with_on;
 /* Each tab keeps the row its list starts at while the inventory is open; the cursor's place on the screen is shared by
  * them all, and a tab with fewer rows moves it up for good (live DSR 2026-12-29) */
 static int inv_sel, tab_top[TAB_COUNT];
@@ -53,8 +58,6 @@ static u16 inv_list[LIST_MAX];      /* prog.inv indices of the tab, DSR order */
 static int scroll_dir = 1, scroll_still;  /* where the list last went, frames since: the rows to have ready (prefetch) */
 static const Player *player;
 static float pos_keep[3];
-static char msg[96];               /* one-line status after an action */
-static float msg_t;
 /* open fade: menu.drb scene R00_open_menutab runs ANIM FadeIn60 (alpha 0 -> 255) over a 10-frame scene key; DSR's bar
  * is fully open <= 0.67 s after the key press (reference capture 2026-11-03), so the anim is fitted to the key
  * (1/6 s), not played at its own 59 frames. The other screens' open scenes (I01, I02, R02, I06) have no keys: drawn
@@ -99,7 +102,7 @@ static const char *screen_of(int m)
 {
     switch (m) {
     case M_BAR: return "R00";
-    case M_EQUIP: case M_PICK: return "I02";
+    case M_EQUIP: case M_PICK: case M_BREAK: return "I02";
     case M_INV: case M_POPUP: case M_QTY: case M_CONFIRM: case M_MOVE: case M_PLACE: return "I01";
     case M_STATUS: return "R02";
     case M_SYSTEM: case M_SYS_CONFIRM: return "I06";
@@ -156,70 +159,50 @@ clamp:
         inv_top = inv_n > INV_ROWS ? inv_n - INV_ROWS : 0;
 }
 
+/* how many pages a tab's items have: rows, stats, text; rows and one page (text, a spell's with both) */
+static int pages_of(int tab) { return tab == TAB_WEAPON || tab == TAB_AMMO || tab == TAB_ARMOR ? 3 : 2; }
+
 static void tab_go(int d)
 {
     const int row = inv_sel - inv_top;
     inv_tab = move(inv_tab, TAB_COUNT, d), scroll_dir = 1;
+    if (page >= pages_of(inv_tab))
+        page = pages_of(inv_tab) - 1;
     inv_sel = inv_top + row;
     inv_build();
 }
 
 static void pick_build(int slot)
 {
+    const int worn = equip_entry(slot);
     pick_n = 0;
-    pick_ids[pick_n++] = 0;  /* empty the slot (DSR lists the bare hand / no item first) */
-    u16 idx[LIST_MAX];
-    int n = 0;
-    for (int i = 0; i < prog.inv_count; i++) {
-        u32 id = prog.inv[i].id;
-        int dup = 0;
-        for (int k = 0; k < n; k++)
-            dup |= prog.inv[idx[k]].id == id;
-        if (!dup && (equip_fits(slot, id) || equip_item(slot) == id))
-            idx[n++] = i;
-    }
-    qsort(idx, n, sizeof idx[0], by_sort);
-    for (int k = 0; k < n; k++)
-        pick_ids[pick_n++] = prog.inv[idx[k]].id;
+    for (int i = 0; i < prog.inv_count; i++)
+        if (equip_fits(slot, prog.inv[i].id))
+            pick_inv[pick_n++] = i;
+    qsort(pick_inv, pick_n, sizeof pick_inv[0], by_sort);
     pick_sel = 0;
     for (int k = 0; k < pick_n; k++)
-        if (pick_ids[k] == equip_item(slot) && pick_ids[k])
+        if (pick_inv[k] == worn)
             pick_sel = k;
-    pick_top = pick_sel >= PICK_ROWS ? pick_sel - PICK_ROWS + 1 : 0;
+    pick_top = pick_n <= PICK_ROWS ? 0 : pick_sel < pick_n - PICK_ROWS ? pick_sel : pick_n - PICK_ROWS;
+}
+
+static int page_now(int tab)
+{
+    return !page ? PAGE_LIST : pages_of(tab) == 3 ? page :
+           tab == TAB_SPELL ? PAGE_STATS : PAGE_TEXT;
 }
 
 static u32 cursor_item(void)
 {
     switch (mode) {
     case M_EQUIP: return equip_item(EQ_CELLS[eq_sel].slot);
-    case M_PICK: return pick_ids[pick_sel];
+    case M_PICK: return pick_n ? prog.inv[pick_inv[pick_sel]].id : 0;
     default: return IS_INV(mode) && inv_n ? prog.inv[inv_list[inv_sel]].id : 0;
     }
 }
 
 /* ---- derived character values (DS1 rules; formulas marked where assumed) ---- */
-
-static int equip_weight_x100(void)
-{
-    int w = 0;
-    for (int k = 0; k < EQ_QUICK1; k++) {
-        const ItemRow *r = item_row(equip_item(k));
-        if (r)
-            w += r->weight;
-    }
-    return w;
-}
-
-static int armor_sum(int st)
-{
-    int s = 0;
-    for (int k = EQ_HELM; k <= EQ_LEG; k++) {
-        const ItemRow *r = item_row(equip_item(k));
-        if (r)
-            s += r->st[st];
-    }
-    return s;
-}
 
 /* attunement slots by ATT (DS1: 1 slot at 10, then 12, 14, 16, 19, 23, 28, 34, 41, 50) */
 static int attune_slots(int att)
@@ -231,19 +214,28 @@ static int attune_slots(int att)
     return n;
 }
 
-/* a weapon's attack rating per element at its reinforcement level with the current stats (chrstat.c, FUN_1402d9cb0) */
-static int weapon_ar(u32 id, int k)
+static int attunement(void)  /* as shown: with the pick list's item */
 {
-    float ar[EL_COUNT];
-    return chrstat_weapon_ar(id, ar) ? (int)ar[k] : 0;
+    return attune_slots(prog.stats[ST_ATT]) + (with_on ? with.ring_slots : chr_stats.ring_slots);
 }
 
 static char vbuf[64];
 static const char *num(int v) { snprintf(vbuf, sizeof vbuf, "%d", v); return vbuf; }
 
-static const char *weight_text(int x100)
+/* A value of the character columns; over a pick list what it would be with that item, in blue or red (live DSR) */
+static const char *value(float now, float then, int less)
 {
-    snprintf(vbuf, sizeof vbuf, "%d.%d", x100 / 100, x100 % 100 / 10);
+    if (!with_on)
+        return num((int)now);
+    snprintf(vbuf, sizeof vbuf, "%s%d" HUD_S_PLAIN, better((int)then, (int)now, less), (int)then);
+    return vbuf;
+}
+#define VALUE(f) value(chr_stats.f, with.f, 0)
+
+static const char *load_value(float now, float then, int less)
+{
+    const int t = (int)((with_on ? then : now) * 10 + 0.5f);
+    snprintf(vbuf, sizeof vbuf, "%s%d.%d" HUD_S_PLAIN, with_on ? better(then, now, less) : "", t / 10, t % 10);
     return vbuf;
 }
 
@@ -252,36 +244,31 @@ static const char *tag_text(int node, const char *tag, void *ctx);
 /* value of an anonymous text element by the FMG label on its row */
 static const char *label_value(const char *label)
 {
+    static char cur[24];
     const Player *p = player;
     if (!strcmp(label, "HP"))
-        return p ? (snprintf(vbuf, sizeof vbuf, "%d/%d", p->hp > 0 ? p->hp : 0, p->hp_max), vbuf) : "";
+        return p ? (snprintf(cur, sizeof cur, "%d/%s", p->hp > 0 ? p->hp : 0, tag_text(-1, "pcMaxHp", 0)), cur) : "";
     if (!strcmp(label, "Stamina"))
-        return p ? (snprintf(vbuf, sizeof vbuf, "%d/%d", p->stamina, p->stamina_max), vbuf) : "";
-    if (!strcmp(label, "Equip Load")) {
-        int w = equip_weight_x100(), mx = 40 + prog.stats[ST_END];  /* DS1: 40 + Endurance */
-        snprintf(vbuf, sizeof vbuf, "%d.%d/%d.0", w / 100, w % 100 / 10, mx);
-        return vbuf;
-    }
-    if (!strcmp(label, "Poise")) return num((int)chr_stats.poise);
+        return tag_text(-1, "pcMaxStamina", 0);
+    if (!strcmp(label, "Poise")) return VALUE(poise);
     if (!strcmp(label, "Item Discovery"))  /* ASSUMED (TECH_DEBT menu-4): 100 + 1 per humanity up to 10, no rings */
         return num(100 + (prog.humanity < 10 ? prog.humanity : 10));
-    if (!strcmp(label, "Attunement Slots")) return num(attune_slots(prog.stats[ST_ATT]));
-    if (!strcmp(label, "Bleed Resist")) return num(armor_sum(9));
-    if (!strcmp(label, "Poison Resist")) return num(armor_sum(7));
-    if (!strcmp(label, "Venom Resist") || !strcmp(label, "Toxic Resist")) return num(armor_sum(8));
-    if (!strcmp(label, "Curse Resist"))  /* FUN_1402dddd0 type 3: CalcCorrectGraph 113 at min(humanity, 99) + armour */
-        return num((int)combat_graph(graph_113, prog.humanity < 99 ? prog.humanity : 99) + armor_sum(10));
-    if (!strcmp(label, "Physical Def.") || !strcmp(label, "PhysDef") || !strcmp(label, "Physical")) return num((int)chr_stats.def[EL_PHYS]);
-    if (!strcmp(label, "VS strike") || !strcmp(label, "Strike")) return num((int)chr_stats.def_typed[ATK_BLOW]);
-    if (!strcmp(label, "VS slash") || !strcmp(label, "Slash")) return num((int)chr_stats.def_typed[ATK_SLASH]);
-    if (!strcmp(label, "VS thrust") || !strcmp(label, "Thrust")) return num((int)chr_stats.def_typed[ATK_THRUST]);
-    if (!strcmp(label, "Magic DEF") || !strcmp(label, "MagDEF") || !strcmp(label, "Magic")) return num((int)chr_stats.def[EL_MAG]);
-    if (!strcmp(label, "Flame DEF") || !strcmp(label, "FireDEF") || !strcmp(label, "Fire")) return num((int)chr_stats.def[EL_FIRE]);
-    if (!strcmp(label, "Lightning DEF") || !strcmp(label, "LitngDEF") || !strcmp(label, "Lightning")) return num((int)chr_stats.def[EL_THUN]);
-    if (!strcmp(label, "R Weapon 1")) return num(weapon_ar(equip_item(EQ_WEP_R1), 0));
-    if (!strcmp(label, "R Weapon 2")) return num(weapon_ar(equip_item(EQ_WEP_R2), 0));
-    if (!strcmp(label, "L Weapon 1")) return num(weapon_ar(equip_item(EQ_WEP_L1), 0));
-    if (!strcmp(label, "L Weapon 2")) return num(weapon_ar(equip_item(EQ_WEP_L2), 0));
+    if (!strcmp(label, "Attunement Slots")) return tag_text(-1, "magicSlotNum", 0);
+    if (!strcmp(label, "Bleed Resist")) return VALUE(resist[2]);
+    if (!strcmp(label, "Poison Resist")) return VALUE(resist[0]);
+    if (!strcmp(label, "Venom Resist") || !strcmp(label, "Toxic Resist")) return VALUE(resist[1]);
+    if (!strcmp(label, "Curse Resist")) return VALUE(resist[3]);
+    if (!strcmp(label, "Physical Def.") || !strcmp(label, "PhysDef") || !strcmp(label, "Physical")) return VALUE(def[EL_PHYS]);
+    if (!strcmp(label, "VS strike") || !strcmp(label, "Strike")) return VALUE(def_typed[ATK_BLOW]);
+    if (!strcmp(label, "VS slash") || !strcmp(label, "Slash")) return VALUE(def_typed[ATK_SLASH]);
+    if (!strcmp(label, "VS thrust") || !strcmp(label, "Thrust")) return VALUE(def_typed[ATK_THRUST]);
+    if (!strcmp(label, "Magic DEF") || !strcmp(label, "MagDEF") || !strcmp(label, "Magic")) return VALUE(def[EL_MAG]);
+    if (!strcmp(label, "Flame DEF") || !strcmp(label, "FireDEF") || !strcmp(label, "Fire")) return VALUE(def[EL_FIRE]);
+    if (!strcmp(label, "Lightning DEF") || !strcmp(label, "LitngDEF") || !strcmp(label, "Lightning")) return VALUE(def[EL_THUN]);
+    if (!strcmp(label, "R Weapon 1")) return VALUE(wep[HAND_R][0].shown);
+    if (!strcmp(label, "R Weapon 2")) return VALUE(wep[HAND_R][1].shown);
+    if (!strcmp(label, "L Weapon 1")) return VALUE(wep[HAND_L][0].shown);
+    if (!strcmp(label, "L Weapon 2")) return VALUE(wep[HAND_L][1].shown);
     if (!strcmp(label, "Level")) return num(prog.level);
     if (!strcmp(label, "Souls")) return num(prog.souls);
     if (!strcmp(label, "Humanity")) return num(prog.humanity);
@@ -349,49 +336,6 @@ static unsigned hash(const char *s)
     return h;
 }
 
-/* item detail panels (data_simple_*, list rows list_arms / list_armor / list_item): text elements by name */
-static u32 detail_id;
-static const char *detail_text(unsigned h)
-{
-    u32 id = detail_id;
-    const ItemRow *r = item_row(shown(id));
-    static char nb[64];
-    if (!r)
-        return NULL;
-    if (h == hash("text_param_name")) return item_name(shown(id), nb, sizeof nb);
-    if (h == hash("text_param_weight")) return weight_text(r->weight);
-    if (h == hash("text_param_durable") || h == hash("text_param_durable_1"))
-        return r->dur ? num(r->dur) : NULL;  /* current and maximum are separate elements (not tracked: both max) */
-    if (ITEM_CAT(id) == ITEM_WEAPON) {
-        static const char *const atk[4] = {"text_param_attack_p", "text_param_attack_m", "text_param_attack_f",
-                                           "text_param_attack_t"};
-        for (int k = 0; k < 4; k++)
-            if (h == hash(atk[k]))
-                return num(weapon_ar(id, k));
-        static const char *const req[4] = {"text_param_proper_strength", "text_param_proper_agility",
-                                           "text_param_proper_magic", "text_param_proper_faith"};
-        for (int k = 0; k < 4; k++)
-            if (h == hash(req[k]))
-                return num(r->st[8 + k]);
-        if (h == hash("text_param_stability") || h == hash("text_param_guard_stamina")) return num(r->x0);
-    }
-    if (ITEM_CAT(id) == ITEM_PROTECTOR) {
-        static const char *const def[4] = {"text_param_defense_p", "text_param_defense_m", "text_param_defense_f",
-                                           "text_param_defense_t"};
-        static const int defk[4] = {0, 4, 5, 6};
-        for (int k = 0; k < 4; k++)
-            if (h == hash(def[k]))
-                return num(r->st[defk[k]]);
-    }
-    if (h == hash("text_param_caption"))
-        return item_help(shown(id));
-    if (h == hash("text_number") || h == hash("text_param_num")) {
-        int c = id == (ITEM_GOODS | ESTUS_ID) ? prog.estus : inv_count(id);
-        return item_max(id) > 1 || id == (ITEM_GOODS | ESTUS_ID) ? num(c) : NULL;
-    }
-    return NULL;
-}
-
 static const char *const opt_help[OPT_N] = {"Use selected item", "Drop selected item", "Rearrange item order",
                                             "Reset item order"};  /* Single_line_help_ 11007, 11004 .. 11006 */
 static const char *tag_text(int node, const char *tag, void *ctx)
@@ -399,7 +343,7 @@ static const char *tag_text(int node, const char *tag, void *ctx)
     (void)ctx;
     const DrbNode *n = drb_node(node);
     if (!tag) {  /* a text element with no FMG string */
-        const char *s = detail_text(n->hash);
+        const char *s = itempage_text(n->hash);
         if (s)
             return s;
         if (label_of && node < label_nodes && label_of[node] >= 0)
@@ -407,15 +351,13 @@ static const char *tag_text(int node, const char *tag, void *ctx)
         return NULL;
     }
     if (!strcmp(tag, "lineHelp")) {  /* DSR's Single_line_help_ FMG lines (reference capture 2026-11-03) */
-        if (msg_t > 0)
-            return msg;
         switch (mode) {
         case M_BAR: return bar_help[bar_sel];
         case M_INV: return "Select an item to examine";                                     /* 11001 */
         case M_POPUP: case M_QTY: case M_CONFIRM: return opt_help[popup_sel];
         case M_MOVE: return "Select an item to move";                                       /* 11002 */
         case M_PLACE: return "Select a new spot for selected item";                         /* 11003 */
-        case M_EQUIP: case M_PICK: return "Select item to equip";                           /* 12000 */
+        case M_EQUIP: case M_PICK: case M_BREAK: return "Select item to equip";                           /* 12000 */
         case M_STATUS: return "Check status";                                               /* 14000 */
         case M_SYSTEM: case M_SYS_CONFIRM: if (sys_sel == 1) return "Save the game and return to Title Menu";
             /* fall through */
@@ -424,13 +366,19 @@ static const char *tag_text(int node, const char *tag, void *ctx)
     }
     if (!strcmp(tag, "keyGuide")) {
         switch (mode) {
-        case M_EQUIP: return "D-pad:Select " HUD_S_CROSS ":Enter " HUD_S_CIRCLE ":Close " HUD_S_TRIANGLE ":Toggle Status";
-        case M_PICK: return "D-pad:Select " HUD_S_CROSS ":Equip " HUD_S_CIRCLE ":Close " HUD_S_TRIANGLE ":Toggle Status";
-        case M_INV: return "D-pad:Select " HUD_S_CROSS ":Item Menu " HUD_S_CIRCLE ":Close " HUD_S_TRIANGLE ":Toggle Status";
+        case M_EQUIP:
+            return "D-pad:Select " HUD_S_CROSS ":Enter " HUD_S_CIRCLE ":Close " HUD_S_SQUARE ":Unequip Item "
+                   HUD_S_TRIANGLE ":Toggle Status";
+        case M_PICK:
+            return "D-pad:Select " HUD_S_CROSS ":Equip " HUD_S_CIRCLE ":Back " HUD_S_SQUARE ":Toggle Display "
+                   HUD_S_TRIANGLE ":Toggle Status";
+        case M_INV:
+            return "D-pad:Select " HUD_S_CROSS ":Item Menu " HUD_S_CIRCLE ":Close " HUD_S_SQUARE ":Toggle Display "
+                   HUD_S_TRIANGLE ":Toggle Status";
         case M_MOVE: case M_PLACE:
             return "D-pad:Select " HUD_S_CROSS ":Enter " HUD_S_CIRCLE ":Cancel " HUD_S_TRIANGLE ":Toggle Status";
         case M_BAR: case M_POPUP: case M_SYSTEM: return "D-pad:Select " HUD_S_CROSS ":Enter " HUD_S_CIRCLE ":Close";
-        case M_QTY: case M_CONFIRM: case M_SYS_CONFIRM: return "";  /* (none under a box: live DSR) */
+        case M_QTY: case M_CONFIRM: case M_SYS_CONFIRM: case M_BREAK: return "";  /* (none under a box: live DSR) */
         default: return HUD_S_CIRCLE ":Close";
         }
     }
@@ -447,11 +395,15 @@ static const char *tag_text(int node, const char *tag, void *ctx)
     if (!strcmp(tag, "pcForce")) return num(prog.stats[ST_FAI]);
     if (!strcmp(tag, "pcHeroic")) return num(prog.humanity);
     if (!strcmp(tag, "pcHP")) return player ? num(player->hp > 0 ? player->hp : 0) : "";
-    if (!strcmp(tag, "pcMaxHp")) return player ? num(player->hp_max) : "";
-    if (!strcmp(tag, "pcMaxStamina")) return player ? num(player->stamina_max) : "";
-    if (!strcmp(tag, "equipWeight")) return weight_text(equip_weight_x100());
-    if (!strcmp(tag, "maxEquipWeight")) return num(40 + prog.stats[ST_END]);
-    if (!strcmp(tag, "magicSlotNum")) return num(attune_slots(prog.stats[ST_ATT]));
+    if (!strcmp(tag, "pcMaxHp")) return VALUE(hp_max);
+    if (!strcmp(tag, "pcMaxStamina")) return VALUE(stamina_max);
+    if (!strcmp(tag, "equipWeight")) return load_value(chr_stats.equip_weight, with.equip_weight, 1);
+    if (!strcmp(tag, "maxEquipWeight")) return load_value(chr_stats.equip_max, with.equip_max, 0);
+    if (!strcmp(tag, "wpAtkType")) return itempage_attack_type();
+    if (!strcmp(tag, "magicSlotNum")) {
+        const int n = attune_slots(prog.stats[ST_ATT]) + chr_stats.ring_slots;
+        return value(n, attunement(), 0);
+    }
     if (!strcmp(tag, "pcItemOccur")) return label_value("Item Discovery");
     if (!strcmp(tag, "defSAToughnessTotal")) return label_value("Poise");
     if (!strcmp(tag, "defPhysicalTotal")) return label_value("Physical Def.");
@@ -477,12 +429,6 @@ static const char *tag_text(int node, const char *tag, void *ctx)
 }
 
 /* ---- input ---- */
-
-static void say(const char *s)
-{
-    snprintf(msg, sizeof msg, "%s", s);
-    msg_t = 2.5f;
-}
 
 /* Held buttons, live DSR 2026-12-28 (notes/MENUS.md section 6): the d-pad and L2 / R2 repeat after 0.3 s, then every
  * 1/6 s, from 2 s on every frame of the port's (DSR's list then goes about 30 rows a second). A press wraps round the
@@ -566,7 +512,7 @@ static void enter(int bar)
     static const int to[BAR_N] = {M_INV, M_EQUIP, M_STATUS, M_SYSTEM};
     bar_sel = bar;
     memset(tab_top, 0, sizeof tab_top);
-    inv_sel = inv_tab = eq_sel = sys_sel = status_page = popup_sel = 0, scroll_dir = 1;
+    inv_sel = inv_tab = eq_sel = sys_sel = status_page = popup_sel = page = 0, scroll_dir = 1;
     if (bar == BAR_INV)
         inv_build();
     set_mode(to[bar]);
@@ -580,7 +526,7 @@ static void enter(int bar)
 static u32 row_id(int k)
 {
     if (mode == M_EQUIP || mode == M_PICK)
-        return k >= 0 && k < pick_n ? pick_ids[k] : 0;
+        return k >= 0 && k < pick_n ? prog.inv[pick_inv[k]].id : 0;
     return k >= 0 && k < inv_n ? prog.inv[inv_list[k]].id : 0;
 }
 
@@ -643,6 +589,8 @@ static void prefetch(void)
     }
     if (mode != M_EQUIP)
         eq_was = -1;
+    if (scroll_still > 5 && (mode == M_PICK || mode == M_INV) && cursor_item())
+        item_text(shown(cursor_item()));  /* its long text, before Square asks for it */
 }
 
 /* Live DSR 2026-12-28 (notes/MENUS.md section 1): with the Start menu open the character runs and the camera turns, no
@@ -705,9 +653,24 @@ static void choose(int o)
             use(1);
         break;
     case OPT_DROP: mode = item_max(id) > 1 ? M_QTY : M_CONFIRM; break;
-    case OPT_MOVE: mode = M_MOVE; break;
+    case OPT_MOVE: mode = M_MOVE, page = 0; break;  /* (it leaves a page for good: live DSR) */
     case OPT_RESET: mode = M_CONFIRM; break;
     }
+}
+
+/* entry i into the grid's slot (-1: empty it), asking first where the ring there breaks when it comes off (live DSR: the
+ * Ring of Favor and Protection; the question starts on CANCEL) */
+static void equip(int i)
+{
+    const int slot = EQ_CELLS[eq_sel].slot;
+    const ItemRow *r = item_row(equip_item(slot));
+    if (r && ITEM_CAT(r->id) == ITEM_ACCESSORY && r->x0) {
+        break_from = mode, break_new = i;
+        mode = M_BREAK, confirm_sel = 1;
+        return;
+    }
+    equip_set(slot, i);
+    mode = M_EQUIP;
 }
 
 static void menu_input(u16 hit)
@@ -733,22 +696,31 @@ static void menu_input(u16 hit)
         if (hit & PAD_DOWN) eq_sel = eq_move(eq_sel, 1, 0);
         if (hit & PAD_LEFT) eq_sel = eq_move(eq_sel, 0, -1);
         if (hit & PAD_RIGHT) eq_sel = eq_move(eq_sel, 0, 1);
-        if (ok) { pick_build(EQ_CELLS[eq_sel].slot); mode = M_PICK; }
-        if (back) set_mode(M_BAR);
+        if (ok) { pick_build(EQ_CELLS[eq_sel].slot); mode = M_PICK, page = 0; }
+        else if (back) set_mode(M_BAR);
+        else if ((hit & PAD_SQUARE) && equip_item(EQ_CELLS[eq_sel].slot)) equip(-1);
         break;
     case M_PICK:
         list_move(&pick_sel, &pick_top, pick_n, PICK_ROWS, hit);
-        if (ok) {
-            int slot = EQ_CELLS[eq_sel].slot;
-            if (!equip_set(slot, pick_ids[pick_sel]))
-                say("Cannot equip");
+        if (hit & PAD_SQUARE) page = (page + 1) % pages_of(item_tab(cursor_item()));
+        if (ok && pick_n && pick_inv[pick_sel] != equip_entry(EQ_CELLS[eq_sel].slot))  /* (what it holds already: nothing) */
+            equip(pick_inv[pick_sel]);
+        else if (back) mode = M_EQUIP;
+        break;
+    case M_BREAK:
+        if (hit & (PAD_LEFT | PAD_RIGHT)) confirm_sel ^= 1;
+        if (back || (ok && confirm_sel)) mode = break_from;
+        else if (ok) {
+            const int slot = EQ_CELLS[eq_sel].slot, gone = equip_entry(slot);
+            equip_set(slot, break_new);
+            inv_take(gone, 1);
             mode = M_EQUIP;
         }
-        if (back) mode = M_EQUIP;
         break;
     case M_INV:
         if (hit & PAD_LEFT) tab_go(-1);
         if (hit & PAD_RIGHT) tab_go(1);
+        if (hit & PAD_SQUARE) page = (page + 1) % pages_of(inv_tab);
         inv_build();
         list_move(&inv_sel, &inv_top, inv_n, INV_ROWS, hit);
         if (ok && inv_n) mode = M_POPUP;  /* on the entry last chosen, whatever the item (live DSR) */
@@ -814,8 +786,6 @@ int menu_update(unsigned short pressed, unsigned short held, float dt)
             set_mode(M_CLOSED);
         return 0;
     }
-    if (msg_t > 0)
-        msg_t -= dt;
     ui_set_pos(pos_keep);
     const u16 hit = repeat(pressed, held, dt);
     if (mode == M_CLOSED) {
@@ -839,6 +809,7 @@ int menu_update(unsigned short pressed, unsigned short held, float dt)
     else
         menu_input(hit);
     prefetch();
+    with_on = mode == M_PICK && pick_n && chrstat_preview(EQ_CELLS[eq_sel].slot, pick_inv[pick_sel], &with);
     return 1;
 }
 
@@ -910,6 +881,25 @@ static void draw_bar(void)
         drb_text(help, 0, 0, bar_help[bar_sel], fade_a);
 }
 
+/* The header's four screens: Start_icon_0-3 hold them with the open one in gold; 4-7, the other way round, do not show
+ * (live DSR). The attunement slots column: a ring for each slot */
+static void shared_parts(void)
+{
+    const int root = node_of(drb_screen());
+    char nm[20];
+    for (int k = BAR_N; k < 2 * BAR_N; k++) {
+        snprintf(nm, sizeof nm, "Start_icon_%d", k);
+        drb_show(drb_child(root, nm), 0);
+    }
+    const int slots = attunement(), col = drb_child(root, "R02-00");
+    for (int k = 0; k < 12; k++) {
+        snprintf(nm, sizeof nm, "icon_frame0_%d", k);
+        drb_show(drb_child(col, nm), k < slots);
+        snprintf(nm, sizeof nm, "icon_plate_0_%d", k);
+        drb_show(drb_child(col, nm), 0);  /* (a plate comes with a spell: none can be attuned yet) */
+    }
+}
+
 /* the R02 character columns: one page at a time (L1 / R1), in the order of DSR's status screen columns: R02-03
  * (level, souls, attributes: the page DSR's inventory and equipment open on, reference capture 2026-11-03), R02-04
  * (HP, stamina, attack, defence), R02-00 (poise, resists) */
@@ -920,9 +910,78 @@ static void status_pages(int root)
         show(root, pg[k], k == status_page);
 }
 
-/* one list row (list<r> of a data_list): the variant that fits the item kind */
-static void list_row(int list, u32 id, int out)  /* out: greyed out */
+/* A slot's or row's picture: plate, icon, count and its line, the red seal of what is worn */
+static void item_button(int b, int i, int seal)
 {
+    const u32 id = i >= 0 ? prog.inv[i].id : 0;
+    if (!id)
+        return;
+    itempage_item(id, prog.inv[i].wear, PAGE_LIST);
+    drb_draw(drb_child(b, "icon_plate_0"), 0, 0, 0x80, NULL, 0);
+    icon_at(id, drb_child(b, "icon"));
+    const int tn = drb_child(b, "text_number");
+    const char *c = drb_node(tn) ? itempage_text(drb_node(tn)->hash) : NULL;
+    if (c) {
+        drb_draw(drb_child(b, "number_BG"), 0, 0, 0x80, NULL, 0);
+        drb_text(tn, 0, 0, c, 0x80);
+    }
+    if (seal && inv_worn(i))
+        drb_draw(drb_child(b, "icon_owner0"), 0, 0, 0x80, NULL, 0);
+}
+
+/* what the pick list's items are compared with: the slot's, bare hands' Fists, nothing for bare skin; an empty
+ * ammunition slot compares nothing (live DSR) */
+static void compare(void)
+{
+    const int slot = EQ_CELLS[eq_sel].slot, i = equip_entry(slot);
+    if (i >= 0)
+        itempage_compare(prog.inv[i].id, prog.inv[i].wear);
+    else if (slot <= EQ_WEP_R2)
+        itempage_compare(ITEM_WEAPON | ITEM_FISTS, 0);
+    else if (slot >= EQ_HELM && slot <= EQ_LEG)
+        itempage_compare(0, 0);
+}
+
+/* The page of entry i that takes the list's place */
+static const char *const panels[] = {"data_simple_item", "data_simple_arms", "data_simple_armor", "data_simple_arrow",
+                                     "data_simple_magic", "data_add_effect"};
+static void page_item(int i, int pg)
+{
+    itempage_item(shown(prog.inv[i].id), prog.inv[i].wear, pg);
+    if (mode == M_PICK)
+        compare();
+}
+
+static void draw_page(int lst, int i, int pg)
+{
+    const u32 id = shown(prog.inv[i].id);
+    const int tab = item_tab(id), set = itempage_set(id);
+    const int pn = drb_child(lst, panels[pg == PAGE_TEXT ? 0 : tab == TAB_WEAPON ? 1 : tab == TAB_ARMOR ? 2 : tab == TAB_AMMO ? 3 : 4]);
+    page_item(i, pg);
+    if (pg == PAGE_STATS && tab == TAB_WEAPON) {
+        static const char *const ic[5] = {"icon_attack_p", "icon_attack_m", "icon_attack_f", "icon_attack_t", "icon_attack_fatal"};
+        for (int k = 0; k < 5; k++)
+            show(pn, ic[k], set == SET_NORMAL);
+        show(pn, "iconset_Bow", set == SET_BOW), show(pn, "iconset_catalyst", set == SET_CAST);
+    }
+    drb_draw(pn, 0, 0, 0x80, tag_text, 0);
+    if (pg != PAGE_TEXT && tab != TAB_SPELL)
+        return;
+    const char *s = item_text(id);
+    const int cap = drb_child(pn, "text_param_caption");
+    char line[96];
+    for (float y = 0; s && *s && drb_node(cap) && y < drb_node(cap)->y1 - drb_node(cap)->y0; y += 30.6f * 448 / 720) {
+        const int n = strcspn(s, "\n");  /* (DSR's line distance, on the panel's rules) */
+        snprintf(line, sizeof line, "%.*s", n, s);
+        drb_text(cap, 0, y, line, 0x80);
+        s += n + (s[n] != 0);
+    }
+}
+
+/* one list row (list<r> of a data_list): the variant that fits the item kind */
+static void list_row(int list, int i, int out)  /* out: greyed out */
+{
+    const u32 id = prog.inv[i].id;
     static const char *const kinds[] = {"list_item", "list_arms", "list_armor", "list_arrow", "list_magic"};
     int want = 0;
     int tab = item_tab(id);
@@ -933,7 +992,7 @@ static void list_row(int list, u32 id, int out)  /* out: greyed out */
     for (int k = 0; k < 5; k++)
         drb_show(drb_child(list, kinds[k]), k == want);
     drb_show(drb_child(list, "grayout"), out);
-    detail_id = id;
+    itempage_item(shown(id), prog.inv[i].wear, PAGE_LIST);
     drb_draw(list, 0, 0, 0x80, tag_text, 0);
 }
 
@@ -947,55 +1006,48 @@ static void draw_equip(void)
         snprintf(nm, sizeof nm, "I02-0%d", k);
         show(root, nm, 0);
     }
-    drb_show(grid, mode == M_EQUIP);
+    const int on_grid = mode == M_EQUIP || (mode == M_BREAK && break_from == M_EQUIP);
+    drb_show(grid, on_grid);
+    for (int i = 0; i < EQ_N; i++)
+        show(grid, EQ_CELLS[i].button, 0);  /* (item_button) */
     drb_show(pick, 0);
     drb_place(drb_child(grid, "cursor"), drb_child(grid, EQ_CELLS[eq_sel].cell));
-    detail_id = 0;
+    itempage_item(0, 0, 0);
     drb_draw(root, 0, 0, 0x80, tag_text, 0);
-    if (mode == M_EQUIP) {
-        for (int i = 0; i < EQ_N; i++) {
-            int b = drb_child(grid, EQ_CELLS[i].button);
-            u32 id = equip_item(EQ_CELLS[i].slot);
-            if (id)
-                icon_at(id, drb_child(b, "icon"));
-            detail_id = id;
-            int tn = drb_child(b, "text_number");
-            const char *c = id ? detail_text(drb_node(tn) ? drb_node(tn)->hash : 0) : NULL;
-            if (c)
-                drb_text(tn, 0, 0, c, 0x80);
-        }
+    if (on_grid) {
+        for (int i = 0; i < EQ_N; i++)
+            item_button(drb_child(grid, EQ_CELLS[i].button), equip_entry(EQ_CELLS[i].slot), 0);
         char nb[64];
-        u32 id = equip_item(EQ_CELLS[eq_sel].slot);
-        drb_text(drb_child(grid, "text_category"), 0, 0, slot_name(EQ_CELLS[eq_sel].slot), 0x80);
-        drb_text(drb_child(grid, "text_item-name"), 0, 0, id ? item_name(shown(id), nb, sizeof nb) : "", 0x80);
+        const int slot = EQ_CELLS[eq_sel].slot;
+        const u32 id = equip_item(slot) ? shown(equip_item(slot)) : slot <= EQ_WEP_R2 ? ITEM_WEAPON | ITEM_FISTS :
+                       slot >= EQ_HELM && slot <= EQ_LEG ? ITEM_PROTECTOR | (ITEM_BARE + 1000 * (slot - EQ_HELM)) : 0;
+        drb_text(drb_child(grid, "text_category"), 0, 0, slot_name(slot), 0x80);
+        drb_text(drb_child(grid, "text_item-name"), 0, 0, id ? item_name(id, nb, sizeof nb) : "", 0x80);
     } else {  /* M_PICK: the pick list in I02-02's rows */
         drb_show(pick, 1);
         int dl = drb_child(pick, "data_list");
         show(pick, "sort_cursor", 0), show(pick, "sort_list_cursor", 0);
         char cn[16];
         snprintf(cn, sizeof cn, "cursor%d_0", pick_sel - pick_top);
-        drb_place(drb_child(pick, "cursor"), drb_child(pick, cn));
+        drb_place(drb_child(pick, "cursor"), pick_n ? drb_child(pick, cn) : -1);
+        const int pg = pick_n ? page_now(item_tab(prog.inv[pick_inv[pick_sel]].id)) : PAGE_LIST;
+        /* the row's text cursor, on a page only the icon's. The template sits at row 0's place in DSR */
         snprintf(cn, sizeof cn, "list_cursor%d_0", pick_sel - pick_top);
-        drb_place(drb_child(pick, "list_cursor"), drb_child(pick, cn));
-        for (int k = 0; k < 6; k++) {  /* the item detail panels share the list's place: DSR shows one or the other */
-            static const char *const dp[6] = {"data_simple_item", "data_simple_arms", "data_simple_armor",
-                                              "data_simple_arrow", "data_simple_magic", "data_add_effect"};
-            show(pick, dp[k], 0);
-        }
+        drb_place(drb_child(pick, "list_cursor"), pick_n && !pg ? drb_child(pick, cn) : -1);
+        for (int k = 0; k < 6; k++)  /* they share the list's place: DSR shows one or the other */
+            show(pick, panels[k], 0);
         for (int r = 0; r < 5; r++) {  /* rows drawn one by one below (list_row), empty ones not at all */
             char nm[12];
             snprintf(nm, sizeof nm, "list%d", r);
             drb_show(drb_child(dl, nm), 0);
             snprintf(nm, sizeof nm, "button%d_0", r);
-            int bn = drb_child(pick, nm);
-            show(bn, "grayout", 0), show(bn, "icon_owner0", 0);
+            show(pick, nm, 0);
         }
         for (int t = 0; t < 5; t++) {
             char nm[12];
             snprintf(nm, sizeof nm, "data_tab_%d", t);
             show(pick, nm, 0);
         }
-        detail_id = 0;
         int sb = scroll_hide(pick);
         drb_draw(pick, 0, 0, 0x80, tag_text, 0);
         scroll_draw(sb, pick_top, 5, pick_n, 0x80);
@@ -1008,14 +1060,15 @@ static void draw_equip(void)
             int k = pick_top + r;
             if (k >= pick_n || ln < 0)
                 continue;
-            u32 id = pick_ids[k];
-            if (id) {
-                list_row(ln, id, 0);
-                icon_at(id, drb_child(bn, "icon"));
-            } else
-                drb_text(drb_child(ln, "text_param_name"), 0, 0, "(Remove)", 0x80);
+            if (!pg)
+                list_row(ln, pick_inv[k], 0);
+            item_button(bn, pick_inv[k], 1);
         }
+        if (pg)
+            draw_page(pick, pick_inv[pick_sel], pg);
     }
+    if (mode == M_BREAK)
+        draw_box("This ring breaks when removed.\nOK to unequip this ring?", 0);  /* Dialogue_ 12040, 12041 */
 }
 
 static void draw_inventory(void)
@@ -1047,16 +1100,17 @@ static void draw_inventory(void)
         snprintf(nm, sizeof nm, "button%d_0", r);
         drb_show(drb_child(lst, nm), 0);
     }
-    show(lst, "data_simple_arms", 0), show(lst, "data_simple_armor", 0), show(lst, "data_simple_item", 0);
-    show(lst, "data_simple_arrow", 0), show(lst, "data_simple_magic", 0), show(lst, "data_add_effect", 0);
+    for (int k = 0; k < 6; k++)
+        show(lst, panels[k], 0);
+    const int pg = inv_n ? page_now(inv_tab) : PAGE_LIST;
     char tc[20];
     snprintf(tc, sizeof tc, "tab_cursor0_%d", inv_tab);
     drb_place(drb_child(tabs, "tab_cursor"), drb_child(tabs, tc));
     snprintf(tc, sizeof tc, "cursor%d_0", inv_sel - inv_top);
     drb_place(drb_child(lst, "cursor"), inv_n ? drb_child(lst, tc) : -1);
     snprintf(tc, sizeof tc, "list_cursor%d_0", inv_sel - inv_top);
-    drb_place(drb_child(lst, "list_cursor"), inv_n ? drb_child(lst, tc) : -1);
-    detail_id = 0;  /* item texts only in the rows drawn below, not in stray template elements */
+    drb_place(drb_child(lst, "list_cursor"), inv_n && !pg ? drb_child(lst, tc) : -1);
+    itempage_item(0, 0, 0);  /* item texts only in the rows drawn below, not in stray template elements */
     int sb = scroll_hide(lst);
     drb_draw(root, 0, 0, 0x80, tag_text, 0);
     scroll_draw(sb, inv_top, 4, inv_n, 0x80);
@@ -1067,20 +1121,15 @@ static void draw_inventory(void)
         int k = inv_top + r;
         if (k >= inv_n)
             break;
-        u32 id = prog.inv[inv_list[k]].id;
         char nm[12];
-        snprintf(nm, sizeof nm, "list%d", r);
-        int ln = drb_child(dl, nm);
         snprintf(nm, sizeof nm, "button%d_0", r);
-        int bn = drb_child(lst, nm);
-        drb_show(bn, 1);
-        show(bn, "grayout", 0), show(bn, "icon_owner0", 0), show(bn, "text_number_reposit", 0), show(bn, "text_wepCate", 0);
-        detail_id = id;
-        drb_draw(bn, 0, 0, 0x80, tag_text, 0);
-        icon_at(id, drb_child(bn, "icon"));
-        list_row(ln, id, mode == M_PLACE && k != move_from && k != inv_sel);  /* (live DSR) */
+        item_button(drb_child(lst, nm), inv_list[k], 1);
+        snprintf(nm, sizeof nm, "list%d", r);
+        if (!pg)
+            list_row(drb_child(dl, nm), inv_list[k], mode == M_PLACE && k != move_from && k != inv_sel);  /* (live DSR) */
     }
-    /* the data_simple_* detail panels take the list's place in DSR (one or the other), so they stay hidden here */
+    if (pg)
+        draw_page(lst, inv_list[inv_sel], pg);
     if (mode == M_POPUP) {
         int pop = drb_find(root, "I01-01");
         if (pop < 0)
@@ -1142,10 +1191,12 @@ void menu_draw(const Player *p)
         return;
     open_frames += 2;  /* 2 DRB frames (1/60 s) per 30 fps frame */
     fade_a = mode != M_BAR || open_frames >= 10 ? 0x80 : 0x80 * open_frames / 10;
+    if (mode != M_BAR)
+        shared_parts();
     hud_begin();
     switch (mode) {
     case M_BAR: draw_bar(); break;
-    case M_EQUIP: case M_PICK: draw_equip(); break;
+    case M_EQUIP: case M_PICK: case M_BREAK: draw_equip(); break;
     case M_INV: case M_POPUP: case M_QTY: case M_CONFIRM: case M_MOVE: case M_PLACE: draw_inventory(); break;
     case M_STATUS: draw_status(); break;
     case M_SYSTEM: case M_SYS_CONFIRM: draw_system(); break;
@@ -1158,11 +1209,16 @@ int menu_open(void) { return mode != M_CLOSED; }
 void menu_test_cmd(const char *cmd)
 {
     static const char *const MODE_NAMES[] = {"closed", "bar", "equip", "pick", "inv", "popup", "qty", "confirm", "move",
-                                             "place", "status", "system", "quit"};
-    char w[12];
+                                             "place", "status", "system", "quit", "break"};
+    char w[12], name[32], text[48];
     unsigned long id;
     int n;
     if (sscanf(cmd, "go %li", (long *)&id) == 1) {
+        for (int k = 0; k < pick_n && mode == M_PICK; k++)
+            if (prog.inv[pick_inv[k]].id == id) {
+                pick_sel = k, pick_top = k < PICK_ROWS ? 0 : k - PICK_ROWS + 1;
+                return;
+            }
         for (int t = 0; t < TAB_COUNT; t++) {
             inv_tab = t, inv_sel = 0;
             inv_build();
@@ -1175,10 +1231,28 @@ void menu_test_cmd(const char *cmd)
         printf("TEST menu go %08lX: FAIL (not held)\n", id);
     } else if (sscanf(cmd, "at %11s %li %d", w, (long *)&id, &n) == 3) {
         const u32 at = cursor_item();
-        printf("TEST menu %s: %s (%s %08X %d)\n", cmd, !strcmp(w, MODE_NAMES[mode]) && at == id && inv_sel == n ? "PASS" :
-               "FAIL", MODE_NAMES[mode], (unsigned)at, inv_sel);
+        const int row = mode == M_PICK ? pick_sel : mode == M_EQUIP ? eq_sel : inv_sel;
+        printf("TEST menu %s: %s (%s %08X %d)\n", cmd, !strcmp(w, MODE_NAMES[mode]) && at == id && row == n ? "PASS" :
+               "FAIL", MODE_NAMES[mode], (unsigned)at, row);
     } else if (sscanf(cmd, "at %11s", w) == 1) {
         printf("TEST menu %s: %s (%s)\n", cmd, !strcmp(w, MODE_NAMES[mode]) ? "PASS" : "FAIL", MODE_NAMES[mode]);
+    } else if (sscanf(cmd, "says %31s %47[^\n]", name, text) == 2) {
+        /* the item under the cursor on this page: element NAME (text_...), or the character columns' <?NAME?>; TEXT starts
+         * with b: in blue, r: in red */
+        const int i = mode == M_PICK && pick_n ? pick_inv[pick_sel] : IS_INV(mode) && inv_n ? inv_list[inv_sel] : -1;
+        const int item = !strncmp(name, "text_", 5);
+        if (item && i >= 0)
+            page_item(i, page_now(item_tab(prog.inv[i].id)));
+        const char *s = item ? i >= 0 ? itempage_text(hash(name)) : NULL : tag_text(-1, name, 0);
+        char got[64];
+        snprintf(got, sizeof got, "%s%s", s && *s == HUD_S_BLUE[0] ? "b:" : s && *s == HUD_S_RED[0] ? "r:" : "",
+                 s ? s + (*s == HUD_S_BLUE[0] || *s == HUD_S_RED[0]) : "-");
+        got[strcspn(got, HUD_S_PLAIN)] = 0;
+        printf("TEST menu says %s %s: %s (%s)\n", name, text, !strcmp(got, text) ? "PASS" : "FAIL", got);
+    } else if (sscanf(cmd, "cell %d", &n) == 1 && n >= 0 && n < EQ_N) {
+        eq_sel = n;
+    } else if (sscanf(cmd, "bar %d", &n) == 1 && mode == M_BAR) {
+        bar_sel = n;
     } else if (sscanf(cmd, "qty %d", &n) == 1) {
         printf("TEST menu %s: %s (%d)\n", cmd, mode == M_QTY && qty == n ? "PASS" : "FAIL", qty);
     } else if (sscanf(cmd, "ask %d", &n) == 1) {

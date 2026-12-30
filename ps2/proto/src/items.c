@@ -33,6 +33,13 @@ static ItemCard card[ITEM_CELLS] __attribute__((aligned(64)));
 static struct { s16 c; u8 state; unsigned last, gen; } cell[ITEM_CELLS];  /* card number; 0 empty, 1 reading, 2 here */
 static unsigned clock_, gens;
 static unsigned cards_off;    /* card 0's file offset in menu.pak, 0 without cards.bin */
+/* The descriptions in memory: blocks of desc.bin's TEXT, the longest unused one given up for the next */
+#define TEXT_BLOCK 2048       /* = export_items.py DESC_BLOCK */
+#define TEXT_CELLS 4
+static char text[TEXT_CELLS][TEXT_BLOCK] __attribute__((aligned(64)));
+static struct { s16 b; unsigned last; } tcell[TEXT_CELLS];
+static unsigned text_off;     /* of TEXT in menu.pak, 0 without desc.bin */
+static int text_want = -1, text_cell, text_tk;  /* block asked for this frame; the cell and request of the read under way */
 static int ncards, fails;
 #define WANTS 96
 static struct { s16 c; u8 now; } want[WANTS];  /* asked for since the last step; now: drawn this frame */
@@ -70,7 +77,7 @@ int items_init(void)
         inva = chunk_get(&f, CHUNK_ID('I', 'N', 'V', 'A'), 1, &n6);
         ammo = chunk_get(&f, CHUNK_ID('A', 'M', 'M', 'O'), 1, &n2);
         idx = chunk_get(&f, CHUNK_ID('I', 'D', 'X', ' '), 2, &n3);
-        rein = chunk_get(&f, CHUNK_ID('R', 'E', 'I', 'N'), 1, &n5);
+        rein = chunk_get(&f, CHUNK_ID('R', 'E', 'I', 'N'), 2, &n5);
         wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 3, &n4);
     }
     if (!core || !goods || !inva || !ammo || !idx || !rein || !wepn) {
@@ -88,12 +95,21 @@ int items_init(void)
     if (pack_entry_raw(&mp, "cards.bin", &off, &csize) && read_head(off, ch, sizeof ch) &&
         chunk_open_part(&f, ch, sizeof ch, csize, CHUNK_ID('C', 'A', 'R', 'D'), "cards.bin")) {
         const u32 *h = chunk_get(&f, CHUNK_ID('C', 'H', 'D', 'R'), 1, NULL);
-        const void *c = chunk_get(&f, CHUNK_ID('C', 'A', 'R', 'D'), 1, NULL);
+        const void *c = chunk_get(&f, CHUNK_ID('C', 'A', 'R', 'D'), 2, NULL);
         if (h && c && h[1] == sizeof(ItemCard) && h[2] == ITEM_ICON)
             ncards = h[0], cards_off = off + chunk_offset(&f, c);
     }
     if (!cards_off)
         printf("TEST error: items: cards.bin unreadable: no names, stats or icons\n");
+    for (int k = 0; k < TEXT_CELLS; k++)
+        tcell[k].b = -1;
+    if (pack_entry_raw(&mp, "desc.bin", &off, &csize) && read_head(off, ch, sizeof ch) &&
+        chunk_open_part(&f, ch, sizeof ch, csize, CHUNK_ID('D', 'E', 'S', 'C'), "desc.bin")) {
+        const void *t = chunk_get(&f, CHUNK_ID('T', 'E', 'X', 'T'), 2, NULL);
+        text_off = t ? off + chunk_offset(&f, t) : 0;
+    }
+    if (!text_off)
+        printf("TEST error: items: desc.bin unreadable: no descriptions\n");
     printf("items: %d goods, %d ammo rows, %d cards (%d B each, %d KB kept), resident %d B\n", ngoods, nammo, ncards,
            (int)sizeof(ItemCard), (int)(sizeof card >> 10), (int)size);
     return 1;
@@ -133,6 +149,13 @@ const ItemWeapon *item_weapon(u32 id)
             hi = m - 1;
     }
     return 0;
+}
+
+int item_dur_max(u32 id)
+{
+    const ItemWeapon *w = item_weapon(id);
+    const ItemRow *r = ITEM_CAT(id) == ITEM_PROTECTOR ? item_row(id) : 0;
+    return w ? w->dur_max : r ? r->dur : 0;
 }
 
 static const Ammo *find_ammo(u32 row)
@@ -400,9 +423,57 @@ static int equipped(void)
     return cards_off ? n : 0;
 }
 
+/* one block at a time: what the page shows is one item's */
+static void text_step(void)
+{
+    int got;
+    if (text_tk && pack_req_done(text_tk, &got)) {
+        text_tk = 0;
+        InvalidDCache(text[text_cell], text[text_cell] + TEXT_BLOCK - 1);
+        if (got != TEXT_BLOCK) {
+            tcell[text_cell].b = -1;
+            if (!fails++)
+                printf("TEST error: items: desc.bin read %d of %d B\n", got, TEXT_BLOCK);
+        }
+    }
+    if (text_want >= 0 && !text_tk && fails < 4) {
+        text_cell = 0;
+        for (int k = 1; k < TEXT_CELLS; k++)
+            if (tcell[k].last < tcell[text_cell].last)
+                text_cell = k;
+        const PackSeg s = {text[text_cell], TEXT_BLOCK};
+        tcell[text_cell].b = -1;
+        text_tk = pack_req_readv(&mp, text_off + text_want * TEXT_BLOCK, &s, 1, 1);
+        if (text_tk > 0)
+            tcell[text_cell].b = text_want, tcell[text_cell].last = clock_;
+        else
+            text_tk = 0;  /* (every request slot taken: next frame) */
+    }
+    text_want = -1;
+}
+
+const char *item_text(u32 id)
+{
+    const int c = ask(id, 1);
+    if (c < 0)
+        return find_idx(id) ? NULL : "";
+    const ItemRow *r = &card[c].r;
+    if (r->desc_len <= 1 || !text_off)
+        return "";
+    const int b = r->text / TEXT_BLOCK;
+    for (int k = 0; k < TEXT_CELLS; k++)
+        if (tcell[k].b == b) {
+            tcell[k].last = clock_;
+            return text_tk && k == text_cell ? NULL : text[k] + r->text % TEXT_BLOCK;
+        }
+    text_want = b;
+    return NULL;
+}
+
 void items_step(void)
 {
     clock_++;
+    text_step();
     for (int r = 0; r < READS; r++)
         read_collect(r);
     equipped();
@@ -447,6 +518,12 @@ const char *item_name(u32 id, char *buf, int n)
     else
         snprintf(buf, n, "%s", k >= 0 ? card[k].text : "");
     return buf;
+}
+
+const u16 *item_aux(u32 id)
+{
+    const int k = ask(id, 1);
+    return k >= 0 ? card[k].aux : 0;
 }
 
 const char *item_help(u32 id)

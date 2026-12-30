@@ -67,6 +67,11 @@ enum { HUD_BTN_CROSS = 1, HUD_BTN_CIRCLE, HUD_BTN_TRIANGLE, HUD_BTN_SQUARE };
 #define HUD_S_CIRCLE "\x02"
 #define HUD_S_TRIANGLE "\x03"
 #define HUD_S_SQUARE "\x04"
+/* and these change the colour of what follows: DSR's "better" blue and "worse" red (MenuColorTableParam 65, 66), back to
+ * the text's own */
+#define HUD_S_BLUE "\x11"
+#define HUD_S_RED "\x12"
+#define HUD_S_PLAIN "\x13"
 /* One button symbol, h px tall at x, y (alpha a, 0x80 opaque) */
 void hud_button(float x, float y, float h, int btn, int a);
 /* DSR's one-line help over the bottom of the screen: a line or two (b NULL), button symbols in them */
