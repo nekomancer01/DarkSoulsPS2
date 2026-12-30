@@ -139,16 +139,16 @@ void pickup_player_drop(u32 item, int n, int wear)
     falling.item = item, falling.n = n, falling.wear = wear, falling.t = DROP_DELAY;
 }
 
+/* the oldest in reach, however near the others are (live DSR 2026-12-30) */
 static int drop_near(const Player *p)
 {
     int best = -1;
-    float bd = 0;
     for (int i = 0; i < ndrops; i++) {
         const float dx = drops[i].pos[0] - p->pos.x, dz = drops[i].pos[2] - p->pos.z, d = dx * dx + dz * dz;
         if (fabsf(drops[i].pos[1] - p->pos.y) > 2 || d > PICKUP_REACH * PICKUP_REACH)
             continue;
-        if (best < 0 || d < bd - 1e-3f || (d < bd + 1e-3f && drops[i].seq < drops[best].seq))
-            bd = d, best = i;
+        if (best < 0 || drops[i].seq < drops[best].seq)
+            best = i;
     }
     return best;
 }
@@ -229,7 +229,7 @@ static int kinds(int k[ACT_OK])
     int n = 0;
     if (prompt_wait > 0)
         return 0;
-    if (p && p->hp > 0 && (!player_event_anim_playing(p) || picking(p))) {
+    if (p && p->hp > 0 && (player_free(p) || picking(p))) {
         if (bonfire_stain_near())
             k[n++] = ACT_STAIN;
         if (hud_help(event_objact_prompt()))
@@ -420,6 +420,8 @@ void pickup_test_cmd(const char *cmd)
         printf("TEST pickup expect shines %d: %s (%d)\n", n, s == n ? "PASS" : "FAIL", s);
     } else if (sscanf(cmd, "expect act %d", &n) == 1) {  /* what the prompt offers: pickup.h ACT_*, 0 nothing */
         printf("TEST pickup expect act %d: %s (%d)\n", n, shown == n ? "PASS" : "FAIL", shown);
+    } else if (!strcmp(cmd, "clear")) {
+        pickup_clear();
     } else if (!strcmp(cmd, "summary")) {
         printf("TEST pickup summary: drops %d, shines %d, dialog rows %d, taken %d, rolled %d\n", ndrops,
                fx_shine_count(), nrows, pickup_stats.taken, pickup_stats.rolled);

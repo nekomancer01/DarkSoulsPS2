@@ -408,6 +408,7 @@ int player_attack_anim(const Player *p)
 }
 
 int esd_action(const Player *p) { return p->state == ST_ATTACK || p->state == ST_ROLL || p->state == ST_JUMP; }
+int player_free(const Player *p) { return (p->state == ST_IDLE || p->state == ST_MOVE) && !p->airborne && p->ovl_anim < 0; }
 
 /* The guard raised (the ESD's upper-body guard anims on layer 4, not yet the lowering 101 / 116): DSR's anim pool
  * excludes the fading-out clips from the root motion then (pool byte +0x7C 0 from the guard's first frame to its

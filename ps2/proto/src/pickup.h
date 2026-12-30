@@ -37,8 +37,7 @@ void pickup_clear(void);                      /* the map reloads: everything dro
 /* How far an item on the ground is picked up from, any direction (live DSR 2026-12-29, 0.025 m steps: from 1.400 m, not
  * from 1.425 m; the prompt shows from there too); its height ASSUMED within 2 m */
 #define PICKUP_REACH 1.4f
-/* Action button (src/event.c use_action): the nearest drop in reach taken, of those at one spot the
- * oldest; 1 if one was */
+/* Action button (src/event.c use_action): the oldest drop in reach taken; 1 if one was */
 int pickup_action(Player *p);
 /* What Cross does, as the prompt says (0 nothing); the item get dialog's OK is done with it */
 enum { ACT_STAIN = 1, ACT_OBJECT, ACT_TREASURE, ACT_EVENT, ACT_BONFIRE, ACT_DROP, ACT_OK };

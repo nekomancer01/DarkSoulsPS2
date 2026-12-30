@@ -140,8 +140,10 @@ the region where it works. DATA. The whole game has two:
 - With several things in reach the prompt line shows one, by its kind and not by its distance: the bloodstain ("Recover lost
   power"), an object to use ("Open", "Pull lever"), a treasure ("Pillage corpse", "Pillage treasure chest"), "Rest at
   bonfire", a drop ("Pick up item"). "Toggle" (Triangle) under it
-  goes on to the next kind and round. Several drops are one entry, the oldest is taken first. Out of reach and back, the
+  goes on to the next kind and round. Several drops are one entry; the oldest is taken first, also when a newer one lies nearer. Out of reach and back, the
   first is shown again. (Measured: each of these before a drop, the bloodstain before a corpse. The rest is ASSUMED.)
+- Nothing is offered, and Cross does nothing, while the character does anything but stand or walk: an attack, a backstep, an
+  item, the shield up. The prompt is back as they return to standing. (Measured with a drop; ASSUMED for the other kinds.)
 - During the pickup motion (7520) the next prompt, or the box's OK, comes after 0.6 s and works from then on.
 - The bloodstain is reached from about 1.2 m, whichever way the character faces; running over it does nothing. Cross plays no
   motion: souls and humanity are back at once, the stain goes, its green glow fades over 1.4 s, and RETRIEVAL comes up on

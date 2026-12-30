@@ -57,4 +57,30 @@ ev action
 wait 2.5
 pickup expect dialog 3
 shot rows
+# two drops 1 m apart: the older one first, however near the other is
+spawn -47.4 -59.8 60.0 0
+wait 1
+pickup clear
+pickup item 0x40000125 1
+wait 1
+spawn -46.4 -59.8 60.0 0
+wait 0.5
+pickup item 0x40000126 1
+wait 1
+pickup expect drops 2
+pickup expect act 6
+# the shield up: nothing is offered and Cross does nothing; back once it is down
+l1 1
+wait 0.5
+pickup expect act 0
+ev action
+wait 0.3
+pickup expect drops 2
+l1 0
+wait 1
+pickup expect act 6
+ev action
+wait 2.5
+check item 0x40000125 1
+check item 0x40000126 0
 end
