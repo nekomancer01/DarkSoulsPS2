@@ -6,6 +6,7 @@
 #include "drb.h"
 #include "hud.h"
 #include "items.h"
+#include "menu.h"
 #include "menu_i.h"
 #include "player_i.h"
 #include "progress.h"
@@ -20,10 +21,10 @@ static const Player *pl;
 static u32 ask_id;           /* the question up: the item, 0 none */
 static int ask_n, ask_sel;   /* how many; 0 YES, 1 NO */
 static float since = 9;      /* since the last question closed */
-static u32 later_id;         /* a question of the menu waiting for the player to be free */
+static u32 later_id;         /* a question waiting for the player to be free */
 static int later_n;
 static float later_t;
-static u32 use_id;           /* a use: asked for (use_on 1), playing (2) */
+static u32 use_id;           /* a use: asked for (use_on 1), its motion (use_anim) playing (2) */
 static int use_n, use_on, use_anim;
 static float use_t, use_at;
 
@@ -93,10 +94,8 @@ int itemuse_request(Player *p, int square, float dt)
     const int act = esd_action(p);
     pl = p;
     since += dt;
-    if (later_id && !act && !p->airborne)
-        ask(later_id, later_n), later_id = 0;
-    else if (later_id && (later_t += dt) > USE_WAIT)
-        later_id = 0;
+    if (use_on == 2 && p->anim != use_anim && !item_busy())  /* rolled or knocked out of it */
+        use_on = 0;
     if (square) {
         const u32 id = chr_stats.quick[chr_quick % 5].id;
         if (use_on == 2 && act && !p->item_used)
@@ -109,10 +108,15 @@ int itemuse_request(Player *p, int square, float dt)
             want(id, 1), use_on = chrstat_use_item(id, 1), use_anim = p->anim, use_at = p->t;
             return 1;
         }
-        if (since >= ASK_AGAIN && !act && !p->airborne && !ask_id)  /* (ASSUMED: only while free to act) */
-            ask(id, 1);
-        return 0;
+        if (since >= ASK_AGAIN && !ask_id)
+            later_id = id, later_n = 1, later_t = 0;
     }
+    if (menu_open())  /* opened while the question waited: it does not come (ASSUMED) */
+        later_id = 0;
+    if (later_id && !act && !p->airborne)
+        ask(later_id, later_n), later_id = 0;
+    else if (later_id && (later_t += dt) > USE_WAIT)
+        later_id = 0;
     if (use_on == 1) {
         if (use_anim < 0) {  /* its card may have left the memory while the question was up: next frames */
             if (chrstat_use_item(use_id, use_n)) {
@@ -120,11 +124,11 @@ int itemuse_request(Player *p, int square, float dt)
                 return 1;
             }
         } else if (act && (p->anim != use_anim || p->t < use_at))
-            use_on = 2;
+            use_on = 2, use_anim = p->anim;
         else
             use_at = p->t;
-        if ((use_t += dt) > USE_WAIT)
-            use_on = 0;
+        if (use_on == 1 && (use_t += dt) > USE_WAIT)
+            use_on = 0, p->latch[REQ_ITEM] = 0;
     } else if (use_on == 2 && !act)
         use_on = 0;
     if (!use_on && use_id)

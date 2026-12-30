@@ -3,7 +3,7 @@
 # 1 near before the press: no fire, no rest; dead: the fire burns again
 # 2 near while seated: the list closes, the character stands up
 # 3 near while Level Up is open: what was raised is lost, no souls spent
-# 4 near during the sit-down: HP and Estus are still refilled, the skeleton is still put back
+# 4 near during the sit-down: HP is still refilled, the skeleton is still put back
 option nodemo
 wait 3
 wipe
@@ -63,7 +63,7 @@ wait 0.2
 ev chr 1020163 to -50.2 -60.4 56.5 2
 wait 0.3
 ev expect menu 0
-ev expect souls 50060  
+ev expect souls 50060
 wait 3
 ev expect bfstate 0
 # 4

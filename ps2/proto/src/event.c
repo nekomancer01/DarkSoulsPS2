@@ -19,6 +19,7 @@
 #include "lpass.h" /* LOGIC_SPREAD (Burg plan B6) */
 #include "flags.h"
 #include "hud.h"
+#include "menu.h"
 #include "fx.h"
 #include "objects.h"
 #include "pickup.h"
@@ -1274,7 +1275,7 @@ static void run(Inst *in)
                 printf("EVT area transition to m%02d_%02d: not in this world build (A1)\n", (int)(u8)iw[3],
                        (int)(u8)iw[4]);
             else
-                warp_to(in->set, iw[2]), in->warped = 1;
+                warp_to(in->set, iw[2]), in->warped = 1, menu_loaded();
             break;
         default:
             if (!op_noop(op))

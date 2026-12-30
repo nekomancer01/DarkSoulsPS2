@@ -748,7 +748,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     /* Square: item use, request slot 14 (group 1 state 0 tests f100(14) && f233() and branches on f231; TAE flag 30
      * "Item Key Input" opens slot 14). Slots 2 / 3 are the spell slots (flag 10 "Magic Key Input", f227 / f232). */
     if (itemuse_request(p, in->square && !p->aim, dt) && p->state != ST_FALL && p->state != ST_DEAD && !p->airborne)
-        p->trig[14] = 1;  /* (src/itemuse.c: also what the menu's Use Item asked for) */
+        p->trig[REQ_ITEM] = 1;  /* (src/itemuse.c: also what the menu's Use Item asked for) */
     if (in->gesture && p->state != ST_FALL && p->state != ST_DEAD && !p->airborne)
         p->trig[in->gesture] = 1;
     if (p->state != ST_FALL && p->state != ST_DEAD && !p->airborne) {

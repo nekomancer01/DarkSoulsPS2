@@ -478,10 +478,7 @@ static void use_update(float dt)
         if (id != kindle_anim()) {
             bf_state = BF_LOOP;
             play(anim_sit(1));
-            if (bf_reverse)
-                menu_build();
-            else
-                list_t = KINDLE_LIST;
+            list_t = bf_reverse ? 1e-3f : KINDLE_LIST;  /* (next frame: not if an enemy ends the rest) */
         }
         break;
     }

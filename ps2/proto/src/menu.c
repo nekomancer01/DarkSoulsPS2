@@ -871,7 +871,8 @@ int menu_update(unsigned short pressed, unsigned short held, float dt)
     if (prog.inv_count < entries && (mode == M_PICK || mode == M_BREAK)) {
         const int at = pick_sel, from = pick_top;
         pick_build(EQ_CELLS[eq_sel].slot);
-        mode = M_PICK, pick_sel = at < pick_n ? at : pick_n ? pick_n - 1 : 0, pick_top = from < pick_sel ? from : pick_sel;
+        mode = mode == M_BREAK ? break_from : M_PICK;
+        pick_sel = at < pick_n ? at : pick_n ? pick_n - 1 : 0, pick_top = from < pick_sel ? from : pick_sel;
     }
     if (prog.inv_count < entries && IS_INV(mode))
         set_mode(M_CLOSED);
@@ -1403,7 +1404,8 @@ void menu_test_cmd(const char *cmd)
     } else if (sscanf(cmd, "qty %d", &n) == 1) {
         printf("TEST menu %s: %s (%d)\n", cmd, mode == M_QTY && qty == n ? "PASS" : "FAIL", qty);
     } else if (sscanf(cmd, "ok %d", &n) == 1) {  /* a box's cursor: 0 OK, 1 CANCEL */
-        printf("TEST menu %s: %s (%d)\n", cmd, confirm_sel == n ? "PASS" : "FAIL", confirm_sel);
+        const int box = mode == M_QTY || mode == M_CONFIRM || mode == M_SYS_CONFIRM || mode == M_BREAK;
+        printf("TEST menu %s: %s (%d)\n", cmd, box && confirm_sel == n ? "PASS" : "FAIL", box ? confirm_sel : -1);
     } else if (sscanf(cmd, "row %d", &n) == 1) {
         printf("TEST menu %s: %s (%d, top %d)\n", cmd, inv_sel == n ? "PASS" : "FAIL", inv_sel, inv_top);
     } else if (sscanf(cmd, "can %d %d", &k, &n) == 2) {  /* option K (0 Use Item, 1 Drop) is not struck out: 1 */
