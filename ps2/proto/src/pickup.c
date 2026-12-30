@@ -118,10 +118,11 @@ static struct { PickItem it[PICK_ITEMS]; int n; } rest;
 
 void pickup_rest(const PickItem *it, int n)
 {
-    pickup_leave(rest.it, rest.n);
-    rest.n = n < PICK_ITEMS ? n : PICK_ITEMS;
-    if (rest.n > 0)
-        memcpy(rest.it, it, rest.n * sizeof *it);
+    for (int i = 0; i < n; i++) {  /* (a treasure's lots come one by one) */
+        if (rest.n == PICK_ITEMS)
+            pickup_leave(rest.it, rest.n), rest.n = 0;
+        rest.it[rest.n++] = it[i];
+    }
 }
 
 void pickup_clear(void)
@@ -221,7 +222,7 @@ static void dialog_close(void) { nrows = 0, pickup_stats.dialog_rows = 0; }
  * a bonfire before a drop too; where an event's action stands and an object against the bloodstain, a corpse or a bonfire is ASSUMED), then the dialog's OK. The first one shows;
  * Triangle goes round. */
 static int treasure;       /* the one in reach: 1 a corpse's, 2 a chest's */
-static int chosen, shown;  /* Triangle's choice, 0 the first; what the prompt says */
+static int chosen, shown, nkinds;  /* Triangle's choice, 0 the first; what the prompt says; of how many */
 static int kinds(int k[ACT_OK])
 {
     const Player *p = prompt_pl;
@@ -247,16 +248,19 @@ static int kinds(int k[ACT_OK])
     return n;
 }
 
-/* once a frame, from the prompt: what it shows is what Cross does */
-static int choose(int *n)
+/* once a frame: what the prompt shows is what Cross does */
+static void choose(void)
 {
     int k[ACT_OK], i = 0;
-    *n = kinds(k);
-    while (i < *n && k[i] != chosen)
+    shown = nkinds = 0;
+    if (menu_open() || restmenu_open() || itemuse_asking())
+        return;
+    nkinds = kinds(k);
+    while (i < nkinds && k[i] != chosen)
         i++;
-    if (i == *n || *n < 2)
+    if (i == nkinds || nkinds < 2)
         i = 0, chosen = 0;
-    return shown = *n ? k[i] : 0;
+    shown = nkinds ? k[i] : 0;
 }
 
 static const char *act_text(int act)
@@ -304,6 +308,7 @@ void pickup_update(float dt)
         pickup_leave(rest.it, rest.n), rest.n = 0;
     pickup_stats.drops = ndrops;
     pickup_stats.shines = fx_shine_count();
+    choose();
     if (menu_open() || restmenu_open())  /* a menu has the screen (drb holds one at a time): back when it closes */
         return;
     const int up = !strcmp(drb_screen(), "F25");
@@ -369,21 +374,17 @@ static void dialog_draw(void)
 
 void pickup_draw(void)
 {
-    shown = 0;
     if (menu_open() || restmenu_open())
         return;
     const int box = drb_ready() && !strcmp(drb_screen(), "F25");
     if (nrows && box)
         dialog_draw();
     itemuse_draw();
-    if (itemuse_asking())
-        return;
-    int n;
-    if (choose(&n)) {
+    if (shown && !itemuse_asking()) {
         char line[96];
         snprintf(line, sizeof line, HUD_S_CROSS ":%s", act_text(shown));
         hud_begin();
-        hud_prompt(line, n > 1 ? HUD_S_TRIANGLE ":Toggle" : NULL);
+        hud_prompt(line, nkinds > 1 ? HUD_S_TRIANGLE ":Toggle" : NULL);
         hud_end();
     }
 }

@@ -1,0 +1,47 @@
+# Doors after their block was unloaded and loaded again (src/event.c load_set, objact_copy), the Burg streamed in from
+# Firelink and back:
+# 1 o1312_0000 (no key, no entity flag) left open still says "Close", and closed again opens
+# 2 o1312_01 (Basement Key 2001), opened with its key, offers nothing any more: its event switches it off at every load
+option noenemies
+option nodemo
+wait 2
+wipe
+spawn -12.83 -13.4 -70.49 -1.13
+wait 3
+pickup expect act 2
+ev action
+wait 3
+ev expect flag 61010512 1
+spawn -29.0 -53.5 119.6 -1.57
+wait 6
+spawn -12.19 -13.4 -70.75 -0.37
+wait 6
+ev expect objanim 1011312 0 0
+pickup expect act 2
+ev action
+wait 3
+ev expect flag 61010512 0
+spawn -29.0 -53.5 119.6 -1.57
+wait 6
+spawn -12.83 -13.4 -70.49 -1.13
+wait 6
+pickup expect act 2
+ev action
+wait 3
+ev expect flag 61010512 1
+item 0x400007D1 1
+spawn -18.64 9.5 -103.24 -1.05
+wait 4
+pickup expect act 2
+ev action
+wait 4
+ev expect flag 61010511 1
+spawn -29.0 -53.5 119.6 -1.57
+wait 6
+spawn -18.64 9.5 -103.24 -1.05
+wait 6
+pickup expect act 0
+spawn -19.6 9.5 -102.7 2.09
+wait 0.5
+pickup expect act 0
+end

@@ -223,7 +223,8 @@ void hud_layout(int layout, int a) { (void)layout, (void)a; }
 int hud_line_height(void) { return 16; }
 void hud_prompt(const char *a, const char *b) { (void)a, (void)b; }
 const char *hud_string(int s) { (void)s; return ""; }
-const char *hud_help(int id) { (void)id; return NULL; }
+const char *hud_help(int id) { return id > 0 ? "text" : NULL; }  /* (a text there is: what has none is no prompt) */
+void hud_note(const char *s, int alpha) { (void)s, (void)alpha; }
 void drb_draw_at(int node, float x, float y, float w, float h, int alpha) { (void)node, (void)x, (void)y, (void)w, (void)h, (void)alpha; }
 float hud_text_ex(float x, float y, const char *s, int r, int g, int b, int a, int align, float sx, float sy) { (void)y, (void)s, (void)r, (void)g, (void)b, (void)a, (void)align, (void)sx, (void)sy; return x; }
 float hud_text(float x, float y, const char *s, int r, int g, int b, int align) { (void)y, (void)s, (void)r, (void)g, (void)b, (void)align; return x; }

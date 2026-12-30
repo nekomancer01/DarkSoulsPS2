@@ -165,7 +165,7 @@ EventStats event_stats;
 static unsigned ev_frame;  /* event_update calls (LOGIC_SPREAD: which half of the world-reading waits runs) */
 static Player *pl;
 static float dtime;
-static int act_press, act_used, trace = 1;
+static int act_press, act_used, act_shown, trace = 1;  /* act_shown: what the prompt said at the press (pickup.h ACT_*) */
 static u8 stub_seen[(OP_COUNT + 7) / 8];
 static int test_pass, test_fail;
 static u32 rng = 0x2545F491;
@@ -454,7 +454,7 @@ static int eval_cond(Inst *in, const Reg *r, int depth)
     case OP_C_ACTION: case OP_C_ACTION_LINE: case OP_C_ACTION_BOSS:
         if (!action_reach(in, w, ins->op != OP_C_ACTION))
             return 0;
-        if (!act_press || act_used)
+        if (!act_press || act_used || (act_shown != ACT_EVENT && hud_help((s32)w[6])))  /* (one without a text: at once) */
             return 0;
         act_used = 1;
         return 1;
@@ -1363,9 +1363,10 @@ static int load_set(Set *s, const void *blob, int block, const EvHdr *h, const u
     const EvObjAct *oa = SEC(s, S_OBJACTS, EvObjAct);
     for (int i = 0; i < NSEC(s, S_OBJACTS); i++) {
         int done = oa[i].flag > 0 && flag_get(oa[i].flag);
-        /* ASSUMED: usable until its flag is on (event-4); ObjActs without an entity flag (Burg door o1312: 0) until
-         * their state flag is */
-        s->oa_state[i] = oa[i].entity > 0 ? !flag_get(oa[i].entity) : !done;
+        /* A door (state 1) opens and closes again and again: usable, open or shut, unless its map's constructor switches it
+         * off (a locked one's does, once opened). ASSUMED (event-4): the others until their flag is on, ObjActs without an
+         * entity flag until their state flag is */
+        s->oa_state[i] = oa[i].state == 1 || !(oa[i].entity > 0 ? flag_get(oa[i].entity) : done);
     }
     s->live = 1;
     return 1;
@@ -1396,6 +1397,17 @@ int event_init(const void *common_blob)
 
 void event_block_on(int block, const void *blob) { event_block_on_split(block, blob, NULL, NULL, 0); }
 
+/* Two sets of one map: b's ObjActs take what a's may be used for (events switch places off, and a set loaded later has not
+ * seen that); whether its object shows the state (bit 2) stays each set's own */
+static void objact_copy(const Set *a, Set *b)
+{
+    const EvObjAct *x = SEC(a, S_OBJACTS, EvObjAct), *y = SEC(b, S_OBJACTS, EvObjAct);
+    for (int i = 0; i < NSEC(b, S_OBJACTS); i++)
+        for (int j = 0; j < NSEC(a, S_OBJACTS); j++)
+            if (x[j].part == y[i].part && x[j].param == y[i].param)
+                b->oa_state[i] = (a->oa_state[j] & ~4) | (b->oa_state[i] & 4);
+}
+
 void event_block_on_split(int block, const void *blob, const void *hdr, const void *mid, unsigned mid_off)
 {
     int k;
@@ -1407,7 +1419,7 @@ void event_block_on_split(int block, const void *blob, const void *hdr, const vo
     replay_kept(s);
     for (int j = 1; j < EV_SETS; j++)  /* another block of the same map runs its events: this one adds entities */
         if (j != k && sets[j].blob && sets[j].live && !memcmp(sets[j].h->map, s->h->map, 4))
-            s->live = 0;
+            s->live = 0, objact_copy(&sets[j], s);
     /* No flag reset here: DSR clears the temporary flags of every map at a load or rest (ev_temp_flags_reset), not
      * when a map streams in, so what happened in a block lasts until the next rest (event-1) */
     if (s->live)
@@ -1465,6 +1477,7 @@ void event_block_off(int block)
                 free_inst(&inst[i]);
         }
         if (heir >= 0) {
+            objact_copy(s, &sets[heir]);
             memcpy(sets[heir].ev_live, s->ev_live, (s->nev + 1) * sizeof *s->ev_live);
             memcpy(sets[heir].tr_state, s->tr_state, NSEC(s, S_TREASURES));  /* taken / disabled treasures */
             sets[heir].live = 1;
@@ -1506,8 +1519,8 @@ void event_action(void) { act_press = 1; }
 void event_action_cancel(void) { act_press = 0; }
 
 
-/* ObjActParam key (spQualifiedType 1 = a good in the inventory, either of the two; ASSUMED: other types unmet, TECH_DEBT
- * event-11); spQualifiedPassEventFlag (on once the door was opened from the other side) opens it as well */
+/* ObjActParam key (spQualifiedType 1 = a good in the inventory, either of the two; 2 = a SpEffect on the player, of which
+ * only FX_DOOR_SIDE is known here; ASSUMED: other types unmet, TECH_DEBT event-11); spQualifiedPassEventFlag (on once the door was opened from the other side) opens it as well */
 static int objact_key(const EvObjAct *oa)
 {
     if (!oa->sp_type && !oa->sp_type2)
@@ -1673,7 +1686,7 @@ static void objact_use(void)
 static void use_action(void)
 {
     const float *pp = &pl->pos.x;
-    const int act = pickup_choice();  /* what the prompt says */
+    const int act = act_shown = pickup_choice();  /* what the prompt says */
     if (bonfire_busy() || act == ACT_OK) {  /* sitting / lighting: the button is the menu's; the item get dialog's */
         act_used = 1;
         return;
