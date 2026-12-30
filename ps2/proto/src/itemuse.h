@@ -20,6 +20,11 @@ int itemuse_request(Player *p, int square, float dt);
 /* The question: up (the stick still moves the player, no button does anything to it, Start neither), its buttons, its
  * box (in the item get dialog's screen, which src/pickup.c opens) */
 int itemuse_asking(void);
+/* An Event_text with OK in the same place ("It's locked"): as a question, Cross or Circle closes it (live DSR). line: the
+ * text alone for two seconds, in nobody's way ("Used Basement Key") */
+void itemuse_say(int text);
+void itemuse_line(int text);
+void itemuse_update(float dt);     /* once a frame */
 void itemuse_input(unsigned short pressed);
 void itemuse_cancel(void);
 void itemuse_draw(void);

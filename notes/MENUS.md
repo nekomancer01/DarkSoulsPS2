@@ -136,11 +136,38 @@ the region where it works. DATA. The whole game has two:
 
 **Picking up**
 
-- Reach is 1.40 to 1.425 m, whichever way the character faces. The nearest one is taken.
+- Reach is 1.40 to 1.425 m, whichever way the character faces.
+- With several things in reach the prompt line shows one, by its kind and not by its distance: the bloodstain ("Recover lost
+  power"), an object to use ("Open", "Pull lever"), a treasure ("Pillage corpse", "Pillage treasure chest"), "Rest at
+  bonfire", a drop ("Pick up item"). "Toggle" (Triangle) under it
+  goes on to the next kind and round. Several drops are one entry, the oldest is taken first. Out of reach and back, the
+  first is shown again. (Measured: each of these before a drop, the bloodstain before a corpse. The rest is ASSUMED.)
+- During the pickup motion (7520) the next prompt, or the box's OK, comes after 0.6 s and works from then on.
+- The bloodstain is reached from about 1.2 m, whichever way the character faces; running over it does nothing. Cross plays no
+  motion: souls and humanity are back at once, the stain goes, its green glow fades over 1.4 s, and RETRIEVAL comes up on
+  the band of BONFIRE LIT: from 0.33 s, in over 0.8 s, there for 1.1 s, out over 0.5 s.
 - The item box stays until its OK (Cross), through walking, rolling and the Start menu. The next pickup comes in at the
-  bottom, the others move up.
-- With the box up and another action in reach, the prompt line shows the action and "Toggle" (Triangle), which chooses
-  whether Cross is the action or the box's OK.
+  bottom, the others move up; the same item again is a row of its own.
+- **Objects** (`ObjActParam`): the prompt shows within twice `validDist` of the object's reference point, on its side within
+  `validObjAngle`, facing it within `validPlayerAngle`, all three measured in space, so height counts. The point is the
+  model's dummy poly 100 for a chest and a door, 101 for a door's other side, and the origin for a lever. Pressing Cross
+  puts the character onto the object's marker in the first frame (120 / 121 for a door, 191 for a lever, a chest none) and
+  starts the motion: 7521 a chest, 7112 / 7110 a door from the front / behind, 8000 a lever.
+- A chest takes two presses: "Open", and when the motion ends "Pillage treasure chest", within 1.42 m from every side; that
+  one plays 7522.
+- An open door shows "Close" from its dummy polys 110 (front) and 111 (behind), within 1.0 m, 50 degrees to the side and 50
+  degrees of facing (LIVE, two doors; ASSUMED fixed, not from the row). Where both reach, 111 counts. From 110 the character
+  is put onto 130 and plays 7113, from 111 onto 131 and 7111, which walks them through. The object plays its anim 1 and the
+  door's flag is cleared.
+- A locked door (no key in the bag, `spQualifiedType` 1) also shows "Open", from both sides. Cross plays no motion and brings
+  up `actionFailedMsgId` with OK: "It's locked". The sticks work meanwhile, no button but Cross and Circle does anything, and
+  both of those close it; the prompt is back 0.85 s later. With the key it opens, "Used Basement Key" stands there without OK
+  for about 2 s (EMEVD 2007[01]), and the key stays in the bag.
+- `spQualifiedType` 2 wants a SpEffect on the player: 4150, which the map keeps on them on one side of the door. From the
+  other: "Does not open from this side".
+- A door that was locked cannot be closed again: its event switches all four places off (2005[14]: 0 / 1 open from the front /
+  behind, 2 / 3 close). DATA + LIVE, both kinds.
+- With the box up its OK is one more entry for Triangle, after the actions.
 
 ## 5. What the menu remembers (all LIVE)
 

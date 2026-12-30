@@ -172,7 +172,7 @@ def ev_parts(d):
     if not os.path.exists(p):
         return 0, 0
     b = open(p, "rb").read()
-    if not EV_SHARED or len(b) < 96 or b[:4] != b"EVB1" or struct.unpack_from("<I", b, 4)[0] != 3:
+    if not EV_SHARED or len(b) < 96 or b[:4] != b"EVB1" or struct.unpack_from("<I", b, 4)[0] != 5:
         return len(b), 0
     m0, m1 = struct.unpack_from("<I", b, 16 + 8 * 3)[0], struct.unpack_from("<I", b, 16 + 8 * 6)[0]
     return (m1 - m0, len(b)) if 96 <= m0 <= m1 <= len(b) else (len(b), 0)

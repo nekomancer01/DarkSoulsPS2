@@ -155,12 +155,17 @@ item 0x400003E8 99
 check item 0x400003E8 99
 pickup item 0x400003E8 3
 wait 0.6
+# (the bonfire comes first, Triangle to the drop)
 pickup expect drops 1
+triangle
+wait 0.2
 ev action
 wait 2
 pickup expect drops 1
 pickup expect dialog 0
 item 0x400003E8 -2
+triangle
+wait 0.2
 ev action
 wait 2
 pickup expect drops 1

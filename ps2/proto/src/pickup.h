@@ -24,25 +24,29 @@ int pickup_shine_add(const float pos[3]);
 void pickup_shine_del(int h);
 /* An item given by a pickup or an event (AwardItemLot): shown in the item get dialog */
 void pickup_got(u32 item, int num);
-/* The player picks something up (a treasure, a drop): the pickup anim */
-void pickup_anim(Player *p);
+/* The player picks something up (a treasure, a drop): the pickup anim, chest 1 the kneeling reach into one */
+void pickup_anim(Player *p, int chest);
 /* Enemy death (src/enemy.c, once per death): NpcParam npc's drop lot rolled, a drop at pos when it gave something */
 void pickup_enemy_drop(s32 npc, const float pos[3]);
 /* The player drops n of an item from the menu: it lies where they are half a second later */
 void pickup_player_drop(u32 item, int n, int wear);
 /* n items at the player's feet at once: what a full stack had no room for (event_lot_give) */
 void pickup_leave(const PickItem *it, int n);
+void pickup_rest(const PickItem *it, int n);  /* what did not fit: there once the pickup motion is over */
 void pickup_clear(void);                      /* the map reloads: everything dropped is gone */
 /* How far an item on the ground is picked up from, any direction (live DSR 2026-12-29, 0.025 m steps: from 1.400 m, not
  * from 1.425 m; the prompt shows from there too); its height ASSUMED within 2 m */
 #define PICKUP_REACH 1.4f
-/* Action button (src/event.c use_action, after treasures): the nearest drop in reach taken, of those at one spot the
+/* Action button (src/event.c use_action): the nearest drop in reach taken, of those at one spot the
  * oldest; 1 if one was */
 int pickup_action(Player *p);
-/* Action button, before anything else: the item get dialog's OK, 1 if it was that */
-int pickup_ok(void);
-/* Triangle with the dialog up and an action in reach: which of the two Cross does; 1 if it was that */
+/* What Cross does, as the prompt says (0 nothing); the item get dialog's OK is done with it */
+enum { ACT_STAIN = 1, ACT_OBJECT, ACT_TREASURE, ACT_EVENT, ACT_BONFIRE, ACT_DROP, ACT_OK };
+int pickup_choice(void);
+/* Triangle with more than one of these to choose from: the next one; 1 if it was that */
 int pickup_toggle(void);
+/* No prompt for t seconds (a box was just answered) */
+void pickup_prompt_after(float t);
 /* Once a frame: the pending drop, the dialog's screen (it stays until its OK) */
 void pickup_update(float dt);
 /* After the HUD: the item get dialog while it shows */

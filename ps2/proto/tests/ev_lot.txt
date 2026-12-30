@@ -6,8 +6,8 @@
 # 3 EventValue bit order (FUN_1404f2590): the first flag is the value's most significant bit.
 # 4 temporary flags: a rest (event_rest, FUN_1404f20b0) clears 1AAB5xxx / 6xxx of every area, keeps the others.
 # 5 bonfire o0200 (m10_02 event 0: 2009[03] flag 11020992, entity 1021960): registered once (the constructor
-#   registers it twice; Burg blocks are not loaded at the Firelink boot), action button in reach lights it, the next press rests
-#   (respawn point = the bonfire).
+#   registers it twice; Burg blocks are not loaded at the Firelink boot), burning from the start; the action button in reach
+#   rests (respawn point = the bonfire, 2.1 s after the press).
 option hud
 option noenemies
 option nodemo
@@ -44,12 +44,8 @@ ev expect flag 51020180 1
 ev expect bonfires 1
 spawn -51.8 -60.6 54.4 0
 wait 1
-ev flag 11020992 0
 ev action
-wait 0.3
-ev expect flag 11020992 1
-ev action
-wait 0.3
+wait 2.5
 ev expect respawn 1022960
 ev expect lastbonfire 1021960
 ev summary

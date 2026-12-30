@@ -196,6 +196,20 @@ MOVES = [
     # chest after its lid anim 7521; TECH_DEBT item-2). Was 7503 until 2026-11-30: the Orange Guidance Soapstone's use
     # anim, goodsUseAnim 8, now ITEM_7503 above.
     ("PICKUP", 3, 7520, False, "CC"),
+    ("PICKUP_CHEST", 3, 7522, False, "CC"),
+    # Using an object (ObjActParam playerAnimId, src/event.c use_action): a chest's lid, doors, levers, handles, coffins
+    ("USE_CHEST", 3, 7521, False, "CC"),
+    ("USE_7110", 3, 7110, False, "CC"),
+    ("USE_7112", 3, 7112, False, "CC"),
+    ("USE_7111", 3, 7111, False, "CC"),
+    ("USE_7113", 3, 7113, False, "CC"),
+    ("USE_7120", 3, 7120, False, "CC"),
+    ("USE_7150", 3, 7150, False, "CC"),
+    ("USE_7152", 3, 7152, False, "CC"),
+    ("USE_8000", 3, 8000, False, "CC"),
+    ("USE_8010", 3, 8010, False, "CC"),
+    ("USE_8022", 3, 8022, False, "CC"),
+    ("USE_8023", 3, 8023, False, "CC"),
     # Dash stop (player.c: the stick centred while dashing): a00 511, clip 1.367 s, TAE 225 regen 0 % 0-1.0 s, move
     # cancel (flag 11) from 0.267 s. Live DSR: centring the stick mid-dash holds regen 1.03 s; releasing only Circle
     # (still moving) holds none (TECH_DEBT gameplay-14)

@@ -313,6 +313,8 @@ the animation; the proxy carries the take-off velocity under a reduced gravity.
 - **The sweep** under +0x1F3 starts at the capsule's centre (0.75 m up, READ `FUN_140879390`) and grounds only with the
   states clear and +0x1E4 back at 1; grounding clears +0x1F3. While +0x1E4 < 1 the character counts as on the ground
   (READ `FUN_1402BC4D0`), so the fall height is counted from the end of the ramp.
+  An object's use motion (7110, 7112) sets flag 27 on the ground too: a proxy with no velocity to carry skips its
+  update as still, so the port clears +0x1F3 there (ASSUMED), or a player who had not moved since a spawn stays stuck.
 - **Timing**: the proxy reads the flag and the ramp a frame late ("The frame"); at 30 Hz the frame's first update
   takes the last frame's, the second this frame's.
 - **The fall and landing** are the ESD's: from the jump, group 0 state 13 (a00 1580) when f271 (ChrActionFlag 66, set

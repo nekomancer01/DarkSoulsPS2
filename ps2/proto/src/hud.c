@@ -313,6 +313,13 @@ void hud_prompt(const char *a, const char *b)
         hud_text(320 - wb / 2, y + 6 + lh, b, 0x80, 0x80, 0x80, 0);
 }
 
+void hud_note(const char *s, int alpha)  /* (live DSR, "Used Basement Key": the box 322-350, the text at 334 of 448) */
+{
+    const float wa = hud_text_width(s), w = fmaxf(300, wa + 40);
+    hud_fill(320 - w / 2, 322, w, 28, 0, 0, 0, 0x60 * alpha / 0x80);
+    hud_text_ex(320 - wa / 2, 335 - hud_line_height() / 2.0f, s, 0x80, 0x80, 0x80, alpha, 0, 1, 1);
+}
+
 float hud_text(float x, float y, const char *s, int r, int g, int b, int align)
 {
     return hud_text_ex(x, y, s, r, g, b, 0x80, align, 1, 1);

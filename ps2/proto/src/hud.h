@@ -13,6 +13,7 @@ enum {
     HUD_SLOT_R_ICON, HUD_SLOT_I_FRAME, HUD_SLOT_I_PLATE, HUD_SLOT_I_ICON, HUD_SLOT_I_COUNT, HUD_ITEM_NAME,
     HUD_SOUL_PLATE, HUD_SOUL_LINE, HUD_SOUL_TEXT, HUD_DIED_BG, HUD_DIED_GRAD0, HUD_DIED_GRAD1, HUD_DIED_BAR,
     HUD_DIED_TEXT, HUD_LIT_BG, HUD_LIT_GRAD0, HUD_LIT_GRAD1, HUD_LIT_BAR, HUD_LIT_TEXT, HUD_REV_TEXT,
+    HUD_REGAIN_TEXT,
     HUD_HUM_BG, HUD_HUM_RING1, HUD_HUM_RING0,
     HUD_HUM_NUM,                   /* + d: units digit d (humanNum_0d); + 10 + d: tens digit d (humanNum_1d) */
     HUD_HUM_STONE = HUD_HUM_NUM + 20, HUD_LOCK,
@@ -28,7 +29,9 @@ enum {
     STR_BF_ASK_KINDLE, STR_BF_NO_HUMANITY, STR_BF_KINDLE_MAX, STR_BF_KINDLE_RITE, STR_BF_KINDLE_HOLLOW,
     STR_BF_NOT_HOLLOW, STR_BF_NO_HUMANITY2, STR_BF_ASK_REVERSE,
     STR_PICKUP,  /* Event_text 10010103 "Pick up item": the treasure / drop prompt (src/pickup.c) */
-    STR_BF_CUT_OFF,
+    STR_BF_CUT_OFF, STR_PILLAGE,  /* "Pillage corpse" */
+    STR_STAIN,    /* "Recover lost power" */
+    STR_CHEST,    /* "Pillage treasure chest" */
     STR_COUNT
 };
 #define KIT_COUNT 9  /* icons: one per STR_WEP_R..STR_CRYSTAL */
@@ -79,6 +82,7 @@ enum { HUD_BTN_CROSS = 1, HUD_BTN_CIRCLE, HUD_BTN_TRIANGLE, HUD_BTN_SQUARE };
 void hud_button(float x, float y, float h, int btn, int a);
 /* DSR's one-line help over the bottom of the screen: a line or two (b NULL), button symbols in them */
 void hud_prompt(const char *a, const char *b);
+void hud_note(const char *s, int alpha);  /* a line with no button, where the OK box's text is */
 /* menu.pak help.bin (kept): the one-line action prompts by Event_text id (export_menu.py --help); hud_help NULL if
  * missing. The HUD shows the prompt of the event action button in reach (event_stats.prompt, src/event.c). */
 void hud_help_init(const void *blob, unsigned size);
