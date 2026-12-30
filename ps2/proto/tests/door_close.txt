@@ -63,10 +63,10 @@ spawn -16.73 8.9 -103.35 1.57
 wait 0.5
 pickup item 0x400007D1 1
 wait 0.7
-pickup expect act 6
+pickup expect act 7
 ev action
 wait 2.5
-pickup expect act 7
+pickup expect act 8
 ev action
 wait 0.5
 ev expect inv 0x400007D1 1
