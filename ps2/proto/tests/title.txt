@@ -249,7 +249,7 @@ wait 0.2
 pad cross
 wait 0.7
 menu at system
-pad down
+pad up
 wait 0.2
 pad cross
 wait 0.3

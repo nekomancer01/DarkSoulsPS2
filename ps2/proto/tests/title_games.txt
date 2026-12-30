@@ -62,7 +62,7 @@ wait 0.3
 pad cross
 wait 0.7
 menu at system
-pad down
+pad up
 wait 0.3
 pad cross
 wait 0.3
@@ -91,7 +91,7 @@ wait 0.3
 pad cross
 wait 0.7
 menu at system
-pad down
+pad up
 wait 0.3
 pad cross
 wait 0.3
@@ -147,7 +147,7 @@ wait 0.3
 pad cross
 wait 0.7
 menu at system
-pad down
+pad up
 wait 0.3
 pad cross
 wait 0.3
@@ -200,7 +200,7 @@ wait 0.3
 pad cross
 wait 0.7
 menu at system
-pad down
+pad up
 wait 0.3
 pad cross
 wait 0.3
@@ -243,7 +243,7 @@ wait 0.3
 pad cross
 wait 0.7
 menu at system
-pad down
+pad up
 wait 0.3
 pad cross
 wait 0.3

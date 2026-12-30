@@ -170,7 +170,7 @@ menu bar 3
 pad cross
 wait 0.6
 menu at system
-pad down
+pad up
 wait 0.2
 pad cross
 wait 0.2
