@@ -726,6 +726,16 @@ void vu1_map_edge(float a2)
     map_edge = a2;
 }
 
+void vu1_skin_fog_off(int off)
+{
+    static float keep[5];
+    if (off) {
+        memcpy(keep, skin_fog, sizeof skin_fog), keep[4] = map_edge;
+        skin_fog[0] = 0, skin_fog[1] = skin_fog[2] = skin_fog[3] = 255, map_edge = 0;
+    } else
+        memcpy(skin_fog, keep, sizeof skin_fog), map_edge = keep[4];
+}
+
 void vu1_skin_fade(float fmax)
 {
     skin_fade = fmax;
@@ -803,6 +813,12 @@ void vu1_map_fog(float a, float b, float fmin, float fmax)
     rows_fog = 1, last_fog[0] = a, last_fog[1] = b, last_fog[2] = fmin, last_fog[3] = fmax;
     memcpy(cp, m, sizeof m);
     cp += 8;
+}
+
+void vu1_path3_wait(void)
+{
+    if (room(1))
+        tag(0, T_CNT, 0, VIF(V_FLUSHA, 0, 0), VIF(V_NOP, 0, 0));
 }
 
 void vu1_gs_regs(int n, const u64 *regs)

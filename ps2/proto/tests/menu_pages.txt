@@ -1,0 +1,136 @@
+# What the menus' numbers mean and the second status page against what DSR does (notes/MENUS.md section 9). Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_pages.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+wait 3
+item 0x40000124 5  # Firebomb
+item 0x00030D40 1  # Shortsword
+wait 1
+pad start
+wait 0.5
+pad select  # nothing on the bar
+wait 0.2
+menu help -
+menu bar 2
+pad cross
+wait 1
+menu at status
+shot status
+pad select
+wait 0.2
+menu help This character's name
+shot explain
+pad down
+wait 0.2
+shot explain2
+menu help Name of affiliated Covenant
+pad up
+wait 0.2
+pad up  # round to the last row of the last column
+wait 0.2
+shot explain_last
+menu help Number of attunement slots
+pad cross  # no other button does anything
+wait 0.2
+pad select
+wait 0.2
+pad triangle
+wait 0.2
+pad circle
+wait 0.2
+menu help -
+menu at status
+pad triangle
+wait 0.3
+shot looks
+pad select
+wait 0.2
+shot looks_explain
+menu help Value indicating overall stats
+pad circle
+wait 0.2
+pad circle
+wait 0.3
+menu at bar
+menu bar 0
+pad cross
+wait 1
+menu at inv
+pad select  # nothing on a list
+wait 0.2
+menu help -
+menu go 0x00030D40  # the Shortsword
+wait 0.2
+pad square
+wait 0.5
+pad select
+wait 0.2
+shot weapon
+menu help Amount of damage
+pad right
+wait 0.2
+shot weapon_type
+pad down
+wait 0.2
+shot weapon_down
+pad start  # Start closes the whole menu
+wait 0.5
+menu at closed
+menu help -
+# the figure while the sword is held in both hands: the one-handed stance, the shield on the back
+triangle
+wait 1.5
+pad start
+wait 0.5
+menu bar 2
+pad cross
+wait 0.7
+pad triangle
+wait 0.5
+shot looks_2h
+pad start
+wait 0.5
+triangle
+wait 1.5
+# at the bonfire: Level Up and Reinforce's sheet
+flag 250 1  # Weapon Smithbox
+souls 20000
+spawn -51.8 -60.6 54.2 0
+wait 2
+ev action
+wait 4
+pad down
+wait 0.1
+pad cross
+wait 1
+pad select
+wait 0.2
+menu help This character's name
+shot level
+pad circle
+wait 0.2
+pad circle
+wait 0.5
+rest at list 0
+pad down
+wait 0.1
+pad down
+wait 0.1
+pad cross
+wait 1
+pad select  # nothing on the rows
+wait 0.2
+menu help -
+pad square
+wait 0.5
+pad select
+wait 0.2
+menu help Amount of damage inflicted
+pad up  # round to the last
+wait 0.2
+menu help Physical weight
+shot forge
+pad circle
+wait 0.2
+menu help -
+end

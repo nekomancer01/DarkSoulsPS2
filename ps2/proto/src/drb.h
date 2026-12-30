@@ -49,6 +49,10 @@ int drb_find(int root, const char *path);
 int drb_child(int parent, const char *name);  /* direct or nested: the first node of that name in parent's subtree */
 const DrbNode *drb_node(int i);
 const char *drb_string(int s);
+/* The rows of numbers that a layout of cursor places (a dialog of help_cursor... elements) explains: HELP of the screen's
+ * file, in the order Down goes; returns how many */
+typedef struct { u16 node, str; u8 col, apart; u16 y; } DrbHelp;  /* str: drb_string; apart: beside the first row, last here */
+int drb_help(const char *dialog, const DrbHelp **rows);
 /* Runtime visibility: 1 show (also a default-hidden template), 0 hide, -1 back to its default */
 void drb_show(int node, int on);
 
@@ -64,6 +68,7 @@ void drb_place(int node, int at);
 void drb_draw_at(int node, float x, float y, float w, float h, int alpha);
 /* Text in a node's box with its colour / alignment (or override r, g, b >= 0) */
 void drb_text(int node, float dx, float dy, const char *s, int alpha);
+void drb_text_alpha(int a);  /* every text from here on at a / 0x80 of its alpha */
 /* Item id's icon over x, y, w, h, from its card (items.h); 0 when that is not in memory yet: drawn once it is */
 int drb_icon(u32 id, float x, float y, float w, float h, int alpha);
 

@@ -12,6 +12,7 @@
  *   FX                       VU1 particles
  *   POST                     the far depth-of-field bands and the flip (main.c flip)
  *   UI                       HUD, menus, the loading overlay
+ *   PORTRAIT                 the player on a menu's plate (portrait.c), in the characters' buffer again, over the UI
  *
  * Entry kinds:
  *   segment   a piece of a VU1 chain buffer (map 0, characters 1, effects 2), opened with ot_open, closed with ot_close.
@@ -39,7 +40,7 @@
 #define OT_H
 
 typedef enum {
-    OT_SKY, OT_PANO, OT_HORIZON, OT_WORLD, OT_CHR, OT_OBJ, OT_ALPHA_TEST, OT_BLEND, OT_FX, OT_POST, OT_UI, OT_N
+    OT_SKY, OT_PANO, OT_HORIZON, OT_WORLD, OT_CHR, OT_OBJ, OT_ALPHA_TEST, OT_BLEND, OT_FX, OT_POST, OT_UI, OT_PORTRAIT, OT_N
 } OtBucket;
 
 void ot_frame_begin(void);

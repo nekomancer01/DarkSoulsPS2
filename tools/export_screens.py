@@ -32,6 +32,8 @@ little-endian:
   SPRT v2 {u16 u, v, w, h (1/16 texel); u16 texture (0 its group's first screen's, 1 the shared one), 0}  12 B
   GRAD v1 {u8 r, g, b, a} x 4: top left, top right, bottom right, bottom left (a 0..0x80); the node's colour is
           their average
+  HELP v1 {u16 node, string; u8 column, flags; u16 y (menu.drb's own)}: the numbers Select explains (HELP), a layout's in the order
+          Down goes through them, the attack type of the inventory's pages (flags 1) last
   with a texture of its own: CLUT v1 (128-byte aligned) 256 x RGBA, CSM1, alpha 0..0x80; PIXL v1 (128-byte aligned)
           its PSMT8 pixels
 scr_art.bin, scr_artb.bin (file id 'SART'): AHDR v1 u16 w, h; CLUT v1, PIXL v1 as above
@@ -59,7 +61,7 @@ MENU_COLORS = {}  # MenuColorTableParam row -> (r, g, b, a), set in main
 # A group's screens -> roots: the screen's own dialog first; templates after it (the code places them). The first screen
 # has the small texture, the art file the one of the others. Textures: 512 wide, their height a multiple of 64 (whole GS
 # pages)
-FIRST_H, ART_H = 64, 448
+FIRST_H, ART_H = {"F15": 128}, 448  # (64 but for the gesture bar's)
 GROUPS = [
     ("art", {                                                  # the Start menu (src/menu.c)
         "R00": ["R00", "cursor02", "cursor03"],                # its icon bar (top right, the game keeps running)
@@ -75,7 +77,58 @@ GROUPS = [
         "C07": ["C07"]}),                                      # the Bottomless Box
     (None, {"F25": ["F25", "R03-22"]}),                        # item get dialog (src/pickup.c; FrpgMenuDlgItemGet), an
                                                                # item's YES / NO (src/itemuse.c)
+    (None, {"F15": ["F15"]}),                                  # the gesture bar (src/gesture.c)
 ]
+
+
+# Select explains the numbers of a screen or page: a layout of cursor places (Null elements help_cursor<row>_<column>) and
+# the text of each, Menu_general_text_ (FMG 76) by the row beside it, a list for each column from the top (live DSR
+# 2026-12-29)
+HELP_FMG = 76
+_STATS = [301003, 301004, 301005, 301006, 301007, 301008, 301009, 301010]
+_BODY = [301030, 301032, 301040, 301042, 301043, 301044, 301045, 301046, 301047, 301048, 301049, 301050, 301051, 301052]
+_REST = [301053, 302210, 302211, 302213, 301037, 301060]
+_LEVEL = [301000, 301013, 301041, 305001, *_STATS, 301011]
+_ATK = [302101, 302102, 302103, 302104, 302105]
+_BONUS = [302130, 302131]
+_CUT = [302120, 302121, 302122, 302123, 302124, 302125, 302132, 302001, 302000]
+_DEF = [302200, 302201, 302202, 302203, 302204, 302205, 302206]
+_BEAR = [302207, 302210, 302211, 302213, 302001, 302000]
+_KINDS = [[302100, *_ATK, *_BONUS], [302100, 302108, *_ATK, *_BONUS], [302100, 302106, *_ATK, *_BONUS]]  # weapon, bow, caster
+ATTACK_TYPE = 302160  # a column of its own on the inventory's and Reinforce's pages: beside ATK, not on Down's way
+HELP = {"R02-06": [[301000, 301002, 301013, 301041, *_STATS, 301012], _BODY, _REST], "R02-05": [[301013, *_STATS, 301012]],
+        "I01-07": [_DEF, _BEAR], "I02-05": [_DEF, _BEAR], "S02-13": [_DEF, _BEAR],
+        "I01-08": [[303001, 303002], [303000, 303003]], "I01-09": [[302100, *_ATK, 302131], [ATTACK_TYPE]],
+        "I02-06": [[ATTACK_TYPE, 302100, *_ATK, 302131], [302170]], "C01-05": [_LEVEL, _BODY, _REST]}
+for _k, (_inv, _eq, _forge, _up) in enumerate((("I01-04", "I02-03", "S02-10", "C01-06"), ("I01-05", "I02-04", "S02-11", "C01-07"),
+                                               ("I01-06", "I02-07", "S02-12", "C01-08"))):
+    HELP[_inv] = [_KINDS[_k], [ATTACK_TYPE], _CUT]
+    HELP[_forge] = [_KINDS[_k], [ATTACK_TYPE], [302170, *_CUT]]
+    HELP[_eq] = [[ATTACK_TYPE, *_KINDS[_k]], [302170, *_CUT]]
+    HELP[_up] = [_LEVEL, *HELP[_eq]]
+
+
+def help_rows(nodes):
+    """-> [(node, text id, column, attack type apart)] of the screen's HELP layouts, in the order Down goes"""
+    out = []
+    for k, n in enumerate(nodes):
+        if n[1] != "Dialog" or n[0] not in HELP:
+            continue
+        cols = []
+        for j in sorted((j for j in range(k + 1, n[8]) if nodes[j][0].startswith("help_cursor") and nodes[j][4] > 0),
+                        key=lambda j: nodes[j][3]):
+            if not cols or nodes[j][3] - nodes[cols[-1][0]][3] > 60:
+                cols.append([])
+            cols[-1].append(j)
+        if not cols:  # (the icon bar's own I02-03)
+            continue
+        texts = HELP[n[0]]
+        if [len(c) for c in cols] != [len(t) for t in texts]:
+            raise ValueError(f"{n[0]}: {[len(c) for c in cols]} explained rows, {[len(t) for t in texts]} texts")
+        rows = [(j, t, c, len(col) == 1 and t == ATTACK_TYPE) for c, (col, ts) in enumerate(zip(cols, texts))
+                for j, t in zip(sorted(col, key=lambda j: nodes[j][4]), ts)]
+        out += sorted(rows, key=lambda r: r[3])
+    return out
 
 
 def fnv(s):
@@ -388,6 +441,8 @@ def export(name, nodes, root_idx, spr_key, places, own, fmgs, out_dir):
                             align, end, spr, font, flags, *col, fnv(el))
     assert len(body) == 24 * len(nodes)
 
+    help_ = b"".join(struct.pack("<2H2BH", k, string(ascii_text(fmgs[HELP_FMG][t])), c, apart, round(nodes[k][4]))
+                     for k, t, c, apart in help_rows(nodes))
     sb, so = bytearray(), []
     for s in strings:
         so.append(len(sb))
@@ -399,7 +454,8 @@ def export(name, nodes, root_idx, spr_key, places, own, fmgs, out_dir):
         (b"ROOT", 1, struct.pack(f"<{len(root_idx)}I", *root_idx)),
         (b"STRS", 1, struct.pack(f"<{len(so)}I", *[4 * len(so) + o for o in so]) + sb),
         (b"SPRT", 2, b"".join(struct.pack("<6H", *at, t, 0) for t, at in sprites)),
-        (b"GRAD", 1, b"".join(grads))]
+        (b"GRAD", 1, b"".join(grads)),
+        (b"HELP", 1, help_)]
     if own:
         chunks += [(b"CLUT", 1, own[0], 128), (b"PIXL", 1, own[1], 128)]
     size = chunkfile.write(os.path.join(out_dir, f"scr_{name}.bin"), b"SCRN", chunks)
@@ -426,8 +482,9 @@ def main():
     png = lambda n: os.path.join(preview, f"scr_{n}_atlas.png") if preview else None
     for art_name, screens in GROUPS:
         first, *others = screens
-        clut, pix, at = texture(scr[first][2], texs, FIRST_H, png(first))
-        own, places = (clut, pix, FIRST_H), {k: (0, v) for k, v in at.items()}
+        h = FIRST_H.get(first, 64)
+        clut, pix, at = texture(scr[first][2], texs, h, png(first))
+        own, places = (clut, pix, h), {k: (0, v) for k, v in at.items()}
         art = {}
         for name in others:
             for k, (w, h) in scr[name][2].items():

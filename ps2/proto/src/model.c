@@ -1529,19 +1529,29 @@ static M34 view_matrix(void)
  * V orthonormal, the camera basis, that is (V R)^T (V L)). Built on VU0 by c44_mul_skin (refactor target 5). */
 static float palette[MDL_MAX_BONES][4][4] __attribute__((aligned(16)));
 
+static const MdlLight *light_fixed;
+void mdl_light_fixed(const MdlLight *l) { light_fixed = l; }
+
 /* The area light for a character at pos (sent to the skin program) and its direction in view space -> Lv */
 static void skin_light(const M34 *view, V3 pos, float *Lv)
 {
     /* DSR-fitted light of the area (map.c: area LightBank row, tone map) and the point lights around pos (chrlight.c:
      * the two strongest with a direction, the rest in the ambient term; CHR_LIGHTS 0 = all in the ambient term) */
     float amb[3], sun[3], L[3], pd[2][3], pc[2][3];
-    int np;
-    chrl_pick(pos, amb, sun, L, &np, pd, pc);
+    int np = 0;
+    if (light_fixed)
+        memcpy(amb, light_fixed->amb, sizeof amb), memcpy(sun, light_fixed->sun, sizeof sun),
+            memcpy(L, light_fixed->dir, sizeof L);
+    else
+        chrl_pick(pos, amb, sun, L, &np, pd, pc);
     vu1_skin_light(amb, sun);
     vu1_skin_lights(L, np, (const float (*)[3])pd, (const float (*)[3])pc);
     {   /* specular terms of the area (map.c map_char_spec: GI_EnvSpc probe x envSpc, LightBank specular light) */
         float env_up[3], env_down[3], spec_i[3], spec_dir[3];
         map_char_spec(env_up, env_down, spec_i, spec_dir);
+        for (int j = 0; j < 3 && light_fixed; j++)
+            env_up[j] = light_fixed->env_up[j], env_down[j] = light_fixed->env_down[j], spec_i[j] = light_fixed->spec[j],
+            spec_dir[j] = light_fixed->dir[j];
         vu1_skin_spec(env_up, env_down, spec_i, spec_dir);
     }
     for (int j = 0; j < 3; j++)

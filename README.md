@@ -153,7 +153,8 @@ When you close PCSX2 it writes a zip to `build/play-reports/`. Attach that. It n
 | R1 | Attack |
 | Cross | Open chests, pick up items, go through fog walls |
 | Start | Menu |
-| Select | Debug HUD (fps, timings, free memory) |
+| Select | Gestures; in a menu, what its numbers mean |
+| L3 held, then Select | Debug HUD (fps, timings, free memory) |
 | L3 | Debug: helmet off / on |
 
 For testing, `make EE_DBGINFOFLAGS=-DIDLE_DEMO` (or `option demo` in a test script) starts a demo walk after 5

@@ -19,6 +19,7 @@ Entries (each a chunk file, tools/chunkfile.py):
             variation's BehaviorParam_PC rows and the AtkParam_Pc rows they name (stamina, hits: src/combat.c), the
             Bullet rows its refType-1 rows name (a weapon special's shockwave / wave / burst and the bullets each
             spawns: src/bullet.c) with their AtkParam_Pc rows
+  g<id>     'WSET' a gesture's one a00 anim (weapon_moves.GESTURES)
   index     'WIDX': HAND v1 {u32 weapon base row; u8 nr, nl; u8 right[11], left[11]} per weapon: the sets its moves
             land in held right (s<set>) and held left (l<set>); src/weapres.c loads a weapon's own hand's
 Textures: the largest mip with sides <= 256, widened to 128 for PSMT8 and squashed to at most 16 KB of pixels (a
@@ -332,6 +333,10 @@ def main():
         sizes[name] = len(blob)
         print(f"{name}: {len(entries)} anims, {nclips} clips, {len(blob)} B" +
               (f" ({len(unmet)} tracks over budget: {unmet[:4]})" if unmet else ""))
+    for x in weapon_moves.GESTURES:
+        blob, _, unmet = set_entry(inv, 0, [weapon_moves.gesture(inv, x)], sk, ref)
+        add(f"g{x:04d}", blob)
+        print(f"g{x:04d}: {len(blob)} B" + (f" ({len(unmet)} tracks over budget)" if unmet else ""))
     # (the ammo's too: a bow / crossbow shoots by its ammo's rows, FUN_140341670; weapres loads them with the bow)
     variations = sorted({f["behaviorVariationId"] for _, f in weapon_moves.all_weapons(P)} |
                         {f["behaviorVariationId"] for i, (_, f) in P["EquipParamWeapon"].items()

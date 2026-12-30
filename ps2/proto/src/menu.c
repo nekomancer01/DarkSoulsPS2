@@ -14,6 +14,9 @@
 #include <string.h>
 #include "menu.h"
 #include "menu_i.h"
+#include "menuhelp.h"
+#include "portrait.h"
+#include "gesture.h"
 #include "hud.h"
 #include "items.h"
 #include "itempage.h"
@@ -44,6 +47,7 @@ static int eq_sel;                 /* I02 slot cursor: index into EQ_CELLS */
 static int pick_sel, pick_top, pick_n;
 static u16 pick_inv[LIST_MAX];      /* prog.inv indices, DSR order */
 static int inv_tab, inv_n, popup_sel, confirm_sel, sys_sel, status_page;
+static int looks;                  /* M_STATUS: its second page, Triangle */
 static int qty;                    /* M_QTY: how many, of popup_sel's use or drop */
 static int move_from;              /* M_PLACE: the row being moved */
 static int page;                   /* the lists' pages, Square: 0 the rows, then the item under the cursor (menu_pages) */
@@ -115,6 +119,7 @@ static void set_mode(int m)
 {
     const char *want = screen_of(m);
     mode = m;
+    help_close();
     if (m == M_CLOSED) {
         drb_close();
     } else if (strcmp(drb_screen(), want)) {
@@ -366,6 +371,8 @@ const char *menu_tag_text(int node, const char *tag, void *ctx)
         }
     }
     if (!strcmp(tag, "keyGuide")) {
+        if (help_on())
+            return HELP_KEYS;
         switch (mode) {
         case M_EQUIP:
             return "D-pad:Select " HUD_S_CROSS ":Enter " HUD_S_CIRCLE ":Close " HUD_S_SQUARE ":Unequip Item "
@@ -380,10 +387,16 @@ const char *menu_tag_text(int node, const char *tag, void *ctx)
             return "D-pad:Select " HUD_S_CROSS ":Enter " HUD_S_CIRCLE ":Cancel " HUD_S_TRIANGLE ":Toggle Status";
         case M_BAR: case M_POPUP: case M_SYSTEM: return "D-pad:Select " HUD_S_CROSS ":Enter " HUD_S_CIRCLE ":Close";
         case M_QTY: case M_CONFIRM: case M_SYS_CONFIRM: case M_BREAK: return "";  /* (none under a box: live DSR) */
-        default: return HUD_S_CIRCLE ":Close";
+        default: return HUD_S_TRIANGLE ":Toggle Display " HUD_S_CIRCLE ":Close SELECT:Explanation";  /* M_STATUS */
         }
     }
-    if (!strcmp(tag, "pcName")) return "";  /* character names come with character creation (TECH_DEBT menu-5) */
+    /* what character creation chose: none here yet, so what DSR's Warrior starts with (TECH_DEBT menu-5) */
+    static const struct { const char *tag, *text; } made[] = {
+        {"pcName", ""}, {"pcOath", "None"}, {"pcGender", "Male"}, {"pcFeature", "Warrior"}, {"pcGift", "None"}, {"pcAppearance", "Average"},
+        {"pcFaceType", "Commoner"}, {"pcHairType", "Receding"}, {"pcHairEyeColor", "Light Brown"}};
+    for (unsigned k = 0; k < sizeof made / sizeof made[0]; k++)
+        if (!strcmp(tag, made[k].tag))
+            return made[k].text;
     if (!strcmp(tag, "pcLevel")) return num(prog.level);
     if (!strcmp(tag, "souls")) return num(prog.souls);
     if (!strcmp(tag, "pcVitality")) return num(prog.stats[ST_VIT]);
@@ -458,6 +471,7 @@ u16 menu_repeat(u16 pressed, u16 held, u16 also, float dt)
     return pressed | btn;
 }
 
+int menu_again(void) { return again; }
 int menu_move(int sel, int n, int d)
 {
     if (n <= 0)
@@ -514,7 +528,7 @@ static void enter(int bar)
     static const int to[BAR_N] = {M_INV, M_EQUIP, M_STATUS, M_SYSTEM};
     bar_sel = bar;
     memset(tab_top, 0, sizeof tab_top);
-    inv_sel = inv_tab = eq_sel = sys_sel = status_page = popup_sel = page = 0, scroll_dir = 1;
+    inv_sel = inv_tab = eq_sel = sys_sel = status_page = looks = popup_sel = page = 0, scroll_dir = 1;
     if (bar == BAR_INV)
         inv_build();
     set_mode(to[bar]);
@@ -675,9 +689,27 @@ static void equip(int i)
     mode = M_EQUIP;
 }
 
+/* Select: what the numbers of the status screen or of the item's page mean (menuhelp.h); nothing on a list or a text */
+static void explain(void)
+{
+    const u32 id = menu_shown(cursor_item());
+    if (mode == M_STATUS)
+        help_open(looks ? "R02-05" : "R02-06");
+    else if ((mode == M_INV || mode == M_PICK) && id && menu_page_of(item_tab(id), page) == PAGE_STATS)
+        help_open(help_layout(mode == M_INV ? HELP_INV : HELP_PICK, id));
+}
+
 static void menu_input(u16 hit)
 {
     const u16 back = hit & PAD_CIRCLE, ok = hit & PAD_CROSS;
+    if (help_on()) {
+        help_input(hit);
+        return;
+    }
+    if (hit & PAD_SELECT) {
+        explain();
+        return;
+    }
     if ((mode == M_EQUIP || mode == M_INV || mode == M_STATUS || mode == M_SYSTEM) && (hit & (PAD_L1 | PAD_R1))) {
         enter(menu_move(bar_sel, BAR_N, hit & PAD_R1 ? 1 : -1));
         return;
@@ -759,6 +791,7 @@ static void menu_input(u16 hit)
         }
         break;
     case M_STATUS:
+        if (hit & PAD_TRIANGLE) looks ^= 1;
         if (back) set_mode(M_BAR);
         break;
     case M_SYSTEM:
@@ -1202,12 +1235,33 @@ static void draw_inventory(void)
 
 /* Status: DSR's R02 screen (reference capture 2026-11-03: title "Status", the three R02 columns side by side in
  * R02_frame_three), not C01, which is the bonfire's Level Up / Restore Humanity screen. The columns fill through
- * tag_text and their labels as in the inventory's side column. */
+ * tag_text and their labels as in the inventory's side column. Triangle: the second page, what the character is and
+ * wears (live DSR 2026-12-29, notes/MENUS.md section 9). */
 static void draw_status(void)
 {
-    int root = node_of("R02");
-    menu_show(root, "T02-00", 0), menu_show(root, "T02-03", 0);  /* character creation pieces */
+    static const char *const values[] = {"R02-03", "R02-04", "R02-00"}, *const made[] = {"T02-00", "T02-03"},
+                      *const off[] = {"T02_cover_body", "T02_cover_face", "black_plate_model"};
+    const int root = node_of("R02"), list = drb_child(root, "T02_equip_list");
+    char nm[20];
+    for (int k = 0; k < 3; k++)
+        menu_show(root, values[k], !looks), drb_show(drb_child(root, off[k]), 0);  /* (off: the creation screens') */
+    for (int k = 0; k < 2; k++)
+        menu_show(root, made[k], looks);
+    for (int k = 0; k < 12; k++) {  /* the list's attunement slots do not show (live DSR) */
+        snprintf(nm, sizeof nm, "icon_frame0_%d", k);
+        drb_show(drb_child(list, nm), 0);
+        snprintf(nm, sizeof nm, "icon_plate_0_%d", k);
+        drb_show(drb_child(list, nm), 0);
+    }
+    for (int i = 0; i < EQ_N; i++)
+        drb_show(drb_child(list, EQ_CELLS[i].button), 0);  /* (menu_item_button) */
+    itempage_item(0, 0, 0);
     drb_draw(root, 0, 0, 0x80, menu_tag_text, 0);
+    for (int i = 0; i < EQ_N && looks; i++)
+        menu_item_button(drb_child(list, EQ_CELLS[i].button), equip_entry(EQ_CELLS[i].slot), 0);
+    const DrbNode *plate = looks ? drb_node(drb_child(root, "model_plate")) : NULL;
+    if (plate)
+        portrait_show(plate->x0, plate->y0, plate->x1, plate->y1, help_on() ? HELP_LIGHT : 1);
 }
 
 /* System: DSR's I06 screen (reference capture 2026-11-03: the wide parchment titled "System" over the top of the
@@ -1254,10 +1308,13 @@ void menu_draw(const Player *p)
     case M_STATUS: draw_status(); break;
     case M_SYSTEM: case M_SYS_CONFIRM: draw_system(); break;
     }
+    if (!help_on())
+        portrait_hole();
+    help_draw();
     hud_end();
 }
 
-int menu_open(void) { return mode != M_CLOSED; }
+int menu_open(void) { return mode != M_CLOSED || gesture_open(); }
 
 void menu_test_cmd(const char *cmd)
 {
@@ -1308,6 +1365,9 @@ void menu_test_cmd(const char *cmd)
         bar_sel = n;
     } else if (sscanf(cmd, "qty %d", &n) == 1) {
         printf("TEST menu %s: %s (%d)\n", cmd, mode == M_QTY && qty == n ? "PASS" : "FAIL", qty);
+    } else if (sscanf(cmd, "help %47[^\n]", text) == 1) {  /* the explanation shown starts with that; -: none is */
+        const int ok = !strcmp(text, "-") ? !help_on() : help_on() && !strncmp(help_text(), text, strlen(text));
+        printf("TEST menu %s: %s (%.40s)\n", cmd, ok ? "PASS" : "FAIL", help_on() ? help_text() : "-");
     } else if (sscanf(cmd, "ask %d", &n) == 1) {
         printf("TEST menu %s: %s\n", cmd, itemuse_asking() == n ? "PASS" : "FAIL");
     } else {

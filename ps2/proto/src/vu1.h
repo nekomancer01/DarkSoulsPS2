@@ -210,6 +210,8 @@ void *vu1_scratch(int *bytes);
 void vu1_map_edge(float a2);
 /* Set n GS registers (pairs {value, register address}) between batches, in draw order (FLUSH + DIRECT) */
 void vu1_gs_regs(int n, const u64 *regs);
+/* The chain waits here for PATH3: a 2D chain sent just before it (frame.c, the portrait over the menus) */
+void vu1_path3_wait(void);
 /* Upload a texture (w x h pixels of psm, bytes from 16-byte aligned RAM, written back from the data cache) to GS block
  * tbp in draw order (FLUSH + DIRECT image transfer + TEXFLUSH; buffer width = w rounded up to 64, at least 128 for
  * PSMT8 / PSMT4). Returns 0 if the chain had no room. */
@@ -227,6 +229,8 @@ void vu1_skin_window(const void *palette, const unsigned char *win, int n);
 /* Fog cap (255 = none, 0 = all fog colour) for the next vu1_skin_begin only: a character fading out at its draw
  * distance (enemy.c); the map's edge fog at the character's depth is applied on top */
 void vu1_skin_fade(float fmax);
+/* No fog on the characters from here on (1), the map's again (0) */
+void vu1_skin_fog_off(int off);
 /* Light for the following textured skin batches: colour = amb + sun x max(n . L, 0) per channel, 0x80 = 1.0 */
 void vu1_skin_light(const float amb[3], const float sun[3]);
 /* Polaris 2.2 PR 3: the next vu1_skin_begin's directional lights, world directions towards each light: the sun (its

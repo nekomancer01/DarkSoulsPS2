@@ -155,6 +155,7 @@ void *ui_alloc(unsigned n) { return malloc(n); }
 void ui_free(void *p, unsigned n) { (void)n, free(p); }
 int menu_open(void) { return 0; }
 void menu_test_cmd(const char *cmd) { (void)cmd; }
+void gesture_test_cmd(const char *cmd) { (void)cmd, lab_unsupported("gesture", "the gesture bar (UI)"); }
 void menu_line_box(const char *text, int sel, int alpha) { (void)text, (void)sel, (void)alpha; }
 void drb_near(int on) { (void)on; }
 void ui_set_pos(const float *p) { (void)p; }

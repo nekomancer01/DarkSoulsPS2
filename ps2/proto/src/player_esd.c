@@ -396,7 +396,7 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
     case 220: v = slot && p->held[s]; break;                                    /* ctx+0x2E1[slot] */
     case 243: v = gate(p, REQ_GUARD) && p->held[REQ_GUARD]; break;               /* FUN_140386a70(ctx, 21) */
     case 104: v = p->hold_req != p->hold_style ? p->hold_req : 0; break;  /* FUN_140386d50: requested hold style */
-    case 105: v = 0; break;      /* ctx+0x42C[i]: event / gesture requests (none) */
+    case 105: v = 0; break;      /* ctx+0x42C[i]: event requests (none; gestures come in through f100) */
     case 108: v = slot && is_step(s) && requested(p, s); break;                 /* IsStepRequested */
     case 109: v = p->switch_req; break;  /* PlayerIns vt+0x438: weapon switch request (1 right, 2 left; ASSUMED) */
     case 110: v = s >= 0 && s < 6 ? move_escape[move_set() * 6 + s] : -1; break;  /* GetRollAnimId */

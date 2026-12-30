@@ -190,8 +190,10 @@ int item_max(u32 id)
         const Goods *g = find_goods(ITEM_ROW(id));
         return g ? (g->max ? g->max : 1) : 1;
     }
-    if (ITEM_CAT(id) == ITEM_WEAPON && find_ammo(ITEM_ROW(ITEM_BASE(id))))
-        return 999;  /* (live DSR) */
+    if (ITEM_CAT(id) == ITEM_WEAPON) {
+        const Ammo *a = find_ammo(ITEM_ROW(ITEM_BASE(id)));
+        return a ? a->max : 1;
+    }
     return 1;
 }
 

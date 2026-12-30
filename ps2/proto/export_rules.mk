@@ -46,7 +46,7 @@ $(G)/menu.bin: $(TS)/chunkfile.py.sum $(TS)/export_menu.py.sum $(TS)/resample.py
 	$(PY) -I ../../tools/stepcache.py $(BUILD) 'menu' $(G)/menu.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_menu.py "$(GAME)" $(G)/menu.bin
 
 # items (shared): tools/export_items.py
-$(G)/items/.stamp: $(TS)/chunkfile.py.sum $(TS)/export_items.py.sum $(TS)/resample.py.sum $(TS)/souls.py.sum
+$(G)/items/.stamp: $(TS)/chunkfile.py.sum $(TS)/export_items.py.sum $(TS)/export_menu.py.sum $(TS)/octree.py.sum $(TS)/resample.py.sum $(TS)/souls.py.sum
 	@mkdir -p $(@D)
 	$(PY) -I ../../tools/stepcache.py $(BUILD) 'items' $(G)/items/items.bin $(G)/items/cards.bin $(G)/items/desc.bin :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_items.py "$(GAME)" $(G)/items
 	@touch $@

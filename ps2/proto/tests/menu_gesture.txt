@@ -1,0 +1,83 @@
+# The gesture bar against what DSR does (notes/MENUS.md section 10). Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_gesture.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+wait 3
+gesture slots 1 2 3 4 5 6 9
+pad select
+wait 0.1
+shot opening
+wait 0.8
+gesture at bar 3
+shot bar
+pad up  # nothing
+wait 0.2
+pad l1
+wait 0.2
+gesture at bar 3
+pad right
+wait 0.2
+pad right
+wait 0.2
+pad right
+wait 0.2
+gesture at bar 6
+pad right
+wait 0.2
+gesture at bar 0
+pad left
+wait 0.2
+gesture at bar 6
+pad start  # closes it, no Start menu
+wait 0.3
+gesture at closed
+menu at closed
+pad select
+wait 0.5
+gesture at bar 3
+pad cross
+wait 0.3
+gesture at closed
+wait 1.2
+shot beckon
+wait 6
+gesture learn 0
+pad select
+wait 0.5
+pad triangle
+wait 0.5
+gesture at list 0
+shot list
+pad up  # round to the last
+wait 0.2
+gesture at list 14
+wait 0.3
+shot list_end
+pad cross
+wait 0.3
+gesture at bar 3
+gesture slots 1 2 3 15 5 6 9
+pad triangle
+wait 0.3
+pad cross  # Point forward is on the bar: they change places
+wait 0.3
+gesture slots 15 2 3 1 5 6 9
+shot swapped
+pad right
+wait 0.2
+pad right
+wait 0.2
+pad right
+wait 0.2
+pad right
+wait 0.4
+gesture at bar 0
+pad cross
+wait 1.7
+shot praise
+wait 3
+stick 0 1
+wait 1
+shot walk
+stick 0 0
+end

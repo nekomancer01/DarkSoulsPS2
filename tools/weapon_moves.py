@@ -296,6 +296,17 @@ WHIFF_OF = ("R1_1", "R1_2", "R1_3", "R1_DASH", "R1_ROLL", "R1_DASH_2H", "R1_ROLL
 MOVES += [(n + "_W", sel, v + WHIFF, loop, layout) for n, sel, v, loop, layout in list(MOVES) if n in WHIFF_OF]
 
 
+# The gestures: ESD group 1 states 257-271 play c1_3(3, 6800 ..), each read when the gesture bar's cursor is on it
+# (weapons.pak g<id>, src/weapres.c): the fifteen would take half a megabyte
+GESTURES = (6800, 6801, 6802, 6803, 6804, 6805, 6806, 6807, 6808, 6809, 6810, 6815, 6820, 6825, 6830)
+
+
+def gesture(inv, x):
+    """the entry of gesture anim x. Move -2: none of the port's own (-1 is a free row of the anim table)"""
+    return {"name": f"GESTURE_{x}", "move": -2, "enum": False, "key": x, "set": 0, "aid": x, "clip": inv.clip(0, x),
+            "loop": False, "full": False, "vr": False}
+
+
 class Inventory:
     """c0000's TAE sets and clips: which (set, id) entries exist, which clip each plays (a TAE entry can import another
     set's clip: a20 -> a23, a00 30 -> a10 30), their events and Havok clips (read from the archives on demand)"""

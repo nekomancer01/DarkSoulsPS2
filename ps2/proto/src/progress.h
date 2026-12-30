@@ -21,6 +21,8 @@ enum { EQ_WEP_L1, EQ_WEP_R1, EQ_WEP_L2, EQ_WEP_R2, EQ_ARROW, EQ_BOLT, EQ_ARROW2,
        EQ_LEG, EQ_RING1, EQ_RING2, EQ_QUICK1, EQ_QUICK2, EQ_QUICK3, EQ_QUICK4, EQ_QUICK5, EQ_SLOTS };
 enum { ST_VIT, ST_ATT, ST_END, ST_STR, ST_DEX, ST_RES, ST_INT, ST_FAI, ST_COUNT };
 
+#define GESTURE_N 15
+#define GESTURE_SLOTS 7
 #define KINDLE_SAVE_MAX 48  /* bonfires with kindle state: the EMEVDs of every map register 45 bonfire objects */
 #define CHR_HUMAN 0
 #define CHR_HOLLOW 8
@@ -68,6 +70,9 @@ typedef struct {
     s32 box_count;
     InvItem box[BOX_MAX];
     u32 box_order[BOX_MAX];
+    /* Gestures by number (gesture.c): the known ones as bits (n - 1), and what the bar's seven places hold (0 nothing) */
+    u32 gestures;
+    u8 gesture_slot[8];
 } Progress;
 
 extern Progress prog;
@@ -109,6 +114,7 @@ void inv_reorder(const u16 *list, int from, int to);  /* Change Order: list = en
 int progress_spawn(s32 entity, u32 *map, float pos[3], float *yaw);
 u32 progress_map_id(const char *area);  /* "m10_02_00_00" -> 0x0A020000 */
 unsigned progress_changes(void);        /* bumped by every change above (autosave dirty check) */
+void progress_gesture_learn(int g);     /* gesture 1 .. GESTURE_N is known from now on */
 void progress_touch(void);              /* direct writes to prog: mark changed */
 
 #endif

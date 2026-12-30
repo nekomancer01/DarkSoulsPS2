@@ -17,6 +17,7 @@ typedef struct Input {
     int r3;            /* R3 pressed this frame: lock-on toggle */
     int square;        /* Square pressed this frame: use the quick item */
     int triangle;      /* Triangle pressed this frame: two-hand toggle */
+    int gesture;       /* a gesture chosen on its bar: its request slot, else 0 */
     int dpad;          /* d-pad presses this frame: 1 up, 2 down, 4 left, 8 right */
     int dpad_held;     /* d-pad held this frame, the same bits (the bow's aim camera zooms while up / down is held) */
 } Input;
@@ -45,6 +46,7 @@ typedef enum { ST_IDLE, ST_MOVE, ST_ATTACK, ST_ROLL, ST_JUMP, ST_FALL, ST_LAND, 
 #define REQ_GUARD 21
 #define REQ_L1_ATK 51
 #define REQ_L2_ATK 52
+#define REQ_GESTURE 22  /* .. 36: the gestures (group 1 states 257-271; gesture.c) */
 typedef struct Player {
     V3 pos;
     float yaw;          /* facing; forward = (sin yaw, 0, cos yaw) */
