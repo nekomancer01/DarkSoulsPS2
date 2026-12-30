@@ -64,4 +64,11 @@ shot undo
 pad circle
 wait 1
 rest at list 0
+pad cross  # again, with the same tabs as before
+wait 1
+rest at forge 0
+shot modify_again
+pad circle
+wait 1
+rest at list 0
 end

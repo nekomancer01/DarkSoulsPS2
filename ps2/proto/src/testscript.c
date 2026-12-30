@@ -140,7 +140,7 @@ static int parse(Prog *p, char *text)
         {"padhold", C_PADHOLD, 0},
         {"pad", C_PAD, 0},  /* one press of the named buttons (menus, bonfire): test_pad() */  /* player HP below 0, as EMEVD's kill of the player (event.c OP_KILL): ESD death, respawn */
         /* game state (save.c save_test_cmd): event flags, souls, items, stats, equipment, checks, save / load */
-        {"flag", C_GAME, 0}, {"flags", C_GAME, 0}, {"souls", C_GAME, 0}, {"humanity", C_GAME, 0}, {"item", C_GAME, 0}, {"check", C_GAME, 0},
+        {"flag", C_GAME, 0}, {"flags", C_GAME, 0}, {"souls", C_GAME, 0}, {"humanity", C_GAME, 0}, {"covenant", C_GAME, 0}, {"item", C_GAME, 0}, {"check", C_GAME, 0},
         {"save", C_GAME, 0}, {"load", C_GAME, 0}, {"wipe", C_GAME, 0}, {"stat", C_GAME, 0}, {"equip", C_GAME, 0},
         {"dur", C_GAME, 0},  /* dur ID n: the held weapon id at durability n (save.c) */
         /* EMEVD runtime (event.c event_test_cmd): action, expect flag / obj / hit / treasure / x / y / z, warp, trace */

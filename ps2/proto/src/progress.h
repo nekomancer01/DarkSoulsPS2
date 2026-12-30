@@ -111,8 +111,7 @@ int box_take(int b, int n);
 int box_find(u32 id);                   /* the box's stack of id, -1 none */
 int inv_worn(int i);                    /* is entry prog.inv[i] equipped */
 int inv_take(int i, int n);             /* n of that entry leave the inventory; returns its wear */
-void inv_reinforce(int i);              /* that weapon or armour piece gets its next level, as new; worn or not */
-void inv_become(int i, u32 id);         /* the same, any item */
+void inv_become(int i, u32 id);         /* that weapon or armour piece turns into id, as new; worn or not */
 void inv_repair(int i);
 void inv_order_reset(void);             /* Reset Order: every list back to sortId order */
 void inv_reorder(const u16 *list, int from, int to);  /* Change Order: list = entries as shown; from goes to to */

@@ -40,12 +40,14 @@ rest at shop 100
 rest says slot0 5300
 pad right
 wait 0.2
-rest at shop 101
+pad right
+wait 0.2
+rest at shop 102
 pad cross
 wait 0.2
 pad cross  # (the same one again: nothing)
 wait 0.2
-rest says slot1 0
+rest says slot2 0
 rest find 0x4000145A
 pad cross
 wait 0.3
@@ -56,6 +58,8 @@ rest says slot1 5210
 shot attuned
 pad triangle
 wait 0.3
+pad triangle
+wait 0.3
 shot attune_col
 pad cross
 wait 0.2
@@ -64,8 +68,25 @@ wait 0.4
 shot attune_page
 pad circle
 wait 0.2
-pad square
+pad left
 wait 0.2
+pad left
+wait 0.2
+stat att 10  # one slot for the two: both stay, nothing fits
+wait 0.3
+pad cross
+wait 0.3
+rest find 0x40001518
+rest says uses 0
+shot attune_over
+pad cross
+wait 0.3
+rest box -
+pad circle
+wait 0.2
+pad square  # the second one moves up
+wait 0.2
+rest says slot0 5210
 rest says slot1 0
 pad circle
 wait 0.5

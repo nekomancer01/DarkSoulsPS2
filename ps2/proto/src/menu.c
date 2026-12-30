@@ -287,7 +287,7 @@ const char *menu_tag_text(int node, const char *tag, void *ctx)
         return progress_covenant_name(prog.covenant);
     if (!strcmp(tag, "wpAtkType"))
         return itempage_attack_type();
-    return menu_value(tag, NULL, player);  /* (NULL: equipMagicInfo* ... come with attunement) */
+    return menu_value(tag, NULL, player);
 }
 
 /* ---- input ---- */
@@ -690,6 +690,11 @@ static void status_pages(int root)
     for (int k = 0; k < 3; k++)
         menu_show(root, pg[k], k == status_page);
 }
+static void status_spells(int root)  /* once they are drawn */
+{
+    if (status_page == 2)
+        menu_slot_spells(drb_child(root, "R02-00"));
+}
 
 /* what the pick list's items are compared with: the slot's, bare hands' Fists, nothing for bare skin; an empty
  * ammunition slot compares nothing (live DSR) */
@@ -722,6 +727,7 @@ static void draw_equip(void)
     drb_place(drb_child(grid, "cursor"), drb_child(grid, EQ_CELLS[eq_sel].cell));
     itempage_item(0, 0, 0);
     drb_draw(root, 0, 0, 0x80, menu_tag_text, 0);
+    status_spells(root);
     if (on_grid) {
         for (int i = 0; i < EQ_N; i++)
             menu_item_button(drb_child(grid, EQ_CELLS[i].button), equip_entry(EQ_CELLS[i].slot), BTN_COUNT);
@@ -815,6 +821,8 @@ static void draw_status(void)
         drb_show(drb_child(list, EQ_CELLS[i].button), 0);  /* (menu_item_button) */
     itempage_item(0, 0, 0);
     drb_draw(root, 0, 0, 0x80, menu_tag_text, 0);
+    if (!looks)
+        menu_slot_spells(drb_child(root, "R02-00"));
     for (int i = 0; i < EQ_N && looks; i++)
         menu_item_button(drb_child(list, EQ_CELLS[i].button), equip_entry(EQ_CELLS[i].slot), 0);
     const DrbNode *plate = looks ? drb_node(drb_child(root, "model_plate")) : NULL;

@@ -362,7 +362,13 @@ One texture on three layers that drift down at different speeds.
   columns). The cursor starts on the first slot and goes round the ends.
 - Cross on a slot moves into the list, Cross on a spell attunes it and is back at the slot. Square takes a slot's spell out;
   in the list it shows the description. Circle in the list goes back to the slots.
-- A spell that is attuned as often as it is held is greyed and Cross does nothing on it.
+- The attuned spells have no gaps: one goes to the first free slot, wherever the cursor is, and when one is taken out the
+  ones after it move up.
+- A spell that is attuned as often as it is held is greyed, and so is one that does not fit into the slot under the cursor
+  next to the others. Cross does nothing on either and says nothing. Total Uses is 0 on one that does not fit.
+- Fewer slots than spells attuned (the attribute lowered; a ring taken off, ASSUMED): they all stay and show, every spell is
+  greyed, the cursor only reaches the slots there are; taking one out brings the next one there.
+- The third column shows the attuned spells in the rings, with their uses left and in all below ("21/21").
 - One the character lacks the stats for is attuned all the same, then "Insufficient stats to use this magic".
 - "Total Uses" is empty on an empty slot, and in the list tells of the spell under the cursor.
 - With no spell: "No magic to attune".
@@ -370,7 +376,10 @@ One texture on three layers that drift down at different speeds.
 **Covenant**
 
 - The covenants joined so far. The current one answers "Already belong to this Covenant" with OK, then the list again;
-  another asks "Join Covenant? (abandons former Covenant)", on NO.
+  another asks "Join Covenant? (abandons former Covenant)" with OK and CANCEL. It started on OK after a load and on CANCEL once
+  a covenant was joined, as Warp's question.
+- OK closes everything; a light plays around the seated character from 0.5 to 3 s, and at 4 s comes "Covenant established" with
+  OK, then the list.
 
 ## 9. Explanations and the second status page (all LIVE)
 

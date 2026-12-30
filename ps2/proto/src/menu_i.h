@@ -12,6 +12,9 @@
 u16 menu_repeat(u16 pressed, u16 held, u16 also, float dt);
 int menu_move(int sel, int n, int d);  /* one on, round the end; a repeat stops there */
 int menu_again(void);  /* this frame's moves are repeats */
+void menu_list_fit(int *sel, int *top, int n, int rows);  /* after rows went: the next one is in the gone one's place and the
+                                                           * window stays while it is full (live DSR) */
+void menu_list_want(const u16 *list, int n, int top, int rows);  /* the cards of what a few presses can bring up */
 void menu_list_move(int *sel, int *top, int n, int rows, u16 hit);  /* an item list's cursor and first row: L2 / R2 move
                                                                       * the window four rows, no further than the ends */
 void menu_row_move(int *sel, int *top, int n, int rows, u16 hit);   /* the other lists': L2 / R2 move the cursor one row */
@@ -80,6 +83,7 @@ typedef struct {
 } MenuList;
 void menu_list_draw(const MenuList *l);
 void menu_slot_rings(int col, int n);           /* the attunement slots column: a ring for each of n */
+void menu_slot_spells(int col);                 /* and, once it is drawn, what is attuned */
 /* DrbTextFn: a tag's text, or an item text by its element's name (itempage.h) */
 const char *menu_tag_text(int node, const char *tag, void *ctx);
 

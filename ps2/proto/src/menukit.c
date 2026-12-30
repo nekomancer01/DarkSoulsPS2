@@ -59,6 +59,23 @@ int menu_move(int sel, int n, int d)
 
 MenuScroll menu_scroll = {1, 0};
 
+void menu_list_fit(int *sel, int *top, int n, int rows)
+{
+    if (*sel >= n)
+        *sel = n ? n - 1 : 0;
+    if (*top > n - rows)
+        *top = n > rows ? n - rows : 0;
+}
+
+void menu_list_want(const u16 *list, int n, int top, int rows)
+{
+    for (int d = 0; d < 2 * rows; d++)
+        if (top + d < n)
+            item_want(menu_entry(list[top + d])->id);
+    for (int d = 1; d <= rows && top - d >= 0; d++)
+        item_want(menu_entry(list[top - d])->id);
+}
+
 void menu_list_move(int *sel, int *top, int n, int rows, u16 hit)
 {
     const int was = *sel;
@@ -256,8 +273,20 @@ void menu_slot_rings(int col, int n)
         snprintf(nm, sizeof nm, "icon_frame0_%d", k);
         drb_show(drb_child(col, nm), k < n);
         snprintf(nm, sizeof nm, "icon_plate_0_%d", k);
-        drb_show(drb_child(col, nm), 0);  /* (a plate comes with a spell: none can be attuned yet) */
+        drb_show(drb_child(col, nm), prog.attuned[k] != 0);
+        if (prog.attuned[k])
+            item_want(prog.attuned[k]);
     }
+}
+
+void menu_slot_spells(int col)
+{
+    char nm[20];
+    for (int k = 0; k < 12; k++)
+        if (prog.attuned[k]) {
+            snprintf(nm, sizeof nm, "icon_frame0_%d", k);
+            menu_icon_at(prog.attuned[k], drb_child(col, nm));
+        }
 }
 
 /* A slot's or row's picture: plate, icon, count and its line, the red seal of what is worn */

@@ -70,7 +70,7 @@ void rest_screen(const char *name)
 
 static void to_list(void)
 {
-    box = BOX_NONE, menu_with = NULL, warps = NULL, screen_no = 0;
+    box = BOX_NONE, menu_with = NULL, warps = NULL, screen_no = nways = 0;
     if (people) {
         mode = R_IDLE;
         return;
@@ -89,11 +89,10 @@ void restmenu_list(const char *const *rows, int n)
     rest_screen("F04");
 }
 
-/* people's lists and questions come without a bonfire's list before them: the boxes are F04's too */
+/* (people's questions, and the bonfire's after a motion, come without the list before them: the boxes are F04's too) */
 static void ask_line(int m, const char *text, int s)
 {
-    if (people)
-        rest_screen("F04");
+    rest_screen("F04");
     mode = m, line = text, line_sel = s, line_out = 0;
 }
 void rest_note(const char *text) { ask_line(R_NOTE, text, LINE_OK); }
@@ -178,11 +177,7 @@ static u32 cur_id(void) { return sel < inv_n ? menu_entry(inv[sel])->id : 0; }
 static void list_sort(void)
 {
     qsort(inv, inv_n, sizeof inv[0], menu_by_order);
-    /* an entry gone, the next one is in its row and the window stays while it is full (live DSR) */
-    if (sel >= inv_n)
-        sel = inv_n ? inv_n - 1 : 0;
-    if (top > inv_n - ROWS)
-        top = inv_n > ROWS ? inv_n - ROWS : 0;
+    menu_list_fit(&sel, &top, inv_n, ROWS);
 }
 
 /* Modify Equipment's open tab: the j-th thing it makes of an item */
@@ -379,8 +374,8 @@ static void warp_input(u16 hit)
     else if ((hit & PAD_CROSS) && vow_at == sel)
         rest_say("Already belong to this Covenant");  /* Event_text 10010726 */
     else if ((hit & PAD_CROSS) && vow_at >= 0) {
-        box = BOX_JOIN, box_sel = 1;
-        snprintf(box_text, sizeof box_text, "Abandon and join the %s Covenant?", warps[sel]);  /* Dialogue_ 18051 */
+        box = BOX_JOIN, box_sel = menu_warp_sel;
+        snprintf(box_text, sizeof box_text, "Join Covenant? (abandons former Covenant)");  /* Dialogue_ 12050 */
     } else if (hit & PAD_CROSS) {
         box = BOX_WARP, box_sel = menu_warp_sel;
         snprintf(box_text, sizeof box_text, "Warp to selected bonfire");  /* Dialogue_ 18000 */
@@ -425,9 +420,9 @@ static int answer(void)  /* OK */
     }
     case BOX_SHOP: shop_answer(box_n); break;
     case BOX_JOIN:
-        vow_at = sel;
-        rest_say("");
-        snprintf(box_text, sizeof box_text, "You are bound by the %s Covenant", warps[sel]);  /* 18050 */
+        menu_warp_sel = 1;
+        mode = R_CLOSED;
+        drb_close();
         return REST_JOIN;
     case BOX_WARP:
         mode = R_CLOSED, line_out = BOX_FADE, out_warp = 1;
@@ -586,11 +581,7 @@ static void prefetch(void)
         for (int r = 0; r < ROWS && top + r < inv_n; r++)
             item_want(becomes(top + r, &mat, &n));  /* (a boss's weapon has a card of its own) */
     }
-    for (int d = 0; d < 2 * ROWS; d++)
-        if (top + d < inv_n)
-            item_want(menu_entry(inv[top + d])->id);
-    for (int d = 1; d <= ROWS && top - d >= 0; d++)
-        item_want(menu_entry(inv[top - d])->id);
+    menu_list_want(inv, inv_n, top, ROWS);
     if (page && cur_id())
         item_text(cur_id());
 }
@@ -810,6 +801,7 @@ static void draw_level(void)
     menu_slot_rings(drb_child(right, panel[0]), menu_attune_slots(prog.stats[ST_ATT]) + chr_stats.ring_slots);
     itempage_item(0, 0, 0);
     drb_draw(root, 0, 0, 0x80, level_text, 0);
+    menu_slot_spells(drb_child(right, panel[0]));
 }
 
 /* Reinforce: the box with the souls and the material of the item under the cursor */

@@ -86,6 +86,7 @@ def part(e, T, S, talk, evt, ms, souls_, sell):
             k = int(a[1])
             evtx[k] = put(evt.get(k))
         elif cid == 22:
+            assert sum(int(a[0]) <= r <= int(a[1]) for r in S) <= 64, "more wares than shopmenu.c's SHELF_MAX"
             for r, (_, f) in S.items():
                 if int(a[0]) <= r <= int(a[1]):
                     shop[r] = (ITEM_CAT[f["equipType"]] | f["equipId"], f["value"], f["eventFlag"], f["sellQuantity"])
@@ -136,6 +137,9 @@ def main():
         tdir += struct.pack("<3I", t, len(blob), len(b))
         blob += b
     n = chunkfile.write(out, b"TLKS", [(b"WHO ", 1, b"".join(who)), (b"TDIR", 1, tdir), (b"BLOB", 1, bytes(blob), 64)])
+    # src/talk.c's and shopmenu.c's room (PART, HEAD, SHELF_MAX)
+    over = [t for t, b in parts.items() if len(b) > 29 << 10]
+    assert not over and n - len(blob) <= 4096, f"talk.bin: scripts {over} or its tables ({n - len(blob)} B) do not fit"
     big = max(parts.items(), key=lambda kv: len(kv[1]))
     print(f"{out}: {len(who)} people, {len(parts)} scripts, {n} B; largest {big[0]}: {len(big[1])} B")
 

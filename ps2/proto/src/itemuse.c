@@ -34,7 +34,7 @@ int item_usable(u32 id)
     if (id == (ITEM_GOODS | ESTUS_ID) && prog.estus > 0)
         id++;  /* (the filled flask is a row of its own) */
     const int r = item_goods_rules(id);
-    if (!(r & GR_USE) || (r & (GR_ONLINE | GR_VOW | GR_WORLD)))  /* no covenants or other worlds here */
+    if (!(r & GR_USE) || (r & (GR_ONLINE | GR_VOW | GR_WORLD)))  /* (GR_VOW: a covenant's, all for other worlds, which are not here) */
         return 0;
     if (!(r & (prog.chr_type == CHR_HUMAN ? GR_LIVE : GR_GRAY)))
         return 0;

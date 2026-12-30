@@ -12,7 +12,7 @@
 enum { REST_LEVEL, REST_WEAPON, REST_ARMOR, REST_REPAIR, REST_BOX, REST_MODIFY, REST_SHOP, REST_FEED, REST_ATTUNE };  /* restmenu_go */
 /* what restmenu_update reports: a row was chosen (restmenu_row), the list was closed, a question was answered YES (the
  * menu is closed then), a bonfire to warp to was chosen (restmenu_row; closed too). With people also: a message's OK, a
- * question's NO. REST_JOIN: the covenant to go over to (restmenu_row; the list stays) */
+ * question's NO. REST_JOIN: the covenant to go over to (restmenu_row; closed too) */
 enum { REST_NONE, REST_PICK, REST_BACK, REST_YES, REST_WARP, REST_OK, REST_NO, REST_JOIN };
 
 void restmenu_list(const char *const *rows, int n);  /* open the list, on its first row; rows: kept, not copied */

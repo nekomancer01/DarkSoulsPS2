@@ -103,11 +103,7 @@ static void build(void)
     }
     if (what != REST_SHOP)
         qsort(list, n, sizeof list[0], menu_by_order);
-    /* a row gone: the next one is in its place (live DSR) */
-    if (sel >= n)
-        sel = n ? n - 1 : 0;
-    if (top > n - ROWS)
-        top = n > ROWS ? n - ROWS : 0;
+    menu_list_fit(&sel, &top, n, ROWS);
 }
 
 int shop_open(int kind)
@@ -229,22 +225,31 @@ static void feed(int count)
 
 static int slots(void) { const int k = menu_attunement(); return k < ATTUNE_MAX ? k : ATTUNE_MAX; }
 
-static void attune(void)
+/* it does not fit into the slot under the cursor next to what is in the others. (More can be attuned than there are
+ * slots: a ring taken off leaves the spells there, live DSR with the attribute lowered) */
+static int no_room(u32 id)
 {
-    const u32 id = cur();
     const ItemRow *r = item_row(id);
-    if (!r || attuned(id) >= inv_count(id))  /* (grey: Cross does nothing) */
-        return;
-    int used = 0;
+    int used = r ? r->st[GST_SLOTS] : 0;
     for (int k = 0; k < ATTUNE_MAX; k++) {
         const ItemRow *o = prog.attuned[k] && k != slot ? item_row(prog.attuned[k]) : 0;
         used += o ? o->st[GST_SLOTS] : 0;
     }
-    if (used + r->st[GST_SLOTS] > slots()) {
-        rest_say("Insufficient attunement slots");  /* 22002 */
+    return used > slots();
+}
+
+static int attune_grey(u32 id) { return attuned(id) >= inv_count(id) || no_room(id); }
+
+static void attune(void)
+{
+    const u32 id = cur();
+    const ItemRow *r = item_row(id);
+    if (!r || attune_grey(id))  /* (Cross does nothing, and says nothing: live DSR) */
         return;
-    }
-    prog.attuned[slot] = id;
+    int k = slot;
+    while (k && !prog.attuned[k - 1])  /* no gaps: it goes to the first free one (live DSR) */
+        k--;
+    prog.attuned[k] = id;
     progress_touch();
     save_request();
     picking = page = 0;
@@ -269,7 +274,8 @@ static void attune_input(u16 hit)
     if (hit & PAD_LEFT) slot = menu_move(slot, slots(), -1);
     if (hit & PAD_RIGHT) slot = menu_move(slot, slots(), 1);
     if ((hit & PAD_SQUARE) && prog.attuned[slot]) {
-        prog.attuned[slot] = 0;
+        for (int k = slot; k < ATTUNE_MAX; k++)  /* the ones after it move up (live DSR) */
+            prog.attuned[k] = k + 1 < ATTUNE_MAX ? prog.attuned[k + 1] : 0;
         progress_touch();
         save_request();
     }
@@ -303,11 +309,7 @@ void shop_count(int count) { what == REST_SHOP ? price_text(count) : feed_text(c
 
 void shop_want(void)
 {
-    for (int d = 0; d < 2 * ROWS; d++)
-        if (top + d < n)
-            item_want(menu_entry(list[top + d])->id);
-    for (int d = 1; d <= ROWS && top - d >= 0; d++)
-        item_want(menu_entry(list[top - d])->id);
+    menu_list_want(list, n, top, ROWS);
     if (page && cur())
         item_text(cur());
     for (int k = 0; what == REST_ATTUNE && k < ATTUNE_MAX; k++)
@@ -387,6 +389,8 @@ static const char *uses(void)
 {
     const u32 id = picking ? cur() : prog.attuned[slot];
     const ItemRow *r = id ? item_row(id) : 0;
+    if (r && picking && !attuned(id) && no_room(id))
+        return "0";
     return r ? rest_num("", r->st[GST_USES] * (picking || attuned(id) < 1 ? 1 : attuned(id))) : NULL;
 }
 
@@ -430,7 +434,9 @@ static void draw_attune(void)
     const char *u = uses();
     if (u)
         drb_text(drb_child(bar, "text_slot_param"), 0, 0, u, 0x80);
-    for (int k = 0; k < count; k++)
+    if (column == 2)
+        menu_slot_spells(drb_child(root, "R02-00"));
+    for (int k = 0; k < ATTUNE_MAX; k++)
         if (prog.attuned[k]) {
             snprintf(nm, sizeof nm, "button%d_0", k);
             drb_draw(drb_child(drb_child(bar, nm), "icon_plate_0"), 0, 0, 0x80, NULL, 0);
@@ -440,7 +446,7 @@ static void draw_attune(void)
         snprintf(nm, sizeof nm, "list%d", r);
         const int row = drb_child(rows, nm), b = drb_child(row, "icon"), i = list[top + r];
         const u32 id = menu_entry(i)->id;
-        const int grey = attuned(id) >= inv_count(id);
+        const int grey = attune_grey(id);
         menu_item_button(b, i, BTN_COUNT);
         if (grey)
             drb_draw(drb_child(b, "grayout"), 0, 0, 0x80, NULL, 0);

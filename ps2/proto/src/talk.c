@@ -13,8 +13,10 @@
 #include "esd.h"
 #include "event.h"
 #include "flags.h"
+#include "gesture.h"
 #include "hud.h"
 #include "items.h"
+#include "itemuse.h"
 #include "menu.h"
 #include "pack.h"
 #include "pickup.h"
@@ -176,6 +178,19 @@ static void dialog(int type, s32 text)
         restmenu_ask(s);
 }
 
+/* given (what does not fit lies on the ground, as with any award) or, n < 0, taken */
+static void goods(u32 id, int n)
+{
+    if (n < 0) {
+        inv_add(id, n);
+        equip_check();
+        return;
+    }
+    const PickItem it = {.item = id, .num = n - inv_give(id, n, 0)};
+    if (it.num > 0)
+        pickup_rest(&it, 1);
+}
+
 static void screen(int what)
 {
     restmenu_people();
@@ -229,7 +244,7 @@ static int cmd(EsdCtx *c, int bank, int id, const float *a, int n)
     case 49: restmenu_way(k, whole(a[1])); break;
     case 52:
         if (k == 3 && !(a[2] < 0 && a[1] >= SOUL_KEEPER && a[1] < SOUL_KEEPER + 10))
-            inv_add(ITEM_GOODS | (u32)whole(a[1]), (int)a[2]);
+            goods(ITEM_GOODS | (u32)whole(a[1]), (int)a[2]);
         break;
     case 60: case 68: pray_t = -1; break;  /* the next flag set is the event's that ends it */
     case 65:  /* shown as an item is: the gesture's goods row */
@@ -255,11 +270,19 @@ static int place(const Who *w, V3 *p)
     return 1;
 }
 
+static void prayed(void)  /* the motion's flag goes off again */
+{
+    if (pray_t > 0)
+        flag_set(pray_flag, 0);
+    pray_t = 0;
+}
+
 static void leave(void)
 {
+    prayed();
     if (restmenu_peoples())
         restmenu_close();
-    at = -1, st = 0, line = -1, prompt = -1, asked = nrow = box_up = 0, pray_t = 0;
+    at = -1, st = 0, line = -1, prompt = -1, asked = nrow = box_up = 0;
 }
 
 static int start(void)
@@ -337,6 +360,8 @@ void talk_update(Player *p, float dt)
         if (!st)
             at = -1;
     }
+    if (st == 2 && p->hp <= 0)  /* a death ends it (their script starts anew after the respawn) */
+        leave();
     choose();
     drb_near_people(st == 2 && dist < 5);
     if (st != 2 || menu_open())  /* (the Start menu is up: their script waits. ASSUMED) */
@@ -355,8 +380,10 @@ void talk_update(Player *p, float dt)
         const u32 next = lines[line].row + 1;
         line = line_at(next), line_t = 0;
     }
-    if (pray_t > 0 && (pray_t -= dt) <= 0)
-        flag_set(pray_flag, 0), pray_t = 0;
+    if (pray_t > 0 && pray_t <= dt)
+        prayed();
+    else if (pray_t > 0)
+        pray_t -= dt;
     ctx.dt = dt;
     esd_update(&ctx);
     if (list_up) {
@@ -381,6 +408,8 @@ int talk_input(u16 pressed, u16 held, float dt)
     if (st != 2)
         return 0;
     if (!restmenu_peoples()) {
+        if (menu_open() || gesture_open() || itemuse_asking())
+            return 0;
         if (line >= 0 && (pressed & PAD_CROSS) && !pickup_choice()) {  /* to the next line (live DSR) */
             line_t = 1e6f;
             return 2;
@@ -389,7 +418,7 @@ int talk_input(u16 pressed, u16 held, float dt)
     }
     switch (restmenu_update(pressed, held, dt)) {
     case REST_PICK: list_res = row_id[restmenu_row()]; break;
-    case REST_BACK: list_res = 0; break;
+    case REST_BACK: list_res = 0, box_up = 0; break;
     case REST_YES: case REST_OK: box_up = 0, box_res = 1; break;
     case REST_NO: box_up = 0, box_res = 2; break;
     }
@@ -401,7 +430,7 @@ int talk_input(u16 pressed, u16 held, float dt)
 #define LINE_Y 404.0f  /* live DSR: 0.925 of the height, in the middle */
 void talk_draw(void)
 {
-    if (st != 2 || line < 0)
+    if (st != 2 || line < 0 || menu_open())
         return;
     const char *s = strs + lines[line].text;
     float y = LINE_Y;

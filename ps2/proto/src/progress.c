@@ -386,8 +386,6 @@ void equip_check(void)
 
 void inv_repair(int i) { prog.inv[i].wear = 0, changes++; }
 
-void inv_reinforce(int i) { inv_become(i, prog.inv[i].id + 1); }
-
 void inv_become(int i, u32 id)
 {
     int e[EQ_SLOTS];
