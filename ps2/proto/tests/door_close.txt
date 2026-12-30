@@ -4,6 +4,8 @@
 # 2 o1312_01 (Basement Key 2001): locked, a box with OK and no motion; with the key it opens, says so, keeps the key and
 #   does not close any more (event 11010171 switches its places off)
 # 3 o1314_0000 opens from its front only (SpEffect 4150 from event 11010150)
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/door_close.txt <out> --iso build/proto.iso --timeout 600
 option hud
 option noenemies
 option nodemo

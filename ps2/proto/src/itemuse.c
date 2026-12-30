@@ -171,6 +171,6 @@ void itemuse_draw(void)
         return;
     const char *q = hud_help(say_id ? say_id : (int)item_goods_ask(ask_id));
     hud_begin();
-    menu_line_box(q ? q : "", say_id ? -2 : ask_sel, 0x80);
+    menu_line_box(q ? q : "", say_id ? LINE_OK_LOW : ask_sel, 0x80);
     hud_end();
 }

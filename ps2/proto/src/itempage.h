@@ -1,6 +1,6 @@
 /* What DSR's menus say about an item: the texts of its list row (list_arms, list_armor ...) and of its stats page
- * (data_simple_*), by the name of the DRB text element; rules in notes/MENUS.md section 7. menu.c names the item and the
- * page, then draws the panel with these as its texts. */
+ * (data_simple_*), by the name of the DRB text element; rules in notes/MENUS.md section 7. menukit.c names the item and
+ * the page, then draws the panel with these as its texts. */
 #ifndef ITEMPAGE_H
 #define ITEMPAGE_H
 

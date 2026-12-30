@@ -1,102 +1,109 @@
-# Start menu walk (pad command): bar R00, Inventory I01 (tabs, the options of an item, discard one Firebomb), Equipment
-# I02 (pick list, equip a Dagger, side column pages), Status R02, System (Quit Game saves). One shot per state.
+# A walk through every page of the Start menu on the pad: the icon bar (R00), Inventory (I01: tabs, an item's options, one
+# Firebomb dropped), Equipment (I02: the pick list, a Dagger put on), Status (R02, its two pages), System (I06: Quit Game
+# saves), L1 / R1 from one page to the next. One shot per state. Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_walk.txt <out> --iso build/proto.iso --timeout 600
 # Card run: change the save line to "option save mc" (a formatted card in slot 1, see save_roundtrip.sh).
 option save host menutest
 option nodemo
 wait 3
 item 0x40000124 -99  # the save from a previous run (Quit Game saves) keeps its counts: start from none
 item 0x000186A0 -9
-item 0x40000124 5  # Firebomb x5 (consumables tab, droppable)
+item 0x40000124 5  # Firebomb x5 (consumables tab, can be dropped)
 item 0x000186A0 1  # Dagger (right-hand pick list)
 stats
 wait 4
 shot fl_idle
 pad start
 wait 1.5
+menu at bar
 shot bar
 pad cross
 wait 1.5
+menu at inv
 shot inv_tab0
-pad r1
+pad right
 wait 1
 shot inv_tab1
-pad r1
+pad right
 wait 1
 shot inv_tab2
-pad l1
+pad left
 wait 0.3
-pad l1
+pad left
 wait 1
-shot inv_tab0b
-pad down
-wait 0.3
-pad down
+menu go 0x40000124
 wait 0.5
-shot inv_sel_firebomb
+shot inv_firebomb
 pad cross
 wait 0.7
+menu at popup
 shot inv_popup
 pad down
 wait 0.3
 pad cross
 wait 0.7
-shot inv_confirm
+menu at qty
+menu qty 1
+menu ok 1
+shot inv_qty
 pad left
 wait 0.3
-shot inv_confirm_yes
+menu ok 0
 pad cross
 wait 0.7
-shot inv_after_discard
+menu at inv
+check item 0x40000124 4
+shot inv_after_drop
 pad circle
 wait 1.5
-shot bar_back
+menu at bar
 pad right
 wait 0.5
 pad cross
 wait 1.5
+menu at equip
 shot equip
+menu cell 0
 pad cross
 wait 0.8
+menu at pick
 shot equip_pick
-pad up  # the list opens on the equipped Longsword: Dagger, Longsword
+menu go 0x000186A0
 wait 0.3
 pad cross
 wait 0.8
+menu at equip
 shot equip_picked
 pad r1
-wait 0.5
-shot equip_page1
-pad circle
 wait 1.5
-pad right
-wait 0.5
-pad cross
-wait 1.5
-shot status0
-pad r1
+menu at status
+shot status
+pad triangle
 wait 0.7
-shot status1
+menu at status
+shot status_looks
 pad r1
-wait 0.7
-shot status2
-pad circle
 wait 1.5
-pad right
-wait 0.5
-pad cross
-wait 1.5
+menu at system
 shot system
+pad r1
+wait 1.5
+menu at inv
+pad l1
+wait 1.5
+menu at system
 pad down
 wait 0.3
 pad cross
 wait 0.7
+menu at quit
+menu ok 1
 shot sys_confirm
 pad left
 wait 0.3
 pad cross
 wait 2
+menu at closed
 shot after_quit
 stats
-wait 5
-shot closed_after
 end

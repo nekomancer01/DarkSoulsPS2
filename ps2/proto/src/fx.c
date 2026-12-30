@@ -379,7 +379,7 @@ static int load_set(GSGLOBAL *gs, const void *blob, int upload) { return load_se
 static int load_set_ex(GSGLOBAL *gs, const void *blob, int upload, int hash)
 {
     hdr = blob;
-    if (!blob || memcmp(hdr->magic, "DSFX", 4) || hdr->version != 2 || sizeof(FxSys) != 304 ||
+    if (!blob || memcmp(hdr->magic, "DSFX", 4) || hdr->version != FX_VERSION || sizeof(FxSys) != 304 ||
         sizeof(FxLight) != 88 || sizeof(FxInst) != 60) {
         printf("DSRPROTO fx: %s\n", blob ? "fx.bin bad" : "no fx.bin");
         hdr = 0;
@@ -518,7 +518,7 @@ void fx_block_on(int block, int on, const void *blob)
 unsigned fx_head_bytes(const void *blob, unsigned size)
 {
     const FxHeader *h = blob;
-    if (!blob || size < sizeof *h || memcmp(h->magic, "DSFX", 4) || h->version != 2 || h->off_tex > size ||
+    if (!blob || size < sizeof *h || memcmp(h->magic, "DSFX", 4) || h->version != FX_VERSION || h->off_tex > size ||
         h->n_tex > (size - h->off_tex) / sizeof(FxTex))
         return 0;
     const FxTex *t = (const FxTex *)((const u8 *)blob + h->off_tex);

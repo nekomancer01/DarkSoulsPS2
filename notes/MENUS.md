@@ -8,11 +8,13 @@ decompiled code and no game images. Gaps in the port are listed at the end; each
 Evidence labels: **LIVE** measured in DSR, offline, 2026-12-28 and 29. **DATA** read from DSR's params, maps or event scripts.
 **DERIVED** a rule fitted to LIVE results. **OPEN** not known yet.
 
-The code: `src/menu.c` (screens and input), `src/itemuse.c` (which options an item has, its question, the start of a use),
-`src/itempage.c` (an item's numbers and their colours), `src/menuhelp.c` (what the numbers mean), `src/portrait.c` (the
-character on the status screen), `src/gesture.c` (the gesture bar), `src/pickup.c` (drops, the item box, the prompt line), `src/drb.c` (layouts, their art, icons), `src/items.c` (a card per item: stats,
-name, help line, icon), `src/progress.c` (inventory), `src/restmenu.c` (the bonfire's screens), `src/bonfire.c` (resting,
-kindling), `src/frame.c` (who gets the pad).
+The code: `src/menu.c` (the Start menu: screens and input), `src/menukit.c` (what every screen is made of: lists, tabs,
+boxes, held buttons), `src/menuval.c` (the character's numbers), `src/itemuse.c` (which options an item has, its
+question, the start of a use), `src/itempage.c` (an item's numbers and their colours), `src/menuhelp.c` (what the
+numbers mean), `src/portrait.c` (the character on the status screen), `src/gesture.c` (the gesture bar), `src/pickup.c`
+(drops, the item box, the prompt line), `src/drb.c` (layouts, their art, icons), `src/items.c` (a card per item: stats,
+name, help line, icon), `src/progress.c` (inventory), `src/restmenu.c` (the bonfire's screens), `src/bonfire.c`
+(resting, kindling), `src/frame.c` (who gets the pad).
 
 ## 1. The game keeps running
 

@@ -71,7 +71,7 @@ void restmenu_list(const char *const *rows, int n)
     to_list();
 }
 
-static void note(const char *text) { mode = R_NOTE, line = text, line_sel = -1, line_out = 0; }
+static void note(const char *text) { mode = R_NOTE, line = text, line_sel = LINE_OK, line_out = 0; }
 
 void restmenu_warps(const char *const *names, int n)
 {
@@ -80,7 +80,7 @@ void restmenu_warps(const char *const *names, int n)
         note("No bonfires available for warping");  /* Dialogue_ 18001 */
 }
 
-void restmenu_say(const char *text) { mode = R_LINE, line = text, line_sel = -1, line_out = 0; }
+void restmenu_say(const char *text) { mode = R_LINE, line = text, line_sel = LINE_OK, line_out = 0; }
 void restmenu_ask(const char *text) { mode = R_LINE, line = text, line_sel = 1, line_out = 0; }
 int restmenu_row(void) { return warps ? sel : list_sel; }
 void restmenu_row_set(int row) { list_sel = row; }
@@ -231,10 +231,9 @@ static void choose(void)
 
 static void tab_go(int n, int d)
 {
-    const int row = sel - top;
     tab_top[kind] = top;
-    kind = menu_move(kind, n, d);
-    top = tab_top[kind], sel = top + row;
+    menu_tab_move(&kind, n, d, &sel, tab_top);
+    top = tab_top[kind];
     list_build();
 }
 
@@ -296,12 +295,7 @@ static void store_input(u16 hit)
 
 static void warp_input(u16 hit)
 {
-    if (hit & PAD_UP) sel = menu_move(sel, warp_n, -1);
-    if (hit & PAD_DOWN) sel = menu_move(sel, warp_n, 1);
-    if ((hit & PAD_L2) && sel) sel--;  /* (one row, no further than the ends: live DSR) */
-    if ((hit & PAD_R2) && sel < warp_n - 1) sel++;
-    if (sel < top) top = sel;
-    if (sel > top + LIST_ROWS - 1) top = sel - LIST_ROWS + 1;
+    menu_row_move(&sel, &top, warp_n, LIST_ROWS, hit);
     if (hit & PAD_CIRCLE)
         to_list();
     else if (hit & PAD_CROSS) {
@@ -494,7 +488,7 @@ static const char *num(const char *colour, int v)
     return tbuf;
 }
 
-static int is(int node, const char *name) { return drb_node(node) && drb_node(node)->hash == menu_hash(name); }
+static int is(int node, const char *name) { return drb_node(node) && drb_node(node)->hash == drb_hash(name); }
 
 static void draw_list(const char *const *text, int n, int at, int first)
 {
@@ -555,7 +549,7 @@ static const char *level_weapon_text(int node, const char *tag)
     if (is(node, "text_param_durable_2"))
         return "/";
     if (is(node, "text_param_attack_c_add") || is(node, "text_param_attack_r_add"))
-        return itempage_text(menu_hash("text_param_attack_p_add"));
+        return itempage_text(drb_hash("text_param_attack_p_add"));
     for (int k = 0; k < 6; k++) {
         const int own = k < 5 && is(node, row[k]);
         snprintf(nm, sizeof nm, "%s_add", k < 5 ? row[k] : "text_param_attack_c");
@@ -566,14 +560,14 @@ static const char *level_weapon_text(int node, const char *tag)
             continue;
         const int r = k < 5 ? k + first : 0;
         snprintf(nm, sizeof nm, "%s%s", row[r], own ? "" : "_add");
-        const char *s = itempage_text(menu_hash(nm));
+        const char *s = itempage_text(drb_hash(nm));
         if (!then || !s)
             return s;
         const int now = atoi(s);
         u8 was[ST_COUNT];
         memcpy(was, prog.stats, sizeof was);
         memcpy(prog.stats, up, sizeof was);
-        s = itempage_text(menu_hash(nm));
+        s = itempage_text(drb_hash(nm));
         memcpy(prog.stats, was, sizeof was);
         const int v = s ? atoi(s) : 0;
         char t[16];
@@ -702,7 +696,7 @@ static const char *cell_text(int k, int after)
         itempage_compare(id, 0);
     if (dur)
         return snprintf(tbuf, sizeof tbuf, kind ? "%d.0" : "%d", item_dur_max(id)), tbuf;  /* (live DSR) */
-    const char *s = itempage_text(menu_hash(CELL[k].text));
+    const char *s = itempage_text(drb_hash(CELL[k].text));
     if (s && !strcmp(CELL[k].text, "text_param_tolerance_sa")) {  /* (poise alone without its tenth) */
         snprintf(tbuf, sizeof tbuf, "%s", s);
         tbuf[strcspn(tbuf, ".")] = 0;
@@ -717,12 +711,8 @@ static void forge_page(int pg)
     char nm[24];
     drb_show(drb_child(pg, "data_simple_arms"), !kind), drb_show(drb_child(pg, "data_simple_armor"), kind);
     menu_show(pg, "list_cost0", 0), menu_show(pg, "BG1", 0);  /* (left off the screen in menu.drb) */
-    if (!kind) {
-        static const char *const ic[5] = {"icon_attack_p", "icon_attack_m", "icon_attack_f", "icon_attack_d", "icon_attack_fatal"};
-        for (int k = 0; k < 5; k++)
-            menu_show(pn, ic[k], set == SET_NORMAL);
-        menu_show(pn, "iconset_Bow", set == SET_BOW), menu_show(pn, "iconset_catalyst", set == SET_CAST);
-    }
+    if (!kind)
+        menu_weapon_icons(pn, set, "icon_attack_d");
     for (int k = 0; k < CELL_N; k++)
         if (CELL[k].armour == kind) {
             snprintf(nm, sizeof nm, "S02_param_%d_%d", CELL[k].a, CELL[k].b);
@@ -822,53 +812,32 @@ static const char *repair_text(int node, const char *tag, void *ctx)
                        "D-pad:Select " HUD_S_CROSS ":Enter " HUD_S_CIRCLE ":Close " HUD_S_SQUARE ":Toggle Display");
 }
 
+static int repair_price(int k, int r)  /* its price, in the shop's column */
+{
+    int souls, n;
+    u32 mat;
+    char nm[12];
+    const int no = price(k, &souls, &mat, &n);
+    snprintf(nm, sizeof nm, "button%d_0", r);
+    if (item_row(prog.inv[inv[k]].id))
+        drb_text(drb_child(drb_child(drb_child(node_of("S01"), "shop_data_list"), nm), "text_param_price"), 0, 0,
+                 num(no ? HUD_S_RED : "", souls), 0x80);
+    return 0;
+}
+
 static void draw_repair(void)
 {
-    const int root = node_of("S01"), lst = drb_find(root, "I02-02"), tabs = drb_child(lst, "repair_tab_select");
-    const int shop = drb_child(root, "shop_data_list"), rows = drb_child(lst, "data_list");
-    char nm[24];
-    menu_show(lst, "tab_select", 0), menu_show(lst, "repository_tab_select", 0), menu_show(lst, "I01_arrow_test", 0);
-    for (int t = 0; t < 2; t++) {
-        snprintf(nm, sizeof nm, "tab_changeover_%d", t);
-        menu_show(tabs, nm, t == kind);
-        snprintf(nm, sizeof nm, "blackout0_%d", t);
-        menu_show(tabs, nm, 0);
-    }
-    snprintf(nm, sizeof nm, "tab_cursor0_%d", kind);
-    drb_place(drb_child(tabs, "tab_cursor"), drb_child(tabs, nm));
+    const int root = node_of("S01"), lst = drb_find(root, "I02-02"), shop = drb_child(root, "shop_data_list");
+    char nm[12];
     for (int r = 0; r < ROWS; r++) {
-        snprintf(nm, sizeof nm, "list%d", r);
-        menu_show(rows, nm, 0);
         snprintf(nm, sizeof nm, "button%d_0", r);
-        menu_show(lst, nm, 0);
         const int b = drb_child(shop, nm);
         menu_show(b, "text_sell", 0), menu_show(b, "text_price", 0), menu_show(b, "text_item", 0);
     }
     menu_show(shop, "scrollbar", 0);
-    menu_pages_hide(lst);
-    const int pg = inv_n ? page : PAGE_LIST;
-    snprintf(nm, sizeof nm, "cursor%d_0", sel - top);
-    drb_place(drb_child(lst, "cursor"), inv_n ? drb_child(lst, nm) : -1);
-    snprintf(nm, sizeof nm, "list_cursor%d_0", sel - top);
-    drb_place(drb_child(lst, "list_cursor"), inv_n && !pg ? drb_child(lst, nm) : -1);
-    itempage_item(0, 0, 0);
-    const int sb = menu_scroll_hide(lst);
-    drb_draw(root, 0, 0, 0x80, repair_text, 0);
-    menu_scroll_draw(sb, top, ROWS, inv_n, 0x80);
-    for (int r = 0; r < ROWS && top + r < inv_n; r++) {
-        int souls, n;
-        u32 mat;
-        const int no = price(top + r, &souls, &mat, &n);
-        snprintf(nm, sizeof nm, "button%d_0", r);
-        menu_item_button(drb_child(lst, nm), inv[top + r], BTN_COUNT | BTN_SEAL);
-        if (item_row(prog.inv[inv[top + r]].id))
-            drb_text(drb_child(drb_child(shop, nm), "text_param_price"), 0, 0, num(no ? HUD_S_RED : "", souls), 0x80);
-        snprintf(nm, sizeof nm, "list%d", r);
-        if (!pg)
-            menu_list_row(drb_child(rows, nm), inv[top + r], 0);
-    }
-    if (pg)
-        menu_item_page(lst, inv[sel], pg);
+    menu_tabs_draw(lst, "repair_tab_select", 2, kind, 0);
+    menu_list_draw(&(MenuList){.root = root, .panel = lst, .items = inv, .n = inv_n, .sel = sel, .top = top, .rows = ROWS,
+                               .page = page, .with = BTN_COUNT | BTN_SEAL, .text = repair_text, .row = repair_price});
 }
 
 static const char *store_text(int node, const char *tag, void *ctx)
@@ -888,44 +857,13 @@ static const char *store_text(int node, const char *tag, void *ctx)
 
 static void draw_store(void)
 {
-    const int root = node_of("C07"), lst = drb_find(root, "I02-02"), tabs = drb_child(lst, "tab_select");
-    const int counts = drb_find(root, "C07-00"), rows = drb_child(lst, "data_list");
-    char nm[24];
-    menu_show(lst, "repository_tab_select", 0), menu_show(lst, "repair_tab_select", 0), menu_show(lst, "I01_arrow_test", 0);
-    for (int t = 0; t < TAB_COUNT; t++) {
-        snprintf(nm, sizeof nm, "tab_changeover_%d", t);
-        menu_show(tabs, nm, t == kind);
-        snprintf(nm, sizeof nm, "blackout0_%d", t);
-        menu_show(tabs, nm, 0);
-    }
-    snprintf(nm, sizeof nm, "tab_cursor0_%d", kind);
-    drb_place(drb_child(tabs, "tab_cursor"), drb_child(tabs, nm));
-    for (int r = 0; r < ROWS; r++) {
-        snprintf(nm, sizeof nm, "list%d", r);
-        menu_show(rows, nm, 0);
-        snprintf(nm, sizeof nm, "button%d_0", r);
-        menu_show(lst, nm, 0);
-    }
-    menu_pages_hide(lst);
-    const int pg = inv_n ? menu_page_of(kind, page) : PAGE_LIST;
+    const int root = node_of("C07"), lst = drb_find(root, "I02-02"), counts = drb_find(root, "C07-00");
+    char nm[20];
     snprintf(nm, sizeof nm, "cursor%d_0", sel - top);  /* one cursor: on the row, or on its counts */
-    drb_place(drb_child(lst, "cursor"), inv_n && !edit ? drb_child(lst, nm) : -1);
     drb_place(drb_child(counts, "cursor"), edit ? drb_child(counts, nm) : -1);
-    snprintf(nm, sizeof nm, "list_cursor%d_0", sel - top);
-    drb_place(drb_child(lst, "list_cursor"), inv_n && !pg && !edit ? drb_child(lst, nm) : -1);
-    itempage_item(0, 0, 0);
-    const int sb = menu_scroll_hide(lst);
-    drb_draw(root, 0, 0, 0x80, store_text, 0);
-    menu_scroll_draw(sb, top, ROWS, inv_n, 0x80);
-    for (int r = 0; r < ROWS && top + r < inv_n; r++) {
-        snprintf(nm, sizeof nm, "button%d_0", r);
-        menu_item_button(drb_child(lst, nm), inv[top + r], BTN_SEAL);
-        snprintf(nm, sizeof nm, "list%d", r);
-        if (!pg)
-            menu_list_row(drb_child(rows, nm), inv[top + r], 0);
-    }
-    if (pg)
-        menu_item_page(lst, inv[sel], pg);
+    menu_tabs_draw(lst, "tab_select", TAB_COUNT, kind, 0);
+    menu_list_draw(&(MenuList){.root = root, .panel = lst, .items = inv, .n = inv_n, .sel = sel, .top = top, .rows = ROWS,
+                               .page = menu_page_of(kind, page), .with = BTN_SEAL, .no_cursor = edit, .text = store_text});
 }
 
 void restmenu_draw(void)

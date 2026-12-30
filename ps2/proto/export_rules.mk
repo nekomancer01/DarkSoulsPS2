@@ -234,7 +234,7 @@ $(G)/world_manifest.md: $(G)/world_manifest.json
 	@test -f $@ || { echo "$@ missing: re-export world_manifest.json"; rm -f $<; exit 1; }
 
 # world budget (world): tools/world_budget.py
-$(G)/world_budget.json: $(A)/map.bin.cells.json $(foreach d,$(PVS_WITH),$(d)/map.bin.cells.json) $(D)/world.pak $(A)/maptab.bin $(foreach d,$(PVS_WITH),$(d)/maptab.bin) src/world_i.h src/wplan.c src/residency.h $(A)/fx.bin $(A)/objects.bin $(A)/events.bin $(A)/ai_map.lua0 $(foreach d,$(PVS_WITH),$(d)/fx.bin $(d)/objects.bin $(d)/events.bin $(d)/ai_map.lua0) $(TS)/chunkfile.py.sum $(TS)/world_budget.py.sum $(TS)/residency.py.sum
+$(G)/world_budget.json: $(A)/map.bin.cells.json $(foreach d,$(PVS_WITH),$(d)/map.bin.cells.json) $(D)/world.pak $(A)/maptab.bin $(foreach d,$(PVS_WITH),$(d)/maptab.bin) src/world_i.h src/wplan.c src/residency.h $(A)/fx.bin $(A)/objects.bin $(A)/events.bin $(A)/ai_map.lua0 $(foreach d,$(PVS_WITH),$(d)/fx.bin $(d)/objects.bin $(d)/events.bin $(d)/ai_map.lua0) $(TS)/chunkfile.py.sum $(TS)/world_budget.py.sum $(TS)/residency.py.sum $(TS)/export_emevd.py.sum $(TS)/export_effects.py.sum
 	@mkdir -p $(@D)
 	MAP='$(MAP)' $(PY) -I ../../tools/stepcache.py $(BUILD) 'world budget' $(G)/world_budget.json :: $^ :: $(foreach d,$(PVS_PEERS),$(d)/maptex.bin) :: MAP BUMP_BAKE MAP_CHUNKS :: ../../tools/world_budget.py $(G)/world_budget.json $(PVS_PEERS) $(WORLD_BUDGET_ARGS)
 
@@ -248,7 +248,7 @@ $(BUILD)/scan/summary.md: $(BUILD)/scan/files.json
 	@test -f $@ || { echo "$@ missing: re-export files.json"; rm -f $<; exit 1; }
 
 # block report (world): tools/blockreport.py
-$(G)/blockreport.json: $(G)/world_budget.json $(A)/map.bin $(A)/hzn.bin $(A)/far.bin $(A)/fx.bin $(A)/objects.bin $(A)/events.bin $(A)/ai_map.lua0 $(A)/ai_common.lua0 $(foreach d,$(PVS_WITH),$(d)/map.bin $(d)/hzn.bin $(d)/far.bin $(d)/fx.bin $(d)/objects.bin $(d)/events.bin $(d)/ai_map.lua0) src/residency.h src/gs_budget.h src/lua0.c $(BUILD)/scan/files.json $(TS)/chunkfile.py.sum $(TS)/blockreport.py.sum $(TS)/world_budget.py.sum $(TS)/residency.py.sum $(TS)/gs_budget.py.sum $(TS)/mapcfg.py.sum $(TS)/lua50.py.sum $(TS)/scan/support.py.sum
+$(G)/blockreport.json: $(G)/world_budget.json $(A)/map.bin $(A)/hzn.bin $(A)/far.bin $(A)/fx.bin $(A)/objects.bin $(A)/events.bin $(A)/ai_map.lua0 $(A)/ai_common.lua0 $(foreach d,$(PVS_WITH),$(d)/map.bin $(d)/hzn.bin $(d)/far.bin $(d)/fx.bin $(d)/objects.bin $(d)/events.bin $(d)/ai_map.lua0) src/residency.h src/gs_budget.h src/lua0.c $(BUILD)/scan/files.json $(TS)/chunkfile.py.sum $(TS)/blockreport.py.sum $(TS)/world_budget.py.sum $(TS)/residency.py.sum $(TS)/gs_budget.py.sum $(TS)/mapcfg.py.sum $(TS)/lua50.py.sum $(TS)/scan/support.py.sum $(TS)/export_emevd.py.sum $(TS)/export_effects.py.sum
 	@mkdir -p $(@D)
 	MAP='$(MAP)' $(PY) -I ../../tools/stepcache.py $(BUILD) 'block report' $(G)/blockreport.json $(G)/blockreport.world_budget.json :: $^ :: $(foreach d,$(PVS_PEERS),$(d)/cells.bin $(d)/events.txt $(d)/maptex.bin) :: MAP BUMP_BAKE MAP_CHUNKS :: ../../tools/blockreport.py $(G)/blockreport.json $(PVS_PEERS) --scan $(BUILD)/scan/files.json --check $(G)/world_budget.json --strict
 $(G)/blockreport.world_budget.json: $(G)/blockreport.json

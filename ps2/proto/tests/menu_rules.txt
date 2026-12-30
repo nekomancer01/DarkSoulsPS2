@@ -7,6 +7,8 @@
 # 5 L2 / R2 held: four rows at once, again after 0.15 s, then every 1/6 s (5 frames of 30 each)
 # 6 in the air Use Item and Drop are struck out
 # 7 quitting and a death: what lay on the ground is gone; a death while seated at a bonfire goes on to the respawn
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_rules.txt <out> --iso build/proto.iso --timeout 600
 option nodemo
 wait 3
 wipe

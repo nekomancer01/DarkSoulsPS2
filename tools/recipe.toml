@@ -132,8 +132,8 @@ WORLD_BUDGET_ARGS = "--strict"
 # Plain values (the Makefile gets NAME = value)
 [vars]
 DEFAULT_MAP = "m10_02_00_00"
-# Menu screens (src/drb.c): DSR's menu.drb dialog trees (tools/export_screens.py SCREENS), and the art they share; in
-# the order the menu reads them
+# Menu screens (src/drb.c): DSR's menu.drb dialog trees (tools/export_screens.py GROUPS), and the art each group shares;
+# in the order the menus read them
 SCREEN_NAMES = "R00 art I01 I02 R02 I06 F25 F15 F04 artb C01 S02 S01 C07"
 
 # Map export tuning (tools/export_map.py): BUDGET (triangles after quadric simplification, foliage not counted),
@@ -836,7 +836,7 @@ inputs = ["{A}/map.bin.cells.json", { foreach = "PVS_WITH", as = "d", do = "{d}/
           "{SRC}/wplan.c", "{SRC}/residency.h", "{A}/fx.bin", "{A}/objects.bin", "{A}/events.bin", "{A}/ai_map.lua0",
           { foreach = "PVS_WITH", as = "d", do = ["{d}/fx.bin", "{d}/objects.bin", "{d}/events.bin", "{d}/ai_map.lua0"] }]
 reads = [{ foreach = "PVS_PEERS", as = "d", do = ["{d}/maptex.bin"] }]
-tools = ["chunkfile.py", "world_budget.py", "residency.py"]
+tools = ["chunkfile.py", "world_budget.py", "residency.py", "export_emevd.py", "export_effects.py"]
 
 # Coverage scan (Polaris 3.4, tools/scan): every reader over every file of the game, cached per file in build/scan;
 # fails on an unknown variant tools/scan/known.tsv does not list (rows there point at TECH_DEBT). Whole game: about 2
@@ -879,4 +879,5 @@ inputs = ["{G}/world_budget.json", "{A}/map.bin", "{A}/hzn.bin", "{A}/far.bin", 
           "{SRC}/residency.h", "{SRC}/gs_budget.h", "{SRC}/lua0.c", "{BUILD}/scan/files.json"]
 reads = [{ foreach = "PVS_PEERS", as = "d", do = ["{d}/cells.bin", "{d}/events.txt",
          "{d}/maptex.bin"] }]
-tools = ["chunkfile.py", "blockreport.py", "world_budget.py", "residency.py", "gs_budget.py", "mapcfg.py", "lua50.py", "scan/support.py"]
+tools = ["chunkfile.py", "blockreport.py", "world_budget.py", "residency.py", "gs_budget.py", "mapcfg.py", "lua50.py", "scan/support.py",
+         "export_emevd.py", "export_effects.py"]

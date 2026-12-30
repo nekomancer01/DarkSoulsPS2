@@ -1,5 +1,5 @@
-/* What the Start menu (menu.c) and the bonfire's menus (restmenu.c) share: held buttons, list cursors, the boxes, an
- * item's row and page, texts by <?tag?>. For those two files only. */
+/* What the menus share. menukit.c: held buttons, list cursors, item lists and their pages, the boxes; menuval.c: the
+ * character's values. For the menus: menu.c, restmenu.c, gesture.c, menuhelp.c, and itemuse.c's question. */
 #ifndef MENU_I_H
 #define MENU_I_H
 
@@ -12,16 +12,29 @@
 u16 menu_repeat(u16 pressed, u16 held, u16 also, float dt);
 int menu_move(int sel, int n, int d);  /* one on, round the end; a repeat stops there */
 int menu_again(void);  /* this frame's moves are repeats */
-void menu_list_move(int *sel, int *top, int n, int rows, u16 hit);  /* a list's cursor and first row */
+void menu_list_move(int *sel, int *top, int n, int rows, u16 hit);  /* an item list's cursor and first row: L2 / R2 move
+                                                                      * the window four rows, no further than the ends */
+void menu_row_move(int *sel, int *top, int n, int rows, u16 hit);   /* the other lists': L2 / R2 move the cursor one row */
+void menu_tab_move(int *tab, int n, int d, int *sel, const int *tops);  /* to the next tab, the cursor's place on the screen
+                                                                         * kept; tops: each tab's first row */
+typedef struct { int dir, still; } MenuScroll;  /* where an item list last went (1, -1), frames since */
+extern MenuScroll menu_scroll;
 
 /* ---- items ---- */
 /* A list's entries are u16: i < INV_MAX prog.inv[i], else prog.box[i - INV_MAX] (the Bottomless Box) */
 const InvItem *menu_entry(int i);
 u32 menu_shown(u32 id);  /* the item a row shows: the filled flask while it holds Estus */
 int menu_by_order(const void *a, const void *b);  /* qsort of such entries: DSR's list order */
-int menu_attune_slots(int att);
+
+/* ---- the character's values (menuval.c) ---- */
 struct ChrStats;
-extern const struct ChrStats *menu_with;  /* the character's values (menu_tag_text) are these, coloured against the real ones; NULL: not */
+struct Player;
+extern const struct ChrStats *menu_with;  /* the values are these, coloured against the real ones; NULL: not */
+/* The value of a <?tag?>, or of an element without one by the label printed on its row (the other NULL); NULL: not a value.
+ * p: whose HP, NULL none yet */
+const char *menu_value(const char *tag, const char *label, const struct Player *p);
+int menu_attune_slots(int att);
+int menu_attunement(void);  /* slots with the rings, menu_with's if set */
 
 /* ---- drawing (node paths as drb_find; root < 0: from the screen's roots) ---- */
 void menu_show(int root, const char *path, int on);
@@ -33,19 +46,34 @@ void menu_scroll_draw(int sb, int top, int shown, int n, int alpha);
  * a message with OK alone */
 void menu_box(const char *text, int n, int sel);
 void menu_box_alpha(const char *text, int n, int sel, int alpha);
-/* The one-line box low on the screen: a question with the cursor on YES (sel 0) or NO (1), or a message with OK (< 0) */
+/* The one-line box low on the screen: a question with the cursor on YES (sel 0) or NO (1), or a message with OK */
+enum { LINE_OK = -1, LINE_OK_LOW = -2 };  /* a bonfire's message; one in the world, lower ("It's locked") */
 void menu_line_box(const char *text, int sel, int alpha);
 void menu_icon_at(u32 id, int node);
 /* entry i's picture: plate, icon and what of BTN_ */
 enum { BTN_COUNT = 1, BTN_SEAL = 2 };  /* how many, the red seal of what is worn */
 void menu_item_button(int b, int i, int with);
-void menu_list_row(int list, int i, int out);   /* its texts in a list_set, greyed out or not */
-void menu_item_page(int lst, int i, int pg);    /* its page in the list's place (itempage.h PAGE_*) */
+void menu_page_item(int i, int pg, void (*compare)(void));  /* itempage.h's item is entry i, on that page */
+void menu_weapon_icons(int panel, int set, const char *thunder);
 int menu_pages(int tab);                        /* how many a tab's items have, the rows' among them */
 int menu_page_of(int tab, int n);               /* the n-th: PAGE_* */
 void menu_pages_hide(int lst);                  /* none of them, before the list's drb_draw */
+/* The tab row of an item list's panel (I02-02): tabs its name there, the other sets hidden; dark: all dimmed */
+void menu_tabs_draw(int panel, const char *tabs, int n, int at, int dark);
+/* An item list, or the page of the item under its cursor in its place, with the screen it stands in */
+typedef struct {
+    int root, panel;            /* what is drawn first; the I02-02 in it that has the rows */
+    const u16 *items;           /* menu_entry's */
+    int n, sel, top, rows;      /* rows: how many show */
+    int page;                   /* PAGE_* */
+    int with;                   /* BTN_* on the rows' pictures */
+    int no_cursor;
+    DrbTextFn text;             /* root's texts */
+    int (*row)(int k, int r);   /* more of item k in row r, before its texts; returns 1: greyed out. NULL none */
+    void (*compare)(void);      /* what the page's item is compared with (itempage_compare); NULL nothing */
+} MenuList;
+void menu_list_draw(const MenuList *l);
 void menu_slot_rings(int col, int n);           /* the attunement slots column: a ring for each of n */
-unsigned menu_hash(const char *s);              /* DrbNode.hash of an element's name */
 /* DrbTextFn: a tag's text, or an item text by its element's name (itempage.h) */
 const char *menu_tag_text(int node, const char *tag, void *ctx);
 

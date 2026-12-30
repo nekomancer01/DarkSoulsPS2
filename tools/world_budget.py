@@ -167,12 +167,12 @@ EV_SHARED = True  # world.c: one events.bin per map
 
 def ev_parts(d):
     """world.c ev_split: (bytes of the block's own events part, the whole events.bin) or (whole, 0) when not split"""
-    import struct
+    from export_emevd import VERSION
     p = os.path.join(d, "events.bin")
     if not os.path.exists(p):
         return 0, 0
     b = open(p, "rb").read()
-    if not EV_SHARED or len(b) < 96 or b[:4] != b"EVB1" or struct.unpack_from("<I", b, 4)[0] != 5:
+    if not EV_SHARED or len(b) < 96 or b[:4] != b"EVB1" or struct.unpack_from("<I", b, 4)[0] != VERSION:
         return len(b), 0
     m0, m1 = struct.unpack_from("<I", b, 16 + 8 * 3)[0], struct.unpack_from("<I", b, 16 + 8 * 6)[0]
     return (m1 - m0, len(b)) if 96 <= m0 <= m1 <= len(b) else (len(b), 0)
@@ -248,12 +248,13 @@ def lite_entries(d):
 
 def fx_head_bytes(d):
     """bytes of a block's fx.bin before its first pixel / CLUT (fx.c fx_head_bytes; the whole file when it has no
-    textures; 0 without an fx.bin v2)"""
+    textures; 0 without an fx.bin of this version)"""
+    from export_effects import FX_VERSION
     p = os.path.join(d, "fx.bin")
     if not os.path.exists(p):
         return 0
     b = open(p, "rb").read()
-    if len(b) < 64 or b[:4] != b"DSFX" or struct.unpack_from("<I", b, 4)[0] != 2:
+    if len(b) < 64 or b[:4] != b"DSFX" or struct.unpack_from("<I", b, 4)[0] != FX_VERSION:
         return 0
     n_tex, off_tex = struct.unpack_from("<I", b, 8)[0], struct.unpack_from("<I", b, 32)[0]
     if not n_tex:

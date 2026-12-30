@@ -1,5 +1,7 @@
 # What Cross does with several things in reach (src/pickup.c kinds, live DSR 2026-12-29): the prompt shows one action, a
 # corpse's treasure before a bonfire before a drop, however near; Triangle goes round them, the item box's OK the last
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/action_order.txt <out> --iso build/proto.iso --timeout 600
 option nodemo
 wait 3
 wipe
