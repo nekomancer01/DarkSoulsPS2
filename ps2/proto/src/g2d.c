@@ -298,6 +298,15 @@ void g2d_prim_sprite_texture(GSGLOBAL *gs, const GSTEXTURE *t, float x1, float y
     reglist(8, REGS_SPRITE_TEX, v, "sprite_texture");
 }
 
+void g2d_prim_icon(GSGLOBAL *gs, const GSTEXTURE *t, float x1, float y1, float u1, float v1, float x2, float y2,
+                   float u2, float v2, int z, u64 color)
+{
+    const u64 on[2] = {GS_SETREG_TEXA(0x40, 1, 0x80), GSR_TEXA}, off[2] = {GS_TEXA_GSKIT, GSR_TEXA};
+    ad(1, on);
+    g2d_prim_sprite_texture(gs, t, x1, y1, u1, v1, x2, y2, u2, v2, z, color);
+    ad(1, off);
+}
+
 void g2d_prim_triangle(GSGLOBAL *gs, float x1, float y1, float x2, float y2, float x3, float y3, int z, u64 color)
 {
     if (UI_ATEST && cur == G2D_UI)

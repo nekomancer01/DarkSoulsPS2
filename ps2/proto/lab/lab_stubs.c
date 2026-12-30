@@ -107,6 +107,17 @@ int pack_req_read(Pack *p, unsigned offset, void *dst, unsigned bytes)
     return req_next;
 }
 int pack_req_read_first(Pack *p, unsigned offset, void *dst, unsigned bytes) { return pack_req_read(p, offset, dst, bytes); }
+int pack_req_readv(Pack *p, unsigned offset, const PackSeg *seg, unsigned n, int first)
+{
+    extern int lab_pack_read(Pack *p, unsigned offset, void *dst, unsigned bytes);
+    (void)first;
+    int sum = 0;
+    for (unsigned i = 0; i < n; offset += seg[i++].bytes)
+        sum += seg[i].dst ? lab_pack_read(p, offset, seg[i].dst, seg[i].bytes) : (int)seg[i].bytes;
+    req_next = req_next % LAB_TICKETS + 1;
+    req_res[req_next] = last_res = sum;
+    return req_next;
+}
 int pack_req_done(int t, int *result)
 {
     *result = t >= 1 && t <= LAB_TICKETS ? req_res[t] : last_res;
@@ -118,7 +129,7 @@ int pack_req_cancel_async(int t) { (void)t; return 1; }
 int pack_read_async(Pack *p, unsigned offset, void *dst, unsigned bytes) { return pack_req_read(p, offset, dst, bytes); }
 int pack_async_done(int *result) { *result = last_res; return 1; }
 void pack_async_wait(void) {}
-/* background entry loads (items.c's itemx.bin, enemy chr.bin): loaded at once here, done at the first step */
+/* background entry loads (enemy chr.bin): loaded at once here, done at the first step */
 void pack_job_start(PackJob *j, const char *path, const char *name, void *(*get)(unsigned), void (*put)(void *, unsigned))
 {
     Pack p;

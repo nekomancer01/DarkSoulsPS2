@@ -555,11 +555,11 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     int press_roll = 0;
     if (in->circle) {
         if (p->circle_held == 0) {
-            p->step_armed = fmaxf(fabsf(in->mx), fabsf(in->my)) <= STEP_BOX, p->step_fired = 0;
+            p->step_armed = fmaxf(fabsf(in->mx), fabsf(in->my)) <= STEP_BOX, p->step_fired = in->circle_used;
             /* locked on: the roll decision (FUN_140398920 step 6) runs on the press frame and takes the back and
              * side rolls there, with stamina over 9 (live DSR: a00 701 / 703 on the press frame; the forward roll
              * waits for the release, the step 4 path, as unlocked) */
-            const int s = p->lock && p->stamina > LOCK_ROLL_STAMINA ? roll_slot_locked(p) : 0;
+            const int s = p->lock && !in->circle_used && p->stamina > LOCK_ROLL_STAMINA ? roll_slot_locked(p) : 0;
             if (s && s != REQ_ROLL_F)
                 press_roll = s, p->step_fired = 1, p->step_armed = 0;
         }

@@ -16,54 +16,71 @@
 #include "chunk.h"
 
 #define DRB_Z 0xFFFF
-#define ICON_COLS 10  /* icon sheet: ICON_COLS cells per row of a 512-wide PSMT8 texture */
+/* the icon sheet: a 256 x 256 PSMT4 texture, cell k (items.h) at (k % 8, k / 8) x 32; its 16 colours in a block each */
+#define SHEET_W 256
+#define SHEET_COLS (SHEET_W / ITEM_ICON)
+#define SHEET_BYTES (SHEET_W * SHEET_W / 2)
 
-/* scr_<name>.bin: a chunk file 'SCRN' (tools/export_screens.py), read in place */
+/* scr_<name>.bin: a chunk file 'SCRN' (tools/export_screens.py), kept and read in place */
 typedef struct {
     u32 nodes, roots, strings, sprites, grads;  /* grads: GouraudRect corners, 16 B each (hud_gradient order) */
-    u16 aw, ah;
-} ScrHeader;  /* SHDR v1 */
-typedef struct { u16 u, v, w, h; } ScrSprite;
+    u16 aw, ah;                                 /* its own texture, 0 none */
+} ScrHeader;  /* SHDR v2 */
+typedef struct { u16 u, v, w, h, tex, pad; } ScrSprite;  /* SPRT v2: 1/16 texels; tex 0 the bar's or its own, 1 the shared art */
 
 DrbStats drb_stats;
 
 static float ui_pos[3];
-static char name_open[8];
-static int state;  /* 0 closed, 1 loading, 2 pin + upload, 3 ready, -1 failed */
+
+/* The files: one screen after the other for the Start menu, the art its screens share, the item get dialog. The bar's
+ * is read once and kept (36 KB: the bar shows in the frame Start is pressed), the others while the menu is open, read
+ * behind the bar so that a choice on it shows at once. */
+enum { S_BAR, S_ART, S_INV, S_EQUIP, S_STATUS, S_SYSTEM, S_DIALOG, S_N };
+static const char *const s_name[S_N] = {"R00", "art", "I01", "I02", "R02", "I06", "F25"};
+typedef struct {
+    int st;               /* 0 not here, 1 loading, 2 here, -1 failed */
+    unsigned char *file;
+    unsigned alloc, size;
+    s8 *aux;              /* vis, pair, vleft, vstamp */
+    unsigned aux_bytes;
+    int npair;
+} Scr;
+static Scr scr[S_N];
 static PackJob job;
-static unsigned char *file;  /* the whole scr file while loading / uploading */
-static unsigned file_alloc;
-static unsigned char *tree;  /* the file up to its CLUT chunk (header .. gradients), kept while open */
-static unsigned tree_bytes;
+static int loading = -1;  /* the file job is reading */
+static int cur = -1;      /* the open screen */
+static int state;         /* of it: 0 closed, 1 not all here yet, 3 ready, -1 failed */
+
+/* The open screen's tables */
 static const ScrHeader *hdr;
 static const DrbNode *nodes;
 static const u32 *roots;
 static const ScrSprite *sprites;
 static const unsigned char *strs, *grads;  /* STRS (u32 offsets into itself, then the strings), GRAD */
-static s8 *vis;
-static s16 *pair, *vleft;  /* value candidates (npair: narrow right-aligned texts); per node: last drawn left edge */
+static s8 *vis;            /* per node: 1 shown, 0 hidden, -1 default */
+static s16 *pair, *vleft;  /* value candidates (npair: right-aligned texts); per node: last drawn left edge */
 static int npair;
-static u8 *vstamp;         /* frame (low byte) that value was last drawn */              /* per node: 1 shown, 0 hidden, -1 default */
+static u8 *vstamp;         /* frame (low byte) that value was last drawn */
 /* cursors moved onto their targets: drawn in the DRB's own order (under the texts after them) */
 #define MAX_PLACE 8
 static struct { int node; float tx, ty, ax, ay, kx, ky; } place[MAX_PLACE];  /* template origin -> target box */
 static int nplace;
-static GSTEXTURE atlas;
-static int want_icons;
 
-/* icon cache */
-typedef struct { int icon, state; unsigned last; } IconCell;  /* state 0 empty, 1 reading, 2 ready */
-static IconCell *cells;
-static int ncells, icon_px, icon_cell_bytes;
-static unsigned sheet_alloc;  /* bytes ui_alloc'd for sheet (+ CLUTs, cells, stage) */
-static unsigned char *sheet, *cluts, *stage;  /* EE copies: the sheet (512 x rows), the CLUTs, one read's cell */
-static unsigned sheet_bytes;
+/* VRAM lent by the map, from its end down: the bar's (or the dialog's) texture, both textures' colours, the icon sheet
+ * and its colours, the shared art. The bar borrows only the first two (the whole world shows around it); a screen
+ * borrows down to what it needs and the menu keeps that until it closes. */
+#define TEX0_BYTES (32 * 1024)
+#define ART_BYTES (224 * 1024)
+#define V_BAR (TEX0_BYTES + 8 * 1024)
+#define V_ICONS (V_BAR + SHEET_BYTES + ITEM_CELLS * 256)
+#define V_ALL (V_ICONS + ART_BYTES)
+static int lent;           /* bytes borrowed */
+static GSTEXTURE tex[2];   /* the bar's / the dialog's, the shared art; Vram 0: not uploaded */
+
 static GSTEXTURE sheet_t;
 static u32 clut_vram;
-static int sheet_dirty, reading_cell = -1;
-static unsigned clut_dirty_lo, clut_dirty_hi;  /* CLUT cells to upload: bit per cell (up to 64) */
-static int want_icon[8], nwant;
-static unsigned frame;
+static unsigned sheet_gen[ITEM_CELLS];  /* the card each cell of the sheet holds (item_cell_card), 0 none */
+static unsigned frame, asked;  /* asked: when the open screen was */
 
 static unsigned fnv(const char *s, int n)
 {
@@ -100,61 +117,146 @@ void ui_free(void *p, unsigned n)
 
 static void *job_get(unsigned n)
 {
-    void *p = ui_alloc(n);
+    void *p = loading == S_BAR ? memalign(128, n) : ui_alloc(n);  /* (kept: not from the map's arena) */
     if (p)
-        file_alloc = n;
+        scr[loading].alloc = n;
     return p;
 }
 
-static void release_all(void)
+static void job_put(void *p, unsigned n)
 {
-    if (state == 1)
-        pack_job_cancel(&job);
-    if (file)
-        ui_free(file, file_alloc), file = 0;
-    if (tree)
-        ui_free(tree, tree_bytes), tree = 0;
-    if (reading_cell >= 0) {  /* a read into stage is in flight: let it land before the buffer goes */
-        while (!item_icon_done())
-            pack_async_wait();
-        reading_cell = -1;
-    }
-    if (sheet)
-        ui_free(sheet, sheet_alloc), sheet = 0;
-    cells = 0, ncells = 0, nodes = 0, hdr = 0, vis = 0;
-    tc_unpin();
-    drb_stats.vram_kb = 0;
+    if (loading == S_BAR)
+        free(p);
+    else
+        ui_free(p, n);
 }
 
-void drb_open(const char *name, int icons)
+static void file_free(int k)
 {
-    drb_close();
-    snprintf(name_open, sizeof name_open, "%s", name);
-    char entry[24];
-    snprintf(entry, sizeof entry, "scr_%s.bin", name);
-    static char entry_keep[24];  /* the job keeps the name pointer */
-    memcpy(entry_keep, entry, sizeof entry_keep);
-    want_icons = icons;
-    pack_job_start(&job, PACK_ROOT "menu.pak", entry_keep, job_get, ui_free);
-    state = 1;
+    if (k == loading) {
+        pack_job_cancel(&job);
+        loading = -1;
+    }
+    if (scr[k].file)
+        ui_free(scr[k].file, scr[k].alloc);
+    if (scr[k].aux)
+        ui_free(scr[k].aux, scr[k].aux_bytes);
+    scr[k] = (Scr){0};
+}
+
+/* the open screen's tables, everything on it back at its default */
+static void tables(int k)
+{
+    ChunkFile f;
+    unsigned nn, nr, ns, nsp, ng;
+    hdr = 0;
+    const ScrHeader *h = chunk_open(&f, scr[k].file, scr[k].size, CHUNK_ID('S', 'C', 'R', 'N'), s_name[k]) ?
+                         chunk_get(&f, CHUNK_ID('S', 'H', 'D', 'R'), 2, NULL) : NULL;
+    if (!h)
+        return;
+    nodes = chunk_get(&f, CHUNK_ID('N', 'O', 'D', 'E'), 1, &nn);
+    roots = chunk_get(&f, CHUNK_ID('R', 'O', 'O', 'T'), 1, &nr);
+    strs = chunk_get(&f, CHUNK_ID('S', 'T', 'R', 'S'), 1, &ns);
+    sprites = chunk_get(&f, CHUNK_ID('S', 'P', 'R', 'T'), 2, &nsp);
+    grads = chunk_get(&f, CHUNK_ID('G', 'R', 'A', 'D'), 1, &ng);
+    if (!nodes || !roots || !strs || !sprites || !grads || nn != h->nodes * sizeof(DrbNode) || nr != 4 * h->roots ||
+        ns < 4 * h->strings || nsp != h->sprites * sizeof(ScrSprite) || ng != 16 * h->grads)
+        return;
+    vis = scr[k].aux;
+    pair = (s16 *)(vis + ((h->nodes + 1) & ~1)), vleft = pair + h->nodes, vstamp = (u8 *)(vleft + h->nodes);
+    npair = scr[k].npair;
+    memset(vis, -1, h->nodes);
+    nplace = 0;
+    hdr = h;
+}
+
+/* the next file to read: what the open screen waits for, then what the others will need; -1 none */
+static int file_next(void)
+{
+    static const u8 order[] = {S_BAR, S_ART, S_INV, S_EQUIP, S_STATUS, S_SYSTEM};
+    if (cur > 0 && !scr[cur].st)
+        return cur;
+    if (cur == S_DIALOG)
+        return -1;
+    for (unsigned i = 0; i < (cur < 0 ? 1 : sizeof order); i++)
+        if (!scr[order[i]].st && !(order[i] == S_ART && tex[1].Vram))
+            return order[i];
+    return -1;
+}
+
+static void files_step(void)
+{
+    if (loading < 0) {
+        static char entry[16];  /* the job keeps the name pointer */
+        const int k = file_next();
+        if (k < 0)
+            return;
+        snprintf(entry, sizeof entry, "scr_%s.bin", s_name[k]);
+        loading = k;
+        scr[k].st = 1;
+        pack_job_start(&job, PACK_ROOT "menu.pak", entry, job_get, job_put);
+    }
+    Scr *f = &scr[loading];
+    if (state == 1)  /* waited for: before the map's reads (the ones behind the bar are not) */
+        pack_job_first(&job);
+    const int r = pack_job_step(&job);
+    if (!r)
+        return;
+    const int k = loading;
+    loading = -1;
+    if (r > 0) {
+        f->file = job.out, f->size = job.raw, f->st = 2;
+        if (k == S_ART)
+            return;
+        ChunkFile c;
+        const ScrHeader *h = chunk_open(&c, f->file, f->size, CHUNK_ID('S', 'C', 'R', 'N'), s_name[k]) ?
+                             chunk_get(&c, CHUNK_ID('S', 'H', 'D', 'R'), 2, NULL) : NULL;
+        f->aux_bytes = h ? h->nodes * 6 + 2 : 0;
+        f->aux = !h ? NULL : k == S_BAR ? memalign(64, f->aux_bytes) : ui_alloc(f->aux_bytes);
+        if (f->aux)
+            return;
+        file_free(k);
+    }
+    f->st = -1;
+    printf("TEST error: drb: scr_%s.bin failed to load\n", s_name[k]);
+}
+
+void drb_open(const char *name)
+{
+    int k = S_N - 1;
+    while (k > 0 && strcmp(s_name[k], name))
+        k--;
+    if (cur >= 0 && (k == S_DIALOG) != (cur == S_DIALOG))
+        drb_close();
+    cur = k, state = 1, hdr = 0;
+    asked = frame + 1;
+    drb_step();  /* shown this frame when all of it is here */
 }
 
 void drb_close(void)
 {
-    nplace = 0;
-    release_all();
-    state = 0;
-    name_open[0] = 0;
+    if (drb_stats.icon_misses)
+        printf("drb: closed; icons not there when drawn: %d (one a frame each)\n", drb_stats.icon_misses);
+    drb_stats.icon_misses = 0;
+    for (int k = 0; k < S_N; k++)
+        if (k != S_BAR)
+            file_free(k);
+    tc_unpin();
+    lent = 0, tex[0].Vram = tex[1].Vram = 0;
+    drb_stats.vram_kb = 0;
+    nplace = 0, hdr = 0;
+    cur = -1, state = 0;
 }
 
 int drb_ready(void) { return state == 3; }
-const char *drb_screen(void) { return state ? name_open : ""; }
+const char *drb_screen(void) { return cur >= 0 ? s_name[cur] : ""; }
 
 static int fail(const char *why)
 {
-    printf("drb: %s: %s\n", name_open, why);
-    release_all();
-    state = -1;
+    printf("drb: %s: %s\n", s_name[cur], why);
+    const int k = cur;
+    drb_close();
+    cur = k, state = -1;
     return -1;
 }
 
@@ -164,11 +266,11 @@ static int fail(const char *why)
  * of I01 left PATH3 inside a packet (GIF_STAT APATH 3, OPH 1; D2 stopped on its END tag with MADR = TADR + 16, QWC 0)
  * and the map's next PATH2 DIRECT waited forever in vu1.c room(), every run at the same frame; waiting for the GIF
  * before the send, a page-aligned sheet or other sheet contents did not change it (PCSX2, 2026-11-03).
- * Bytes: T8 w * h, CT32 w * h * 4 (the only formats drb sends), at most 32767 qw. */
+ * At most 32767 qw. */
 static u64 up_chain[22] __attribute__((aligned(64)));
-void drb_tex_send(const void *mem, int w, int h, u32 vram, int psm, int tbw)
+static void tex_send(const void *mem, int x, int y, int w, int h, u32 vram, int psm, int tbw)
 {
-    int qw = (psm == GS_PSM_T8 ? w * h : w * h * 4) / 16;
+    int qw = (psm == GS_PSM_T4 ? w * h / 2 : psm == GS_PSM_T8 ? w * h : psm == GS_PSM_CT16 ? w * h * 2 : w * h * 4) / 16;
     u64 *p = up_chain;
     while (*(volatile u32 *)0x1000A000 & 0x100)  /* D2_CHCR STR: the GIF channel is still sending */
         ;
@@ -178,7 +280,7 @@ void drb_tex_send(const void *mem, int w, int h, u32 vram, int psm, int tbw)
     p[3] = GIF_AD;
     p[4] = gs_blt_to(vram / 256, tbw, psm);
     p[5] = GSR_BITBLTBUF;
-    p[6] = GS_TRXPOS_0;
+    p[6] = gs_trxpos(x, y);
     p[7] = GSR_TRXPOS;
     p[8] = gs_trxreg(w, h);
     p[9] = GSR_TRXREG;
@@ -203,20 +305,29 @@ void drb_tex_send(const void *mem, int w, int h, u32 vram, int psm, int tbw)
         ;
 }
 
-/* screen file loaded: borrow VRAM, upload the atlas, keep the tree, set up the icon cache */
+void drb_tex_send(const void *mem, int w, int h, u32 vram, int psm, int tbw) { tex_send(mem, 0, 0, w, h, vram, psm, tbw); }
+
+void drb_icon_send(const ItemCard *c, u32 vram, int tbw, int x, int y, u32 clut)
+{
+    tex_send(c->pix, x, y, ITEM_ICON, ITEM_ICON, vram, GS_PSM_T4, tbw);
+    tex_send(c->clut, 0, 0, 8, 2, clut, GS_PSM_CT16, 1);
+}
+
 /* A label's box often runs under the value printed at its right (DSR's narrower font fits, the port's HUD font does
- * not): a left-aligned text is squeezed only as far as needed to end before any narrow right-aligned text drawn on its
+ * not): a left-aligned text is squeezed only as far as needed to end before any right-aligned text drawn on its
  * line this frame or the last (text_box). Here: the list of those candidates. */
 static void pair_labels(void)
 {
     int n = hdr->nodes;
-    npair = 0;
+    if (npair)
+        return;  /* (as found when this screen was first shown) */
     for (int j = 0; j < n; j++) {
         const DrbNode *v = &nodes[j];
-        if (v->type == DRB_TEXT && (v->align & DRB_RIGHT) && !(v->flags & 1) && v->x1 - v->x0 <= 80)
+        if (v->type == DRB_TEXT && (v->align & DRB_RIGHT) && !(v->flags & 1))
             pair[npair++] = j;
         vleft[j] = v->x1, vstamp[j] = frame - 9;
     }
+    scr[cur].npair = npair;
 }
 
 /* room for left-aligned text node k: up to the nearest value drawn on its line, else its own box (-1) */
@@ -227,7 +338,7 @@ static float label_room(int k)
     for (int c = 0; c < npair; c++) {
         int j = pair[c];
         const DrbNode *v = &nodes[j];
-        if ((u8)(frame - vstamp[j]) > 1 || v->x0 <= l->x0 || v->x0 >= l->x1)
+        if ((u8)(frame - vstamp[j]) > 1 || vleft[j] <= l->x0 || vleft[j] >= l->x1)
             continue;
         int ov = (l->y1 < v->y1 ? l->y1 : v->y1) - (l->y0 > v->y0 ? l->y0 : v->y0);
         float room = vleft[j] - 4 - l->x0;
@@ -237,171 +348,93 @@ static float label_room(int k)
     return best;
 }
 
-static int screen_setup(void)
+/* a 512-wide PSMT8 texture of a file to VRAM, its colours to clut */
+static int tex_up(int t, int k, unsigned id, u32 vram, int most, u32 clut)
 {
     ChunkFile f;
-    char nm[24];
     unsigned ncl, npx;
-    snprintf(nm, sizeof nm, "scr_%s.bin", name_open);
-    const ScrHeader *h = chunk_open(&f, file, job.raw, CHUNK_ID('S', 'C', 'R', 'N'), nm) ?
-                         chunk_get(&f, CHUNK_ID('S', 'H', 'D', 'R'), 1, NULL) : NULL;
-    const unsigned char *clut = chunk_get(&f, CHUNK_ID('C', 'L', 'U', 'T'), 1, &ncl);
-    const unsigned char *pix = chunk_get(&f, CHUNK_ID('P', 'I', 'X', 'L'), 1, &npx);
-    if (!h || !clut || !pix || npx < (unsigned)h->aw * h->ah || ncl < 1024)
-        return fail("bad screen file");
-    icon_px = item_icon_size();
-    icon_cell_bytes = item_icon_bytes();
-    ncells = icon_px > 0 && want_icons > 0 ? (want_icons < 64 ? want_icons : 64) : 0;
-    int rows = (ncells + ICON_COLS - 1) / ICON_COLS;
-    sheet_bytes = 512 * rows * icon_px;
-    int atlas_bytes = h->aw * h->ah;
-    int vram = atlas_bytes + 1024 + sheet_bytes + ncells * 1024;
-    u32 base = tc_pin(vram);
-    if (!base)
-        return 0;  /* next frame */
-    drb_stats.vram_kb = (vram + 1023) >> 10;
-    memset(&atlas, 0, sizeof atlas);
-    atlas.Width = h->aw, atlas.Height = h->ah;
-    atlas.PSM = GS_PSM_T8, atlas.ClutPSM = GS_PSM_CT32, atlas.ClutStorageMode = GS_CLUT_STORAGE_CSM1;
-    atlas.Filter = GS_FILTER_LINEAR;
-    atlas.TBW = h->aw / 64;
-    atlas.Vram = base, atlas.VramClut = base + atlas_bytes;
-    FlushCache(0);
-    drb_tex_send(pix, h->aw, h->ah, atlas.Vram, GS_PSM_T8, atlas.TBW);
-    drb_tex_send(clut, 16, 16, atlas.VramClut, GS_PSM_CT32, 1);
-    /* keep the chunks before CLUT (+ per-node visibility) */
-    unsigned keep = chunk_offset(&f, clut), nn, nr, ns, nsp, ng;
-    tree_bytes = ((keep + 127) & ~127) + ((h->nodes + 127) & ~127) + h->nodes * 5;
-    tree = ui_alloc(tree_bytes);
-    if (!tree)
-        return fail("no RAM for the tree");
-    memcpy(tree, file, keep);
-    ui_free(file, file_alloc), file = 0;
-    ChunkFile t;  /* the same chunks, in the kept copy */
-    chunk_open_part(&t, tree, keep, f.size, CHUNK_ID('S', 'C', 'R', 'N'), nm);
-    hdr = chunk_get(&t, CHUNK_ID('S', 'H', 'D', 'R'), 1, NULL);
-    nodes = chunk_get(&t, CHUNK_ID('N', 'O', 'D', 'E'), 1, &nn);
-    roots = chunk_get(&t, CHUNK_ID('R', 'O', 'O', 'T'), 1, &nr);
-    strs = chunk_get(&t, CHUNK_ID('S', 'T', 'R', 'S'), 1, &ns);
-    sprites = chunk_get(&t, CHUNK_ID('S', 'P', 'R', 'T'), 1, &nsp);
-    grads = chunk_get(&t, CHUNK_ID('G', 'R', 'A', 'D'), 1, &ng);
-    if (!hdr || !nodes || !roots || !strs || !sprites || !grads || nn != hdr->nodes * sizeof(DrbNode) ||
-        nr != 4 * hdr->roots || ns < 4 * hdr->strings || nsp != hdr->sprites * sizeof(ScrSprite) || ng != 16 * hdr->grads) {
-        ui_free(tree, tree_bytes), tree = 0, hdr = NULL;
-        return fail("bad screen file");
-    }
-    vis = (s8 *)(tree + ((keep + 127) & ~127));
-    memset(vis, -1, hdr->nodes);
-    pair = (s16 *)(vis + ((hdr->nodes + 127) & ~127)), vleft = pair + hdr->nodes;
-    vstamp = (u8 *)(vleft + hdr->nodes);
-    pair_labels();
-    if (ncells) {
-        /* + 63: stage is rounded up to 64 B below; without the slack an icon read ran up to 60 B past the block and
-         * overwrote the next heap chunk's header (free() then stored through a null link: PCSX2 "TLB Miss addr=0x8",
-         * on a PS2 kernel memory) */
-        unsigned n = sheet_bytes + ncells * 1024 + ncells * sizeof(IconCell) + 63 + icon_cell_bytes;
-        sheet_alloc = n;
-        sheet = ui_alloc(n);
-        if (!sheet)
-            ncells = 0;
-        else {
-            memset(sheet, 0, sheet_bytes);
-            cluts = sheet + sheet_bytes;
-            cells = (IconCell *)(cluts + ncells * 1024);
-            stage = (unsigned char *)(cells + ncells);
-            stage = (unsigned char *)(((unsigned)stage + 63) & ~63u);
-            memset(cells, 0, ncells * sizeof(IconCell));
-            for (int i = 0; i < ncells; i++)
-                cells[i].icon = -1;
-            memset(&sheet_t, 0, sizeof sheet_t);
-            sheet_t.Width = 512, sheet_t.Height = rows * icon_px;
-            sheet_t.PSM = GS_PSM_T8, sheet_t.ClutPSM = GS_PSM_CT32, sheet_t.ClutStorageMode = GS_CLUT_STORAGE_CSM1;
-            sheet_t.Filter = GS_FILTER_LINEAR, sheet_t.TBW = 8;
-            sheet_t.Vram = base + atlas_bytes + 1024;
-            clut_vram = sheet_t.Vram + sheet_bytes;
-            sheet_dirty = 1;
-        }
-    }
-    drb_stats.icons_loaded = drb_stats.icon_misses = 0;
-    printf("drb: %s open: %u nodes, %u sprites, VRAM %d KB lent, RAM %d KB (tree %u, icons %u)\n", name_open,
-           (unsigned)hdr->nodes, (unsigned)hdr->sprites, drb_stats.vram_kb, drb_stats.ram_kb, tree_bytes,
-           ncells ? sheet_bytes + ncells * 1024 : 0);
+    if (!chunk_open(&f, scr[k].file, scr[k].size, id, s_name[k]))
+        return 0;
+    const u16 *wh = k == S_ART ? chunk_get(&f, CHUNK_ID('A', 'H', 'D', 'R'), 1, NULL) : &hdr->aw;
+    const unsigned char *cl = chunk_get(&f, CHUNK_ID('C', 'L', 'U', 'T'), 1, &ncl);
+    const unsigned char *px = chunk_get(&f, CHUNK_ID('P', 'I', 'X', 'L'), 1, &npx);
+    if (!wh || !cl || !px || ncl < 1024 || npx < (unsigned)wh[0] * wh[1] || wh[0] * wh[1] > most)
+        return 0;
+    memset(&tex[t], 0, sizeof tex[t]);
+    tex[t].Width = wh[0], tex[t].Height = wh[1], tex[t].TBW = wh[0] / 64;
+    tex[t].PSM = GS_PSM_T8, tex[t].ClutPSM = GS_PSM_CT32, tex[t].ClutStorageMode = GS_CLUT_STORAGE_CSM1;
+    tex[t].Filter = GS_FILTER_LINEAR;
+    tex[t].Vram = vram, tex[t].VramClut = clut;
+    drb_tex_send(px, wh[0], wh[1], vram, GS_PSM_T8, tex[t].TBW);
+    drb_tex_send(cl, 16, 16, clut, GS_PSM_CT32, 1);
     return 1;
 }
 
-/* icon reads: one at a time through the shared read slot; arrived cells go into the sheet / CLUT copies */
+/* What the open screen draws with, once its files are here: VRAM from the map, the textures, its tables. 1 ready */
+static int screen_setup(void)
+{
+    const int art = cur != S_BAR && cur != S_DIALOG;
+    const int base_k = cur == S_DIALOG ? S_DIALOG : S_BAR;  /* the file texture 0 is in */
+    if (scr[cur].st < 0 || scr[base_k].st < 0 || (art && scr[S_ART].st < 0))
+        return fail("load failed");
+    if (scr[cur].st != 2 || scr[base_k].st != 2 || (art && !tex[1].Vram && scr[S_ART].st != 2))
+        return 0;
+    const int need = art ? V_ALL : cur == S_DIALOG ? V_ICONS : V_BAR;
+    if (need > lent) {
+        const u32 base = tc_pin_more(need);
+        if (!base)
+            return 0;  /* next frame */
+        const u32 end = base + need;
+        if (lent < V_ICONS && need >= V_ICONS) {
+            memset(&sheet_t, 0, sizeof sheet_t);
+            sheet_t.Width = sheet_t.Height = SHEET_W;
+            sheet_t.PSM = GS_PSM_T4, sheet_t.ClutPSM = GS_PSM_CT16, sheet_t.ClutStorageMode = GS_CLUT_STORAGE_CSM1;
+            sheet_t.Filter = GS_FILTER_LINEAR, sheet_t.TBW = SHEET_W / 64;
+            sheet_t.Vram = end - V_ICONS;
+            clut_vram = sheet_t.Vram + SHEET_BYTES;
+            memset(sheet_gen, 0, sizeof sheet_gen);
+        }
+        tables(base_k);
+        if (!tex[0].Vram && (!hdr || !tex_up(0, base_k, CHUNK_ID('S', 'C', 'R', 'N'), end - TEX0_BYTES, TEX0_BYTES, end - V_BAR)))
+            return fail("bad screen file");
+        if (art) {
+            if (!tex_up(1, S_ART, CHUNK_ID('S', 'A', 'R', 'T'), end - V_ALL, ART_BYTES, end - V_BAR + 1024))
+                return fail("bad art file");
+            file_free(S_ART);  /* in VRAM until the menu closes */
+        }
+        lent = need;
+        drb_stats.vram_kb = lent >> 10;
+    }
+    tables(cur);
+    if (!hdr)
+        return fail("bad screen file");
+    pair_labels();
+    printf("drb: %s open after %u frames: %u nodes, %u sprites, VRAM %d KB lent, RAM %d KB\n", s_name[cur],
+           frame - asked, (unsigned)hdr->nodes, (unsigned)hdr->sprites, drb_stats.vram_kb, drb_stats.ram_kb);
+    return 1;
+}
+
+/* the cards that arrived since the last frame (all of them for a screen just opened) into the sheet */
 static void icons_step(void)
 {
-    if (!ncells)
-        return;
-    if (reading_cell >= 0) {
-        int r = item_icon_done();
-        if (r) {
-            IconCell *c = &cells[reading_cell];
-            if (r > 0) {
-                memcpy(cluts + reading_cell * 1024, stage, 1024);
-                int cx = (reading_cell % ICON_COLS) * icon_px, cy = (reading_cell / ICON_COLS) * icon_px;
-                for (int y = 0; y < icon_px; y++)
-                    memcpy(sheet + (cy + y) * 512 + cx, stage + 1024 + y * icon_px, icon_px);
-                c->state = 2;
-                sheet_dirty = 1;
-                if (reading_cell < 32)
-                    clut_dirty_lo |= 1u << reading_cell;
-                else
-                    clut_dirty_hi |= 1u << (reading_cell - 32);
-                drb_stats.icons_loaded++;
-            } else
-                c->state = 0, c->icon = -1;
-            reading_cell = -1;
-        }
-    }
-    if (reading_cell < 0 && nwant) {
-        int icon = want_icon[--nwant];
-        int k = item_icon_index(icon);
-        int dup = 0;
-        for (int i = 0; i < ncells; i++)
-            dup |= cells[i].icon == icon;
-        if (k >= 0 && !dup) {
-            int best = 0;  /* empty, else least recently drawn (not this frame) */
-            for (int i = 1; i < ncells; i++)
-                if ((cells[i].icon < 0 && cells[best].icon >= 0) ||
-                    ((cells[i].icon < 0) == (cells[best].icon < 0) && cells[i].last < cells[best].last))
-                    best = i;
-            if (cells[best].last != frame && item_icon_read(k, stage)) {
-                cells[best].icon = icon, cells[best].state = 1, cells[best].last = frame;
-                reading_cell = best;
-            } else
-                want_icon[nwant++] = icon;  /* slot busy: next frame */
-        }
-    }
-    if (sheet_dirty || clut_dirty_lo || clut_dirty_hi) {
-        FlushCache(0);
-        if (sheet_dirty)
-            drb_tex_send(sheet, 512, sheet_t.Height, sheet_t.Vram, GS_PSM_T8, 8);
-        for (int i = 0; i < ncells; i++)
-            if (i < 32 ? clut_dirty_lo >> i & 1 : clut_dirty_hi >> (i - 32) & 1)
-                drb_tex_send(cluts + i * 1024, 16, 16, clut_vram + i * 1024, GS_PSM_CT32, 1);
-        sheet_dirty = 0, clut_dirty_lo = clut_dirty_hi = 0;
+    for (int k = 0; lent >= V_ICONS && k < ITEM_CELLS; k++) {
+        unsigned gen;
+        const ItemCard *c = item_cell_card(k, &gen);
+        if (!c || sheet_gen[k] == gen)
+            continue;
+        drb_icon_send(c, sheet_t.Vram, sheet_t.TBW, k % SHEET_COLS * ITEM_ICON, k / SHEET_COLS * ITEM_ICON, clut_vram + k * 256);
+        sheet_gen[k] = gen;
     }
 }
 
 int drb_step(void)
 {
     frame++;
+    files_step();
     if (state == 1) {
-        int r = pack_job_step(&job);
-        if (r < 0)
-            return fail("load failed");
-        if (!r)
-            return 0;
-        file = job.out;
-        state = 2;
-    }
-    if (state == 2) {
-        int r = screen_setup();
-        if (r <= 0)
-            return r;
-        state = 3;
+        const int r = screen_setup();
+        if (r)
+            state = r > 0 ? 3 : -1;
     }
     if (state == 3)
         icons_step();
@@ -468,8 +501,9 @@ static void sprite(const DrbNode *n, float x0, float y0, float x1, float y1, int
     if (s < 0 || s >= (int)hdr->sprites)
         return;
     const ScrSprite *p = &sprites[s];
-    g2d_prim_sprite_texture(hud_gs(), &atlas, R_HX(x0), y0, p->u + 0.5f, p->v + 0.5f, R_HX(x1), y1,
-                              p->u + p->w - 0.5f, p->v + p->h - 0.5f, DRB_Z,
+    const float u = p->u / 16.0f, v = p->v / 16.0f, w = p->w / 16.0f, h = p->h / 16.0f;
+    g2d_prim_sprite_texture(hud_gs(), &tex[p->tex], R_HX(x0), y0, u + 0.5f, v + 0.5f, R_HX(x1), y1, u + w - 0.5f,
+                              v + h - 0.5f, DRB_Z,
                               rgba((n->r + 1) >> 1, (n->g + 1) >> 1, (n->b + 1) >> 1, n->a * a >> 7));  /* DRB tint */
 }
 
@@ -662,26 +696,17 @@ void drb_draw(int node, float dx, float dy, int alpha, DrbTextFn fn, void *ctx)
     }
 }
 
-int drb_icon(int icon, float x, float y, float w, float h, int alpha)
+int drb_icon(u32 id, float x, float y, float w, float h, int alpha)
 {
-    if (state != 3 || !ncells || icon < 0)
+    unsigned gen;
+    const int k = state == 3 && lent >= V_ICONS ? item_cell(id) : -1;
+    if (k < 0 || !item_cell_card(k, &gen) || sheet_gen[k] != gen) {
+        drb_stats.icon_misses += item_order(id) != 0x7FFF;  /* (not one without a card) */
         return 0;
-    for (int i = 0; i < ncells; i++)
-        if (cells[i].icon == icon) {
-            cells[i].last = frame;
-            if (cells[i].state != 2)
-                return 0;
-            float u = (i % ICON_COLS) * icon_px, v = (i / ICON_COLS) * icon_px;
-            sheet_t.VramClut = clut_vram + i * 1024;
-            g2d_prim_sprite_texture(hud_gs(), &sheet_t, R_HX(x), y, u + 0.5f, v + 0.5f, R_HX(x + w), y + h,
-                                      u + icon_px - 0.5f, v + icon_px - 0.5f, DRB_Z, rgba(0x80, 0x80, 0x80, alpha));
-            return 1;
-        }
-    drb_stats.icon_misses++;
-    for (int i = 0; i < nwant; i++)
-        if (want_icon[i] == icon)
-            return 0;
-    if (nwant < (int)(sizeof want_icon / sizeof want_icon[0]))
-        want_icon[nwant++] = icon;
-    return 0;
+    }
+    const float u = k % SHEET_COLS * ITEM_ICON, v = k / SHEET_COLS * ITEM_ICON;
+    sheet_t.VramClut = clut_vram + k * 256;
+    g2d_prim_icon(hud_gs(), &sheet_t, R_HX(x), y, u + 0.5f, v + 0.5f, R_HX(x + w), y + h, u + ITEM_ICON - 0.5f,
+                  v + ITEM_ICON - 0.5f, DRB_Z, rgba(0x80, 0x80, 0x80, alpha));
+    return 1;
 }

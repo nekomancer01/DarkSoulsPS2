@@ -2,10 +2,13 @@
 
 Each screen is a list of root dialogs from menu.drb (the screen itself plus the templates the code places: cursors,
 item buttons, popups), flattened depth first with every nested dialog, at DSR's own coordinates scaled from 1280x720
-to 640x448. Their sprites go into one PSMT8 atlas per screen (the menu borrows VRAM for it while the screen is open,
-src/texcache.c tc_pin): each sprite cut from its menu TPF texture once per texel rectangle, stored at its largest
-on-screen size or less (the largest pieces are halved until the atlas fits: the parchments have no fine detail).
-Item icons are not in it (tools/export_items.py icons.bin) and neither is the font (the HUD atlas, src/hud.c).
+to 640x448. Their art is in two PSMT8 textures in VRAM borrowed from the map (src/texcache.c tc_pin): the icon bar's
+own small one (scr_R00.bin), all the bar needs while the whole world shows around it, and one for the other four
+screens together (scr_art.bin), so going from one to another loads and uploads nothing. A screen's sprites may be in
+either. The item get dialog (F25) has a texture of its own. Crops of the same picture that lie in one another are
+stored once (clusters); each piece at its largest on-screen size or less (the largest are shrunk until the texture
+fits: the parchments have no fine detail). Item icons are not in them (tools/export_items.py cards.bin) and neither
+is the font (the HUD atlas, src/hud.c).
 
 DRB element types used (shape parameters after the s16 left, top, right, bottom rectangle relative to the parent
 dialog, see tools/export_menu.py): Dialog +16 u16 child DLG index; Sprite +16 s16 texel left, top, right, bottom,
@@ -14,23 +17,23 @@ ScrollText +24 colour a, b, g, r, +28 u8 font size class, +30 u8 alignment (1 ri
 4 bottom: inferred from where labels and values sit), +36 u32 msgbnd file id, +40 u32 FMG text id (the text, which
 for most elements is a <?tag?> the game fills in).
 
-Output scr_<name>.bin: a chunk file (tools/chunkfile.py, file id 'SCRN'; src/drb.c reads it in place), little-endian:
-  SHDR v1 u32 nodes, roots, strings, sprites, gradients; u16 atlas w, h
+Output scr_<name>.bin: a chunk file (tools/chunkfile.py, file id 'SCRN'; src/drb.c keeps it and reads it in place),
+little-endian:
+  SHDR v2 u32 nodes, roots, strings, sprites, gradients; u16 w, h of its own texture (0: none, the bar's)
   NODE v1 per node   {s16 x0, y0, x1, y1 (640x448, absolute); u8 type; u8 align; u16 end (index after its subtree);
-           s16 sprite (atlas sprite; Text: string index; GouraudRect: gradient index; -1 none); u8 font; u8 flags (1: hidden by default: a "bk_"
+           s16 sprite (Text: string index; GouraudRect: gradient index; -1 none); u8 font; u8 flags (1: hidden by default: a "bk_"
            backup or "mg_" (the cut MP stat) element, or wholly off screen = a template the code moves);
            u32 colour (r, g, b, a with a 0..0x80);
            u32 name hash (FNV-1a 32 of the element name)}  24 B
           types: 0 Null, 1 Dialog, 2 Sprite, 3 Rect (MonoRect / GouraudRect), 4 Text (also ScrollText)
   ROOT v1 u32 node index (the root's node is a Dialog named after the DRB dialog)
   STRS v1 u32 offset per string (into this payload), then NUL-terminated ASCII (FMG text, <?tags?> kept)
-  SPRT v1 {u16 u, v, w, h}  (texels in the atlas)
+  SPRT v2 {u16 u, v, w, h (1/16 texel); u16 texture (0 the bar's / its own, 1 scr_art.bin), 0}  12 B
   GRAD v1 {u8 r, g, b, a} x 4: top left, top right, bottom right, bottom left (a 0..0x80); the node's colour is
           their average
-  CLUT v1 (128-byte aligned) 256 x RGBA, CSM1, alpha 0..0x80
-  PIXL v1 (128-byte aligned) the atlas's PSMT8 pixels
-  The chunks before CLUT are what src/drb.c keeps while the screen is open (the atlas goes to VRAM).
-  (before Polaris 3.3: one 'DSCR' version 2 blob of the same tables behind a 64-byte header, offsets from its start)
+  with a texture of its own: CLUT v1 (128-byte aligned) 256 x RGBA, CSM1, alpha 0..0x80; PIXL v1 (128-byte aligned)
+          its PSMT8 pixels
+scr_art.bin (file id 'SART'): AHDR v1 u16 w, h; CLUT v1, PIXL v1 as above
 Usage: export_screens.py <game dir> <out dir> [preview dir]"""
 import os, struct, sys
 
@@ -51,14 +54,16 @@ MENU_COLORS = {}  # MenuColorTableParam row -> (r, g, b, a), set in main
 # "normal text" is 240, 240, 240; the code picks the colour, so every menu text is white here, its DRB alpha kept
 # (ASSUMED for texts not seen in the capture, TECH_DEBT menu-3)
 
-# screen -> roots. The screen's own dialog first; templates after it (src/menu.c places them).
+# screen -> roots. The screen's own dialog first; templates after it (src/menu.c places them). Textures: 512 wide, their
+# height a multiple of 64 (whole GS pages)
+BAR_H, ART_H = 64, 448
 SCREENS = {
-    "R00": (["R00", "cursor02", "cursor03"], 48),          # start menu icon bar (top right, the game keeps running)
-    "I02": (["I02", "cursor00", "cursor01", "C07", "list_item", "list_arms", "list_armor", "I01-01", "F05"], 256),
-    "I01": (["I01", "cursor00", "cursor01", "cursor07", "button_item_select", "I01-01", "F05"], 256),
-    "R02": (["R02"], 224),                                 # status: DSR's three R02 columns (C01 is Level Up)
-    "I06": (["I06", "F05"], 128),                          # System (F04 is the talk / bonfire list), yes / no
-    "F25": (["F25"], 64),                                  # item get dialog (src/pickup.c; FrpgMenuDlgItemGet)
+    "R00": (["R00", "cursor02", "cursor03"], BAR_H),          # start menu icon bar (top right, the game keeps running)
+    "I02": (["I02", "cursor00", "cursor01", "C07", "list_item", "list_arms", "list_armor", "I01-01", "F05"], 0),
+    "I01": (["I01", "cursor00", "cursor01", "cursor07", "button_item_select", "I01-01", "F05", "C07"], 0),
+    "R02": (["R02"], 0),                                 # status: DSR's three R02 columns (C01 is Level Up)
+    "I06": (["I06", "F05"], 0),                          # System (F04 is the talk / bonfire list), yes / no
+    "F25": (["F25"], 64),                                 # item get dialog (src/pickup.c; FrpgMenuDlgItemGet)
 }
 
 
@@ -137,16 +142,64 @@ class Skyline:
         return max(self.sky)
 
 
-def fit_sizes(want, budget):
-    """{key: (w, h)} -> stored sizes, largest pieces halved until the area (with packing slack) fits budget px"""
-    size = dict(want)
-    while sum((w + 1) * (h + 1) for w, h in size.values()) * 1.12 > budget:
-        k = max(size, key=lambda k: size[k][0] * size[k][1])
+def fit_sizes(want, budget, aw, ah):
+    """{key: (w, h)} -> stored sizes: none larger than the texture, then the largest pieces made smaller a step at a
+    time until their area fits budget px"""
+    size = {k: (min(w, aw - 1), min(h, ah)) for k, (w, h) in want.items()}
+    area = sum((w + 1) * (h + 1) for w, h in size.values())
+    while area > budget:
+        k = max(size, key=lambda k: (size[k][0] * size[k][1], k))
         w, h = size[k]
         if w * h <= 64:
             raise ValueError("screen atlas cannot fit")
-        size[k] = (max(2, w // 2), max(2, h // 2))
+        size[k] = (max(2, int(w * 0.9)), max(2, int(h * 0.9)))
+        area += (size[k][0] + 1) * (size[k][1] + 1) - (w + 1) * (h + 1)
     return size
+
+
+def turned(orient, w, h):
+    return (h, w) if orient & 1 else (w, h)
+
+
+def clusters(want):
+    """want {(texture, l, t, r, b, orient): (w, h) drawn} -> {(texture, L, T, R, B, orient): [w, h]}, {want key: its
+    cluster}: a crop that lies in a larger one of the same picture (or misses it by a few texels: DSR's crops of one
+    parchment start at x 0 or 4) uses that one's texels"""
+    out, of = {}, {}
+    area = lambda k: (k[3] - k[1]) * (k[4] - k[2])
+    for k in sorted(want, key=lambda k: (-area(k), k)):
+        for c in out:
+            u = (c[0], min(c[1], k[1]), min(c[2], k[2]), max(c[3], k[3]), max(c[4], k[4]), c[5])
+            if (c[0], c[5]) == (k[0], k[5]) and area(u) <= area(c) * 1.02:
+                break
+        else:
+            c = u = k
+            out[c] = [0, 0]
+        if u != c:
+            out[u] = out.pop(c)
+            of.update({a: u for a, b in of.items() if b == c})
+        of[k] = u
+    for k, c in of.items():
+        cw, ch = turned(c[5], c[3] - c[1], c[4] - c[2])
+        kw, kh = turned(k[5], k[3] - k[1], k[4] - k[2])
+        out[c][0] = max(out[c][0], min(cw, round(want[k][0] * cw / kw)))
+        out[c][1] = max(out[c][1], min(ch, round(want[k][1] * ch / kh)))
+    return out, of
+
+
+def place_in(k, c, x, y, w, h):
+    """the part of cluster c (stored at x, y, w x h) that crop k shows, 1/16 texels"""
+    img = lambda q: (q[1] - c[1], q[2] - c[2], q[3] - c[1], q[4] - c[2])
+    l, t, r, b = img(k)
+    cw, ch = c[3] - c[1], c[4] - c[2]
+    for _ in range(c[5] & 3):  # orient_sprite's quarter turns clockwise, then its mirrors
+        l, t, r, b = ch - b, l, ch - t, r
+        cw, ch = ch, cw
+    if c[5] & 4:
+        l, r = cw - r, cw - l
+    if c[5] & 8:
+        t, b = ch - b, ch - t
+    return [round(16 * v) for v in (x + l * w / cw, y + t * h / ch, (r - l) * w / cw, (b - t) * h / ch)]
 
 
 def orient_sprite(img, o):
@@ -165,11 +218,8 @@ def orient_sprite(img, o):
     return img
 
 
-def export(game, name, roots, kb, dlgs, tex_names, texs, fmgs, out_dir, preview_dir=None):
-    from PIL import Image
-    names = list(dlgs)
-    nodes, root_idx = flatten(dlgs, names, roots)
-    # sprites: one per (texture, texel rect), at the largest size drawn
+def wanted(nodes, tex_names):
+    """the crops a screen draws -> {(texture, l, t, r, b, orient): (w, h) the largest size drawn}, {node: its crop}"""
     want, spr_key = {}, {}
     for k, (el, t, raw, x0, y0, x1, y1, h, end) in enumerate(nodes):
         if t != "Sprite":
@@ -179,40 +229,44 @@ def export(game, name, roots, kb, dlgs, tex_names, texs, fmgs, out_dir, preview_
             continue
         orient = struct.unpack_from("<H", raw, 26)[0] >> 4 & 15  # Sprite +26 flags 0x10-0x80 (orient_sprite)
         key = (tex_names[ti], max(0, tl), max(0, tt), tr, tb, orient)
-        w = max(1, round((x1 - x0) * SX))
-        hh = max(1, round((y1 - y0) * SY))
-        tw, th = (tb - max(0, tt), tr - max(0, tl)) if orient & 1 else (tr - max(0, tl), tb - max(0, tt))
-        w, hh = min(w, tw), min(hh, th)
+        tw, th = turned(orient, key[3] - key[1], key[4] - key[2])
         ow, oh = want.get(key, (0, 0))
-        want[key] = (max(ow, w), max(oh, hh))
+        want[key] = (max(ow, min(tw, max(1, round((x1 - x0) * SX)))), max(oh, min(th, max(1, round((y1 - y0) * SY)))))
         spr_key[k] = key
+    return want, spr_key
+
+
+def texture(want, texs, ah, png=None):
+    """the crops in one 512 x ah PSMT8 texture -> clut, pixels, {crop: its u, v, w, h in 1/16 texels}"""
+    from PIL import Image
     aw = 512
-    ah = max(32, min(512, (kb * 1024) // aw))
+    cl, of = clusters(want)
     budget = aw * ah
-    while True:  # the shelf packer wastes space: shrink the budget until everything packs
-        size = fit_sizes(want, budget)
-        atlas = Image.new("RGBA", (aw, ah), (0, 0, 0, 0))
+    while True:  # the packer wastes space: shrink the budget until everything packs
+        size = fit_sizes({k: tuple(v) for k, v in cl.items()}, budget, aw, ah)
         pk = Skyline(aw, ah)
-        keys = sorted(size, key=lambda k: (-size[k][1], -size[k][0], k))
-        sprites, sprite_of = [None] * len(keys), {}
         try:
-            for key in sorted(size):
-                sprite_of[key] = len(sprite_of)
-            for key in keys:
-                x, y = pk.add(*size[key])
-                sprites[sprite_of[key]] = [x, y, size[key][0], size[key][1]]
+            at = {k: pk.add(*size[k]) for k in sorted(size, key=lambda k: (-size[k][1], -size[k][0], k))}
             break
         except ValueError:
-            budget = int(budget * 0.95)
-    for key, (x, y, w, h) in zip(sorted(size), sprites):
-        tn, l, t, r, b, orient = key
-        img = orient_sprite(texs[tn].crop((l, t, r, b)), orient)
-        atlas.alpha_composite(resample.resize(img, (w, h), Image.LANCZOS), (x, y))
-    used_h = min(ah, pk.used())
-    used_h = (used_h + 31) & ~31  # GS page-friendly height
-    atlas = atlas.crop((0, 0, aw, used_h))
+            budget = int(budget * 0.97)
+    atlas = Image.new("RGBA", (aw, ah), (0, 0, 0, 0))
+    for c, (x, y) in at.items():
+        img = orient_sprite(texs[c[0]].crop(c[1:5]), c[5])
+        atlas.alpha_composite(resample.resize(img, size[c], Image.LANCZOS), (x, y))
     clut, pix = em.quantize(atlas)
+    if png:
+        atlas.save(png)
+    print(f"  texture {aw}x{ah}: {len(want)} crops in {len(cl)} pieces, {sum(w * h for w, h in cl.values()) // 1024} KB "
+          f"at full size, {sum(w * h for w, h in size.values()) // 1024} KB kept")
+    return clut, pix, {k: place_in(k, c, *at[c], *size[c]) for k, c in of.items()}
 
+
+def export(name, nodes, root_idx, spr_key, places, own, fmgs, out_dir):
+    """places: {crop: (texture 0 / 1, [u, v, w, h])}; own: (clut, pixels, h) of the screen's own texture or None"""
+    keys = sorted(set(spr_key.values()))
+    sprite_of = {k: i for i, k in enumerate(keys)}
+    sprites = [places[k] for k in keys]
     strings, string_of = [], {}
 
     def string(s):
@@ -268,21 +322,18 @@ def export(game, name, roots, kb, dlgs, tex_names, texs, fmgs, out_dir, preview_
     for s in strings:
         so.append(len(sb))
         sb += s.encode("ascii", "replace") + b"\0"
-    size = chunkfile.write(os.path.join(out_dir, f"scr_{name}.bin"), b"SCRN", [
-        (b"SHDR", 1, struct.pack("<5I2H", len(nodes), len(root_idx), len(strings), len(sprites), len(grads), aw, used_h)),
+    chunks = [
+        (b"SHDR", 2, struct.pack("<5I2H", len(nodes), len(root_idx), len(strings), len(sprites), len(grads),
+                                 512 if own else 0, own[2] if own else 0)),
         (b"NODE", 1, body),
         (b"ROOT", 1, struct.pack(f"<{len(root_idx)}I", *root_idx)),
         (b"STRS", 1, struct.pack(f"<{len(so)}I", *[4 * len(so) + o for o in so]) + sb),
-        (b"SPRT", 1, b"".join(struct.pack("<4H", *s) for s in sprites)),
-        (b"GRAD", 1, b"".join(grads)),
-        (b"CLUT", 1, clut, 128),
-        (b"PIXL", 1, pix, 128)])
-    vram = len(clut) + len(pix)
-    print(f"scr_{name}: {len(nodes)} nodes, {len(sprites)} sprites, {len(grads)} gradients, atlas {aw}x{used_h} ({vram // 1024} KB VRAM), "
-          f"{len(strings)} strings, {size} B")
-    if preview_dir:
-        atlas.save(os.path.join(preview_dir, f"scr_{name}_atlas.png"))
-    return vram
+        (b"SPRT", 2, b"".join(struct.pack("<6H", *at, t, 0) for t, at in sprites)),
+        (b"GRAD", 1, b"".join(grads))]
+    if own:
+        chunks += [(b"CLUT", 1, own[0], 128), (b"PIXL", 1, own[1], 128)]
+    size = chunkfile.write(os.path.join(out_dir, f"scr_{name}.bin"), b"SCRN", chunks)
+    print(f"scr_{name}: {len(nodes)} nodes, {len(sprites)} sprites, {len(grads)} gradients, {len(strings)} strings, {size} B")
 
 
 def main():
@@ -291,24 +342,37 @@ def main():
     os.makedirs(out, exist_ok=True)
     drb_bytes = souls.read(os.path.join(game, "menu", "menu.drb.dcx"))
     dlgs, tex_names = em.drb_elements(drb_bytes)
-    # every texture any screen sprite needs
-    needed = set()
     names = list(dlgs)
-    for roots, _ in SCREENS.values():
-        nodes, _r = flatten(dlgs, names, roots)
-        for el, t, raw, *_ in nodes:
-            if t == "Sprite":
-                ti = struct.unpack_from("<h", raw, 24)[0]
-                if 0 <= ti < len(tex_names):
-                    needed.add(tex_names[ti])
-    texs = em.load_textures(game, {n for n in needed if not n.startswith(("Icon", "SYSTEX"))})
+    scr = {}
+    for name, (roots, _) in SCREENS.items():
+        nodes, root_idx = flatten(dlgs, names, roots)
+        scr[name] = (nodes, root_idx) + wanted(nodes, tex_names)
+    needed = {k[0] for s in scr.values() for k in s[2]}
+    texs = em.load_textures(game, needed)
     MENU_COLORS.update({k: (v["r"], v["g"], v["b"], v["a"]) for k, (_, v) in
                         souls.game_params(game)["MenuColorTableParam"].items() if k})
     fmgs = {}
     for i, n, d in souls.bnd3(souls.read(os.path.join(game, "msg", "ENGLISH", "menu.msgbnd.dcx"))):
         fmgs[i] = souls.fmg(d)
-    for name, (roots, kb) in SCREENS.items():
-        export(game, name, roots, kb, dlgs, tex_names, texs, fmgs, out, preview)
+    png = lambda n: os.path.join(preview, f"scr_{n}_atlas.png") if preview else None
+    own, places = {}, {}
+    for name, (_, h) in SCREENS.items():
+        if h:
+            clut, pix, at = texture(scr[name][2], texs, h, png(name))
+            own[name], places[name] = (clut, pix, h), {k: (0, v) for k, v in at.items()}
+    shared, art = places["R00"], {}
+    for name, s in scr.items():
+        for k, (w, h) in s[2].items():
+            if name not in own and k not in shared:
+                ow, oh = art.get(k, (0, 0))
+                art[k] = (max(ow, w), max(oh, h))
+    clut, pix, at = texture(art, texs, ART_H, png("art"))
+    size = chunkfile.write(os.path.join(out, "scr_art.bin"), b"SART", [
+        (b"AHDR", 1, struct.pack("<2H", 512, ART_H)), (b"CLUT", 1, clut, 128), (b"PIXL", 1, pix, 128)])
+    print(f"scr_art: {size} B")
+    for name, (nodes, root_idx, _, spr_key) in scr.items():
+        export(name, nodes, root_idx, spr_key, places[name] if name in own else
+               {**{k: (1, v) for k, v in at.items()}, **shared}, own.get(name), fmgs, out)
 
 
 if __name__ == "__main__":

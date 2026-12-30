@@ -7,13 +7,19 @@ Item ids are DSR's: category in the top nibble (progress.h ITEM_*), the param ro
 reinforcement level in the last two digits (Dagger 100000, Dagger+3 100003, Crystal Dagger 100100): the param row is
 id - id % 100, ReinforceParamWeapon row reinforceTypeId + level.
 
-Output: four chunk files (tools/chunkfile.py; src/items.c reads them in place), little-endian, that tools/pack.py puts
+Output: three chunk files (tools/chunkfile.py; src/items.c reads them in place), little-endian, that tools/pack.py puts
 into menu.pak:
   items.bin   'ITEM', resident (src/items.c, boot): what the inventory needs on a pickup
       GOOD v1 {u32 row; u16 maxNum; u8 goodsType; u8 flags} sorted by row  (flags: 1 isConsume, 2 isDrop,
               4 isDeposit, 8 isOnlyOne, 16 isEquip)
       AMMO v1 {u32 weapon row; u16 stack max; u16 0} sorted by row (weaponCategory 13 arrows / 14 bolts)
-      ICMP v1 {u32 item id (category | row); u16 icon id; u16 0} sorted by id: the HUD slots' icons (src/hud.c)
+      IDX  v2 {u32 item id (category | row); u32 bits 0-10 card (its number in cards.bin), 11-21 place in the menus'
+              lists (tab, sortId, id), 22-24 tab (TAB_*), 25-29 slots} sorted by id. slots: a weapon's x1 bits 1-16
+              below, an armour piece's slot. Cards lie in list order too, but a tab's plain items first, then the
+              infused weapons, then the game's nameless leftovers: rows next to each other in most lists are then
+              next to each other on the disc
+      REIN v1 {u32 row; u16 physicsAtkRate, magicAtkRate, fireAtkRate, thunderAtkRate, correctStrengthRate,
+              correctAgilityRate, correctMagicRate, correctFaithRate (all x1000)} sorted by row
       WEPN v3 {u32 base weapon row; u8 wepmotionCategory, OneHandId, BothHandId, spAtkcategory; u16
               behaviorVariationId; u8 weaponCategory, flags (1 isDragonSlayer, 2 arrowSlotEquipable, 4
               boltSlotEquipable, 8 enableGuard, 16 enableParry, 32 any of enableMagic / Sorcery / Miracle /
@@ -21,11 +27,15 @@ into menu.pak:
               isDurabilityDivergence (the hands whose special spends durability: ESD f312); u8 weaponWeightRate x 100;
               u8 throwAtkRate; 3 pad} sorted by row,
               base rows only (items.h ItemWeapon)
-  itemx.bin   'ITMX', loaded while a menu is open (src/items.c items_detail_load)
-      ROWS v1 72 B per row, sorted by id (category | param row; weapons at level 0):
-              u32 id, u32 sortId, u32 name offset (into NAME), u32 text offset (into desc.bin's TEXT),
+  cards.bin   'CARD', stored raw: everything a menu row shows of an item in one read (src/items.c keeps a few dozen)
+      CHDR v1 {u32 cards; u32 bytes per card; u32 icon size (ICON); u32 0}
+      CARD v1 (64-byte aligned in the file) CARD_BYTES per item (weapons at level 0), in list order:
+        72 B: u32 id, u32 sortId, u32 text offset (into desc.bin's TEXT), u16 help line's place in the card's text, u16 0,
               u16 help bytes, u16 description bytes, u16 icon id, u8 tab (TAB_*), u8 sub, u16 weight x100,
               u16 durabilityMax, u16 x0, u16 x1, u16 x2, u16 x3, s16 st[16], u32 x4
+        TEXT_BYTES: the name, then the help line, ASCII, NUL-terminated each
+        32 B: the icon's 16 colours, RGB5A1. The alpha bit is 1 for full; 0 is half (TEXA's TA0), or clear for colour 0
+        512 B: ICON x ICON PSMT4 pixels
         weapon:     sub weaponCategory, x0 staminaGuardDef (stability), x1 slots (1 right, 2 left, 4 both,
                     8 arrow, 16 bolt, 32 magic, 64 sorcery, 128 miracle, 256 pyromancy flag spare), st: attackBase
                     physics / magic / fire / thunder, correctStrength / Agility / Magic / Faith, proper Strength /
@@ -42,18 +52,9 @@ into menu.pak:
                     maxQuantity, [9, 10] souls given on use (SpEffectParam.soul of refId, low / high 16 bits),
                     [11] SpEffectParam.heroPointDamage of refId (humanity lost on use: -1 Humanity, -2 Twin
                     Humanities, -5 Fire Keeper Soul, 99 Darksign), [12] HP healed on use (-changeHpPoint of refId)
-      REIN v1 {u32 row; u16 physicsAtkRate, magicAtkRate, fireAtkRate, thunderAtkRate, correctStrengthRate,
-              correctAgilityRate, correctMagicRate, correctFaithRate (all x1000)} sorted by row
-      NAME v1 NUL-terminated ASCII
-  desc.bin    'DESC', stored raw (read in place per item by offset)
+  desc.bin    'DESC', stored raw (per item by offset; the long descriptions have no reader yet: TECH_DEBT menu-9)
       TEXT v1 the help line then the long description of each row, ASCII, each NUL-terminated (help bytes /
               description bytes include the NUL)
-  icons.bin   'ICON', stored raw (read by offset)
-      IHDR v1 u32 count, u32 cell bytes, u32 cell size (ICON), u32 0
-      IDS  v1 u16 icon ids sorted (count of them)
-      CELL v1 (64-byte aligned in the file) per icon, cell bytes each: CLUT (256 x RGBA, CSM1 order, alpha 0..0x80)
-              then ICON x ICON PSMT8 pixels
-(before Polaris 3.3: 'DSIT' / 'DSIX' / 'DSIC' blobs of the same sections behind their own headers; desc.bin plain)
 
 Tabs (the Inventory's eight, I01_tab_select order): 0 consumables, 1 materials, 2 key items, 3 spells, 4 weapons and
 shields, 5 ammunition, 6 armor, 7 rings.
@@ -65,7 +66,11 @@ import souls
 import chunkfile
 import resample  # Image.resize with a fixed pass order (TECH_DEBT build-7)
 
-ICON = 48  # stored icon size: on screen DSR's 85 x 95 icon box is 42 x 59 PS2 pixels (I02 button_item_equip)
+ICON = 32  # stored icon size: on screen DSR's 85 x 95 icon box is 42 x 59 PS2 pixels (I02 button_item_equip)
+ICON_COLOURS = 16
+ALPHA_HALF, ALPHA_FULL = 48, 176  # the least alpha (0..255) drawn half / full: RGB5A1 has those two and clear
+TEXT_BYTES = 88                   # name + help line, NULs included (the longest: 80)
+CARD_BYTES = 72 + TEXT_BYTES + 2 * ICON_COLOURS + ICON * ICON // 2  # a multiple of 64: the EE's cache lines
 TAB_CONSUME, TAB_MATERIAL, TAB_KEY, TAB_SPELL, TAB_WEAPON, TAB_AMMO, TAB_ARMOR, TAB_RING = range(8)
 CAT_WEAPON, CAT_PROTECTOR, CAT_ACCESSORY, CAT_GOODS = 0x00000000, 0x10000000, 0x20000000, 0x40000000
 
@@ -190,85 +195,127 @@ def build(game):
                                 f["isDurabilityDivergence"] & 0xFF,
                                 max(0, min(255, round(f["weaponWeightRate"] * 100))),
                                 f["throwAtkRate"]))
-    # the HUD's quick slots need each equipped item's icon while itemx.bin is not loaded: (id, icon) of every row
-    icon_tab = sorted((r[0], r[5] & 0xFFFF) for r in rows if 0 <= r[5] < 0xFFFF)
-    items = chunkfile.pack(b"ITEM", [
-        (b"GOOD", 1, b"".join(struct.pack("<IHBB", i, min(f["maxNum"], 0xFFFF), f["goodsType"], goods_flags(f))
-                              for i, f in goods)),
-        (b"AMMO", 1, b"".join(struct.pack("<IHH", i, m, 0) for i, m in ammo)),
-        (b"ICMP", 1, b"".join(struct.pack("<IHH", i, ic, 0) for i, ic in icon_tab)),
-        (b"WEPN", 3, b"".join(wepn))])
-
-    # itemx.bin + desc.bin
-    names, name_of = bytearray(), {}
-    desc = bytearray()
-    body = bytearray()
-    for (iid, sort, name, hlp, dsc, icon, tab, sub, weight, dur, x0, x1, st, _rt, x3, x4) in rows:
-        nb = ascii_text(name)
-        if nb not in name_of:
-            name_of[nb] = len(names)
-            names += nb + b"\0"
-        hb, db = ascii_text(hlp) + b"\0", ascii_text(dsc) + b"\0"
-        toff = len(desc)
-        desc += hb + db
-        st = (list(st) + [0] * 16)[:16]
-        body += struct.pack("<4I2HHBBHH4H16hI", iid, sort & 0xFFFFFFFF, name_of[nb], toff, min(len(hb), 0xFFFF),
-                            min(len(db), 0xFFFF), icon & 0xFFFF, tab, sub & 0xFF, min(int(round(weight * 100)), 0xFFFF),
-                            min(dur, 0xFFFF), x0 & 0xFFFF, x1 & 0xFFFF, _rt & 0xFFFF, x3 & 0xFFFF,
-                            *[i16(v) for v in st], x4 & 0xFFFFFFFF)
     rein = []
     for i, (_, f) in sorted(P["ReinforceParamWeapon"].items()):
         k = lambda n: min(0xFFFF, max(0, int(round(f[n] * 1000))))
         rein.append(struct.pack("<I8H", i, k("physicsAtkRate"), k("magicAtkRate"), k("fireAtkRate"),
                                 k("thunderAtkRate"), k("correctStrengthRate"), k("correctAgilityRate"),
                                 k("correctMagicRate"), k("correctFaithRate")))
-    itemx = chunkfile.pack(b"ITMX", [(b"ROWS", 1, body), (b"REIN", 1, b"".join(rein)), (b"NAME", 1, names)])
+    order = sorted(rows, key=lambda r: (r[6], r[1] & 0xFFFFFFFF, r[0]))
+    place_of = {r[0]: k for k, r in enumerate(order)}
+    infused = lambda r: r[0] >> 28 == CAT_WEAPON >> 28 and r[0] % 1000 > 0
+    order.sort(key=lambda r: (r[6], 2 if not r[2] else int(infused(r)), place_of[r[0]]))
+    card_of = {r[0]: k for k, r in enumerate(order)}
+    if len(order) > 2048:
+        raise ValueError(f"{len(order)} items: IDX holds 2048")
+    slots = lambda r: r[11] & 31 if r[0] >> 28 == CAT_WEAPON else r[11] if r[0] >> 28 == CAT_PROTECTOR >> 28 else 0
+    items = chunkfile.pack(b"ITEM", [
+        (b"GOOD", 1, b"".join(struct.pack("<IHBB", i, min(f["maxNum"], 0xFFFF), f["goodsType"], goods_flags(f))
+                              for i, f in goods)),
+        (b"AMMO", 1, b"".join(struct.pack("<IHH", i, m, 0) for i, m in ammo)),
+        (b"IDX ", 2, b"".join(struct.pack("<2I", r[0], card_of[r[0]] | place_of[r[0]] << 11 | r[6] << 22 | slots(r) << 25)
+                              for r in rows)),
+        (b"REIN", 1, b"".join(rein)),
+        (b"WEPN", 3, b"".join(wepn))])
+
+    # cards.bin + desc.bin
+    desc, cards, icon_of = bytearray(), bytearray(), {}
+    icon = icon_reader(game)
+    for (iid, sort, name, hlp, dsc, ic, tab, sub, weight, dur, x0, x1, st, _rt, x3, x4) in order:
+        nb, hb, db = (ascii_text(t) + b"\0" for t in (name, hlp, dsc))
+        toff = len(desc)
+        desc += hb + db
+        st = (list(st) + [0] * 16)[:16]
+        if len(nb) + len(hb) > TEXT_BYTES:
+            raise ValueError(f"item {iid:#x}: name + help line {len(nb) + len(hb)} B, a card holds {TEXT_BYTES}")
+        if ic not in icon_of:
+            icon_of[ic] = icon(ic)
+        body = struct.pack("<3I2H2HHBBHH4H16hI", iid, sort & 0xFFFFFFFF, toff, len(nb), 0, len(hb),
+                           min(len(db), 0xFFFF), ic & 0xFFFF, tab, sub & 0xFF, min(int(round(weight * 100)), 0xFFFF),
+                           min(dur, 0xFFFF), x0 & 0xFFFF, x1 & 0xFFFF, _rt & 0xFFFF, x3 & 0xFFFF,
+                           *[i16(v) for v in st], x4 & 0xFFFFFFFF)
+        body += (nb + hb).ljust(TEXT_BYTES, b"\0") + icon_of[ic]
+        assert len(body) == CARD_BYTES and not CARD_BYTES % 64
+        cards += body
+    cards = chunkfile.pack(b"CARD", [(b"CHDR", 1, struct.pack("<4I", len(order), CARD_BYTES, ICON, 0)),
+                                     (b"CARD", 1, cards, 64)])
     desc = chunkfile.pack(b"DESC", [(b"TEXT", 1, desc)])
-    return P, rows, bytes(items), bytes(itemx), bytes(desc)
+    return order, bytes(items), bytes(cards), bytes(desc), icon_of
 
 
-def icons(game, ids, preview=None):
+def icon_cell(img):
+    """ICON x ICON RGBA -> 16 RGB5A1 colours + PSMT4 pixels (low nibble left). Integer k-means over colour x alpha and
+    alpha, so every platform gives the same bytes (TECH_DEBT build-7)."""
+    import numpy as np
+    a = np.asarray(img.convert("RGBA")).reshape(-1, 4).astype(np.int64)
+    lv = np.where(a[:, 3] >= ALPHA_FULL, 255, np.where(a[:, 3] >= ALPHA_HALF, 128, 0))
+    w = np.concatenate([a[:, :3] * lv[:, None] // 255, lv[:, None]], axis=1)
+    u = np.unique(w, axis=0)
+    u = u[np.argsort(u.sum(1), kind="stable")]
+    c = u[np.arange(ICON_COLOURS) * (len(u) - 1) // (ICON_COLOURS - 1)] if len(u) > ICON_COLOURS else u
+    near = lambda: ((w[:, None] - c[None]) ** 2).sum(2).argmin(1)
+    if len(u) > ICON_COLOURS:
+        for _ in range(12):
+            l = near()
+            c = np.array([(w[l == j].sum(0) + (l == j).sum() // 2) // (l == j).sum() if (l == j).any() else c[j]
+                          for j in range(ICON_COLOURS)])
+    l = near()
+    clut = []
+    for r, g, b, al in c.tolist():
+        if al < 64:
+            clut.append(0)
+            continue
+        full = al >= 192
+        q = [min(31, (v * 255 // al + 4) >> 3) for v in (r, g, b)]
+        if not full and not any(q):
+            q = [1, 1, 1]  # (colour 0 with the bit clear is transparent)
+        clut.append(q[0] | q[1] << 5 | q[2] << 10 | (0x8000 if full else 0))
+    clut += [0] * (ICON_COLOURS - len(clut))
+    return struct.pack(f"<{ICON_COLOURS}H", *clut) + (l[0::2] | l[1::2] << 4).astype(np.uint8).tobytes()
+
+
+def icon_reader(game):
+    """icon id -> its cell (icon_cell); an id without a picture gives an empty one"""
     from PIL import Image
     import export_menu as em
-    drb_bytes = souls.read(os.path.join(game, "menu", "menu.drb.dcx"))
-    cells = em.icon_cells(drb_bytes)
+    cells = em.icon_cells(souls.read(os.path.join(game, "menu", "menu.drb.dcx")))
     sheets = {}
-    ids = sorted(i for i in set(ids) if 0 <= i < 0xFFFF)
-    out, kept = [], []
-    for i in ids:
+
+    def get(i):
+        if not 0 <= i < 0xFFFF:
+            return bytes(2 * ICON_COLOURS + ICON * ICON // 2)
         try:
             img = em.icon_image(game, sheets, cells, i)
         except (KeyError, IndexError):
-            continue
-        img = resample.resize(img, (ICON, ICON), Image.LANCZOS) if img.size != (ICON, ICON) else img
-        clut, pix = em.quantize(img)
-        out.append(clut + pix)
-        kept.append((i, img))
-    n = len(kept)
-    cell = 1024 + ICON * ICON
-    blob = chunkfile.pack(b"ICON", [(b"IHDR", 1, struct.pack("<4I", n, cell, ICON, 0)),
-                                    (b"IDS ", 1, struct.pack(f"<{n}H", *[i for i, _ in kept])),
-                                    (b"CELL", 1, b"".join(out), 64)])
-    if preview and kept:
-        cols = 16
-        sheet = Image.new("RGBA", (cols * ICON, ((n + cols - 1) // cols) * ICON), (40, 40, 40, 255))
-        for k, (_, img) in enumerate(kept):
-            sheet.alpha_composite(img, ((k % cols) * ICON, (k // cols) * ICON))
-        sheet.save(preview)
-    return blob, n
+            return bytes(2 * ICON_COLOURS + ICON * ICON // 2)
+        return icon_cell(resample.resize(img, (ICON, ICON), Image.LANCZOS) if img.size != (ICON, ICON) else img)
+    return get
+
+
+def preview(path, cells):
+    from PIL import Image
+    cols = 32
+    sheet = Image.new("RGBA", (cols * ICON, ((len(cells) + cols - 1) // cols) * ICON), (40, 40, 40, 255))
+    for k, cell in enumerate(cells):
+        clut = struct.unpack_from(f"<{ICON_COLOURS}H", cell)
+        rgba = [((c & 31) << 3, (c >> 5 & 31) << 3, (c >> 10 & 31) << 3, 255 if c >> 15 else 128 if c else 0) for c in clut]
+        img = Image.new("RGBA", (ICON, ICON))
+        img.putdata([rgba[v] for b in cell[2 * ICON_COLOURS:] for v in (b & 15, b >> 4)])
+        sheet.alpha_composite(img, ((k % cols) * ICON, (k // cols) * ICON))
+    sheet.save(path)
 
 
 def main():
     game, out = sys.argv[1], sys.argv[2]
-    preview = sys.argv[sys.argv.index("--icons-preview") + 1] if "--icons-preview" in sys.argv else None
     os.makedirs(out, exist_ok=True)
-    P, rows, items, itemx, desc = build(game)
-    ic, nic = icons(game, [r[5] for r in rows], preview)
-    for name, data in (("items.bin", items), ("itemx.bin", itemx), ("desc.bin", desc), ("icons.bin", ic)):
+    order, items, cards, desc, icon_of = build(game)
+    if "--icons-preview" in sys.argv:
+        preview(sys.argv[sys.argv.index("--icons-preview") + 1], [icon_of[k] for k in sorted(icon_of)])
+    for name, data in (("items.bin", items), ("cards.bin", cards), ("desc.bin", desc)):
         with open(os.path.join(out, name), "wb") as f:
             f.write(data)
-    print(f"items: {len(rows)} rows, items.bin {len(items)} B (resident), itemx.bin {len(itemx)} B, desc.bin "
-          f"{len(desc)} B, icons.bin {nic} icons {len(ic)} B")
+    print(f"items: {len(order)} items, {len(icon_of)} icons, items.bin {len(items)} B (resident), cards.bin "
+          f"{len(cards)} B ({CARD_BYTES} each), desc.bin {len(desc)} B")
 
 
 if __name__ == "__main__":

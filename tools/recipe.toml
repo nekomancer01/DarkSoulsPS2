@@ -132,8 +132,9 @@ WORLD_BUDGET_ARGS = "--strict"
 # Plain values (the Makefile gets NAME = value)
 [vars]
 DEFAULT_MAP = "m10_02_00_00"
-# Menu screens (src/drb.c): DSR's menu.drb dialog trees (tools/export_screens.py SCREENS)
-SCREEN_NAMES = "R00 I02 I01 R02 I06 F25"
+# Menu screens (src/drb.c): DSR's menu.drb dialog trees (tools/export_screens.py SCREENS), and the art they share; in
+# the order the menu reads them
+SCREEN_NAMES = "R00 art I01 I02 R02 I06 F25"
 
 # Map export tuning (tools/export_map.py): BUDGET (triangles after quadric simplification, foliage not counted),
 # SPAWN_K (detail falloff with distance from the spawn), GRASS_KEEP (1 foliage tuft in N kept, ivy 1 in N / 2),
@@ -312,19 +313,19 @@ args = ["{GAME}", "{G}/menu.bin"]
 out = ["{G}/menu.bin"]
 tools = ["chunkfile.py", "export_menu.py", "resample.py", "octree.py", "souls.py"]
 
-# Item database (src/items.c): stack sizes / kinds (resident), names, stats, descriptions and icons (read while a menu
-# is open; desc.bin and icons.bin stored raw for reads in place)
+# Item database (src/items.c): stack sizes / kinds / list order (resident), a card per item with its stats, name, help
+# line and icon, and the descriptions (cards.bin and desc.bin stored raw for reads in place)
 [[step]]
 name = "items"
 scope = "shared"
 tool = "export_items.py"
 queue = 12
 args = ["{GAME}", "{G}/items"]
-out = ["{G}/items/items.bin", "{G}/items/itemx.bin", "{G}/items/desc.bin", "{G}/items/icons.bin"]
+out = ["{G}/items/items.bin", "{G}/items/cards.bin", "{G}/items/desc.bin"]
 tools = ["chunkfile.py", "export_items.py", "resample.py", "souls.py"]
 make = { target = "{G}/items/.stamp", outs = "stamp", post = ["@touch $@"] }
 
-# Menu screens (src/drb.c): DSR's menu.drb dialog trees at their own layout with their sprite atlases
+# Menu screens (src/drb.c): DSR's menu.drb dialog trees at their own layout and their art
 [[step]]
 name = "menu screens"
 scope = "shared"
@@ -336,7 +337,7 @@ tools = ["chunkfile.py", "export_screens.py", "export_menu.py", "export_items.py
 make = { target = "{G}/screens/.stamp", outs = "stamp", post = ["@touch $@"] }
 
 # Loading screen (src/loading.c): menu.drb E00_00, the nowloading.tpf bonfire cells, DSFont24, the exe's hint table with
-# the items' names and long descriptions (the icons are icons.bin's)
+# the items' names and long descriptions (the icons are cards.bin's)
 [[step]]
 name = "loading screen"
 scope = "shared"
@@ -409,8 +410,8 @@ tool = "pack.py"
 goal = true
 args = ["{D}/menu.pak"]
 out = ["{D}/menu.pak"]
-entries = ["menu.bin={G}/menu.bin", "items.bin={G}/items/items.bin", "itemx.bin={G}/items/itemx.bin",
-           "desc.bin=raw:{G}/items/desc.bin", "icons.bin=raw:{G}/items/icons.bin",
+entries = ["menu.bin={G}/menu.bin", "items.bin={G}/items/items.bin",
+           "cards.bin=raw:{G}/items/cards.bin", "desc.bin=raw:{G}/items/desc.bin",
            { foreach = "SCREEN_NAMES", as = "n", do = "scr_{n}.bin={G}/screens/scr_{n}.bin" },
            "loading.bin={G}/loading.bin", "shine.bin={G}/shine.bin", "help.bin={G}/help.bin"]
 tools = ["pack.py", "native/lz4pack.c"]

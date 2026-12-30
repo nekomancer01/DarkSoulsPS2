@@ -35,7 +35,7 @@ volatile TestMailbox test_mb __attribute__((aligned(64))) = {.magic = 0x4D545354
 int test_god;
 
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_BEHIND, C_FRONT, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
-       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE, C_AI,
+       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_PADHOLD, C_LOADSCR, C_PARK, C_PICKUP, C_SND, C_TAPE, C_AI,
        C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY };
 
 /* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
@@ -80,6 +80,7 @@ static char *dupstr(const char *s, int n)
 }
 
 static unsigned short pad_pending;  /* "pad" presses for main.c's next frame */
+static unsigned short pad_down;     /* "padhold" */
 
 /* "pad" button names -> libpad bits */
 static int pad_mask(const char *s, int line)
@@ -131,6 +132,7 @@ static int parse(Prog *p, char *text)
         {"chry", C_CHRY, 4},  /* chry X Z MIN MAX: the living enemy nearest (X, MIN, Z), within 0.5 m across, stands in [MIN, MAX] */
         {"chract", C_CHRACT, 4},  /* chract X Y Z ANIM: the living enemy there starts action ANIM (a DSR take's attack) */
         {"loadscreen", C_LOADSCR, 1},  /* the loading screen held open for n s (src/loading.c), for screenshots */
+        {"padhold", C_PADHOLD, 0},
         {"pad", C_PAD, 0},  /* one press of the named buttons (menus, bonfire): test_pad() */  /* player HP below 0, as EMEVD's kill of the player (event.c OP_KILL): ESD death, respawn */
         /* game state (save.c save_test_cmd): event flags, souls, items, stats, equipment, checks, save / load */
         {"flag", C_GAME, 0}, {"flags", C_GAME, 0}, {"souls", C_GAME, 0}, {"humanity", C_GAME, 0}, {"item", C_GAME, 0}, {"check", C_GAME, 0},
@@ -213,7 +215,7 @@ static int parse(Prog *p, char *text)
                         c->text = dupstr(rest, len);
                     else if (c->op == C_GAME)  /* the whole line: 8-digit flag ids do not fit a float */
                         c->text = dupstr(s + used - strlen(word), rest + len - (s + used - strlen(word)));
-                    else if (c->op == C_PAD)
+                    else if (c->op == C_PAD || c->op == C_PADHOLD)
                         c->a[0] = pad_mask(rest, line);
                     else if (c->op == C_APPROACH && !strncmp(rest, "obj", 3)) {
                         c->text = "obj";
@@ -634,6 +636,10 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             break;
         }
         case C_PAD: pad_pending |= (unsigned short)c->a[0]; break;
+        case C_PADHOLD:
+            pad_pending |= (unsigned short)c->a[0] & ~pad_down;
+            pad_down = (unsigned short)c->a[0];
+            break;
         case C_LOOP: p->pc = -1; break;
         case C_PARK:  /* warm start: test_input loads the host's next script (mailbox next / next_seq) */
             if (test_mb.state != 4) {
@@ -714,6 +720,8 @@ unsigned short test_pad(void)
     pad_pending = 0;
     return m;
 }
+
+unsigned short test_pad_held(void) { return pad_down; }
 
 /* Warm start (tools/warmstate.py): the host saved a state while this ELF was parked, loads it later and names the
  * test's own script in the mailbox (next, relative to host: like argv's test=); it replaces the parked script. Boot

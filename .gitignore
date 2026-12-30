@@ -75,6 +75,7 @@ gmon.out
 /notes/*
 !/notes/CAMERA.md
 !/notes/EXE_FINDINGS.md
+!/notes/MENUS.md
 !/notes/MOVEMENT.md
 !/notes/PLAYTHROUGH.md
 !/notes/PORTING.md

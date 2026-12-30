@@ -785,10 +785,16 @@ int tc_mip(int tex, const GSTEXTURE *t, float st_k, u64 *miptbp1, int *k)
 u32 tc_pin(int bytes)
 {
     int n = ((bytes + 255) / 256 + 31) & ~31;  /* whole 8 KB pages */
-    if (!pool_blk || n <= 0 || n > pool_blk / 2 || in_frame)
+    if (pin_blk && !in_frame)
+        return n > 0 && n <= pin_blk ? pool_vram + (pool_blk - pin_blk) * 256 : 0;
+    return tc_pin_more(bytes);
+}
+
+u32 tc_pin_more(int bytes)
+{
+    int n = ((bytes + 255) / 256 + 31) & ~31;
+    if (!pool_blk || n <= pin_blk || n > pool_blk / 2 || in_frame)
         return 0;
-    if (pin_blk)
-        return n <= pin_blk ? pool_vram + (pool_blk - pin_blk) * 256 : 0;
     int off = (pool_blk - n) & ~31;
     int nall = tex_end();
     /* update phase: the last frame's chain finished (main.c vu1_wait), so its textures there can go; they upload

@@ -381,6 +381,7 @@ static void run_script(unsigned max_frames, int states)
             lab_unsupported("pad start", "the Start menu (UI)");
         else if (!ui && pressed)
             LAB_COUNT("pad (no menu open: no effect)");
+        items_step();
         test_input(&in, &pl, &yaw, &pitch, dt, 0);
         cam_input(&pl, &in, &yaw, &pitch, dt);
         {   /* LAB_CAM=1: the camera's yaw / pitch each frame (comparing the port's own camera with a recording's) */

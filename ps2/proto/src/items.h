@@ -1,5 +1,6 @@
-/* DSR's item database (tools/export_items.py, menu.pak): the inventory's stack sizes and kinds at all times
- * (items.bin, ~3 KB), names / stats / icons / descriptions while a menu is open (itemx.bin, desc.bin, icons.bin).
+/* DSR's item database (tools/export_items.py, menu.pak): the inventory's stack sizes, kinds and list order at all times
+ * (items.bin, 33 KB), and a card per item on the disc (cards.bin: stats, name, help line, icon), of which the few dozen
+ * worn, shown or about to be shown are kept in memory.
  * Item ids as progress.h: category nibble | param row; a weapon's last two digits are its reinforcement level. */
 #ifndef ITEMS_H
 #define ITEMS_H
@@ -17,7 +18,7 @@ enum { GOODS_NORMAL = 0, GOODS_KEY = 1, GOODS_MATERIAL = 2, GOODS_HUMANITY = 4, 
 #define IF_DEPOSIT 4  /* isDeposit: fits the Bottomless Box */
 #define IF_ONLY_ONE 8 /* isOnlyOne */
 #define IF_EQUIP 16   /* isEquip: goes in a quick item slot */
-/* itemx.bin weapon slot bits (row x1) */
+/* weapon slot bits (item_slots, row x1) */
 #define WS_RIGHT 1
 #define WS_LEFT 2
 #define WS_BOTH 4
@@ -27,16 +28,25 @@ enum { GOODS_NORMAL = 0, GOODS_KEY = 1, GOODS_MATERIAL = 2, GOODS_HUMANITY = 4, 
 #define ITEM_LEVEL(id) (ITEM_CAT(id) == ITEM_WEAPON ? (int)((id) % 100) : 0)
 #define ITEM_BASE(id) (ITEM_CAT(id) == ITEM_WEAPON ? (id) - (id) % 100 : (id))
 
-/* itemx.bin row (72 B, export_items.py version 2; weapon x2 reinforceTypeId, x3 correctType) */
+/* cards.bin: an item's row (export_items.py; weapon x2 reinforceTypeId, x3 correctType) */
 typedef struct {
-    u32 id, sort, name, text;
+    u32 id, sort, text;
+    u16 help_at, pad;  /* the help line's place in the card's text */
     u16 help_len, desc_len, icon;
     u8 tab, sub;
     u16 weight, dur, x0, x1, x2, x3;
     s16 st[16];
     u32 x4;   /* weapon: saWeaponDamage | attack type bits << 16 (WT_*) | guardLevel << 24 | isLuckCorrect << 28 */
 } ItemRow;
-/* itemx.bin weapon attack type bits (x4 >> 16): isNormal / Slash / Blow / ThrustAttackType */
+#define ITEM_ICON 32  /* icon size */
+typedef struct ItemCard {
+    ItemRow r;
+    char text[88];                          /* name, NUL, help line, NUL */
+    u16 clut[16];                           /* RGB5A1; draw with g2d_prim_icon (its three alpha levels) */
+    u8 pix[ITEM_ICON * ITEM_ICON / 2];      /* PSMT4 */
+} ItemCard;
+#define ITEM_CELLS 64  /* cards in memory: 44 KB */
+/* weapon attack type bits (x4 >> 16): isNormal / Slash / Blow / ThrustAttackType */
 #define WT_NORMAL 1
 #define WT_SLASH 2
 #define WT_BLOW 4
@@ -85,27 +95,24 @@ int item_goods_type(u32 id);       /* goodsType of a goods id, -1 other */
 int item_goods_flags(u32 id);      /* IF_* of a goods id, 0 other */
 int item_tab(u32 id);              /* TAB_* from the id alone (goodsType / ammo row / category) */
 
-/* While a menu is open: names, stats, icons. alloc gives the buffer (src/drb.c ui_alloc: the near-cell arena).
- * 1 once loaded (call each frame until then: the read runs in the background), -1 failed. */
-int items_detail_step(void *(*alloc)(unsigned), void (*release)(void *, unsigned));
-void items_detail_free(void);
-int items_detail_ready(void);     /* itemx.bin loaded (item_row answers) */
-const ItemRow *item_row(u32 id);   /* NULL while not loaded or unknown */
+int item_order(u32 id);            /* place in the menus' lists: tab, then DSR's sortId, then id */
+int item_slots(u32 id);            /* a weapon's WS_* bits, an armour piece's slot 0-3 (head .. legs); -1 unknown */
 const ItemReinforce *item_reinforce(int type, int level);
-/* "Dagger+3"; "" unknown */
+
+/* Once a frame, before the menus: cards that arrived, reads for the ones asked for since */
+void items_step(void);
+/* The item's card, or NULL while it is not in memory: it is then read for the next frames, so ask again each frame */
+const ItemRow *item_row(u32 id);
+/* Ask for a card that will be shown soon (after everything shown now); call each frame while that holds */
+int item_want(u32 id);  /* 1: here already */
+int items_equipped(void);          /* every worn item's card is here (they stay) */
+int items_wait(u32 id);            /* boot and loading screens: wait for one card (0: the worn ones'); 1 when here */
+/* "Dagger+3"; "" while the card is not here */
 const char *item_name(u32 id, char *buf, int n);
-/* Help line and long description into buf (64-byte aligned): help, NUL, description, NUL, read from desc.bin in the
- * background (~0.5 KB). request: 1 started, 0 the read slot is busy (try next frame), -1 no text / too long. done: 1
- * finished (*desc = the description's offset in buf, the help line starts at 0), 0 pending, -1 failed. */
-int item_text_request(u32 id, char *buf, int n);
-int item_text_done(int *desc);
-/* Icons (icons.bin, stored raw): index of icon id, -1 none; read cell k (CLUT 1 KB + pixels) into dst (64-byte
- * aligned, item_icon_bytes()) in the background: 1 started, 0 busy (try next frame) */
-int item_icon_index(int icon);
-int item_icon_of(u32 id);          /* the item's icon id (resident, any time: the HUD slots), -1 unknown */
-int item_icon_bytes(void);
-int item_icon_size(void);
-int item_icon_read(int k, void *dst);
-int item_icon_done(void);          /* 1 when the read finished (dst valid), 0 pending, -1 failed */
+const char *item_help(u32 id);     /* the one-line help */
+/* Icons as textures: the cell 0..ITEM_CELLS-1 that holds id's card (-1 not here yet), a cell's card and a number that
+ * changes when it takes another one (src/drb.c, hud.c upload what changed) */
+int item_cell(u32 id);
+const ItemCard *item_cell_card(int cell, unsigned *gen);
 
 #endif

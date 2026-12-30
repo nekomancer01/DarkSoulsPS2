@@ -43,7 +43,7 @@ typedef struct {
 typedef struct { u16 u, v, w, h; u8 clut, pad; u16 pad2; } LdSprite;
 typedef struct { s16 x0, y0, x1, y1; u8 kind, align; s16 spr; u8 r, g, b, a; } LdNode;
 typedef struct { u16 u, v, w, h; s16 pre, adv; } LdGlyph;
-typedef struct { u32 id; u16 icon, pad; u32 name, caption; } LdHint;
+typedef struct { u32 id; u16 icon, pad; u32 name, caption; } LdHint;  /* (icon: not read, the id's card has it) */
 enum { K_SPRITE, K_RECT, K_NAME, K_CAPTION, K_ICON, K_ANIM };
 
 LoadingStats loading_stats;
@@ -70,8 +70,7 @@ static unsigned t0, last;  /* EE ticks: open, last frame drawn */
 static float a;            /* the dialog's alpha state (+0x210) */
 static int st;             /* 1 fading in, 2 shown, 3 fading out */
 static float hint_t;
-static int hint, hint_next = -1, icon_ok, icon_reading, saved_hint = 1000;
-static unsigned char icon_buf[4096] __attribute__((aligned(64)));
+static int hint, hint_next = -1, icon_ok, saved_hint = 1000;
 static float post_t = -1;
 
 
@@ -250,50 +249,24 @@ static int read_file(void)
     return ok && keep;
 }
 
-/* The hint's icon (icons.bin cell: CLUT 1 KB + square pixels) into VRAM; 1 started or done */
-static int icon_request(int k, int wait)
+/* The hint's icon, from its item's card (items.h), into VRAM; 0 while the card is not here */
+static int icon_up(int k)
 {
-    int ix = item_icon_index(hints[k].icon);
-    if (ix < 0 || item_icon_bytes() > (int)sizeof icon_buf)
-        return -1;
-    if (!item_icon_read(ix, icon_buf))
+    unsigned gen;
+    const ItemCard *c = item_cell_card(item_cell(hints[k].id), &gen);
+    if (!c)
         return 0;
-    icon_reading = 1;
-    if (wait)
-        pack_async_wait();
-    return 1;
-}
-
-static void icon_collect(void)
-{
-    if (!icon_reading)
-        return;
-    int r = item_icon_done();
-    if (!r)
-        return;
-    icon_reading = 0;
-    if (hint_next >= 0)
-        hint = hint_next, hint_next = -1, loading_stats.hint = hint;
-    icon_ok = r > 0;
-    if (!icon_ok)
-        return;
-    int px = item_icon_size();
     memset(&icon_t, 0, sizeof icon_t);
-    icon_t.Width = px, icon_t.Height = px;
-    icon_t.PSM = GS_PSM_T8, icon_t.ClutPSM = GS_PSM_CT32, icon_t.ClutStorageMode = GS_CLUT_STORAGE_CSM1;
+    icon_t.Width = icon_t.Height = ITEM_ICON;
+    icon_t.PSM = GS_PSM_T4, icon_t.ClutPSM = GS_PSM_CT16, icon_t.ClutStorageMode = GS_CLUT_STORAGE_CSM1;
     icon_t.Filter = GS_FILTER_LINEAR, icon_t.TBW = 2;
     icon_t.Vram = icon_vram(), icon_t.VramClut = clut_vram(2);
-    tex_send(icon_buf, 16, 16, icon_t.VramClut, GS_PSM_CT32, 1);
-    tex_send(icon_buf + 1024, px, px, icon_t.Vram, GS_PSM_T8, 2);
+    drb_icon_send(c, icon_t.Vram, 2, 0, 0, icon_t.VramClut);
+    return 1;
 }
 
 static void release(void)
 {
-    if (icon_reading) {  /* a read into icon_buf is in flight: let it land */
-        pack_async_wait();
-        item_icon_done();
-        icon_reading = 0;
-    }
     if (keep)
         ui_free(keep, keep_bytes), keep = 0;
     H = 0;
@@ -325,8 +298,7 @@ static void open_screen(void)
     unsigned r = (unsigned)rand();
     hint = (int)((saved_hint < H->nhints ? saved_hint : 0) + r % H->nhints) % H->nhints;
     loading_stats.hint = hint;
-    if (icon_request(hint, 1) > 0)
-        icon_collect();
+    icon_ok = items_wait(hints[hint].id) && icon_up(hint);
     printf("loading: open, hint %d (item %u), %u KB VRAM at %u KB%s, %u KB RAM\n", hint, (unsigned)hints[hint].id,
            need >> 10, base >> 10, top ? " (top)" : "", keep_bytes >> 10);
 }
@@ -418,7 +390,7 @@ static void draw(float t)
             sprite(&spr[anim[(unsigned)(t * STEP_HZ) % (H->nanim ? H->nanim : 1)]], n->x0, n->y0, n->x1, n->y1, c);
             break;
         case K_ICON:
-            if (icon_ok) {  /* icons.bin's square cell over the box's height, centred (DSR's 160 x 180 cell) */
+            if (icon_ok) {  /* the square icon over the box's height, centred (DSR's 160 x 180 cell) */
                 float h = n->y1 - n->y0, w = h * (640.0f / 1280) / (448.0f / 720), cx = (n->x0 + n->x1) / 2.0f;
                 g2d_prim_sprite_texture(gs, &icon_t, R_HX(cx - w / 2), n->y0, 0.5f, 0.5f, R_HX(cx + w / 2), n->y1,
                                           icon_t.Width - 0.5f, icon_t.Height - 0.5f, LD_Z, c);
@@ -482,19 +454,18 @@ void loading_tick(int can_read)
                     H = 0;
                     loading_stats.ram_kb = 0;
                 }
-                if (ok && icon_request(hint, 1) > 0)
-                    icon_collect();
+                if (ok)
+                    icon_ok = items_wait(hints[hint].id) && icon_up(hint);
             }
             printf("loading: moved to the map pool at %u KB\n", base >> 10);
         }
-        icon_collect();
-        if (H && (hint_t += dt) >= HINT_S && hint_next < 0 && !icon_reading) {
-            hint_t = 0;
-            int nx = (hint + 1) % H->nhints;
-            if (icon_request(nx, 0) > 0)
-                hint_next = nx;
-            else
-                hint = nx, icon_ok = 0, loading_stats.hint = hint;
+        if (H && (hint_t += dt) >= HINT_S && hint_next < 0)
+            hint_t = 0, hint_next = (hint + 1) % H->nhints;
+        if (H && hint_next >= 0) {  /* the next hint comes with its icon, or after 2 s without */
+            items_step();
+            const int up = icon_up(hint_next);
+            if (up || hint_t > 2)
+                hint = hint_next, hint_next = -1, icon_ok = up, loading_stats.hint = hint;
         }
     }
     draw(t);

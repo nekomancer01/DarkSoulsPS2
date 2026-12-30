@@ -1,9 +1,8 @@
 /* The player's derived character values from the saved stats (prog.stats, prog.humanity) and equipment (prog.equip):
  * max HP / stamina, equip load, defence per damage type, poise and the attack rating of each hand's weapon. Formulas
- * from DarkSoulsRemastered.exe (chrstat.c). Item numbers come from itemx.bin, which is only loaded while a menu is
- * open, so the values are computed into a resident snapshot: at boot (chrstat_boot loads itemx.bin for a moment) and
- * whenever a menu has it loaded (menu.c calls chrstat_recalc every frame then: a level-up or an equipment change shows
- * at once). Combat (combat.c), the player (player.c) and the Status screen (menu.c) read the snapshot. */
+ * from DarkSoulsRemastered.exe (chrstat.c). Item numbers come from the worn items' cards (items.h); the values are
+ * computed into a snapshot at boot (chrstat_boot) and while a menu is open (menu.c calls chrstat_recalc every frame
+ * then: a level-up or an equipment change shows at once). Combat (combat.c), the player (player.c) and the Status screen (menu.c) read the snapshot. */
 #ifndef CHRSTAT_H
 #define CHRSTAT_H
 
@@ -20,6 +19,7 @@ typedef struct {
     int hp_max, stamina_max;
     float equip_weight, equip_max;
     float def[EL_COUNT];        /* total defence: base from stats (graph 102) + armour */
+    float def_own[EL_COUNT];    /* the part of it without armour (the Status screen's brackets) */
     float def_typed[4];         /* physical defence against ATK_* (index 0 = untyped = def[EL_PHYS]) */
     float poise;                /* armour saDurability sum */
     float ar[2][EL_COUNT];      /* attack rating of the active weapon per hand (chr_hand_slot: EQ_WEP_*1 or *2) */
@@ -33,7 +33,7 @@ typedef struct {
      * humanity (st 11) and souls (st 9 / 10) given, consumed on use */
     unsigned item_id;
     int item_anim, item_heal, item_hum, item_souls, item_consume;
-    /* both slots of each hand and all five quick slots, so the d-pad can switch without itemx.bin (recalc) */
+    /* both slots of each hand and all five quick slots, so the d-pad can switch without a recalc */
     ChrWep wep[2][2];
     int hum_at;                   /* the humanity the isLuckCorrect weapons' ratings were computed at (chrstat_humanity) */
     float ammo_ar[4][EL_COUNT];   /* the ammo slots' (EQ_ARROW, EQ_BOLT, EQ_ARROW2, EQ_BOLT2) attack base, for the shot */
@@ -50,17 +50,17 @@ void chrstat_select(void);       /* copy the selected slots of the snapshot into
 int chrstat_switch_hand(int h);  /* toggle hand h's weapon slot; 1 if it changed */
 int chrstat_cycle_quick(void);   /* next quick slot holding an item; 1 if it changed */
 
-/* From prog + the loaded itemx rows; returns 0 (snapshot unchanged) when itemx.bin is not loaded */
+/* From prog + the worn items' cards; returns 0 (snapshot unchanged) while one is not in memory */
 int chrstat_recalc(void);
-/* Boot, after the save loaded: loads itemx.bin from menu.pak into a temporary malloc buffer, recalcs, frees it */
+/* Boot, after the save loaded: waits for the worn items' cards, recalcs */
 void chrstat_boot(void);
 /* CalcCorrectGraph row by id (combat_data graphs + the fixed rows), NULL unknown */
 const float *chrstat_graph(int id);
 /* Attack rating of a weapon item (id with its reinforcement level) for the current stats, per element; 0 if unknown
- * or itemx.bin is not loaded */
+ * or its card is not in memory */
 int chrstat_weapon_ar(unsigned id, float ar[EL_COUNT]);
 /* humanity changed since the ratings (a death, a kill, an item, kindling): the isLuckCorrect weapons' ratings follow it
- * (each frame; the full recalc needs itemx.bin, which only boot and the menus hold) */
+ * (each frame, for far less than the full recalc) */
 void chrstat_humanity(void);
 
 #endif

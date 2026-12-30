@@ -33,6 +33,7 @@ void vu1_hash_frame(int on);  /* vu1.c: the map chain content hash of this frame
 #include "objects.h"
 #include "fx.h"
 #include "hud.h"
+#include "items.h"
 #include "menu.h"
 #include "lpass.h"
 #include "prof.h"
@@ -309,15 +310,21 @@ static void phase_input(Frame *f)
         static int helm_off;
         model_helmet(!(helm_off = !helm_off));
     }
-    int ui_took;
-    MEM_LEGACY(UI) ui_took = bonfire_input(pressed) || menu_update(pressed);
-    if (ui_took) {  /* bonfire / Start menu: no movement or attacks */
-        f->in = (Input){0};
-        f->idle = 0;
+    int seated, menu = 0;
+    MEM_LEGACY(UI) {
+        items_step();
+        seated = bonfire_input(pressed);
+        if (!seated)
+            menu = menu_update(pressed, f->prev | test_pad_held(), dt);
     }
+    if (seated || menu)
+        f->idle = 0;
     f->demo = f->idle > 5 && (f->b->test_opts & TEST_DEMO) && !test_active();  /* test-only ("option demo") */
     if (test_active() || f->demo)  /* test script (pad ignored), else the idle demo when a script asked for it */
         MEM_LEGACY(TEST) test_input(&f->in, pl, &f->cam_yaw, &f->cam_pitch, dt, f->demo);
+    menu_filter_input(&f->in, seated, menu);
+    if (seated || menu)  /* its Cross is not the world's action button (Rest, Pick up ...) */
+        event_action_cancel();
     test_build_input(&f->in, pl, &f->cam_yaw, &f->cam_pitch, dt);  /* COL_TEST / ESD_TEST / CHAR_CLOSEUP / ENEMY_VIEW */
 
     cam_input(pl, &f->in, &f->cam_yaw, &f->cam_pitch, dt);  /* (src/cam_input.c: the Lab runs it too) */
