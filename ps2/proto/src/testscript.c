@@ -24,6 +24,7 @@
 #include "event.h"
 #include "menu.h"
 #include "gesture.h"
+#include "placename.h"
 #include "restmenu.h"
 #include "loading.h"
 #include "combat.h"
@@ -37,7 +38,7 @@ volatile TestMailbox test_mb __attribute__((aligned(64))) = {.magic = 0x4D545354
 int test_god;
 
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_HITEL, C_BEHIND, C_FRONT, C_LOCK, C_FX, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
-       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_PADHOLD, C_LOADSCR, C_PARK, C_PICKUP, C_MENU, C_REST, C_GESTURE, C_SND, C_TAPE, C_AI,
+       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_PADHOLD, C_LOADSCR, C_PARK, C_PICKUP, C_MENU, C_REST, C_GESTURE, C_PLACE, C_LOADED, C_SND, C_TAPE, C_AI,
        C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY };
 
 /* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
@@ -151,6 +152,8 @@ static int parse(Prog *p, char *text)
         {"menu", C_MENU, 0},
         {"rest", C_REST, 0},  /* the bonfire's (restmenu.c restmenu_test_cmd) */
         {"gesture", C_GESTURE, 0},  /* the gesture bar's (gesture.c gesture_test_cmd) */
+        {"loaded", C_LOADED, 0},  /* until no loading screen, nor the black it leaves in, is before the game */
+        {"place", C_PLACE, 0},  /* place ID: the place name on the screen, 0 none (placename.c) */
         {"snd", C_SND, 0},  /* TEST snd line: sound.c counters (events started / not found / dropped), for muted runs */
         {"tape", C_TAPE, 0},  /* tape FILE [cam]: a recorded Input per frame (frame.c record format), below */
     };
@@ -219,7 +222,7 @@ static int parse(Prog *p, char *text)
                     c->a[3] = c->op == C_SPAWN ? SPAWN_KEEP_YAW : NAN;  /* spawn without yaw keeps the facing */
                     if (c->op == C_CAM && !strcmp(rest, "off"))
                         c->op = C_CAMOFF;
-                    else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP || c->op == C_MENU || c->op == C_REST || c->op == C_GESTURE || c->op == C_TAPE
+                    else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP || c->op == C_MENU || c->op == C_REST || c->op == C_GESTURE || c->op == C_PLACE || c->op == C_TAPE
                              || c->op == C_CHRWARP || c->op == C_CHRDROP)
                         c->text = dupstr(rest, len);
                     else if (c->op == C_GAME)  /* the whole line: 8-digit flag ids do not fit a float */
@@ -628,6 +631,12 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_MENU: menu_test_cmd(c->text); break;
         case C_REST: restmenu_test_cmd(c->text); break;
         case C_GESTURE: gesture_test_cmd(c->text); break;
+        case C_PLACE: placename_test_cmd(c->text); break;
+        case C_LOADED:
+            if (++p->frames < 4 || loading_covers())  /* (a spawn's screen opens in the frames after it) */
+                return 1;
+            p->frames = 0;
+            break;
         case C_KILL: pl->hp = -1; break;
         case C_CHRWARP:
         case C_CHRDROP: {

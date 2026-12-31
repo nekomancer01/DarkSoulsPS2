@@ -107,7 +107,7 @@ wait 0.2
 pad cross
 wait 0.5
 menu at system
-pad down
+pad up  # Quit Game, the last
 wait 0.2
 pad cross
 wait 0.5

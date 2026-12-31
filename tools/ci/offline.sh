@@ -81,6 +81,10 @@ for k in player combat progress speffect; do
     else diff -u "$h" "$TMP/$k.h" | head -20; fail "$h differs (regenerate: python3 tools/gamedata.py header $k > $h)"; fi
 done
 "$PY" -I tools/gamedata_test.py || fail "tools/gamedata_test.py"
+echo "== a place's name on entering it (ps2/proto/src/placename.c) against DSR's times"
+cc -std=gnu99 -O2 -Ips2/proto/lab/stub -Ips2/proto/src '-D_Static_assert(a,b)=' ps2/proto/tests/placename_test.c \
+    -o "$TMP/placename_test" &&
+    "$TMP/placename_test" || fail "ps2/proto/tests/placename_test.c"
 echo "== effects on a character (ps2/proto/src/speffect.c) against DSR's frames"
 cc -std=gnu99 -O2 -ffp-contract=off -Ips2/proto/src '-D_Static_assert(a,b)=' ps2/proto/tests/speffect_test.c \
     ps2/proto/src/speffect.c -lm -o "$TMP/speffect_test" && "$TMP/speffect_test" ps2/proto/tests/speffect_cases.txt ||

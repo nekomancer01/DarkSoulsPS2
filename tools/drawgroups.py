@@ -19,7 +19,7 @@ dg.bin: a chunk file (tools/chunkfile.py, file id 'DGRP'; src/drawgrp.c reads it
            block's own sets only)
   PMSK v1  P x u32[4]  distinct draw-group sets of the exported pieces / objects (index 0 = all-ones: shown always)
   CMSK v1  C x u32[4]  distinct DrawGroups of the area's collision parts (with CLCM: distinct (DrawGroups, LockCamParam
-           ids, bonfire) triples, so two entries can hold the same groups)
+           ids, bonfire, place name) sets, so two entries can hold the same groups)
   CHDG v1  N x u8      piece mask per chunk, in bump.bin's global chunk order (resident chunks, then near chunks)
   TRDG v1  T x u8      collision mask per collision.bin triangle (export_collision.area_collision order)
   CHRS v1  E x {f32 x, y, z; u32 piece mask}  every enemy part of the MSB
@@ -30,6 +30,8 @@ dg.bin: a chunk file (tools/chunkfile.py, file id 'DGRP'; src/drawgrp.c reads it
            row while the player stands on it: src/drawgrp.c dg_floor_lockcam). Optional: a dg.bin without it reads -1
   CBFR v1  C x s32     per collision mask: the bonfire whose fire is out while a hostile stands on the part (MSB
            DisableBonfireEntityID, 0 none; src/drawgrp.c dg_tri_bonfire). Optional: a dg.bin without it reads 0
+  CNAM v1  C x s32     per collision mask: the place the part belongs to (place_name() below; src/drawgrp.c dg_floor_name).
+           Optional: a dg.bin without it reads 0
 (before Polaris 3.3: one 'DGM3' blob of the same sections behind a 32-byte header, padded to 4 bytes between them)
 Read back with read() below."""
 import glob, os, struct, sys
@@ -94,22 +96,33 @@ def group_collisions(game, map_id, M, reg_coll):
     return out
 
 
-def write(path, table, chunk_dg, M, coll_subs, chunk_ent=None):
+def place_name(map_id, name_id):
+    """A collision part's place (a Place_name_.fmg id: AABBn as an integer) from the MSB's MapNameID, 0 = the player keeps
+    the name of the place left. Live DSR 2026-12-30, put on 14 parts of the Burg and Firelink: -1 is the map's own name
+    (m10_01: 1010), another negative one the name -id (the Parish's -1011), and a positive one, which only the parts at a
+    place's edges have, changes nothing"""
+    return int(map_id[1:3]) * 100 + int(map_id[4:6]) * 10 if name_id == -1 else max(-name_id, 0)
+
+
+def write(path, table, chunk_dg, M, coll_subs, map_id, chunk_ent=None):
     """chunk_dg: piece mask index per chunk (global order); coll_subs: export_collision.area_collision(...)[0];
     chunk_ent: entity id per chunk (0 none), same order."""
     parts = {p["name"]: p for p in M["parts"] if p["type"] == 5}
-    cidx, cmasks, lcams, fires, tri = {}, [], [], [], []
+    cidx, cmasks, lcams, fires, names, tri = {}, [], [], [], [], []
     for s in coll_subs:
         p = parts.get(s["part"])
         g = tuple(p["draw_groups"]) if p else ALL
         lc = tuple(p["lock_cam_ids"]) if p else (-1, -1)
         bf = max(p["disable_bonfire_entity_id"], 0) if p else 0
-        if (g, lc, bf) not in cidx:
-            cidx[(g, lc, bf)] = len(cmasks)
+        nm = place_name(map_id, p["map_name_id"]) if p else 0
+        key = (g, lc, bf, nm)
+        if key not in cidx:
+            cidx[key] = len(cmasks)
             cmasks.append(g)
             lcams.append(lc)
             fires.append(bf)
-        tri += [cidx[(g, lc, bf)]] * len(s["tris"])
+            names.append(nm)
+        tri += [cidx[key]] * len(s["tris"])
     chars = [(p["pos"], table.add(p["draw_groups"])) for p in M["parts"] if p["type"] == 2]
     ents = sorted({e for e in chunk_ent or () if e})
     assert len(table.masks) < 256 and len(cmasks) < 256 and len(ents) < 256, "dg.bin indices are u8"
@@ -125,7 +138,8 @@ def write(path, table, chunk_dg, M, coll_subs, chunk_ent=None):
         (b"ENTS", 1, struct.pack(f"<{len(ents)}i", *ents)),
         (b"CHEN", 1, bytes(eidx.get(e, 0) for e in (chunk_ent or [0] * len(chunk_dg)))),
         (b"CLCM", 1, b"".join(struct.pack("<2h", *lc) for lc in lcams)),
-        (b"CBFR", 1, struct.pack(f"<{len(fires)}i", *fires))])
+        (b"CBFR", 1, struct.pack(f"<{len(fires)}i", *fires)),
+        (b"CNAM", 1, struct.pack(f"<{len(names)}i", *names))])
     return len(table.masks), len(cmasks), n, len(ents)
 
 

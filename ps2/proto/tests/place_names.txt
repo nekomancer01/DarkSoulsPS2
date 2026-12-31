@@ -1,0 +1,61 @@
+# A place's name on entering it, against DSR's times (notes/MENUS.md "Place names"): the disc, the map's floors and the HUD.
+# What going back and forth asks for: tests/placename_test.c (offline). Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/place_names.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+option save off
+
+loaded
+wait 3
+place 0  # where the game goes on it says nothing
+spawn -47.68 -33.91 -7.22 0  # where Firelink and the Burg meet: still in Firelink
+loaded
+wait 3
+place 0
+spawn -46.0 -21.8 -36.4 -1.0  # Undead Burg, its map's own name (MapNameID -1)
+loaded
+wait 0.4
+place 0
+wait 2
+place 1010
+shot burg
+wait 3.5
+place 0
+spawn 85.82 5.6 109.18 2.443  # Undead Parish, by its MapNameID (-1011)
+loaded
+wait 2
+place 1011
+shot parish
+spawn -51.8 -60.6 54.2 0  # Firelink meanwhile: the Parish's does not go on after the load
+loaded
+wait 0.4
+place 0
+wait 2
+place 1020
+shot firelink
+wait 3.5
+place 0
+spawn -53 -60.6 53 0
+wait 2.5
+place 0  # the same place
+# the end of the bridge from the Burg to the Parish: the bridge is no place of its own, so the edge can be crossed again and
+# again and the Parish is named once (DSR, live: 8 times over it on foot)
+spawn 17.2 9.6 -33 0
+loaded
+wait 3
+place 0
+spawn 21.5 9.6 -21 0
+wait 2.5
+place 1011
+spawn 17.2 9.6 -33 0
+wait 1
+place 1011
+spawn 21.5 9.6 -21 0
+wait 3
+place 0
+spawn 17.2 9.6 -33 0
+wait 2
+spawn 21.5 9.6 -21 0
+wait 2.5
+place 0
+end

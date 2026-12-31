@@ -294,7 +294,7 @@ static int fail(const char *why)
  * before the send, a page-aligned sheet or other sheet contents did not change it (PCSX2, 2026-11-03).
  * At most 32767 qw. */
 static u64 up_chain[22] __attribute__((aligned(64)));
-static void tex_send(const void *mem, int x, int y, int w, int h, u32 vram, int psm, int tbw)
+void drb_tex_send(const void *mem, int x, int y, int w, int h, u32 vram, int psm, int tbw)
 {
     int qw = (psm == GS_PSM_T4 ? w * h / 2 : psm == GS_PSM_T8 ? w * h : psm == GS_PSM_CT16 ? w * h * 2 : w * h * 4) / 16;
     u64 *p = up_chain;
@@ -331,12 +331,10 @@ static void tex_send(const void *mem, int x, int y, int w, int h, u32 vram, int 
         ;
 }
 
-void drb_tex_send(const void *mem, int w, int h, u32 vram, int psm, int tbw) { tex_send(mem, 0, 0, w, h, vram, psm, tbw); }
-
 void drb_icon_send(const ItemCard *c, u32 vram, int tbw, int x, int y, u32 clut)
 {
-    tex_send(c->pix, x, y, ITEM_ICON, ITEM_ICON, vram, GS_PSM_T4, tbw);
-    tex_send(c->clut, 0, 0, 8, 2, clut, GS_PSM_CT16, 1);
+    drb_tex_send(c->pix, x, y, ITEM_ICON, ITEM_ICON, vram, GS_PSM_T4, tbw);
+    drb_tex_send(c->clut, 0, 0, 8, 2, clut, GS_PSM_CT16, 1);
 }
 
 /* A label's box often runs under the value printed at its right (DSR's narrower font fits, the port's HUD font does
@@ -391,8 +389,8 @@ static int tex_up(int t, int k, unsigned id, u32 vram, int most, u32 clut)
     tex[t].PSM = GS_PSM_T8, tex[t].ClutPSM = GS_PSM_CT32, tex[t].ClutStorageMode = GS_CLUT_STORAGE_CSM1;
     tex[t].Filter = GS_FILTER_LINEAR;
     tex[t].Vram = vram, tex[t].VramClut = clut;
-    drb_tex_send(px, wh[0], wh[1], vram, GS_PSM_T8, tex[t].TBW);
-    drb_tex_send(cl, 16, 16, clut, GS_PSM_CT32, 1);
+    drb_tex_send(px, 0, 0, wh[0], wh[1], vram, GS_PSM_T8, tex[t].TBW);
+    drb_tex_send(cl, 0, 0, 16, 16, clut, GS_PSM_CT32, 1);
     return 1;
 }
 
