@@ -37,4 +37,24 @@ place 0
 spawn -53 -60.6 53 0
 wait 2.5
 place 0  # the same place
+# the end of the bridge from the Burg to the Parish: the bridge is no place of its own, so the edge can be crossed again and
+# again and the Parish is named once (DSR, live: 8 times over it on foot)
+spawn 17.2 9.6 -33 0
+loaded
+wait 3
+place 0
+spawn 21.5 9.6 -21 0
+wait 2.5
+place 1011
+spawn 17.2 9.6 -33 0
+wait 1
+place 1011
+spawn 21.5 9.6 -21 0
+wait 3
+place 0
+spawn 17.2 9.6 -33 0
+wait 2
+spawn 21.5 9.6 -21 0
+wait 2.5
+place 0
 end

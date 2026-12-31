@@ -424,15 +424,22 @@ a picture of its own).
   number below that names a place by its number (-1011 the Undead Parish). A number above 0, on the parts where two places
   meet, changes nothing: standing there one is still in the place one came from.
 - **When.** 0.8 s after the first step onto a part of another place. It fades in over 1.2 s, stays 2.3 s and fades out over
-  0.5 s. The next name waits until this one is gone, and then its 0.8 s. After a load the 0.8 s start when the picture is
-  fully there.
+  0.5 s. After a load the 0.8 s start when the picture is fully there.
+- **Back and forth.** Between two places lies a stretch of some 40 m whose parts have a number above 0 (the dragon's bridge
+  between the Burg and the Parish, the stairs between Firelink and the Burg), so running to and fro over one end of it
+  names the place once (8 times over the bridge's end on foot in 36 s: one name). Going all the way names it each time,
+  however lately it was named.
+- **Faster than that** (only by moving the character): every entry asks for a showing of its own, and they come one after
+  the other, each with its 0.8 s; 3 entries within a second gave 3, 40 within 12 s gave 21, so some 17 can wait. What a
+  showing says is the place one is in at that moment: the words change while it is up, the fade goes on. Out and back
+  within the 0.8 s names the place one never seemed to leave.
 - Going on with a saved game says nothing. When that is on a part where two places meet, the next place says its name,
   also the one the player had come from.
 - Coming back in the same place after a death says nothing (DERIVED: the place has not changed), in another place it does.
   A name that is up goes on while the player dies.
 
 The port reads one name at a time from the disc (`names.bin`, 251 KB for 32 names) into a corner of the HUD's texture, in
-those 0.8 s.
+those 0.8 s. When the words change while they are up, the old ones stay for the time of that read (DSR: at once).
 
 ## 11. How the port does it
 
