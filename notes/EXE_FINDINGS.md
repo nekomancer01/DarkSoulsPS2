@@ -170,6 +170,30 @@ BulletEmitter, BulletWaitState / BulletFlyState / BulletExplosionState).
 | The vertical group (+0x1A0, 2 joints: Spine cap 20 deg 0x1412C1F8C, Spine1 cap 70 deg 0x141330200, rate 0.1 each, axis -X of the model, +0x70 = 1): the total handed out greedily in order, each joint's share at +0x20 | `FUN_140440260`; setup in the ArrowTurnAnim ctor (bone names "Spine" / "Spine1"); `FUN_1404425d0` (the joint's turn multiplied into its local rotation) | decompile; live: shares -20 / -13.17 for a total of -33.17 | high |
 | TAE 232 bytes in c0000's sets: bows a44 60 60 0 0, crossbows a46 50 50 0 0, most melee attack sets 30 35 18 35 (also 30 15 18 15, 30 10 18 10, 30 20 18 20, 30 30 18 30), a00 6200-6613 and 7540-7550 20-50 | TAE dump | data | high |
 
+## SpEffects, movement sets, wear, death (2026-12-30, ek/effects)
+
+Facts behind src/speffect.c, chrstat.c, combat.c and player_loco.c. "Live" is a running DSR read or driven through its
+own functions; the effect list's rules (what replaces, restarts, waits or refuses) are in speffect.c next to the code and
+are replayed by its host test.
+
+| Value | Where | How found | Confidence |
+|---|---|---|---|
+| A physical attack of atkAttribute 0 has no typed cut rate: the Ring of Calamity (all rates x2) leaves it at 77, types 1-4 154 | AtkParam atkAttribute | live | high |
+| A counter-hit (row 31 on whoever is struck, a thrust): x1.2, with the Leo Ring on the striker x1.68; other types unchanged | SpEffectParam 31, 2260 | live, both ways | high |
+| The right hand's slot in use: ChrData2 +0x310 (0 / 1), 10-11 frames after the press; a resin goes in that frame, the same weapon in the other slot or not; the two-hand grip and the left hand leave it | ChrData2 +0x310 | live | high |
+| A gauge returns 1 every 12 frames, an enemy's too | ChrIns +0x418.. | live, frame by frame | high |
+| Each later effect of a moss clump or a Divine Blessing comes 3 frames after the one before (bullets of life 0.03 s) | Bullet 170, 190, 220 .. | live | high |
+| TAE 66 / 67: the row is on while the window lasts, on any animation; TAE 302 / 401: put on once, at the event's first frame | `FUN_140341f20`, `FUN_140343710` from the TAE dispatcher `FUN_14033fd90` | decompiled | high |
+| ESD f1101: the character cannot die (a debug flag, its own flags) | `FUN_14038b540` case 0x44D, `FUN_14032cbf0` | decompiled, live: the curse's state 63 waits for it to clear | high |
+| Movement set index = group x 5 + class. Class 0 state 115 up to 25 % load, 1 / 2 / 3 / 4 up to 25 / 50 / 100 % / over or state 102; group 1 / 2 / 3 by moveType 3 / 4 / 5. Table: MoveParam rows 16 0 5 10 15, 36 20 25 30 35, 56 40 45 50 55, 76 60 65 70 75 | [PlayerIns+0x68] -> +0x390 -> table +0x1C0, index +0x210; `FUN_1404040a0` | live at 9 loads with each group on | high |
+| Stamina recovery x0.8 in class 3, x0.7 in class 4 | PlayerIns +0x1E4 | live | high |
+| Item discovery: 1 + f(humanity) + 2 with state 66; the weight of a lot's enableLuck items | `FUN_1402e2920`, `FUN_1403f5d90` | decompiled | high |
+| Wear: inventory entry +0x14 durability, +0x18 blows; at 10 + the effects' maxDurability a point goes, the rest stays | `FUN_14074e760`, `FUN_140403ba0`; the weapon `FUN_140749b70` (not with state 156), the armour `FUN_140749c10` | decompiled; live: 1 a blow landed (light or heavy), 2 a wall struck, 0 a miss; the guarding weapon 1 a guarded hit, each worn piece 1 an open hit | high |
+| insideDurability by state: 4 both hands' weapons and the armour, 26 the right hand's weapon, 146 all of them | `FUN_140403c00` | live, every wepParamChange | high |
+| Gauges: a guarded hit fills x (100 - *GuardResist) / 100 | EquipParamWeapon +0xFB .. +0xFE | live at 0, 50, 100 | high |
+| A death: the moment is the animation's ChrActionFlag 12 (it kills, if HP is left: the curse's 6083, 3.167 s). Rows 2130 / 2131 and their ring go then; YOU DIED 2.5 s + 0.5 s out; +5.4 s souls and humanity 0, the curse row (70 + the count, 71 .. 74) on, 0.5 s to black, the load. Kept: +4.7 s | curse count: PlayerGameData +0x117; `FUN_140402760` what is kept | live, 10 deaths: plain, each ring, first and second curse, curse with each ring | high |
+| A curse death makes the player Hollow; the Ring of Sacrifice (126) neither helps nor breaks, the rare one (127) keeps all. A cure clears the count, and HP rises with the maximum (329 -> 659) | | live | high |
+
 ## Still unknown
 - Slot priority inside the anim player (ChrCtrl vt+0x38) when both ESD groups play anims; what f0 sees then (esd-9).
 - Which NpcParam row PlayerIns+0x7E0 points at (PlayerIns ctor is in the obfuscated .text). It no longer matters for

@@ -100,10 +100,10 @@ void respawn(Player *p)
         loading_hold();    /* DSR reloads the map behind its loading screen (src/loading.c); a far respawn point's
                             * blocks load under it this frame (world.c settle) */
         save_request();    /* DSR autosaves on death; the next save_tick writes the respawn spot, full HP, deaths + 1 */
-        bonfire_death(p);  /* bloodstain with the souls / humanity held */
-        bullet_clear();    /* the map reloads: no bullet flies on, no effect stays on anyone (ASSUMED: death ends the
-                            * weapon specials' effects, effectEndurance -1 included) */
-        sp_clear(0);
+        combat_player_death();
+        if (!combat_death_kept())
+            bonfire_death(p);  /* bloodstain with the souls / humanity held */
+        bullet_clear();    /* the map reloads: no bullet flies on */
         menu_loaded();     /* nor does anything lie on the ground any more */
     }
     p->deaths += died;  /* HUD: deaths so far (kill-plane respawns keep HP and do not count) */
@@ -114,7 +114,8 @@ void respawn(Player *p)
     printf("player: %s at %.1f %.1f %.1f block %d, back at %.1f %.1f %.1f; deaths %d\n",
            died ? "died" : "fell out of the world (kill plane)", at.x, at.y, at.z, world_current(), p->pos.x, p->pos.y,
            p->pos.z, (int)p->deaths);
-    p->hp = p->hp_max;
+    if (died)
+        combat_player_respawn(p);
     player_stand(p);
     if (died)
         bonfire_revive(p);  /* Estus, enemies, events as a rest */
@@ -220,6 +221,7 @@ static void constrain_px(Player *p, V3 old)
     p->vel = v3(pxp.hvel[0], pxp.hvel[1], pxp.hvel[2]);
     p->slide = v3(pxp.slide[0], pxp.slide[1], pxp.slide[2]);
     if (pxp.grounded) {
+        sp_ground(combat_player(), pxp.gmat);
         if (was_air)
             land(p, p->pos.y);  /* (the fall height, damage, f224; airborne cleared) */
         p->airborne = 0;

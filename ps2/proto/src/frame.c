@@ -28,7 +28,6 @@ void vu1_hash_frame(int on);  /* vu1.c: the map chain content hash of this frame
 #endif
 #include "collision.h"
 #include "combat.h"
-#include "status.h"
 #include "enemy.h"
 #include "objects.h"
 #include "fx.h"
@@ -359,7 +358,6 @@ static void phase_sim_a(Frame *f)
         MEM_LEGACY(PLAYER) {
             frame_sim_check(FE_PLAYER_UPDATE);
             player_update(pl, &f->in, f->cam_yaw, dt);
-            status_update(pl, dt);
             combat_player_frame(pl, player_attack_anim(pl), pl->t, dt);  /* hurtbox sync + weapon hit sweeps */
             /* fog walls / gates as the last frame's event_update left them: before the camera (it follows the feet) */
             event_push_player((float *)&pl->pos, COL_PLAYER_R, COL_PLAYER_H);  /* V3 as float[3]: &pl.pos.x trips gcc 15 -Wstringop-overflow */

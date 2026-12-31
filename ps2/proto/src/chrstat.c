@@ -31,6 +31,7 @@
 #include "combat_data.h"
 #include "items.h"
 #include "progress.h"
+#include "speffect.h"
 #include "vmath.h"
 
 /* a x1000 rate of a Reinforce row as the exe's single; products with it are near_mul (vmath.h) */
@@ -54,8 +55,8 @@ void chrstat_select(void)
         c->guard_stab[h] = w->guard_stab;
     }
     const ChrQuick *q = use_item.id ? &use_item : &c->quick[chr_quick >= 0 && chr_quick < 5 ? chr_quick : 0];
-    c->item_id = q->id, c->item_anim = q->anim, c->item_heal = q->heal;
-    c->item_hum = q->hum, c->item_souls = q->souls, c->item_consume = q->consume;
+    c->item_id = q->id, c->item_anim = q->anim, c->item_consume = q->consume;
+    memcpy(c->item_fx, q->fx, sizeof c->item_fx);
     c->item_n = use_item.id ? use_n : 1;
 }
 
@@ -67,8 +68,9 @@ static int quick_fill(ChrQuick *q, u32 id)
     if (!r || ITEM_CAT(id) != ITEM_GOODS)
         return 0;
     q->anim = r->st[GST_USE_ANIM] == 254 || r->st[GST_USE_ANIM] == 255 ? -1 : r->st[GST_USE_ANIM];
-    q->heal = r->st[GST_HEAL], q->hum = r->st[GST_HUMANITY] < 0 ? -r->st[GST_HUMANITY] : 0;
-    q->souls = (u16)r->st[GST_SOULS] | (int)(u16)r->st[GST_SOULS + 1] << 16;
+    _Static_assert(sizeof q->fx / sizeof *q->fx == ITEM_FX_N, "ChrQuick.fx");
+    for (int k = 0; k < ITEM_FX_N && item_goods_type(id) != GOODS_SPELL; k++)
+        q->fx[k] = r->st[GST_FX + k];
     q->consume = (item_goods_flags(id) & IF_CONSUME) != 0;
     return 1;
 }
@@ -203,10 +205,11 @@ static int two_handed_ar(unsigned id, unsigned ammo, float ar[EL_COUNT])
     return ok;
 }
 
-int chrstat_shown_ar(unsigned id, float ar[EL_COUNT])
+int chrstat_shown_ar(unsigned id, float ar[EL_COUNT]) { return chrstat_fired_ar(id, chrstat_ammo_of(id), ar); }
+
+int chrstat_fired_ar(unsigned id, unsigned ammo, float ar[EL_COUNT])
 {
     const ItemWeapon *w = item_weapon(id);
-    const unsigned ammo = chrstat_ammo_of(id);
     return chr_two_hand || (w && w->category == WC_BOW) ? two_handed_ar(id, ammo, ar) : chrstat_shot_ar(id, ammo, ar);
 }
 
@@ -260,6 +263,186 @@ static float slot_factor(int slot)
     return mx ? chrstat_dur_factor(mx - prog.inv[i].wear, mx) : 1;
 }
 
+/* n more durability spent (< 0: given back) by what slot holds */
+static void slot_wear(int slot, int n)
+{
+    const int i = equip_entry(slot), mx = i >= 0 ? item_dur_max(prog.inv[i].id) : 0;
+    if (mx <= 0 || !n)
+        return;
+    const int w = prog.inv[i].wear + n;
+    prog.inv[i].wear = w > mx ? mx : w < 0 ? 0 : w;
+    progress_touch();
+}
+
+/* The equipment slot of the weapon in hand h */
+static int hand_slot(int h)
+{
+    const int second = chr_hand_slot[h] & 1;
+    return h == HAND_R ? (second ? EQ_WEP_R2 : EQ_WEP_R1) : (second ? EQ_WEP_L2 : EQ_WEP_L1);
+}
+
+void chrstat_durability(int acid, int powder, int miracle)
+{
+    slot_wear(hand_slot(HAND_L), acid - miracle);
+    slot_wear(hand_slot(HAND_R), acid - miracle - powder);
+    for (int k = EQ_HELM; k <= EQ_LEG; k++)
+        slot_wear(k, acid - miracle);
+}
+
+/* FUN_14074e760: the item adds its blows up, and at 10 + the effects' maxDurability (the East Wood Grain Ring's 10) a
+ * point of durability goes. State 156 keeps weapons as they are (FUN_140358c80). Live DSR: 1 a blow, light or heavy,
+ * none for a miss or for the armour behind a guard; a wall struck counts 2 (not here: TECH_DEBT effects-8) */
+#define BLOWS_A_POINT 10
+#define ST_NO_WEAR 156
+static void blow(int slot)
+{
+    const int i = equip_entry(slot);
+    if (i < 0 || item_dur_max(prog.inv[i].id) <= 0)
+        return;
+    const int most = BLOWS_A_POINT + (int)sp_sum(combat_player(), SPF_maxDurability), had = prog.inv[i].blows + 1;
+    prog.inv[i].blows = had >= most ? had - most : had;
+    if (had >= most)
+        slot_wear(slot, 1);
+}
+
+void chrstat_hit_wear(int hand)
+{
+    if (hand < 0)
+        for (int k = EQ_HELM; k <= EQ_LEG; k++)
+            blow(k);
+    else if (!sp_state(combat_player(), ST_NO_WEAR))
+        blow(hand_slot(hand));
+}
+
+/* ---- the effects of what is worn ---- */
+
+#define WORN 16  /* two hands, four pieces' three, two rings */
+static int worn[WORN], nworn;           /* those chrstat_effects put on the player */
+static unsigned worn_wep[2], fx_seen;   /* the weapon and slot in each hand then; SpList.changes at the last totals */
+
+static int count_of(const int *v, int n, int x)
+{
+    int k = 0;
+    for (int i = 0; i < n; i++)
+        k += v[i] == x;
+    return k;
+}
+
+/* one more row, once: a second piece's same row is refused (6300, on most armour) */
+static int add_row(int out[WORN], int n, int id)
+{
+    if (id > 0 && !count_of(out, n, id))
+        out[n++] = id;
+    return n;
+}
+
+/* The rows the worn items put on their wearer (rings, armour, the weapon each hand holds, not its other slot's) */
+static int worn_rows(int out[WORN], unsigned wep[2])
+{
+    int n = 0;
+    for (int h = 0; h < 2; h++) {
+        const int second = chr_hand_slot[h] & 1;
+        wep[h] = equip_item(h == HAND_R ? (second ? EQ_WEP_R2 : EQ_WEP_R1) : (second ? EQ_WEP_L2 : EQ_WEP_L1));
+        const ItemWeapon *w = wep[h] ? item_weapon(wep[h]) : 0;
+        n = add_row(out, n, w ? w->fx : 0);
+    }
+    for (int k = EQ_HELM; k <= EQ_LEG; k++) {
+        const ItemRow *r = item_row(equip_item(k));
+        for (int i = 0; r && i < 3; i++)
+            n = add_row(out, n, r->st[AST_FX + i]);
+    }
+    for (int k = EQ_RING1; k <= EQ_RING2; k++) {
+        const ItemRow *r = item_row(equip_item(k));
+        n = add_row(out, n, r ? r->st[RST_FX] : 0);
+    }
+    return n;
+}
+
+/* The totals of c's own numbers with the rows of `rows` (worn: now, or in a menu's preview) and what else works on the
+ * player. DSR: a rate's product cut to whole points for HP and stamina (live, every ring), a defence x rates + points
+ * (FUN_140405520), a resistance's rate on the stats' part alone (live) */
+typedef struct { const int *skip, *also; int nskip, nalso; ChrStats *c; float hp, st, load, def[4], add[4], res[4], poise; } Fold;
+
+#define ST_LUCK 66
+
+static void fold_row(Fold *f, const SpRow *r)
+{
+    static const unsigned char reg[4] = {SPF_registPoizonChangeRate, SPF_registIllnessChangeRate, SPF_registBloodChangeRate,
+                                         SPF_registCurseChangeRate};
+    f->hp = sp_product(f->hp, sp_value(r, SPF_maxHpRate)), f->st = sp_product(f->st, sp_value(r, SPF_maxStaminaRate));
+    f->load *= sp_value(r, SPF_equipWeightChangeRate), f->poise += sp_value(r, SPF_changeSuperArmorPoint);
+    for (int k = 0; k < 4; k++) {
+        f->def[k] *= sp_value(r, SPF_physicsDiffenceRate + k), f->add[k] += sp_value(r, SPF_physicsDiffence + k);
+        f->res[k] *= sp_value(r, reg[k]);
+    }
+    f->c->ring_slots += (int)sp_value(r, SPF_changeMagicSlot);
+    if (r->state == ST_LUCK)
+        f->c->ring_luck = 2;
+}
+
+static void fold_live(void *user, int id, float left, float tick, int flags)
+{
+    Fold *f = user;
+    (void)left, (void)tick;
+    const SpRow *r = sp_row(id);
+    if (!r || (flags & (SP_NEW | SP_COND | SP_HELD)))
+        return;
+    if (!count_of(f->skip, f->nskip, id) || (r->cond_hp > 0 && count_of(f->also, f->nalso, id)))
+        fold_row(f, r);
+}
+
+static void totals(ChrStats *c, const int *rows, int n)
+{
+    Fold f = {.skip = worn, .nskip = nworn, .also = rows, .nalso = n, .c = c, .hp = 1, .st = 1, .load = 1,
+              .def = {1, 1, 1, 1}, .res = {1, 1, 1, 1}};
+    c->ring_slots = 0, c->ring_luck = 0;
+    for (int i = 0; i < n; i++) {
+        const SpRow *r = sp_row(rows[i]);
+        if (r && r->cond_hp <= 0)  /* (the tearstones: only while they work, fold_live) */
+            fold_row(&f, r);
+    }
+    if (combat_player())
+        sp_each(combat_player(), fold_live, &f);
+    const ChrOwn *o = &c->own;
+    c->hp_max = (int)sp_product(o->hp, f.hp), c->stamina_max = (int)sp_product(o->stamina, f.st), c->equip_max = o->load * f.load;
+    c->poise = o->poise + f.poise;
+    for (int k = 0; k < 4; k++) {
+        c->def[k] = o->def[k] * f.def[k] + f.add[k];
+        c->def_typed[k] = o->def_typed[k] * f.def[EL_PHYS] + f.add[EL_PHYS];
+        c->resist[k] = (int)(o->resist[k] * f.res[k]) + o->resist_armour[k];
+    }
+}
+
+/* Item discovery (FUN_1402e2920): the humanity held, and the ring */
+float chrstat_discovery(const ChrStats *c)
+{
+    const int h = prog.humanity;
+    return (h < 1 ? 1 : h < 5 ? 1.5f + (h - 1) * 0.075f : h < 10 ? 1.8f + (h - 5) * 0.06f : 2.1f) + c->ring_luck;
+}
+
+void chrstat_effects(CombatChr *c)
+{
+    int now[WORN];
+    unsigned wep[2];
+    if (!chr_stats.valid || !items_equipped())
+        return;
+    const int n = worn_rows(now, wep);
+    for (int h = 0; h < 2; h++)
+        /* (another slot counts, the same weapon in it or not: live. Its own effect goes too, put on again below if the
+         * new one has the same) */
+        if ((wep[h] << 1 | (chr_hand_slot[h] & 1)) != worn_wep[h])
+            sp_off_wep(c, 1 + h), worn_wep[h] = wep[h] << 1 | (chr_hand_slot[h] & 1);
+    for (int i = 0; i < nworn; i++)
+        if (!count_of(now, n, worn[i]))
+            sp_off(c, worn[i]);
+    for (int i = 0; i < n; i++)
+        if (!sp_on(c, now[i]))
+            sp_put(c, now[i], c);
+    memcpy(worn, now, sizeof worn), nworn = n;
+    if (c->fx.changes != fx_seen)
+        fx_seen = c->fx.changes, totals(&chr_stats, worn, nworn);
+}
+
 static int compute(ChrStats *out)
 {
     if (!items_equipped())
@@ -267,9 +450,10 @@ static int compute(ChrStats *out)
     ChrStats c;
     memset(&c, 0, sizeof c);
     const u8 *s = prog.stats;
-    c.hp_max = (int)combat_graph(graph_100, s[ST_VIT]);
+    ChrOwn *o = &c.own;
+    o->hp = (int)combat_graph(graph_100, s[ST_VIT]);
     int m = (int)(80.0f + 80.0f * powf(s[ST_END] / 40.0f, 1.4f) + 0.5f);
-    c.stamina_max = m < 80 ? 80 : m > 160 ? 160 : m;
+    o->stamina = m < 80 ? 80 : m > 160 ? 160 : m;
     /* equip load: everything in a weapon / ammo / armour / ring slot (as the Status screen); max 40 + END (live DSR
      * 2026-12-04: saves of 13.0 / 26.0 / 47.0 weight at END 11-13 / 6-8 switch movement set exactly at 25 / 50 / 100 %
      * of 40 + END, player_loco.c move_set) */
@@ -278,7 +462,7 @@ static int compute(ChrStats *out)
         if (r)
             c.equip_weight += r->weight / 100.0f;
     }
-    c.equip_max = 40 + s[ST_END];
+    o->load = 40 + s[ST_END];
     /* base defence from stats */
     int hum = prog.humanity < 99 ? prog.humanity : 99;
     float v[9] = {s[ST_VIT], s[ST_ATT], s[ST_END], s[ST_STR], s[ST_DEX], s[ST_INT], s[ST_FAI], hum, s[ST_RES]};
@@ -286,12 +470,11 @@ static int compute(ChrStats *out)
         float x = 0;
         for (int i = 0; i < 9; i++)
             x += v[i] * DEF_W[e][i];
-        c.def[e] = c.def_own[e] = (int)(combat_graph(graph_102, x) + 0.5f);
+        o->def[e] = c.def_own[e] = (int)(combat_graph(graph_102, x) + 0.5f);
     }
     for (int t = 0; t < 4; t++)
-        c.def_typed[t] = c.def[EL_PHYS];
+        o->def_typed[t] = o->def[EL_PHYS];
     static const int typed_of[4] = {-1, 1, 0, 2};  /* ATK_SLASH, ATK_BLOW, ATK_THRUST -> chrstat_armour's typed */
-    float armour_res[4] = {0};
     for (int k = EQ_HELM; k <= EQ_LEG; k++) {
         const ItemRow *r = item_row(equip_item(k));
         if (!r)
@@ -300,26 +483,10 @@ static int compute(ChrStats *out)
         float def[EL_COUNT], typed[3], rs[4];
         chrstat_armour(equip_item(k), r, def, typed, rs);
         for (int e = 0; e < EL_COUNT; e++)
-            c.def[e] += def[e] * f, armour_res[e] += rs[e] * f;
+            o->def[e] += def[e] * f, o->resist_armour[e] += rs[e] * f;
         for (int t = 0; t < 4; t++)
-            c.def_typed[t] += (t ? typed[typed_of[t]] : def[EL_PHYS]) * f;
-        c.poise += r->st[AST_POISE] * f;
-    }
-    /* the rings (tools/export_items.py ring_stats): rates cut to whole points, flat defences, resistance rates on the
-     * stats' part alone */
-    c.hp_own = c.hp_max;
-    int res[4] = {100, 100, 100, 100};
-    for (int k = EQ_RING1; k <= EQ_RING2; k++) {
-        const ItemRow *r = item_row(equip_item(k));
-        if (!r)
-            continue;
-        c.hp_max = c.hp_max * r->st[RST_HP] / 100, c.stamina_max = c.stamina_max * r->st[RST_STAMINA] / 100;
-        c.equip_max = c.equip_max * r->st[RST_LOAD] / 100;
-        for (int t = 0; t < 4; t++)
-            c.def_typed[t] += r->st[AST_DEF], res[t] = res[t] * r->st[AST_RES + t] / 100;
-        c.def[EL_PHYS] += r->st[AST_DEF], c.def[EL_MAG] += r->st[AST_MAG];
-        c.def[EL_FIRE] += r->st[AST_FIRE], c.def[EL_THUN] += r->st[AST_THUN];
-        c.poise += r->st[AST_POISE], c.ring_slots += r->st[RST_SLOTS];
+            o->def_typed[t] += (t ? typed[typed_of[t]] : def[EL_PHYS]) * f;
+        o->poise += r->st[AST_POISE] * f;
     }
     /* both weapon slots of each hand (the active one is picked by chrstat_select) */
     for (int h = 0; h < 2; h++)
@@ -346,20 +513,19 @@ static int compute(ChrStats *out)
                 w->guard_stab = (int)(r->stab * (rf ? rf->stab / 1000.0f : 1));
             }
         }
-    /* the ammo slots: each one's attack (its correctType 0: the attack base) for a bow / crossbow shot (player_bow.c) */
     for (int k = 0; k < 4; k++) {
         const u32 id = equip_item(EQ_ARROW + k);
-        chrstat_weapon_ar(id, c.ammo_ar[k]);
         const ItemRow *r = id ? item_row(id) : 0;
         c.ammo_poise[k] = r ? (r->x4 & 0xFFFF) : 0;
     }
     /* resistances (FUN_1402dddd0): poison graph 110 and toxic 111 at RES (PlayerGameData +0x88), bleed 112 at END
      * (+0x50), curse 113 at min(humanity, 99) (+0x84), each + the armour's resist (live DSR 2026-12-29: END 12 bleed 62,
      * + the Stone Helm's 17 = 79) */
-    c.resist[0] = (int)combat_graph(graph_110, s[ST_RES]), c.resist[1] = (int)combat_graph(graph_111, s[ST_RES]);
-    c.resist[2] = (int)combat_graph(graph_112, s[ST_END]), c.resist[3] = (int)combat_graph(graph_113, hum);
-    for (int i = 0; i < 4; i++)
-        c.resist[i] = c.resist[i] * res[i] / 100 + armour_res[i];
+    o->resist[0] = (int)combat_graph(graph_110, s[ST_RES]), o->resist[1] = (int)combat_graph(graph_111, s[ST_RES]);
+    o->resist[2] = (int)combat_graph(graph_112, s[ST_END]), o->resist[3] = (int)combat_graph(graph_113, hum);
+    int rows[WORN];
+    unsigned wep[2];
+    totals(&c, rows, worn_rows(rows, wep));
     for (int q = 0; q < 5; q++)  /* the five quick slots */
         quick_fill(&c.quick[q], equip_item(EQ_QUICK1 + q));
     c.valid = 1;

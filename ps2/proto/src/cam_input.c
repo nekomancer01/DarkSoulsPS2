@@ -313,6 +313,7 @@ V3 cam_shown(void) { return cs.cd; }
 #define AIM_BLEND 0.2f
 #define AIM_ZOOM_RATE 6.0f  /* per s: 0.1 per 60 Hz frame */
 #define AIM_ZOOM_MIN 0.3f
+#define ST_HAWK 168  /* the Hawk Ring: all the way in, to 0 (FUN_140231620) */
 #define AIM_RATE (40 * DEG)
 #define AIM_DOWN (35 * DEG)
 #define AIM_UP (-40 * DEG)
@@ -365,7 +366,7 @@ static void aim_step(const Player *pl, float dt)
     /* the zoom (+0x13C): 0.1 per 60 Hz frame while the d-pad's up (in) / down (out) is held, within [0.3 (+0x140), 1]
      * (live DSR, the Longbow: up held takes 1 -> 0.3 in 7 frames, down back; the field of view 10 + 15 x zoom deg) */
     const float z0 = aim.zoom;
-    aim.zoom = clampf(aim.zoom + AIM_ZOOM_RATE * cs.zoom_in * dt, AIM_ZOOM_MIN, 1);
+    aim.zoom = clampf(aim.zoom + AIM_ZOOM_RATE * cs.zoom_in * dt, sp_state(combat_player(), ST_HAWK) ? 0 : AIM_ZOOM_MIN, 1);
     if (aim.zoom != z0 && test_active())
         printf("camera: aim zoom %.2f (fov %.1f deg)\n", aim.zoom, 10 + 15 * aim.zoom);
 }

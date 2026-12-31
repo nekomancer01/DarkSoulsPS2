@@ -12,7 +12,7 @@
 #include "player.h"
 #include "pickup.h"
 
-#define EV_VERSION 5    /* events.bin: export_emevd.py VERSION */
+#define EV_VERSION 6    /* events.bin: export_emevd.py VERSION */
 #define EV_SETS 6       /* set 0 = common.emevd, 1.. = loaded maps (one per world block) */
 #define EV_MAX_INST 768 /* event instances alive at once, all sets (common + 2 maps start ~610 at most) */
 

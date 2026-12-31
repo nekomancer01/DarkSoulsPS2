@@ -175,9 +175,12 @@ graphs, guard, poise and super armour, hit reactions and knockback, throws (`Thr
 **Character stats** (`chrstat.c`, `chrstat.h`). Max HP and stamina, equip load, defence per damage type, poise and the
 attack rating of each hand, from the saved stats and equipment with the exe's formulas, kept as a resident snapshot.
 
-**Status effects** (`status.c`, `status.h`). Poison, toxic, bleed and curse: buildup meters filled by hits that carry
-a status SpEffect (`SpEffectParam` buildup fields), resistances from `chrstat.c`, the effect once a meter fills. A
-general SpEffect system (rings, buffs, every effect type) is step 5.8.
+**Effects** (`speffect.c`, `speffect.h`). DSR's SpEffects on every character: a list of `SpEffectParam` rows with their
+clocks, put on by hits, items, worn equipment, weapon buffs, the ground, animations, events and rests. Its rules are
+DSR's: which row replaces which (`spCategory`, priority), the poison / toxic / bleed / curse gauges, periodic HP and
+durability changes, conditions on HP, cures, what a death, a respawn and the save keep. Other systems ask it for a
+product, a sum or a state (`sp_mul`, `sp_sum`, `sp_state`) and never look at an item id. `tests/speffect_cases.txt` replays
+sequences recorded from DSR.
 
 **Items, flags, progress, save** (`items.c`, `flags.c`, `progress.c`, `save.c`). DSR's item database from the item
 params (names, icons and descriptions only while a menu is open). Event flags in DSR's own id layout, stored as pages
@@ -191,13 +194,13 @@ animations with their boxes pushing the player. Treasure shines, the pickup anim
 enemy drops from `ItemLotParam`. Bonfires: lighting, resting (HP, Estus and enemy reset), the rest menu, the death
 loop and bloodstains.
 
-**Game data loader** (`gamedata.c`, `gamedata.h`). Loads `player.gd`, `combat.gd` and `progress.gd` from `c0000.pak`,
+**Game data loader** (`gamedata.c`, `gamedata.h`). Loads `player.gd`, `combat.gd`, `progress.gd` and `speffect.gd` from `c0000.pak`,
 checks each layout id against the generated header and relocates its pointers. See
 [data-pipeline.md](data-pipeline.md#generated-headers-and-game-data-records).
 
 Planned (phases 5 and 6): handles instead of pointers; player and enemies as one character type in parts (model,
 animation, control, action, brain, stats, hit); one TAE runner with upper and lower body layers; full damage types,
-scaling and defences; SpEffects; bullets and magic; part-assembled NPCs with talk ESD, shops and level-up; bosses.
+scaling and defences; bullets and magic; part-assembled NPCs with talk ESD, shops and level-up; bosses.
 
 ## Front end
 

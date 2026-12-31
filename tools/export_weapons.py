@@ -282,10 +282,6 @@ def variation_entry(P, v, models=None):
              "bullets": [export_combat.bullet_value(bl, b, (models or {}).get(b)) for b in bullets] or
                         [export_combat.bullet_empty()],
              "nbullets": len(bullets)}
-    sp = P["SpEffectParam"]
-    sps = sorted({bl[b][1][f] for b in bullets for f in ("spEffectId0", "spEffectIDForShooter")} & set(sp))
-    value["sp"] = [export_combat.sp_value(sp, k) for k in sps] or [export_combat.sp_value(sp, None)]
-    value["nsp"] = len(sps)
     return chunkfile.pack("WVAR", [("VROW", 1, gamedata.blob("combat", export_combat.VARROWS, value))])
 
 

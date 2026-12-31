@@ -1,0 +1,33 @@
+# What must not outlast its reason (src/combat.c player_effects, src/speffect.c ticks_hp):
+# 1 the weakness to thrusts of an attack (row 31, a23 3000 from 0.7 s to 1.1 s) ends with the attack, also when a walk
+#   cuts it short inside that time
+# 2 a regeneration (row 570, 10 HP a second for 60 s) gives a dead player nothing: the death runs its course, once
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/effects_cut.txt <out> --iso build/proto.iso --timeout 600
+option save host fxcut
+option nodemo
+wait 3
+wipe
+# 1
+r1
+wait 0.9
+check fx 31 1
+wait 2
+check fx 31 0
+stick 0 1
+wait 0.5
+r1
+wait 2
+check fx 31 0
+stick 0 0
+wait 1
+# 2
+fx 0 570
+wait 0.5
+check fx 570 1
+ev hurt 9999
+wait 14
+check deaths 1
+check hp 594 594
+check fx 570 0
+end

@@ -110,7 +110,7 @@ int enemy_ai_all_off;
 static const float enemy_gov_pose_m[4] = {ANIM_LOD_DIST, 10.0f, 6.0f, 3.0f};
 #define TEAM_NEUTRAL 2      /* NpcParam teamType of the bonfire dummy, NPCs and Frampt */
 
-/* chr.bin v18 (tools/export_chr.py) */
+/* chr.bin v20 (tools/export_chr.py) */
 typedef struct {
     char magic[4];
     unsigned version, anims, windows, variants, anim_off, win_off, root_off, var_off, hide_bits;
@@ -141,8 +141,8 @@ typedef struct {
     int skip_arrival_visible_check;
     float weight;             /* NpcParam weight (kg; no use: characters do not push each other, px_chars) */
     float lock_dist;          /* NpcParam lockDist (m): the lock-on's extra radius (combat.c) */
-    unsigned short atk_rate[4];  /* x1000: its resident SpEffects' attack power rates (physics, magic, fire, thunder;
-                                  * the area tier 7002: 1125). hp / def_* have those rows' rates in already */
+    int fx[8];                /* NpcParam spEffectID0-7: the effects it is born with (the area tier 7002, 91111 ...) */
+    short resist[4];          /* poison, toxic, bleed, curse */
     float part_rate[10];      /* by damage part id (RagBody.part): 0 = 1, 1-6 partsDamageRate1-6, 7 weakPartsDamageRate,
                                * 8 / 9 partsDamageRate7 / 8 */
     int parts_type;           /* NpcParam partsDamageType: 0 = a hit in an attack's core is x1.125, the rates unused */
@@ -156,7 +156,7 @@ typedef struct {
                                * at most maxUndurationAng, this many degrees (30 for every such row); 0: no lean */
     unsigned char pad_v[3];
 } ChrVar;
-_Static_assert(sizeof(ChrVar) == 348, "export_chr.py chr.bin variant record");
+_Static_assert(sizeof(ChrVar) == 380, "export_chr.py chr.bin variant record");
 typedef struct { int id; float length; unsigned first_win, nwin, first_root, nroot; int first_y; } ChrAnim;
 _Static_assert(sizeof(ChrAnim) == 28, "export_chr.py chr.bin anim record");
 typedef struct {
@@ -167,13 +167,14 @@ typedef struct {
     float el[3];              /* atkMag / atkFire / atkThun x their corrections */
     float stam;               /* AtkParam atkStam x atkStamCorrection: stamina a guard pays */
     int no_guard;             /* AtkParam disableGuard */
-    int st_type, st_build;    /* status (1 poison, 2 toxic, 3 bleed, 4 curse) and its buildup per hit */
-    float st_hp, st_tick, st_time, st_rate;  /* its effect: hp per tick, tick s, duration s, hp % of max at once */
+    int fx[5], category;      /* AtkParam spEffectId0-4: what a hit puts on; BehaviorParam category (SPC_*) */
     float knock, hit_stop;    /* AtkParam knockbackDist, hitStopTime */
 } ChrWin;
 _Static_assert(sizeof(ChrWin) == 116, "export_chr.py chr.bin window record");
 #define W_ATTACK -1
 #define W_TURN_SPEED -2  /* TAE 224: the turn speed (deg/s, in phys) while it lasts (export_chr.py) */
+#define W_EFFECT -3      /* the SpEffect in atk_param is on the character while it lasts */
+#define W_EFFECT_ONCE -4 /* ... is put on it as the window begins */
 #define F_PARRY 5
 #define PARRIED_TIME 2.0f  /* s a parried enemy stays open to a riposte (ASSUMED, TECH_DEBT combat-11) */
 #define F_NO_TURN 7
@@ -246,6 +247,8 @@ typedef struct {
     /* action anim (attacks, steps, damage, death) started by the ESD; -1 = none (locomotion / idle) */
     int act, act_slot, act_layer, act_info;
     float act_t, act_prev_t;
+    float fx_t;          /* the action's time anim_effects saw last, ... */
+    unsigned fx_serial;  /* ... and its act_serial */
     int act_loop;
     unsigned act_serial;
     unsigned test_act;  /* test scripts (chract): act_serial + 1 of the action a script started (it faces the player) */
@@ -738,7 +741,7 @@ static int chr_same(const ChrType *t, const void *cb, unsigned size)
 static int type_head(ChrType *t, void *cb, unsigned csize, unsigned hash)
 {
     const ChrHdr *h = cb;
-    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 18 || h->bones > MDL_MAX_BONES ||
+    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 20 || h->bones > MDL_MAX_BONES ||
         !h->variants || h->var_off + h->variants * sizeof(ChrVar) > csize || h->lock_n > COMBAT_LOCK_PTS ||
         h->lock_off + h->lock_n * sizeof(ChrLock) > csize) {
         printf("enemy: %.8s: bad chr.bin\n", t->name);
@@ -851,6 +854,26 @@ static int in_window_at(const Enemy *e, int type, float ts, float step)
     return 0;
 }
 
+static float player_seen, player_heard;  /* how far its effects let it be seen, heard (sp_shown), each frame */
+
+/* The effects its animation holds on it (TAE 66, 67: a thrust in its attack hurts more, ...) or puts on once (302, 401) */
+static void anim_effects(Enemy *e)
+{
+    if (e->act < 0 || !e->act_info)
+        return;
+    const ChrAnim *a = &e->ct->anims[e->act_info - 1];
+    const float t0 = e->act_prev_t <= e->act_t ? e->act_prev_t : e->act_t;  /* (as in_window) */
+    const float from = e->fx_serial == e->act_serial && e->fx_t <= e->act_t ? e->fx_t : -1;  /* the last look at it */
+    e->fx_serial = e->act_serial, e->fx_t = e->act_t;
+    for (unsigned i = 0; i < a->nwin; i++) {
+        const ChrWin *w = &e->ct->wins[a->first_win + i];
+        if (w->type == W_EFFECT && w->start <= e->act_t + 1e-4f && t0 + 1e-4f < w->end)
+            sp_keep(&e->cc, w->atk_param);
+        else if (w->type == W_EFFECT_ONCE && w->start <= e->act_t + 1e-4f && w->start > from + 1e-4f)
+            sp_put(&e->cc, w->atk_param, &e->cc);
+    }
+}
+
 static float act_length(const Enemy *e)
 {
     if (e->act_info)
@@ -863,7 +886,6 @@ static int act_ended(const Enemy *e) { return e->act < 0 || (!e->act_loop && e->
 static int enemy_env(EsdCtx *c, int id, const float *a, int n, float *out)
 {
     Enemy *e = c->chr;
-    (void)n;
     float v = 0;
     switch (id) {
     case 0:    v = act_ended(e); break;                      /* action anim finished (group 1 -> state 0) */
@@ -897,7 +919,8 @@ static int enemy_env(EsdCtx *c, int id, const float *a, int n, float *out)
         v = hi > lo ? lo + rand() % (hi - lo + 1) : lo;
         break;
     }
-    default:   v = 0; break;                                 /* f247 / f264 hover, f250+ ladders, f305 SpEffects... */
+    case 305:  v = n > 0 && sp_state(&e->cc, (int)a[0]); break;  /* HasSpEffectStateInfo */
+    default:   v = 0; break;                                 /* f247 / f264 hover, f250+ ladders... */
     }
     *out = v;
     return 1;
@@ -1086,15 +1109,16 @@ static int first_part(CombatChr *c, const float pa[3], const float pb[3], const 
     return t->rag && t->model ? rag_first_hit(t->rag, t->nrag, enemy_world(e, 1), pa, pb, a, b, r) : -1;
 }
 
-/* a hit in the attack's core (combat_cast): FUN_1402d9660 p12 = FUN_14034b250(npc, part) -> FUN_14052e560, the hit
+/* the rate of the part a hit landed on (combat.c on_part): FUN_1402d9660 p12 = FUN_14034b250(npc, part) -> FUN_14052e560, the hit
  * part's NpcParam rate (RagBody.part: c####.hkxpwv; 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
- * partsDamageRate7 / 8) when partsDamageType is set, else -1 (the sum's x1.125). Live DSR: the call is made only for a
+ * partsDamageRate7 / 8) when partsDamageType is set or the attack is an arrow's (isArrowAtk; live DSR: the Poison Arrow
+ * on the hollow's head x1.3, x1 with the flag cleared), else -1 (the sum's x1.125). Live DSR: the call is made only for a
  * hit on a part (the Club R1's on the hollow's head, part 7; none for the Crescent Axe R1's on its forearm) */
-static float part_rate(CombatChr *c, int body)
+static float part_rate(CombatChr *c, int body, int arrow)
 {
     Enemy *e = c->owner;
     const ChrType *t = e->ct;
-    if (!e->var->parts_type || body < 0 || !t->rag || body >= t->nrag || t->rag[body].part <= 0 ||
+    if ((!e->var->parts_type && !arrow) || body < 0 || !t->rag || body >= t->nrag || t->rag[body].part <= 0 ||
         t->rag[body].part > 9)
         return -1;
     return e->var->part_rate[t->rag[body].part];
@@ -1160,6 +1184,16 @@ static void place(ChrType *t, const unsigned char *r, int i, int block, int seed
         cc->def_el[k] = e->var->def_el[k], cc->def_typed[k] = e->var->def_phys * (100 + e->var->def_type_pct[k]) / 100;
     cc->has_typed = 1;
     cc->poise_max = e->var->poise;
+    cc->fx.hp_base = cc->hp;
+    for (int k = 0; k < SPG_COUNT; k++)
+        cc->fx.resist[k] = e->var->resist[k];
+    for (int k = 0; k < 8; k++)
+        if (e->var->fx[k] > 0)
+            sp_put(cc, e->var->fx[k], cc);  /* (its own: many rows, the immunities, may come from no one else) */
+    for (int k = 0; k < 8 && test_active(); k++)
+        if (e->var->fx[k] > 0 && !sp_on(cc, e->var->fx[k]))
+            printf("TEST error: enemy: %s: NpcParam %d's effect %d is not on\n", e->ct->name, e->var->npc, e->var->fx[k]);
+    sp_born(cc);
     cc->owner = e, cc->lock_points = lock_points, cc->lock_dist = e->var->lock_dist;
     if (t->h->rag_n) {  /* + margin for poses reaching past the bind pose (ASSUMED 0.5 m / 0.3 m) */
         cc->hit_test = hit_test, cc->first_part = first_part, cc->part_rate = part_rate, cc->owner = e;
@@ -1170,6 +1204,8 @@ static void place(ChrType *t, const unsigned char *r, int i, int block, int seed
         esd_start(&e->esd);
     }
     ev_bind(e, ev_chr_get(e->entity, 0), 1);
+    for (int k = 0; e->ev && k < 4; k++)
+        sp_put(cc, e->ev->speffect[k], cc);
 }
 
 static int inited;  /* enemy_init ran (not with the test option noenemies): the VM / ESD exist */
@@ -1594,8 +1630,7 @@ static int place_rec(int block, int k)
 static void slot_free(int i)
 {
     Enemy *e = &enemies[i];
-    if (e->registered)
-        combat_unregister(&e->cc), e->registered = 0;
+    combat_remove(&e->cc), e->registered = 0;
     /* its goal tree goes back to the pool (Lua terminate runs, as at death): place() memsets the slot, and a live
      * tree was lost there. tests/world_blockoff.txt, 2026-11-01: ~100 of the 768 pool slots lost per Burg block
      * off (623 in use after 6 rounds), 49 steady with this */
@@ -1696,8 +1731,7 @@ void enemy_respawn(void)
         Enemy *e = &enemies[i];
         if (ev_off[i] & EV_FREE)
             continue;
-        if (e->registered)
-            combat_unregister(&e->cc);
+        combat_remove(&e->cc);
         ai_reset(&e->ai);  /* the goal tree back to the pool (place() memsets the slot) */
         unsigned char r[ENEMY_REC];
         memcpy(r, e->rec, sizeof r);
@@ -2095,6 +2129,7 @@ static int px_step(Enemy *e, float dt, int walking)
     if (was_air)
         e->wc_moves |= MV_FALL;
     if (p->grounded) {
+        sp_ground(&e->cc, p->gmat);
         if (was_air) {  /* landed: the player's fall damage as a share of its HP (ASSUMED for enemies, 5 m .. 20 m) */
             if (test_active() && e->fall_y0 - e->pos.y > WC_FALL_M)  /* a long fall: from where, by what move */
                 printf("enemy: fell %d %s entity %d block %d %.1f m to %.2f %.2f %.2f (left the ground at y %.2f), "
@@ -2206,12 +2241,11 @@ static void attack_sweeps(Enemy *e)
         int have = r >= 0 && hit_rec[r].frame + 1 == frame;
         if (r < 0)
             r = old, hit_rec[r].e = e, hit_rec[r].serial = e->act_serial, hit_rec[r].win = (int)i;
-        const unsigned short *ar = e->var->atk_rate;  /* the NpcParam SpEffects' attack power rates (export_chr.py) */
-        CombatAttack atk = {.team = TEAM_ENEMY, .atk_param = w->atk_param, .phys = w->phys * ar[0] / 1000.0f,
+        CombatAttack atk = {.team = TEAM_ENEMY, .atk_param = w->atk_param, .phys = w->phys,
                             .atk_phys_rate = w->phys_rate,
                             .poise_dmg = w->poise, .damage_level = w->dmg_level,
                             .window = (e->index << 20) | ((e->act_serial & 0x3FFF) << 6) | (int)i,
-                            .el = {w->el[0] * ar[1] / 1000.0f, w->el[1] * ar[2] / 1000.0f, w->el[2] * ar[3] / 1000.0f},
+                            .el = {w->el[0], w->el[1], w->el[2]},
                             .el_rate = {1, 1, 1}, .attr = w->attr,
                             .stam_dmg = w->stam, .unblockable = w->no_guard, .src = &e->cc,
                             .parryable = in_window(e, F_PARRY),
@@ -2219,9 +2253,10 @@ static void attack_sweeps(Enemy *e)
                              * over each AttackBehavior, hit the player x1.125 against the port's damage; the 3000s,
                              * without it, x1. The player has no damage parts: the part rate never replaces it */
                             .core = in_window_at(e, F_CORE, e->act_t, 1 / 60.0f), .core_rate = 1.125f,  /* (the hit's 60 Hz frame) */
-                            .st = {w->st_type, w->st_build, w->st_hp, w->st_tick, w->st_time, w->st_rate},
+                            .fx = {w->fx[0], w->fx[1], w->fx[2], w->fx[3], w->fx[4]},
                             .knock = w->knock};
         memcpy(atk.src_pos, &e->pos, 12);
+        combat_attack_fx(&e->cc, w->category, &atk);
         for (int s = 0; s < nsub; s++) {
             const float ts = subs[s];
             if (!hit_live(w, ts)) {
@@ -2505,8 +2540,10 @@ static void update_one(Enemy *e, Player *pl, float dt)
         if (e->registered)
             combat_unregister(&e->cc), e->registered = 0;
         if (e->dead_t == 0)
-            ai_reset(&e->ai);
+            ai_reset(&e->ai), sp_clear(&e->cc);
         e->dead_t += dt;
+    } else {
+        anim_effects(e);
     }
 
     LG_BEGIN(esd0);
@@ -2527,6 +2564,7 @@ static void update_one(Enemy *e, Player *pl, float dt)
     f->combo_window = in_window(e, F_COMBO);
     f->cancel_window = in_window(e, F_AI_COMBO);
     f->damaged = new_hit;
+    f->target_seen = player_seen, f->target_heard = player_heard;
     f->eye_h = e->var->height * 0.9f;  /* ASSUMED: the exe reads it through the ChrIns vtable +0x28 (not decoded) */
     f->target_h = COL_PLAYER_H * 0.9f, f->target_r = COL_PLAYER_R;
     f->dt = dt;
@@ -2994,8 +3032,8 @@ static void player_swing(const Player *pl)
 }
 
 /* The player's throws (combat_throw_hook; ThrowParam rows of AtkChrId 0 in combat.gd): a placed, living, hostile
- * enemy within the row's Dist whose facing differs from the player's by DiffAngMin..DiffAngMax. Backstab (type 0):
- * the player stands behind it; riposte (type 8): in front of it, while it is parried. Rows for its own chr id win
+ * enemy within the row's Dist whose facing differs from the player's by DiffAngMin..DiffAngMax. Backstab (type 0,
+ * with the Hornet Ring 11): the player stands behind it; riposte (type 8 or 12): in front of it, while it is parried. Rows for its own chr id win
  * over the generic DefChrId 0 rows; the enemy must carry the row's defAnimId. ASSUMED (TECH_DEBT combat-11): the
  * "behind / in front" half-angle 60 deg; no alignment by the rows' sorb dummy polys (the player keeps its spot). */
 /* Test scripts ("behind"): the nearest placed, living enemy */
@@ -3015,10 +3053,13 @@ int enemy_nearest_live(const float pos[3], V3 *at, float *yaw)
 
 int enemy_throw_try(const float pos[3], float yaw, ThrowStart *out)
 {
+    const int up = sp_has(combat_player(), SPF_throwCondition, 5);  /* (FUN_1403aca00: such rows alone, or none) */
     for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < MAX_ENEMIES; i++) {
             Enemy *e = &enemies[i];
             if (!e->ct || !e->registered || e->cc.dead || e->thrown || !e->pose || !e->ct->anims)
+                continue;
+            if (sp_has(&e->cc, SPF_throwCondition, 1))  /* (FUN_1403aca00) in the middle of most attacks: no throw */
                 continue;
             int num = atoi(e->ct->name + 1);
             float dx = pos[0] - e->pos.x, dz = pos[2] - e->pos.z, d = sqrtf(dx * dx + dz * dz);
@@ -3026,9 +3067,12 @@ int enemy_throw_try(const float pos[3], float yaw, ThrowStart *out)
             float side = fabsf(wrap(atan2f(dx, dz) - e->yaw)) * 57.29578f;  /* 0 = player in front of it */
             for (int k = 0; k < NTHROWS; k++) {
                 const ThrowRow *r = &throws[k];
+                const int back = r->type == 0 || r->type == 11;
+                if ((r->type > 8) != up)
+                    continue;
                 if (r->def_chr != (pass ? 0 : num) || d > r->dist || face < r->ang_min || face > r->ang_max)
                     continue;
-                if (r->type == 0 ? side < 120 : (side > 60 || e->parried_t <= 0))
+                if (back ? side < 120 : (side > 60 || e->parried_t <= 0))
                     continue;
                 int full;
                 if (anim_slot(e, r->def_anim, &full) < 0)
@@ -3037,7 +3081,7 @@ int enemy_throw_try(const float pos[3], float yaw, ThrowStart *out)
                 start_action(e, r->def_anim, 0, 0.1f, 0);
                 *out = (ThrowStart){&e->cc, r->atk_anim, atan2f(-dx, -dz)};
                 printf("enemy: %s %s by the player (row def %d, anims %d / %d)\n", e->ct->name,
-                       r->type == 0 ? "backstabbed" : "riposted", r->def_chr, r->atk_anim, r->def_anim);
+                       back ? "backstabbed" : "riposted", r->def_chr, r->atk_anim, r->def_anim);
                 return 1;
             }
         }
@@ -3052,6 +3096,8 @@ void enemy_update(Player *pl, float dt)
     if (++frame == 1 || frame == 120)
         printf("enemy: frame %u, Lua heap %u, %d characters, RAM free %uK\n", frame, ai_lua_heap, nenemies,
                enemy_ram_free() >> 10);
+    player_seen = sp_shown(combat_player(), SPF_sightSearchEnemyCut);
+    player_heard = sp_shown(combat_player(), SPF_hearingSearchEnemyCut);
     player_sounds(pl);
     player_swing(pl);
     for (int i = 0; i < nenemies; i++) {  /* 2004[12] immortal: HP stays >= 1 (an event's kill still kills) */
@@ -3667,8 +3713,12 @@ int enemy_set_hp_near(V3 p, float r, int hp)
     for (int i = 0; i < nenemies; i++) {
         Enemy *e = &enemies[i];
         float dx = e->pos.x - p.x, dy = e->pos.y - p.y, dz = e->pos.z - p.z;
-        if (!e->cc.dead && e->registered && dx * dx + dy * dy + dz * dz < r * r)
-            e->cc.hp = hp, n++;
+        if (e->cc.dead || !e->registered || dx * dx + dy * dy + dz * dz >= r * r)
+            continue;
+        e->cc.hp = hp, n++;
+        if (hp > e->cc.hp_max)  /* over its maximum: that too, as speffect.c holds a character's HP to it (DSR's rig
+                                 * writes the NpcParam row's hp) */
+            e->cc.hp_max = e->cc.fx.hp_base = hp;
     }
     return n;
 }
@@ -3691,6 +3741,14 @@ int enemy_entity_damage(int entity, int hp)
         return 1;
     }
     return npc_entity_damage(entity, hp);
+}
+
+CombatChr *enemy_entity_chr(int entity)
+{
+    for (int i = 0; i < nenemies; i++)
+        if (enemies[i].entity == entity && !(ev_off[i] & EV_FREE))
+            return &enemies[i].cc;
+    return npc_entity_chr(entity);
 }
 
 void enemy_entity_bind(int entity, EvChr *c)

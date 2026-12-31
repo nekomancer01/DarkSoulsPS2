@@ -17,6 +17,9 @@ enum {
     HUD_HUM_BG, HUD_HUM_RING1, HUD_HUM_RING0,
     HUD_HUM_NUM,                   /* + d: units digit d (humanNum_0d); + 10 + d: tens digit d (humanNum_1d) */
     HUD_HUM_STONE = HUD_HUM_NUM + 20, HUD_LOCK,
+    HUD_STATE,                     /* + k: place k of the effect icons */
+    HUD_AB_ICON = HUD_STATE + 19, HUD_AB_PLATE, HUD_AB_LEFT, HUD_AB_BUILT, HUD_AB_FRAME, HUD_AB_START, HUD_AB_END,
+    HUD_AB_ICON1,
     HUD_LAYOUT_COUNT
 };
 /* menu.bin strings: the Warrior's kit (CharaInitParam 3000 + Estus), then menu words from the FMGs */

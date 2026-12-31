@@ -1,0 +1,35 @@
+# An arrow in a hollow's head, as DSR live (2026-12-31; STR 50, DEX 50, the Longbow): the Standard Arrow does 190, (bow +
+# arrow) x the bow's scaling x the head's 1.3. With 191 HP the hollow lives, with 190 it dies; its 60 souls tell.
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/effects_arrow.txt <out> --iso build/proto.iso --timeout 600
+option hud
+option nodemo
+ai 0
+wait 3
+stat str 50
+stat dex 50
+souls 0
+item 2000000 20
+equip 1 1201000
+equip 4 2000000
+wait 3
+spawn -29.637 -49.32 25.969 -3.0019
+wait 1
+r1
+wait 2
+chrwarp -29.79 -49.62 24.88 -29.79 -49.62 24.88
+chrhp -29.79 -49.62 24.88 191
+spawn -29.637 -49.32 25.969 -3.0019
+wait 1.3
+r1
+wait 4
+check souls 0
+check item 2000000 19
+chrwarp -29.79 -49.62 24.88 -29.79 -49.62 24.88
+chrhp -29.79 -49.62 24.88 190
+spawn -29.637 -49.32 25.969 -3.0019
+wait 1.3
+r1
+wait 4
+check souls 60
+end

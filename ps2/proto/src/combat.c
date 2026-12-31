@@ -103,7 +103,15 @@ int combat_behavior_stamina(int variation, int judge)
     return b ? b->stamina : 0;
 }
 
-/* A BehaviorParam_PC row's mp: a weapon special's durability cost (its refType-1 row: the Drake Sword's 30) */
+/* A BehaviorParam_PC row's category (SPC_*): which of the character's effects count for the attack; the right hand's
+ * without a row */
+int combat_behavior_category(int variation, int judge)
+{
+    const BehaviorRow *b = behavior(variation, judge);
+    return b ? b->cat : SPC_RIGHT;
+}
+
+/* its mp: a weapon special's durability cost (its refType-1 row: the Drake Sword's 30) */
 int combat_behavior_mp(int variation, int judge)
 {
     const BehaviorRow *b = behavior(variation, judge);
@@ -211,8 +219,33 @@ void combat_unregister(CombatChr *c)
     for (int i = 0; i < COMBAT_MAX_CHRS; i++)
         if (chrs[i] == c)
             chrs[i] = 0;
-    sp_clear(c);  /* (its effects and bullets name it: none outlives it) */
     bullet_forget(c);
+}
+
+void combat_remove(CombatChr *c)
+{
+    combat_unregister(c);
+    sp_clear(c), sp_forget(c);
+}
+
+float combat_poise_max(const CombatChr *c) { return c->poise_max + sp_sum(c, SPF_changeSuperArmorPoint); }
+
+void combat_attack_fx(const CombatChr *c, int category, CombatAttack *atk)
+{
+    SpAttack a;
+    sp_attack(c, category, &a);
+    atk->phys = atk->phys * a.pow[0] + a.add[0];
+    for (int e = 0; e < 3; e++)
+        atk->el[e] = atk->el[e] * a.pow[1 + e] + a.add[1 + e];
+    memcpy(atk->dmg_rate, a.rate, sizeof a.rate);
+    atk->counter_rate = sp_counter_rate(c);
+    atk->stam_dmg *= sp_mul(c, SPF_staminaAttackRate);
+    for (int k = 0, n = 0, id; k < ATK_FX; k++)
+        if (atk->fx[k] <= 0) {
+            if (!(id = sp_on_hit(c, category, n++)))
+                break;
+            atk->fx[k] = id;
+        }
 }
 
 /* FUN_1402d9660: per element the defence curve FUN_1402d9890 of (attack, defence) times the element's rates, floored
@@ -227,16 +260,30 @@ static void damage_inputs(const CombatChr *t, const CombatAttack *atk, float a[4
     a[0] = atk->phys * atk->atk_phys_rate;
     for (int e = 0; e < 3; e++)
         a[1 + e] = atk->el[e] * atk->el_rate[e], d[1 + e] = t->def_el[e];
+    float rate[4], add[4];
+    sp_defence(t, rate, add);
+    for (int e = 0; e < 4; e++)
+        d[e] = d[e] * rate[e] + add[e];
+}
+
+/* What both sides' effects make of an element's damage: the attacker's rate (0 in a row counts for nothing), the
+ * target's cut, and on a counter-hit (the target's own attack animation puts its state 110 row on) the attacker's rate for those */
+static float damage_rate(const CombatChr *t, const CombatAttack *atk, int e)
+{
+    float counter, k = sp_cut(t, e, atk->attr, t->guard_hit, &counter);
+    if (atk->dmg_rate[e] != 0)
+        k *= atk->dmg_rate[e];
+    return counter != 1 && atk->counter_rate != 0 ? k * atk->counter_rate : k;
 }
 
 float combat_damage_on(const CombatChr *t, const CombatAttack *atk)
 {
     float a[4], d[4];
     damage_inputs(t, atk, a, d);
-    float sum = combat_damage_f(a[0], d[0]) * (1 - t->absorb_phys);
+    float sum = combat_damage_f(a[0], d[0]) * (1 - t->absorb_phys) * damage_rate(t, atk, 0);
     for (int e = 1; e < 4; e++)
         if (a[e] > 0)
-            sum += combat_damage_f(a[e], d[e]);
+            sum += combat_damage_f(a[e], d[e]) * damage_rate(t, atk, e);
     if (atk->core)  /* a hit in the attack's core (combat_cast): x1.125 or the part's rate */
         sum *= atk->core_rate;
     return sum > 0 ? sum : 0;
@@ -477,8 +524,6 @@ void combat_knock_step(CombatChr *c, float dt, float out[2])
     out[0] = c->knock_dir[0] * d, out[1] = c->knock_dir[1] * d;
 }
 
-void (*combat_status_hook)(CombatChr *t, const CombatAttack *atk);
-
 int (*combat_throw_hook)(const float pos[3], float yaw, ThrowStart *out);
 
 int combat_apply(CombatChr *t, const CombatAttack *atk)
@@ -519,6 +564,7 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
                 *t->stamina = -50;
         }
     }
+    *(t->guard_hit ? &t->guarded : &t->blows) += 1;
     CombatAttack ga = *atk;
     ga.atk_phys_rate *= cut[0];
     for (int e = 0; e < 3; e++)
@@ -530,18 +576,20 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
     t->last_damage = dmg;
     /* poise: AtkParam damage level unless the hit is absorbed by poise / super armour; a guarded hit reacts through
      * the guard row of the reaction table instead (f237, esd_env_move.c) */
-    int level = sp_dmg_level(t, atk->damage_level);  /* a SpEffect's dmgLv_* (Havel's Greatshield: no knock-downs) */
+    const float poise_max = combat_poise_max(t);
+    int held = 0;
     if (t->guard_hit) {
         /* level kept for the guard reaction class */
     } else if (t->super_armor) {
-        level = 0;
-    } else if (t->poise_max > 0) {
+        held = 1;
+    } else if (poise_max > 0) {
         t->poise -= atk->poise_dmg;
         if (t->poise > 0)
-            level = 0;
+            held = 1;
         else
-            t->poise = t->poise_max;
+            t->poise = poise_max;
     }
+    const int level = sp_dmg_level(t, atk->damage_level, held);
     t->damage_level = level;
     t->hit_dir = a;
     /* knockback: AtkParam knockbackDist along the hit (attacker -> target), covered at constant speed for the
@@ -549,7 +597,7 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
      * profile and dmgLevel -> size order, TECH_DEBT combat-12); none while guarding, super armour or i-frames */
     if (atk->knock > 0 && !atk->is_throw && !t->super_armor) {
         const KnockRow *kr = &knock_rows[t->knock_row == 1];
-        const int dl = sp_dmg_level(t, atk->damage_level);
+        const int dl = sp_dmg_level(t, atk->damage_level, 0);
         int k = dl >= 0 && dl < 8 ? dl : 2;
         float cont = kr->cont[k], dec = kr->dec[k], d = atk->knock * (t->guard_hit ? 0.5f : 1);
         float len = sqrtf(dx * dx + dz * dz);
@@ -561,8 +609,9 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
             t->knock_dec = -(KNOCK_DELAY + (atk->team == TEAM_PLAYER ? 1 / 30.0f : 0));
         }
     }
-    if (atk->st.type > 0 && combat_status_hook && !t->guard_hit)  /* a guarded hit builds no status (ASSUMED) */
-        combat_status_hook(t, atk);
+    for (int k = 0; k < ATK_FX; k++)
+        if (atk->fx[k] > 0)
+            sp_put_hit(t, atk->fx[k], atk->src, t->guard_hit, atk->rated ? &atk->core_rate : 0);
     if (t->hp <= 0) {
         t->hp = -1;  /* the ESD death branches test f1000() < 0 */
         t->dead = 1;
@@ -610,6 +659,21 @@ int combat_sweep(const float a[3], const float b[3], float r, const CombatAttack
         hits++;
     }
     return hits;
+}
+
+/* What the part a hit landed on (body: its hit capsule) makes of the attack. FUN_1402d9660 p10 = the hit object's byte
+ * +0x1B4, which FUN_1403c7520 copies into the hit's record: set while the attack's ChrActionFlag 42 window is open (the
+ * player loop: core_on). p12 = the part's NpcParam rate (FUN_14034b250: with partsDamageType, or for an arrow's hit),
+ * else -1: x1.125 in the core. The rate counts whether the core is open or not (live DSR, 2026-12-31: the Club's R2,
+ * out of its core, 172 -> 344 at a rate of 2), and on the hit's gauges with it (33 -> 66) */
+static void on_part(CombatChr *c, int body, CombatAttack *a)
+{
+    const float pr = c->part_rate ? c->part_rate(c, body, a->arrow) : -1;
+    if (pr >= 0)
+        a->core = a->rated = 1, a->core_rate = pr;
+    else
+        a->core_rate = 1.125f;
+    c->hit_first = body, c->part_factor = a->core ? a->core_rate : 1;
 }
 
 int combat_cast(const float pa[3], const float pb[3], int has_prev, const float a[3], const float b[3], float r,
@@ -671,19 +735,8 @@ int combat_cast(const float pa[3], const float pb[3], int has_prev, const float 
                 continue;
         }
         hit_mark(i, atk->window);
-        c->hit_first = body;
-        /* FUN_1402d9660 p10 = the hit object's byte +0x1B4, which FUN_1403c7520 copies into the hit's record: set
-         * while the attack's ChrActionFlag 42 window is open (combat.c's player loop: core_on). p12 = the part's
-         * NpcParam rate with partsDamageType (FUN_14034b250, called only for a part), else -1: x1.125 in the core. The
-         * part's rate outside the core: by the sum's formula, not measured live (the live hits on parts were in it) */
         CombatAttack ca = *atk;
-        /* (FUN_1402d9660: x p12 when p12 >= 0, whether p10 is set or not; x1.125 by p10 only when p12 < 0) */
-        const float pr = c->part_rate ? c->part_rate(c, body) : -1;
-        if (pr >= 0)
-            ca.core = 1, ca.core_rate = pr;
-        else
-            ca.core_rate = 1.125f;
-        c->part_factor = ca.core ? ca.core_rate : 1;
+        on_part(c, body, &ca);
         combat_apply(c, &ca);
         hits++;
     }
@@ -718,8 +771,11 @@ int combat_sweep_list(const float a[3], const float b[3], float r, const CombatA
         *list |= 1u << i;
         if (slots)
             *slots |= 1u << i;
-        if (atk->team >= 0)
-            combat_apply(c, atk);
+        if (atk->team >= 0) {
+            CombatAttack ca = *atk;
+            on_part(c, c->part_rate && c->first_part ? c->first_part(c, a, a, b, b, r) : -1, &ca);
+            combat_apply(c, &ca);
+        }
         hits++;
     }
     return hits;
@@ -731,8 +787,10 @@ void combat_update(float dt)
         if (!chrs[i])
             continue;
         since_hit[i] += dt;
-        if (chrs[i]->poise_max > 0 && since_hit[i] > POISE_RESET)
-            chrs[i]->poise = chrs[i]->poise_max;
+        const float poise_max = combat_poise_max(chrs[i]);
+        if (poise_max > 0 && since_hit[i] > POISE_RESET)
+            chrs[i]->poise = poise_max;
+        sp_update(chrs[i], dt);
     }
 }
 
@@ -767,23 +825,6 @@ const BulletRow *combat_bullet_row(int variation, int id)
         if (vr->bullets[m].id == id)
             return &vr->bullets[m];
         if (vr->bullets[m].id < id)
-            lo = m + 1;
-        else
-            hi = m - 1;
-    }
-    return 0;
-}
-
-/* A SpEffectParam row of a variation's entry (the ones its bullets put on) */
-const SpRow *combat_sp_row(int variation, int id)
-{
-    const VariationRows *vr = weapres_variation(variation);
-    int lo = 0, hi = vr ? vr->nsp - 1 : -1;
-    while (lo <= hi) {
-        const int m = (lo + hi) / 2;
-        if (vr->sp[m].id == id)
-            return &vr->sp[m];
-        if (vr->sp[m].id < id)
             lo = m + 1;
         else
             hi = m - 1;
@@ -851,14 +892,13 @@ int combat_throw_attack(int hand, int judge, float rate, CombatAttack *atk)
     const AtkRow *ar = combat_hand_atk(hand, judge);
     if (!ar)
         return 0;
-    for (int e = 0; e < 4; e++) {
-        const float v = (chr_stats.valid ? chr_stats.ar[hand][e] : e ? 0 : combat_player_ar()) *
-                        sp_atk_rate(&player_chr, e) * rate;
-        if (e)
-            atk->el[e - 1] = v;
-        else
-            atk->phys = v;
-    }
+    atk->phys = chr_stats.valid ? chr_stats.ar[hand][0] : combat_player_ar();
+    for (int e = 0; e < 3; e++)
+        atk->el[e] = chr_stats.valid ? chr_stats.ar[hand][1 + e] : 0;
+    combat_attack_fx(&player_chr, hand == HAND_L ? SPC_LEFT : SPC_RIGHT, atk);
+    atk->phys *= rate;
+    for (int e = 0; e < 3; e++)
+        atk->el[e] *= rate;
     atk->atk_phys_rate = ar->phys_corr / 100.0f;
     atk->el_rate[0] = ar->mag_corr / 100.0f, atk->el_rate[1] = ar->fire_corr / 100.0f;
     atk->el_rate[2] = ar->thun_corr / 100.0f;
@@ -960,6 +1000,125 @@ static int core_on(const AnimData *an, float ts)
 
 int combat_hit_active;
 
+static int synced;  /* the player's HP both sides agreed on last (combat_player_frame) */
+
+/* The rows of a rest, in DSR's order (live) */
+void combat_player_rest(void)
+{
+    static const unsigned char rows[] = {100, 101, 105, 106, 107, 108, 109};
+    for (unsigned i = 0; i < sizeof rows; i++)
+        sp_put(&player_chr, rows[i], &player_chr);
+}
+
+#define FX_CURSED 70       /* + how many: what each curse leaves on whom it killed, maximum HP x 0.5 until it is cured */
+#define FLAG_DIES 12       /* the animation's moment of death: a curse's kills there, 3.167 s in */
+enum { ST_CURSED = 117, ST_CURSED_2 = 136 };  /* the curse has got through (an enemy's, an attack's) */
+enum { ST_KEEP = 69, ST_SACRIFICE = 159, ST_SACRIFICE_RARE = 160 };
+enum { RING_SACRIFICE = 126, RING_SACRIFICE_RARE = 127 };
+static struct { char over, kept, cursed; float t; } death;
+
+static void ring_break(int ring)
+{
+    for (int k = EQ_RING1; k <= EQ_RING2; k++)
+        if (equip_item(k) == (ITEM_ACCESSORY | (u32)ring)) {
+            const int i = equip_entry(k);
+            equip_set(k, -1);
+            inv_take(i, 1);
+            return;
+        }
+}
+
+/* The death is over, just before the respawn: what keeps it from costing anything (FUN_140402760; from a curse only the
+ * Rare Ring of Sacrifice does), the ring that did breaks. Once a death */
+int combat_player_death(void)
+{
+    CombatChr *c = &player_chr;
+    if (death.over)
+        return 0;
+    death.cursed = sp_state(c, ST_CURSED) || sp_state(c, ST_CURSED_2);
+    const int own = !death.cursed && sp_state(c, ST_KEEP), ring = !own && !death.cursed && sp_state(c, ST_SACRIFICE),
+              rare = !own && !ring && sp_state(c, ST_SACRIFICE_RARE);
+    death.over = 1, death.kept = own || ring || rare, death.t = 0;
+    if (ring || rare)
+        ring_break(ring ? RING_SACRIFICE : RING_SACRIFICE_RARE);
+    chrstat_effects(c);
+    return 1;
+}
+
+int combat_death_kept(void) { return death.kept; }
+
+float combat_death_time(void) { return death.over ? death.t : -1; }
+
+void combat_player_respawn(struct Player *p)
+{
+    CombatChr *c = &player_chr;
+    const int n = sp_curses(c);
+    sp_off_unsaved(c);
+    chrstat_effects(c);  /* (what is worn stays on) */
+    if (death.cursed && !death.kept)
+        sp_put(c, FX_CURSED + (n < 4 ? n + 1 : 4), c);
+    memset(&death, 0, sizeof death);
+    combat_player_rest();
+    sp_born(c);
+    c->dead = 0;
+    p->hp = synced = c->hp, p->hp_max = c->hp_max;
+}
+
+static int began;  /* the loaded save's effects are on */
+
+void combat_player_loaded(void)
+{
+    sp_clear(&player_chr);
+    memset(&death, 0, sizeof death);
+    began = 0;
+}
+
+/* The effects an animation holds on the player while it plays (TAE 66, 67: FX_ON - row windows) or puts on once (TAE
+ * 302, 401: FX_ONCE - row), and its killing. layer: 0 the body's animation, 1 the upper body's */
+static void anim_effects(int layer, int anim, float t)
+{
+    static int last[2] = { -1, -1 };
+    static float last_t[2];
+    const int goes_on = anim == last[layer] && t >= last_t[layer];
+    const float from = goes_on ? last_t[layer] : -1;
+    const AnimData *an = anim >= 0 && anim < anim_count ? &anims[anim] : 0;
+    last[layer] = anim, last_t[layer] = t;
+    for (int w = 0; an && w < an->nwin; w++) {
+        const Window *win = &an->win[w];
+        if (win->type < FX_ONCE && win->type > FX_ONCE - FX_ONCE_MAX) {
+            if (from < win->start && t >= win->start)
+                sp_put(&player_chr, FX_ONCE - win->type, &player_chr);
+            continue;
+        }
+        /* (over the frame's time, DSR's event test: a long frame steps over no window. TECH_DEBT esd-18) */
+        if (win->start > t + 1e-4f || (goes_on ? from : t) + 1e-4f >= win->end)
+            continue;
+        if (win->type <= FX_ON)
+            sp_keep(&player_chr, FX_ON - win->type);
+        else if (win->type == FLAG_DIES && !death.over) {
+            if (player_chr.hp > 0)
+                player_chr.hp = -1, player_chr.dead = 1;
+            combat_player_death();
+        }
+    }
+}
+
+/* What is worn, what the save kept and what the animations hold on the player: any animation, not the attacks alone */
+static void player_effects(Player *p)
+{
+    chrstat_effects(&player_chr);  /* on or off with what is worn; the totals once more when the list changed */
+    if (!began) {
+        const int hp = p->hp;
+        began = 1;
+        sp_resume(&player_chr, prog.fx);
+        sp_born(&player_chr);
+        if (hp > 0 && hp < player_chr.hp && prog.hp > 0)  /* (loaded: as saved) */
+            player_chr.hp = hp;
+    }
+    anim_effects(0, playing_anim(p) ? p->anim : -1, p->t);  /* (p->anim stays after an action that was cut) */
+    anim_effects(1, p->ovl_anim, p->ovl_t);
+}
+
 int combat_player_frame(Player *p, int anim, float t, float dt)
 {
     static int play = 0, last_anim = -1;
@@ -975,7 +1134,6 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     player_chr.team = TEAM_PLAYER;
     /* HP: merge both sides since the last sync - the player side (fall damage, respawn, estus) changed p->hp, combat
      * (enemy sweeps, which run after this) changed player_chr.hp */
-    static int synced;
     static int first = 1;
     if (first)
         synced = player_chr.hp = p->hp, first = 0;
@@ -985,16 +1143,24 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     if (hp <= 0 && (p->hp > 0 || player_chr.hp != synced))
         hp = -1;  /* dead: the ESD death branches test f1000() < 0 */
     p->hp = player_chr.hp = synced = hp;
-    player_chr.hp_max = p->hp_max;
+    player_chr.hp_max = p->hp_max, player_chr.fx.hp_base = p->hp_own;
     if (hp > 0)
-        player_chr.dead = 0;  /* respawned */
+        player_chr.dead = 0, death.over = 0;  /* respawned */
+    else if (hp < 0)
+        player_chr.dead = 1;  /* (by a fall or an event too: no effect gives a dead one HP) */
     player_chr.invincible = p->invincible;
     if (chr_stats.valid) {  /* armour + stats (chrstat.c); no absorption in DS1's armour */
-        player_chr.def_phys = chr_stats.def[EL_PHYS];
+        const ChrOwn *own = &chr_stats.own;
+        player_chr.def_phys = own->def[EL_PHYS];
         for (int e = 0; e < 3; e++)
-            player_chr.def_el[e] = chr_stats.def[1 + e], player_chr.def_typed[e] = chr_stats.def_typed[1 + e];
+            player_chr.def_el[e] = own->def[1 + e], player_chr.def_typed[e] = own->def_typed[1 + e];
         player_chr.has_typed = 1;
-        player_chr.poise_max = chr_stats.poise;
+        player_chr.poise_max = own->poise;
+        for (int g = 0; g < SPG_COUNT; g++)
+            player_chr.fx.resist[g] = (int)chr_stats.resist[g];
+        const ItemWeapon *shield = hand_weapon(chr_two_hand ? HAND_R : HAND_L);
+        for (int g = 0; g < SPG_COUNT; g++)
+            player_chr.guard_res[g] = shield ? shield->guard_res[g] : 0;
         /* guard with the left-hand weapon (the guard states play the left hand's guardmotionCategory, f278(0)) */
         for (int e = 0; e < 4; e++)
             player_chr.guard_cut[e] = chr_stats.guard_cut[HAND_L][e];
@@ -1007,6 +1173,13 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     player_chr.stamina = &p->stamina;  /* a guarded hit takes its stamina cost at once (combat_apply) */
     player_chr.new_hit = 0;  /* the ESD (in player_update, before this) has seen last frame's hit */
     combat_register(&player_chr);
+    for (; player_chr.guarded > 0; player_chr.guarded--)
+        chrstat_hit_wear(chr_two_hand ? HAND_R : HAND_L);
+    for (; player_chr.blows > 0; player_chr.blows--)
+        chrstat_hit_wear(-1);
+    if (death.over)
+        death.t += dt;
+    player_effects(p);
     combat_update(dt);
 
     int hits = 0;
@@ -1058,8 +1231,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         /* one id per window of this play (enemy windows: enemy.c, under 0x4000000; throws 0x7E000000 up) */
         const int window = 0x40000000 | (play & 0x3FFF) << 10 | (w & 0x3FF);
         const float dur = weapon_dur_factor(p, hand);  /* worn (<= 30 %) x0.7, broken x0.5 */
-        CombatAttack atk = {TEAM_PLAYER, ar->id, (chr_stats.valid ? chr_stats.ar[hand][EL_PHYS] : combat_player_ar()) *
-                                                     sp_atk_rate(&player_chr, 0) * dur,
+        CombatAttack atk = {TEAM_PLAYER, ar->id, (chr_stats.valid ? chr_stats.ar[hand][EL_PHYS] : combat_player_ar()) * dur,
                             ar->phys_corr / 100.0f,
                             (chr_stats.valid ? chr_stats.poise_dmg[hand] : WEP_POISE_DMG) * ar->sa_corr / 100.0f,
                             ar->dmg_level, {p->pos.x, p->pos.y, p->pos.z}, window};
@@ -1067,7 +1239,14 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         atk.knock = ar->knock;
         if (chr_stats.valid)
             for (int e = 0; e < 3; e++)
-                atk.el[e] = chr_stats.ar[hand][1 + e] * sp_atk_rate(&player_chr, 1 + e) * dur;
+                atk.el[e] = chr_stats.ar[hand][1 + e] * dur;
+        atk.src = &player_chr;
+        for (int k = 0; k < 5; k++)
+            atk.fx[k] = ar->sp[k];
+        const ItemWeapon *held = hand_weapon(hand);
+        for (int k = 0; held && ar->src == 0 && k < 2; k++)  /* (the kick's foot carries none of the weapon's) */
+            atk.fx[5 + k] = held->hit_fx[k];
+        combat_attack_fx(&player_chr, combat_behavior_category(p->anim_var, ATK_J - aw->type), &atk);
         atk.el_rate[0] = ar->mag_corr / 100.0f, atk.el_rate[1] = ar->fire_corr / 100.0f;
         atk.el_rate[2] = ar->thun_corr / 100.0f;
         /* DSR's hit test (FUN_1403c8dd0 -> FUN_1403c6850, one call per hit shape per 60 Hz frame): each shape (AtkParam
@@ -1118,6 +1297,8 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
                 int n = combat_cast(ends[0][h][0], ends[0][h][1], have[0] >> h & 1, ends[1][h][0], ends[1][h][1],
                                     ar->hit[h].r, &atk);
                 hits += n;
+                for (int k = 0; k < n && ar->src != 1; k++)  /* (not a kick: ASSUMED) */
+                    chrstat_hit_wear(hand);
                 if (n && ar->hit_stop > p->hitstop)  /* AtkParam hitStopTime: the swing stops for a moment on contact */
                     p->hitstop = ar->hit_stop;
             }
@@ -1182,22 +1363,27 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         fade_in = 0;
         m34_apply(bd->bone < 0 ? &place : &world[bd->bone], bd->p, pos);
         BulletOwner o = {TEAM_PLAYER, {0}, chr_stats.valid ? chr_stats.poise_dmg[hand] : WEP_POISE_DMG, var,
-                         &player_chr, player_chr.pos, 0, bow};
+                         &player_chr, player_chr.pos, .ammo = bow};
         const int as = bow ? bow_ammo_slot(p, hand) - EQ_ARROW : -1;
-        for (int e = 0; e < 4; e++) {
-            o.ar[e] = (chr_stats.valid ? chr_stats.ar[hand][e] : e ? 0 : combat_player_ar()) * sp_atk_rate(&player_chr, e);
-            /* the shot: the bow's attack rating plus the ammo's attack base (ASSUMED: the status screen's AR passes
-             * both to FUN_1402D9CB0; the per-hit formula was not read), the ammo's saWeaponDamage as poise damage */
-            if (as >= 0 && as < 4 && chr_stats.valid)
-                o.ar[e] += chr_stats.ammo_ar[as][e];
-        }
+        for (int e = 0; e < 4; e++)
+            o.ar[e] = chr_stats.valid ? chr_stats.ar[hand][e] : e ? 0 : combat_player_ar();
+        /* a shot: (the bow + the ammunition) x the bow's scaling, the saWeaponDamage the ammunition's (live DSR,
+         * 2026-12-31: 100 more on either did the same; five shots within a point of it; a crossbow, no scaling: the sum) */
+        if (as >= 0 && as < 4 && chr_stats.valid)
+            chrstat_fired_ar(chr_stats.wep[hand][chr_hand_slot[hand] & 1].id, equip_item(EQ_ARROW + as), o.ar);
         if (as >= 0 && as < 4 && chr_stats.valid)
             o.poise_dmg = chr_stats.ammo_poise[as];
+        const ItemWeapon *shaft = as >= 0 && as < 4 ? item_weapon(equip_item(EQ_ARROW + as)) : 0;
+        for (int k = 0; shaft && k < 2; k++)  /* (the Poison Arrow) */
+            o.fx[k] = shaft->hit_fx[k];
         for (int e = 0; e < 4; e++)  /* the launching weapon's durability factor (ASSUMED: on the whole shot) */
             o.ar[e] *= weapon_dur_factor(p, hand);
+        CombatAttack shot = {.phys = o.ar[0], .el = {o.ar[1], o.ar[2], o.ar[3]}};
+        combat_attack_fx(&player_chr, combat_behavior_category(var, judge), &shot);
+        o.ar[0] = shot.phys, memcpy(o.ar + 1, shot.el, sizeof shot.el), memcpy(o.dmg_rate, shot.dmg_rate, sizeof o.dmg_rate);
         if (bow) {
             const ItemWeapon *bw_ = hand_weapon(hand);
-            o.dist_rate = bw_ && bw_->bow_dist > -100 ? bw_->bow_dist : 0;
+            o.dist_rate = (bw_ && bw_->bow_dist > -100 ? bw_->bow_dist : 0) + (int)sp_sum(&player_chr, SPF_bowDistRate);
         }
         /* the direction: along the facing, pitched by the torso aim (live DSR, free shots: the arrow's pitch is the
          * camera's, -0.4 / +33.6 / -34.7 deg for 0 / +34.1 / -34.1, the bolts' too; DSR flies the dummy poly's matrix,
@@ -1215,7 +1401,6 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
             bow_shot_taken(p, hand);
     }
     bullet_update(dt);
-    sp_update(dt);
     trail_tick(dt);  /* the weapon trail (trail.c): base and tip each frame of a SpawnFFX_Blade window */
     for (int w = 0; an && w < an->nwin; w++) {  /* (TRAIL_B - base and TRAIL_T - tip: two windows, the same time) */
         const Window *tb = &an->win[w];
@@ -1233,8 +1418,13 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         trail_sample(a, c);
         break;
     }
-    p->hp = player_chr.hp;  /* (the player cannot hit itself; kept for symmetry) */
-    synced = p->hp;
+    p->hp = synced = player_chr.hp, p->hp_max = player_chr.hp_max;
+    SpList *fx = &player_chr.fx;  /* (what its ticks gave: soul items, Humanity) */
+    if (fx->souls || fx->humanity)
+        progress_add_souls(fx->souls), progress_add_humanity(fx->humanity), progress_touch();
+    if (fx->acid || fx->powder || fx->miracle)
+        chrstat_durability(fx->acid, fx->powder, fx->miracle);
+    fx->souls = fx->humanity = fx->acid = fx->powder = fx->miracle = 0;
     return hits;
 }
 

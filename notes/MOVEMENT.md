@@ -339,7 +339,7 @@ the animation; the proxy carries the take-off velocity under a reduced gravity.
   at 0.533 s). PCBehavior events of type 4 (rolls, jumps, falls, landings) read the common rows: no stamina.
 - Regen 45/s (CONST `0x141A2BE40`) × the TAE 225 percent (ctx+0x9C), the fraction carried (READ `FUN_14031FCA0`); the
   register is written from the anim's TAE one frame back and read as the frame before left it (LIVE, every roll /
-  backstep / attack recorded). ×0.75 in the heavy movement set (EMPIRICAL: gameplay-28).
+  backstep / attack recorded). ×0.8 in the heavy load class, ×0.7 overloaded (PlayerIns +0x1E4, live).
 - Dash: −1 per 0.1 s, no regen; running dry locks the dash for 3 s (CONST `0x141A2BC28` / `0x141A2BC2C`).
 - DSR's own carried fraction is not repeatable: its two runs of the same recording disagree on integer stamina in 58
   of 276 recordings (LIVE). A one-tick difference in the regen restart is inside DSR's own spread.
@@ -380,7 +380,6 @@ the animation; the proxy carries the take-off velocity under a reduced gravity.
 | collision-21 | The proxy's cost on the EE: pressed into a concave crease, Havok's 10 integrate iterations every update |
 | gameplay-23 | The frame after the quick turn 640 ends: DSR still moves 1.26 m/s, the port 0.62 |
 | esd-14 | The Anim Cancel lead of attacks with ChrActionFlag 72: EMPIRICAL, its code not found |
-| gameplay-28 | Heavy-load regen ×0.75: EMPIRICAL |
 | combat-1 | Fall damage scaled by max HP: ASSUMED |
 | gameplay-12 | Regen at 100 % between TAE 225 windows: ASSUMED (the register's reset was not found) |
 | char-23 | The feet's rays read l\* (DSR's h\*); the feet pitch, not roll |

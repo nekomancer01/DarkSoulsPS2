@@ -35,6 +35,7 @@ static float idle_t;
 static void place(Npc *n)
 {
     n->on = 1;
+    combat_remove(&n->cc);
     n->off = 0, n->registered = 0;
     memset(&n->cc, 0, sizeof n->cc);
     n->cc.radius = NPC_RADIUS, n->cc.height = NPC_HEIGHT, n->cc.team = TEAM_ENEMY;
@@ -45,6 +46,8 @@ static void place(Npc *n)
         n->off = n->ev->off;
         if (n->ev->dead)
             n->cc.dead = 1, n->cc.hp = -1;
+        for (int k = 0; k < 4; k++)
+            sp_put(&n->cc, n->ev->speffect[k], &n->cc);
     }
 }
 
@@ -77,6 +80,7 @@ void npc_block(int block, int on)
         else {
             if (n->registered)
                 combat_unregister(&n->cc), n->registered = 0;
+            sp_clear(&n->cc), sp_forget(&n->cc);
             n->on = 0, n->ev = NULL;
         }
         k++;
@@ -185,6 +189,12 @@ int npc_entity_enable(int entity, int on, int bit)
             printf("npc: %d (c0000 stand-in) %s by an event\n", entity, n->off ? "off" : "on");
     }
     return k;
+}
+
+CombatChr *npc_entity_chr(int entity)
+{
+    Npc *n = find(entity, 0);
+    return n && n->on ? &n->cc : NULL;
 }
 
 int npc_entity_kill(int entity)

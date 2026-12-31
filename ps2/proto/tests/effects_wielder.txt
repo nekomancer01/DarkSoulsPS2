@@ -1,0 +1,41 @@
+# A weapon's effect on the one who swings it (effectTargetAttacker, src/speffect.c sp_put_hit), as live DSR: the Butcher
+# Knife gives its wielder 5 HP a hit, by a killing one too, the Chaos Blade costs 20. On a hollow by Firelink's graves. The rule's
+# other cases: tests/speffect_test.c hits(). Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/effects_wielder.txt <out> --iso build/proto.iso --timeout 600
+option hud
+option nodemo
+wait 3
+ai 0
+stat str 50
+stat dex 50
+spawn -53 -64.4 50.5 0
+wait 2
+equip 1 703000
+wait 5
+ev hurt -9999
+wait 0.5
+ev hurt 294
+wait 0.3
+check hp 300 594
+front 1.1
+chrhp -53.1 -64.6 52 5000
+wait 0.5
+r1
+wait 2.5
+check hp 305 594
+equip 1 503000
+wait 5
+front 1.1
+wait 0.5
+r1
+wait 2.5
+check hp 285 594
+equip 1 703000
+wait 5
+front 1.1
+chrhp -52.9 -64.6 52.6 1
+wait 0.5
+r1
+wait 2.5
+check hp 290 594
+end

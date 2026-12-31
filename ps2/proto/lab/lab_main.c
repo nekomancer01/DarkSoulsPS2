@@ -39,7 +39,6 @@
 #include "weapres.h"
 #include "player_anims.h"
 #include "collision.h"
-#include "status.h"
 #include "combat.h"
 #include "event.h"
 #include "flags.h"
@@ -196,7 +195,6 @@ static int boot(const char *root, const char *area, const char *script)
     world_systems(NULL);
     combat_sweep_hook = objects_sweep_hook;
     combat_throw_hook = enemy_throw_try;
-    status_init();
     pickup_prompt_player(&pl);  /* (main.c: the Pick up item prompt and "pickup droplot ... here" follow this player) */
     player_init(&pl);
     map_spawn(&pl.pos, &pl.yaw);  /* main.c's boot order: the area's spawn, the saved position, the script */
@@ -249,7 +247,6 @@ static void step(void)
     lab_work = 0;
     frame_phase = FP_SIM_A;
     player_update(&pl, &in, yaw, dt);
-    status_update(&pl, dt);
     combat_player_frame(&pl, player_attack_anim(&pl), pl.t, dt);
     event_push_player((float *)&pl.pos, COL_PLAYER_R, COL_PLAYER_H);
     enemy_step();
@@ -295,11 +292,13 @@ static void state_line(void)
     int load = chr_stats.valid && chr_stats.equip_max > 0
                    ? (int)(100 * chr_stats.equip_weight / chr_stats.equip_max + 0.5f)
                    : -1;
+    /* (move_set's index as its MoveParam row: 16 0 5 10 15 in the first group, 20 more in each next) */
+    const int ms = move_set(), set_row = ms / MOVE_CLASSES * 20 + (ms % MOVE_CLASSES ? (ms % MOVE_CLASSES - 1) * 5 : 16);
     printf("row %u %.4f %.4f %.4f %.4f %d %d %d %d %.4f %.4f %d %d %d %d %d %d %d %d %d %d %d", frame, pl.pos.x,
            pl.pos.y, pl.pos.z, pl.yaw, player_esd_state(0), player_esd_state(1), an ? an->key : -1,
            action ? pl.anim_src : 0, an ? pl.t : 0.0f, an ? an->length : 0.0f,
            pl.state == ST_MOVE ? anim_tab[pl.loco].key : -1, pl.stamina, pl.stamina_max, pl.hp, pl.hp_max,
-           player_regen_pct(&pl), player_move_set(), load, pl.hold_style, pl.lock != 0, pl.turning);
+           player_regen_pct(&pl), set_row, load, pl.hold_style, pl.lock != 0, pl.turning);
     static const char tag[4] = {'T', 'L', 'E', 'B'};
     unsigned char t[REQ_SLOTS];
     for (int i = 0; i < REQ_SLOTS; i++)

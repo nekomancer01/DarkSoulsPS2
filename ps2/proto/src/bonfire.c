@@ -8,7 +8,6 @@
 
 #include "bonfire.h"
 #include "drb.h"
-#include "status.h"
 #include "lpass.h" /* lpass_now */
 #include "enemy.h"
 #include "ev_misc.h"
@@ -144,12 +143,11 @@ void bonfire_init(const char *area)
     area_id = progress_map_id(area);
 }
 
-/* Util_RequestRegene: HP and the Estus count of the bonfire (thunk_FUN_14287b723 with FUN_1407a41b0's count) */
+/* Util_RequestRegene: HP, the ailments (effects of their own) and the Estus count of the bonfire (thunk_FUN_14287b723 with FUN_1407a41b0's count) */
 static void regene(s32 entity)
 {
     prog.estus = prog.estus_max = ev_bonfire_estus(entity);
-    if (pl)
-        pl->hp = pl->hp_max;
+    combat_player_rest();
     progress_touch();
 }
 
@@ -218,8 +216,6 @@ static void talk_end(void)
 
 void bonfire_revive(Player *p)
 {
-    status_clear();  /* a rest (or the respawn) cures poison / toxic and empties the meters */
-    p->hp = p->hp_max;
     /* a respawn at a lit bonfire refills Estus to its count (exe FUN_1404de720); else the last maximum */
     prog.estus = prog.bonfire && ev_bonfire_points(prog.bonfire) ? ev_bonfire_estus(prog.bonfire) : prog.estus_max;
     progress_touch();
@@ -461,6 +457,7 @@ static void use_update(float dt)
         if (!bf_msg_done && bf_t >= m && bf_reverse) {  /* PlayerRespawn, DisplayBanner(3), SpEffect 25, humanity - 1 */
             bf_msg_done = 1;
             prog.humanity--;
+            sp_put(combat_player(), 25, combat_player());
             prog.chr_type = CHR_HUMAN;
             progress_touch();
             lit_t = -REV_DELAY, lit_on = 1, lit_text = HUD_REV_TEXT;  /* DisplayBanner(3) = F23_YouRevived */
@@ -569,9 +566,9 @@ int bonfire_test_cmd(const char *cmd, int *pass, int *fail)
 {
     char what[16];
     int v, e;
-    if (sscanf(cmd, "hurt %d", &v) == 1) {  /* damage to the player (an enemy hit without the sweep) */
+    if (sscanf(cmd, "hurt %d", &v) == 1) {  /* damage to the player (an enemy hit without the sweep; below 0 heals) */
         if (pl && pl->hp > 0) {
-            pl->hp -= v;
+            pl->hp = pl->hp - v > pl->hp_max ? pl->hp_max : pl->hp - v;
             if (pl->hp <= 0)
                 pl->hp = -1;  /* the ESD death branches test f1000() < 0 */
         }

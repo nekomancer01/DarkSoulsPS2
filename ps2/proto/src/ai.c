@@ -588,7 +588,7 @@ int (*ai_los)(V3 from, V3 to);
  * - else within eye_dist + both radii: the horizontal direction to the target within eye_angY degrees of the facing
  *   (cos test on the xz vectors), its elevation within eye_angX degrees (|dy| against the xz distance), then a
  *   collision ray (FUN_140618a60: filter 0x28) from eye height above the feet to target_h above the target's feet;
- *   eye_dist is scaled by the target's sight rate (record +0x44, from its SpEffects: 1 for our player).
+ *   eye_dist is scaled by the target's sight rate (record +0x44, from its SpEffects: sp_shown).
  * Both angles are half-angles in degrees (DAT_141615c54 = pi / 180). */
 static int sight(Ai *a, float d)
 {
@@ -597,7 +597,7 @@ static int sight(Ai *a, float d)
     float rr = f->radius + f->target_r;
     if (th->nose_dist > 0 && d < th->nose_dist + rr)
         return 1;
-    if (d >= th->eye_dist + rr)
+    if (d >= th->eye_dist * f->target_seen + rr)
         return 0;
     float dx = f->target.x - f->pos.x, dz = f->target.z - f->pos.z, h = sqrtf(dx * dx + dz * dz);
     float fx = sinf(f->yaw), fz = cosf(f->yaw);
@@ -636,11 +636,11 @@ static void perceive(Ai *a)
         for (int i = 0; i < nsounds; i++) {
             float sd = v3dist(f->pos, sounds[i].pos);
             /* DSR FUN_140623b30 -> FUN_140623d10: heard when the distance between the two capsules' surfaces is
-             * under the sound's radius minus ear_soundcut_dist, plus scale * ear_dist / 100 (scale from the sound
-             * record +0x2C / +0x30, not decoded: 1 here). No ear_dist cap. Narrow ear cones (ear_angX < 90 or
+             * under the sound's radius minus ear_soundcut_dist, plus scale * ear_dist / 100 (scale: the sound
+             * record +0x2C / +0x30, ASSUMED its maker's hearing cut). No ear_dist cap. Narrow ear cones (ear_angX < 90 or
              * ear_angY < 180, 8 NpcThinkParam rows) take the cylinder test FUN_140624270: not done, heard as wide. */
             float surf = sd - f->radius - f->target_r;
-            if (surf < sounds[i].r - th->ear_cut + th->ear_dist / 100.0f)
+            if (surf < sounds[i].r - th->ear_cut + f->target_heard * th->ear_dist / 100.0f)
                 heard = 1, a->sound_pos = sounds[i].pos;
         }
         if (f->damaged)

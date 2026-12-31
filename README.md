@@ -23,7 +23,7 @@ You build it from your own copy of the game and play it in PCSX2. Real PS2 hardw
 | Chests, item pickups and drops, fog walls, doors, levers, gates, event warps (the crow to Firelink), boss fog walls and health bar | Boss fights as in DSR, NPC dialogue, shops, cutscenes |
 | Bonfires: lighting, resting, kindling, Reverse Hollowing, levelling, reinforcing, repairs, the Bottomless Box, warping | Attuning magic |
 | Death: YOU DIED, Hollowing, respawn at the bonfire, bloodstains | The Hollow look, a full area reload on death |
-| Souls and humanity from kills, humanity items, the HUD counter | Most rings and other SpEffects |
+| Souls and humanity from kills, humanity items, the HUD counter. What rings, resins, moss, poison, toxic, bleeding and curses do | The glow and mist of effects, covenants |
 | DSR's Start menu: Equipment, Inventory, Status, System. DSR's loading screen | Title screen, shops |
 | Saving and loading on the memory card | Saving in the background |
 | Sound effects, footsteps by floor, music, boss music, ambience | Higher sample rate (8 kHz now), reverb, voices |

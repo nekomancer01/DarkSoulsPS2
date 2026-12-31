@@ -232,7 +232,6 @@ int player_lock_target(const Player *p, float out[3]);
 void cam_input(const Player *p, const Input *in, float *cam_yaw, float *cam_pitch, float dt);
 /* The yaw the body is drawn (and the weapon placed) at: the facing plus the turn lag (Player.yaw_lag) */
 float player_body_yaw(const Player *p);
-int player_move_set(void);                  /* MoveParam row of the load class: 0 / 5 / 10 / 15 */
 int player_regen_pct(const Player *p);      /* TAE 225 regen percent in force now (DSR ctx+0x9C) */
 /* DSR's follow camera after the player's move (frame.c's simulate phase; cam_input.c): the eye and target out, then
  * r_camera. *cam_y = the smoothed player height, *cam_dist = the eye's distance from the target. A test script's camera

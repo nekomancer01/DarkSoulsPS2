@@ -27,7 +27,6 @@
 #include "restmenu.h"
 #include "loading.h"
 #include "combat.h"
-#include "status.h"
 #include "hitch.h"
 #include "pack.h"
 #include "dsrsnd_rpc.h"
@@ -37,7 +36,7 @@
 volatile TestMailbox test_mb __attribute__((aligned(64))) = {.magic = 0x4D545354, .version = 2};
 int test_god;
 
-enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_BEHIND, C_FRONT, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
+enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_HITEL, C_BEHIND, C_FRONT, C_LOCK, C_FX, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
        C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_PADHOLD, C_LOADSCR, C_PARK, C_PICKUP, C_MENU, C_REST, C_GESTURE, C_SND, C_TAPE, C_AI,
        C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY };
 
@@ -119,10 +118,12 @@ static int parse(Prog *p, char *text)
         {"square", C_SQUARE, 0},
         {"triangle", C_TRIANGLE, 0},  /* one Triangle press: two-hand toggle */
         {"dpad", C_DPAD, 1},  /* dpad <1 up, 2 down, 4 left, 8 right>: one press */  /* one Square press: use the quick item */
-        {"status", C_STATUS, 4},  /* status <0 poison .. 3 curse> <buildup> <hp per tick> <hp % at once> */  /* one R3 press: lock-on toggle */
+        /* fx <0 the player, 1 the nearest enemy> <row, -row off, 0 list>: a SpEffect; fx 3 <row, 0 none>: what a `hit` brings */
+        {"fx", C_FX, 2},
         {"behind", C_BEHIND, 1},  /* behind <m>: the player that far behind the nearest living enemy, same facing */
         {"front", C_FRONT, 1},  /* front <m>: the player that far in front of the nearest living enemy, facing it */
         {"hit", C_HIT, 2},  /* hit <physical attack> <stamina damage>: a parryable enemy hit from 1 m in front */
+        {"hitel", C_HITEL, 3},  /* hitel <magic> <fire> <lightning attack>: the same, elemental damage alone */
         {"hitlv", C_HITLV, 3},  /* hitlv <physical attack> <stamina damage> <AtkParam dmgLevel>: the same at that level */   {"wait", C_WAIT, 1},   {"frames", C_FRAMES, 1},
         {"ai", C_AI, 1},  /* ai 0: every character's logic off (enemy_ai_all_off, DSR's ChrDbg AllNoUpdateAI) */
         {"approach", C_APPROACH, 3}, {"freeze", C_FREEZE, 1}, {"pitch", C_PITCH, 1}, {"stats", C_STATS, 0}, {"shot", C_SHOT, 0},
@@ -514,6 +515,37 @@ static int tape_frame(Prog *p, Input *mv, int cam)
 }
 
 /* Runs commands until one waits; returns 0 when the program has ended */
+static void print_effect(void *user, int id, float left, float tick, int flags)
+{
+    (void)user;
+    printf(" [%d left %.2f tick %.2f%s]", id, left, tick, flags & (SP_NEW | SP_COND | SP_HELD) ? " waits" : "");
+}
+
+/* fx: a SpEffect on (row), off (-row) or the list (0) of the player (0) or the nearest live enemy (1) */
+static int hit_fx;  /* fx 3 */
+
+static void test_effect(const Player *pl, int who, int row)
+{
+    CombatChr *c = combat_player();
+    float best = 1e9f;
+    if (who == 3) {
+        hit_fx = row;
+        return;
+    }
+    for (int i = 0; who && i < COMBAT_MAX_CHRS; i++) {
+        CombatChr *o = combat_chr(i);
+        const float dx = o ? o->pos[0] - pl->pos.x : 0, dz = o ? o->pos[2] - pl->pos.z : 0, d = dx * dx + dz * dz;
+        if (o && o != combat_player() && !o->dead && d < best)
+            best = d, c = o;
+    }
+    const int r = row > 0 ? sp_put(c, row, who ? combat_player() : c) : row < 0 ? sp_off(c, -row) : 0;
+    printf("TEST fx %d %d: %d; HP %d / %d, gauges %d %d %d %d:", who, row, r, c->hp, c->hp_max,
+           c->fx.resist[0] - c->fx.spent[0], c->fx.resist[1] - c->fx.spent[1], c->fx.resist[2] - c->fx.spent[2],
+           c->fx.resist[3] - c->fx.spent[3]);
+    sp_each(c, print_effect, 0);
+    printf("\n");
+}
+
 static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
 {
     in->r1 = 0;
@@ -548,7 +580,7 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_SQUARE: in->square = 1; break;
         case C_TRIANGLE: in->triangle = 1; break;
         case C_DPAD: in->dpad = in->dpad_held = (int)c->a[0]; break;
-        case C_STATUS: status_test_add((int)c->a[0], (int)c->a[1], c->a[2], 1.0f, 10.0f, c->a[3]); break;                  /* one frame press */
+        case C_FX: test_effect(pl, (int)c->a[0], (int)c->a[1]); break;
         case C_L2: in->l2_held = 1; break;
         case C_BEHIND:
         case C_FRONT: {
@@ -566,12 +598,18 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             break;
         }
         case C_HIT:
-        case C_HITLV: {
+        case C_HITLV:
+        case C_HITEL: {
             static int win = 0x7F000000;
             CombatAttack atk = {.team = TEAM_ENEMY, .phys = c->a[0], .atk_phys_rate = 1,
                                 .damage_level = c->op == C_HITLV ? (int)c->a[2] : 1,
                                 .poise_dmg = c->op == C_HITLV ? 1000.0f : 0.0f,  /* (hitlv: through any poise) */
-                                .window = win++, .stam_dmg = c->a[1], .parryable = 1, .knock = 0.7f};
+                                .window = win++, .stam_dmg = c->a[1], .parryable = 1, .knock = 0.7f, .fx = {hit_fx}};
+            if (c->op == C_HITEL) {
+                atk.phys = 0, atk.stam_dmg = 0;
+                for (int k = 0; k < 3; k++)
+                    atk.el[k] = c->a[k], atk.el_rate[k] = 1;
+            }
             atk.src_pos[0] = pl->pos.x + sinf(pl->yaw), atk.src_pos[1] = pl->pos.y, atk.src_pos[2] = pl->pos.z + cosf(pl->yaw);
             combat_apply(combat_player(), &atk);
             break;

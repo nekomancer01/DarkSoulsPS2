@@ -27,6 +27,7 @@ Output menu.bin: a chunk file (tools/chunkfile.py, file id 'MENU'; src/hud.c rea
   LAYT v1 {s16 sprite (-1: solid rect, -2 - k: gradient rect k), x, y, w, h (640x448 pixels); u8 r, g, b, a (solid
           rects: their colour; sprites: 255, 255, 255, 0x80 or a TINT colour)}  in the order of LAYOUT (a gradient's
           r, g, b, a are its corners' average)
+  STAT v1 {u16 SpEffect icon id, sprite}, ids rising
   GRAD v1 {u8 r, g, b, a} x 4 corners: top left, top right, bottom right, bottom left (a 0..0x80)
   STRS v1 u32 offset per string (into this payload), then NUL-terminated ASCII, in the order of STRINGS
   (before Polaris 3.3: one 'DSMN' version 2 blob of the same tables behind a 64-byte header, offsets from its start)
@@ -91,10 +92,25 @@ LAYOUT = [
     # the lock-on marker (F20_LockCursor's one sprite; additive: DRB sprite flag 0x200), placed at run time on the lock
     # point (hud.c lock_marker)
     ("lock", "F20-00/F20_LockCursor", "lock"),
+] + [
+    # the effect icons under the bars, 19 places; which icon each shows is the run time's (hud.c effect_icons)
+    (f"state{k:02d}", "F20-00", f"icon_state{k:02d}") for k in range(19)] + [
+    # a build-up bar (poison, toxic, bleed, curse), the first of its four places, then the second's icon: the step down
+    ("ab_icon", "F20-00/F20_state_abnormal_bar_0", "icon"), ("ab_plate", "F20-00/F20_state_abnormal_bar_0", "plate_ab"),
+    ("ab_left", "F20-00/F20_state_abnormal_bar_0", "bar_0_ab"), ("ab_built", "F20-00/F20_state_abnormal_bar_0", "bar_1_ab"),
+    ("ab_frame", "F20-00/F20_state_abnormal_bar_0", "bar_memori"),
+    ("ab_start", "F20-00/F20_state_abnormal_bar_0", "ab_startbar"),
+    ("ab_end", "F20-00/F20_state_abnormal_bar_0", "ab_endbar"), ("ab_icon1", "F20-00/F20_state_abnormal_bar_1", "icon"),
 ]
+# SpEffectParam.iconId and the gauges' own (6000 bleed, 6001 toxic, 6002 poison, 6003 curse: FUN_14072bb10), drawn at the
+# size of the places above
+STATE_ICONS = list(range(5000, 5019)) + list(range(6000, 6004))
 # MenuColorTableParam rows put into a sprite entry's r, g, b, a (a tint the runtime may apply; sprites are otherwise
 # drawn untinted): the humanity digits' FrpgMenuDlgObjFeColorPlate colour while Hollow (row 60 "FE人間性数値 亡者時グレーアウト用")
 TINT = {f"hum_num{k:02d}": 60 for k in range(20)}
+# a build-up bar's colours: while it fills, its DRB sprite's own (+32: a, b, g, r); while the effect runs, the one the
+# game puts on it (read off a picture of live DSR, 2026-12-30: 0.36 of it shows, as of the other)
+AB_BUILT, AB_LEFT = "ab_built", ("ab_left", (221, 207, 47))
 # stored size factors (x, y) for long / large sprites that are drawn stretched (fits the atlas in 512x256)
 STORE = {"frame_hp": (0.5, 1), "frame_sp": (0.5, 1), "fill_hp": (0.5, 1), "fill_sp": (0.5, 1), "died_text": (0.5, 0.5),
          "lit_text": (0.5, 0.5), "rev_text": (0.5, 0.5), "regain_text": (0.5, 0.5)}
@@ -336,6 +352,8 @@ def main():
     preview = sys.argv[3] if len(sys.argv) > 3 else None
     drb_bytes = souls.read(os.path.join(game, "menu", "menu.drb.dcx"))
     dlgs, tex_names = drb_elements(drb_bytes)
+    for k in range(2):  # (the places' names; their dialog is one)
+        dlgs[f"F20_state_abnormal_bar_{k}"] = dlgs["F20_state_abnormal_bar"]
     sizes = dlg_sizes(drb_bytes)
     cells = icon_cells(drb_bytes)
     want = []
@@ -344,6 +362,7 @@ def main():
         want.append((name, t, raw, x0, y0, x1, y1))
     needed = {tex_names[struct.unpack_from("<h", raw, 24)[0]] for _, t, raw, *_ in want if t == "Sprite"
               and 0 <= struct.unpack_from("<h", raw, 24)[0] < len(tex_names)}
+    needed |= {tex_names[struct.unpack_from("<h", dlgs["Icon"][f"EquIcon_{i}"][1], 24)[0]] for i in STATE_ICONS}
     texs = load_textures(game, needed)
 
     atlas = Image.new("RGBA", (ATLAS_W, ATLAS_H), (0, 0, 0, 0))
@@ -384,6 +403,10 @@ def main():
             if name in TINT:
                 c = P["MenuColorTableParam"][TINT[name]][1]
                 col = ui_rgb(c["r"], c["g"], c["b"]) + ((c["a"] * 0x80 + 127) // 255,)
+            if name == AB_BUILT:
+                col = ui_rgb(raw[35], raw[34], raw[33]) + (0x80,)
+            elif name == AB_LEFT[0]:
+                col = ui_rgb(*AB_LEFT[1]) + (0x80,)
         elif t in ("MonoRect", "GouraudRect"):
             at = 20 if t == "GouraudRect" else 24
             cs = [raw[at + 4 * k:at + 4 + 4 * k] for k in range(4 if t == "GouraudRect" else 1)]
@@ -393,6 +416,14 @@ def main():
                 spr = -2 - len(grads)
                 grads.append(b"".join(bytes(ui_rgb(c[3], c[2], c[1]) + ((c[0] * 0x80 + 127) // 255,)) for c in cs))
         layout.append((spr, x, y, w, h) + col)
+        if name == "ab_icon":
+            icon_w, icon_h = w, h
+    state = []
+    for i in STATE_ICONS:
+        raw = dlgs["Icon"][f"EquIcon_{i}"][1]
+        l, tp, r, bt, ti = struct.unpack_from("<5h", raw, 16)
+        if texs[tex_names[ti]].crop((l, tp, r, bt)).getchannel("A").getbbox():  # (a few places of the sheet are empty)
+            state.append((i, add_sprite(tex_names[ti], (l, tp, r, bt), icon_w, icon_h)))
     pk.place_all(atlas)
 
     # icons
@@ -437,6 +468,7 @@ def main():
         (b"GLYP", 1, b"".join(struct.pack("<4H2h", *g) for g in glyphs)),
         (b"LAYT", 1, b"".join(struct.pack("<5h4B", *e) for e in layout)),
         (b"GRAD", 1, b"".join(grads)),
+        (b"STAT", 1, b"".join(struct.pack("<2H", *e) for e in state)),
         (b"STRS", 1, strs)])
     vram = sum(len(c) + len(p) for c, p in atlases)
     print(f"menu.bin: {len(sprites)} sprites ({pk.y + pk.row} of {ATLAS_H} atlas rows used), {len(glyphs)} glyphs, "

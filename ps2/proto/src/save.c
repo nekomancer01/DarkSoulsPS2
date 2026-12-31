@@ -16,6 +16,7 @@
 #include "flags.h"
 #include "pack.h"
 #include "progress.h"
+#include "combat.h"
 #include "ticks.h"
 
 #define SAVE_MAGIC 0x53525344u  /* 'DSRS' */
@@ -275,6 +276,7 @@ int save_load(void)
         inv_order_reset();  /* (from before the lists had an order of their own) */
     if (flags_load(buf + HDR + h[5], h[6]) < 0)
         printf("save: flag pages invalid\n");
+    combat_player_loaded();
     seq = h[4];
     seen_flags = flags_changes(), seen_prog = progress_changes();
     char path[64];
@@ -329,7 +331,7 @@ void save_apply_player(Player *pl)
         pl->fall_y0 = pl->pos.y;
     }
     if (prog.hp > 0)
-        pl->hp = prog.hp < pl->hp_max ? prog.hp : pl->hp_max;
+        pl->hp = prog.hp;  /* (cut to the maximum its effects leave: combat.c player_effects) */
     pl->deaths = prog.deaths;
 }
 
@@ -340,6 +342,7 @@ static int snapshot(const Player *pl)
         prog.map_id = progress_map_id(area);
         prog.pos[0] = pl->pos.x, prog.pos[1] = pl->pos.y, prog.pos[2] = pl->pos.z, prog.yaw = pl->yaw;
         prog.hp = pl->hp, prog.deaths = pl->deaths;
+        sp_save(combat_player(), prog.fx);
     }
     int nf = flags_save(buf + HDR + sizeof prog, SAVE_BUF - HDR - sizeof prog);
     if (nf < 0)
@@ -669,6 +672,13 @@ int save_test_cmd(const char *line, const Player *pl)
             return check("loaded", loaded, a);
         if (!strcmp(what, "deaths") && pl && sscanf(r, "%lu", &a) == 1)
             return check("deaths", pl->deaths, a);
+        if (!strcmp(what, "fx") && sscanf(r, "%lu %lu", &a, &b) == 2) {  /* the player has effect `a` on: 1, 0 */
+            char t[16];
+            snprintf(t, sizeof t, "fx %lu", a);
+            return check(t, sp_on(combat_player(), a), b);
+        }
+        if (!strcmp(what, "hp") && sscanf(r, "%lu %lu", &a, &b) == 2)  /* the player's HP and maximum */
+            return check("hp", combat_player()->hp, a) | check("hp max", combat_player()->hp_max, b);
         long hp, st, def;  /* derived stats from the save's stats / equipment (chrstat.c) */
         if (!strcmp(what, "chrstat") && sscanf(r, "%ld %ld %ld", &hp, &st, &def) == 3) {
             int ok = chr_stats.valid && chr_stats.hp_max == hp && chr_stats.stamina_max == st &&

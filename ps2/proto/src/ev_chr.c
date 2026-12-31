@@ -166,9 +166,20 @@ int ev_chr_dispmask(int entity, int bit, int mode)
     return 1;
 }
 
-/* The player's SpEffects (items, rings, curses) are A6's: only what events put on it is known here */
+static CombatChr *chr_of(int entity) { return entity == PLAYER_ENTITY ? combat_player() : enemy_entity_chr(entity); }
+
+/* An effect an event puts on a character or takes off it. One that does not run out is kept on record for a character
+ * whose block turns off and on (enemy.c place) */
 int ev_chr_speffect(int entity, int id, int on)
 {
+    CombatChr *chr = chr_of(entity);
+    if (chr && on)
+        sp_put(chr, id, chr);
+    else if (chr)
+        sp_off(chr, id);
+    const SpRow *r = sp_row(id);
+    if (entity == PLAYER_ENTITY || (on && r && r->time >= 0))
+        return 1;
     EvChr *c = ev_chr_get(entity, 1);
     if (!c)
         return 0;
@@ -210,6 +221,9 @@ int ev_chr_damaged(int entity, int attacker)
 
 int ev_chr_has_speffect(int entity, int id)
 {
+    const CombatChr *chr = chr_of(entity);
+    if (chr)
+        return sp_on(chr, id);
     EvChr *c = ev_chr_get(entity, 0);
     for (int k = 0; c && k < 4; k++)
         if (c->speffect[k] == id)
