@@ -410,8 +410,8 @@ static SpOn *add(CombatChr *c, const SpRow *r, CombatChr *src)
     return &pool[k];
 }
 
-/* guard: NULL, or the % of each gauge's loss it keeps off; part: 0, or the rate on that loss */
-static int put(CombatChr *c, int id, CombatChr *src, const float *guard, float part)
+/* guard: NULL, or the % of each gauge's loss it keeps off; part: NULL, or the rate on that loss */
+static int put(CombatChr *c, int id, CombatChr *src, const float *guard, const float *part)
 {
     static const int immune[SPG_COUNT] = {SPB_disablePoison, SPB_disableDisease, SPB_disableBlood, SPB_disableCurse};
     const SpRow *r = c && id > 0 ? sp_row(id) : 0;
@@ -437,8 +437,8 @@ static int put(CombatChr *c, int id, CombatChr *src, const float *guard, float p
     if (g >= 0 && power >= 0) {
         if (sp_bit(c, immune[g]) || power == 0)
             return 0;
-        if (part > 0)
-            power = (int)sp_product(power, part);
+        if (part)
+            power = (int)sp_product(power, *part);
         if (guard)
             power = (int)(power * (100 - guard[g]) / 100);
         c->fx.spent[g] += power;
@@ -463,7 +463,7 @@ static int put(CombatChr *c, int id, CombatChr *src, const float *guard, float p
 
 int sp_put(CombatChr *c, int id, CombatChr *src) { return put(c, id, src, 0, 0); }
 
-int sp_put_hit(CombatChr *c, int id, CombatChr *src, int guarded, float part)
+int sp_put_hit(CombatChr *c, int id, CombatChr *src, int guarded, const float *part)
 {
     const SpRow *r = id > 0 ? sp_row(id) : 0;
     CombatChr *on = r && (r->bits & SPB_effectTargetAttacker) ? src : c;

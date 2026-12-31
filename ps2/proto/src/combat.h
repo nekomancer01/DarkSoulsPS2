@@ -111,9 +111,9 @@ typedef struct CombatAttack {
     int hit_type;          /* the shape's AtkParam hit<n>_hitType (0 blade, 2 hilt / handle) */
     int wframe, cast;      /* the window's 60 Hz frame of the hit test, and whether the shape was cast (not its first) */
     int core;              /* the attack's ChrActionFlag 42 window was open at the hit test (FUN_1402d9660 p10) */
-    float core_rate;       /* the core's factor (combat_cast): x1.125, or the hit part's NpcParam rate */
+    float core_rate;       /* on_part's factor: the core's x1.125, or the hit part's NpcParam rate (rated) */
+    int rated;             /* core_rate is a part's: it counts for what the hit's effects add to a gauge too */
     int arrow;             /* AtkParam isArrowAtk */
-    float gauge_rate;      /* the hit part's rate on what its effects add to a gauge (0: no such part) */
 } CombatAttack;
 
 int combat_register(CombatChr *c);    /* returns a slot (>= 0) or -1 when full */
@@ -134,7 +134,7 @@ void combat_attack_fx(const CombatChr *c, int category, CombatAttack *atk);
  * of another team that it touches and that was not already hit in this window. Returns the number of hits. */
 /* DSR's hit test of one attack shape (FUN_1403c6850): the capsule a-b (radius r) cast with this orientation from
  * last frame's centre (has_prev: the ends pa / pb; else no cast, its window's first frame) to now; each character it
- * reaches is hit at its first contact (the hit capsule: its part's rate in the attack's core). Returns the hits */
+ * reaches is hit at its first contact (the hit capsule: its part's rate, on_part). Returns the hits */
 int combat_cast(const float pa[3], const float pb[3], int has_prev, const float a[3], const float b[3], float r,
                 const CombatAttack *atk);
 int combat_sweep(const float a[3], const float b[3], float r, const CombatAttack *atk);

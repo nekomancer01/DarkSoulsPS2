@@ -611,7 +611,7 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
     }
     for (int k = 0; k < ATK_FX; k++)
         if (atk->fx[k] > 0)
-            sp_put_hit(t, atk->fx[k], atk->src, t->guard_hit, atk->gauge_rate);
+            sp_put_hit(t, atk->fx[k], atk->src, t->guard_hit, atk->rated ? &atk->core_rate : 0);
     if (t->hp <= 0) {
         t->hp = -1;  /* the ESD death branches test f1000() < 0 */
         t->dead = 1;
@@ -670,7 +670,7 @@ static void on_part(CombatChr *c, int body, CombatAttack *a)
 {
     const float pr = c->part_rate ? c->part_rate(c, body, a->arrow) : -1;
     if (pr >= 0)
-        a->core = 1, a->core_rate = a->gauge_rate = pr;
+        a->core = a->rated = 1, a->core_rate = pr;
     else
         a->core_rate = 1.125f;
     c->hit_first = body, c->part_factor = a->core ? a->core_rate : 1;
@@ -773,7 +773,7 @@ int combat_sweep_list(const float a[3], const float b[3], float r, const CombatA
             *slots |= 1u << i;
         if (atk->team >= 0) {
             CombatAttack ca = *atk;
-            on_part(c, atk->arrow && c->first_part ? c->first_part(c, a, a, b, b, r) : -1, &ca);
+            on_part(c, c->part_rate && c->first_part ? c->first_part(c, a, a, b, b, r) : -1, &ca);
             combat_apply(c, &ca);
         }
         hits++;
