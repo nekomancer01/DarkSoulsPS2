@@ -118,6 +118,7 @@ typedef struct Player {
     float hitstop;         /* s the playing action anim stays frozen (AtkParam hitStopTime of a hit that landed) */
     int item_used;         /* ANIM_* + 1 of the item anim whose TAE 65 effect was applied, 0 none */
     float item_t;          /* its anim time then (a restart of the same anim re-arms it) */
+    float item_prev;    /* p->t at the last frame's look for it */
     unsigned char ammo_idx[2][2];  /* the active ammo slot (0 / 1) per hand (HAND_R / HAND_L) and kind (0 arrows,
                                     * 1 bolts): DSR's equip +0x18 / +0x14 / +0x20 / +0x1C (player_bow.c) */
     unsigned ev_serial, ev_done;   /* player_bow.c: the anim play (anim_serial) whose events in ev_done (window bits)
