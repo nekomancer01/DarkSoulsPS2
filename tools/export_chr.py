@@ -695,6 +695,10 @@ def main():
                 spd = struct.unpack("<f", struct.pack("<I", p[0] & 0xFFFFFFFF))[0]
                 windows.append((-2, 0, 0, 0, 0, s, e, spd, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
                                 (0, 0, 0, 0, 0, 0), 0.0, 0.0, 0))
+            elif etype == 226 and s < 0.02:  # SetKnockbackPercent: what a reaction lets through of a push, read as the
+                # push starts (enemy.c W_KNOCK): the % in the phys field
+                windows.append((-5, 0, 0, 0, 0, s, e, p[0], 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
+                                (0, 0, 0, 0, 0, 0), 0.0, 0.0, 0))
             elif etype in (66, 67, 302, 401) and p and p[0] > 0:  # AddSpEffect: held (the thrust weakness 31), or once
                 windows.append((-3 if etype < 302 else -4, 0, 0, 0, p[0], s, e, 0, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
                                 (0, 0, 0, 0, 0, 0), 0.0, 0.0, 0))

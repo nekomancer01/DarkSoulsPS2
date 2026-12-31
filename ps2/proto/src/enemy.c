@@ -181,6 +181,7 @@ _Static_assert(sizeof(ChrWin) == 120, "export_chr.py chr.bin window record");
 #define W_TURN_SPEED -2  /* TAE 224: the turn speed (deg/s, in phys) while it lasts (export_chr.py) */
 #define W_EFFECT -3      /* the SpEffect in atk_param is on the character while it lasts */
 #define W_EFFECT_ONCE -4 /* ... is put on it as the window begins */
+#define W_KNOCK -5       /* TAE 226: the % (in phys) of a push that a reaction lets through */
 #define F_GUARD 3
 #define F_PARRY 5
 #define F_NO_TURN 7
@@ -2473,6 +2474,18 @@ static void turn_end(Enemy *e)
     e->blend = 0, e->blend_time = TURN_BLEND;
 }
 
+/* what its reaction lets through of a push as it starts (combat_knock_step) */
+static float knock_share(const Enemy *e)
+{
+    if (e->act < 0 || !e->act_info)
+        return 1;
+    const ChrAnim *a = &e->ct->anims[e->act_info - 1];
+    for (unsigned i = 0; i < a->nwin; i++)
+        if (e->ct->wins[a->first_win + i].type == W_KNOCK)
+            return e->ct->wins[a->first_win + i].phys / 100.0f;
+    return 1;
+}
+
 /* the turn speed (deg/s) now: the TAE 224 window of the current anim (the action, else the turn anim, else the
  * locomotion loop: DSR's latest-started anim's, LIVE the rat's walk 201 at 60 deg/s blending in under its 604),
  * else NpcParam turnVellocity (the -1 default, FUN_14038A3E0), `back` seconds ago */
@@ -2651,7 +2664,7 @@ static void update_one(Enemy *e, Player *pl, float dt)
     /* thrown: its throw anim plays to its end, then the ESD takes over again (a dead one goes on to its death) */
     {   /* knockback of the latest hit (combat_knock_step), through its wall / ledge move */
         float k[2];
-        combat_knock_step(&e->cc, dt, k);
+        combat_knock_step(&e->cc, dt, knock_share(e), k);
         if (k[0] != 0 || k[1] != 0)
             move_by(e, k[0], k[1], 0);
     }

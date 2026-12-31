@@ -49,6 +49,10 @@ TORSO_AIM = -900
 # Window type of ChrActionFlag 3, a guard: GUARD_J - judge, the BehaviorParam_PC row (the guarding weapon's variation)
 # whose AtkParam_Pc row says how good a guard it is (430 a raised shield, 600 a parry's); flag 3 is a window of its own too
 GUARD_J = -1000
+# Window type of TAE 226 SetKnockbackPercent: KNOCK_PCT - %, what a reaction lets through of the push of its blow
+# (src/combat.c combat_player_knock_share). DSR reads it once, as the push starts, so only a window that is on from the
+# anim's start counts: the attacks' 80 % (over their blow) is never read, every reaction seen cuts the attack first
+KNOCK_PCT, KNOCK_START = -2100, 0.02
 PARRY_TYPE = 64
 # Window types naming a BehaviorParam_PC row by its BehaviorJudgeID j, which the weapon's behaviorVariationId completes
 # at run time (row 100000000 + variation x 1000 + j; combat_data's behaviour rows, src/player_weapon.c anim_stamina):
@@ -140,6 +144,7 @@ def HEADER():
                "AnimData.torso) */",
                f"#define PARRY_AT ({PARRY_AT})  /* Window type: an AttackBehavior of AttackType {PARRY_TYPE} (Parry) */",
                f"#define GUARD_J ({GUARD_J})  /* GUARD_J - judge: a guard (ChrActionFlag 3) of that judge's row */",
+               f"#define KNOCK_PCT ({KNOCK_PCT})  /* KNOCK_PCT - %: what a reaction lets through of a push (TAE 226) */",
                f"#define BEH_J ({BEH_J})  /* Window type BEH_J - judge: an AttackBehavior / PCBehavior's "
                "BehaviorJudgeID (the weapon's variation row) */",
                f"#define BEH_C ({BEH_C})  /* BEH_C - judge: a PCBehavior's common row (judge, no variation) */",
@@ -273,6 +278,9 @@ def anim_record(inv, ent):
                     wins.append((ATK_J - p[2], s, e))
             elif etype == 304 and len(p) >= 2 and p[1] < JUDGE_MAX:  # ThrowAttackBehavior (Index, BehaviorJudgeID)
                 wins.append((THROW_J - p[1], s, e))
+            elif etype == 226 and s < KNOCK_START:
+                assert 0 <= p[0] <= 100, (aid, p)
+                wins.append((KNOCK_PCT - p[0], s, e))
             elif etype == 225:  # SetSPRegenRatePercent
                 wins.append((-2 - (p[0] & 0xFF), s, e))
             elif etype == 231:  # EzState message to the event Lua (OnCheckEzStateMessage: bonfire 10 / 20 / 30)

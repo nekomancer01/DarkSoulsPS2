@@ -181,7 +181,8 @@ int combat_lock_alive(const CombatChr *c);
 int combat_lockable(const CombatChr *c);
 
 /* Knockback this frame (owners move the character by it through their collision): x / z metres */
-void combat_knock_step(CombatChr *c, float dt, float out[2]);
+void combat_knock_step(CombatChr *c, float dt, float share, float out[2]);
+float combat_player_knock_share(const struct Player *p);
 /* DSR's GetDamageDirection (ESD f222, ctx+0x1E8) of a hit at angle a (hit_dir: the attacker's bearing from the
  * target's facing, rad): 2 front, 3 behind, 1 / 0 the sides */
 int combat_damage_dir(float a);

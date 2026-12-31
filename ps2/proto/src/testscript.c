@@ -122,7 +122,7 @@ static int parse(Prog *p, char *text)
         /* fx <0 the player, 1 the nearest enemy> <row, -row off, 0 list>: a SpEffect; fx 3 <row, 0 none>: what a `hit` brings */
         {"fx", C_FX, 2},
         {"behind", C_BEHIND, 1},  /* behind <m>: the player that far behind the nearest living enemy, same facing */
-        {"front", C_FRONT, 1},  /* front <m>: the player that far in front of the nearest living enemy, facing it */
+        {"front", C_FRONT, 1},  /* front <m> [DEG]: the player that far in front of the nearest living enemy, facing it, or DEG off it */
         {"hit", C_HIT, 2},  /* hit <physical attack> <stamina damage>: an enemy hit from 1 m in front that no guard repels */
         {"hitel", C_HITEL, 3},  /* hitel <magic> <fire> <lightning attack>: the same, elemental damage alone */
         {"hitlv", C_HITLV, 3},  /* hitlv <physical attack> <stamina damage> <AtkParam dmgLevel>: the same at that level */   {"wait", C_WAIT, 1},   {"frames", C_FRAMES, 1},
@@ -596,7 +596,7 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             const float d = c->op == C_FRONT ? -c->a[0] : c->a[0];
             if (enemy_nearest_live(pp, &bp, &by)) {
                 pl->pos = v3(bp.x - sinf(by) * d, bp.y, bp.z - cosf(by) * d);
-                pl->yaw = c->op == C_FRONT ? by + 3.14159265f : by;
+                pl->yaw = c->op == C_FRONT ? by + 3.14159265f + c->a[1] * 0.01745329f : by;
                 printf("TEST %s enemy at %.1f %.1f %.1f yaw %.2f\n", c->op == C_FRONT ? "front of" : "behind", bp.x,
                        bp.y, bp.z, by);
             } else {

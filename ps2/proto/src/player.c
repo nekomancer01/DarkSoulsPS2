@@ -1221,7 +1221,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     }
     {   /* knockback of the latest hit (combat_knock_step): through constrain() as any other move */
         float k[2];
-        combat_knock_step(combat_player(), dt, k);
+        combat_knock_step(combat_player(), dt, combat_player_knock_share(p), k);
         p->pos.x += k[0], p->pos.z += k[1];
     }
     p->want_yaw_prev = moving ? stick_yaw : p->yaw;

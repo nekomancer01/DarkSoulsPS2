@@ -1,0 +1,103 @@
+# What pushes a character, as DSR live (2026-12-31): a blow pushes by cos^2 of the angle its target is off the attacker's
+# facing, never under 0.4; the reaction's animation lets its TAE 226 share through (this hollow's guard 40 %, the player's
+# 30 %); a blow that poise takes pushes nothing. The Longsword's R1 (knockbackDist
+# 0.72) and the hollow's 3000 (0.45), its AI off.
+# The pushes are in the log ("pushed"). Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/enemy_push.txt <out> --iso build/proto.iso --timeout 600
+option hud
+option nodemo
+option god
+option fixeddt 33.3333
+wait 3
+stat str 50
+stat dex 50
+equip 1 201000
+equip 0 1450000
+ai 0
+spawn -28.79 -49.31 24.88 0
+wait 8
+stats
+chrhp -29.79 -49.61 24.88 9999
+# the hollow, dead ahead and at angles off the player's facing. DSR live, the same swings, the share of the push from that
+# side: 100, 88 / 95 (5 deg either way), 63 / 80 (10), 40 / 43 (15), 40 (30) %. The angle moves 10 deg a frame as the
+# swing carries the player past
+chrwarp -29 -49.6 23 -29.79 -49.61 24.88
+wait 1
+front 1.3
+wait 0.3
+r1
+wait 3
+front 1.3 5
+wait 0.3
+r1
+wait 3
+chrwarp -29 -49.6 23 -29.79 -49.61 24.88
+wait 1
+front 1.3 -5
+wait 0.3
+r1
+wait 3
+front 1.3 10
+wait 0.3
+r1
+wait 3
+front 1.3 -10
+wait 0.3
+r1
+wait 3
+chrwarp -29 -49.6 23 -29.79 -49.61 24.88
+wait 1
+front 1.3 15
+wait 0.3
+r1
+wait 3
+chrwarp -29 -49.6 23 -29.79 -49.61 24.88
+wait 1
+front 1.3 -15
+wait 0.3
+r1
+wait 3
+front 1.3 -30
+wait 0.3
+r1
+wait 3
+chrwarp -29 -49.6 23 -29.79 -49.61 24.88
+wait 1
+# on its guard
+chrreq -29 -49.6 23 9910
+wait 3
+front 1.3
+wait 0.3
+r1
+wait 0.75
+chris -29 -49.6 23 9600
+wait 3
+chrreq -29 -49.6 23 -1
+wait 3
+# the player by the hollow, in the open and on its shield
+front 1.3
+wait 0.3
+chrreq -29 -49.6 23 3000
+wait 4
+front 1.3
+l1 1
+wait 1
+chrreq -29 -49.6 23 3000
+wait 4
+l1 0
+chrreq -29 -49.6 23 -1
+wait 1
+# a blow its poise takes leaves the player where it stands
+equip 9 441000
+wait 1
+stats
+spawn -28.79 -49.31 24.88 0
+wait 1
+hit 50 0
+wait 1
+check near -28.79 -49.39 24.88 0.05
+hitlv 50 0 1
+wait 0.2
+check anim 2002
+wait 2
+end

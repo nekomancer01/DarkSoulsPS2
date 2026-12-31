@@ -2,7 +2,7 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef PLAYER_DATA_H
 #define PLAYER_DATA_H
-#define PLAYER_LAYOUT 0x747f46f6u
+#define PLAYER_LAYOUT 0x631d2956u
 
 #include <stddef.h>
 
@@ -22,6 +22,7 @@
 #define TORSO_AIM (-900)  /* Window type: TAE 232 AllowVerticalTorsoAim (its bytes: AnimData.torso) */
 #define PARRY_AT (-800)  /* Window type: an AttackBehavior of AttackType 64 (Parry) */
 #define GUARD_J (-1000)  /* GUARD_J - judge: a guard (ChrActionFlag 3) of that judge's row */
+#define KNOCK_PCT (-2100)  /* KNOCK_PCT - %: what a reaction lets through of a push (TAE 226) */
 #define BEH_J (-12000)  /* Window type BEH_J - judge: an AttackBehavior / PCBehavior's BehaviorJudgeID (the weapon's variation row) */
 #define BEH_C (-14000)  /* BEH_C - judge: a PCBehavior's common row (judge, no variation) */
 #define THROW_J (-16000)  /* THROW_J - judge: a ThrowAttackBehavior's judge */
