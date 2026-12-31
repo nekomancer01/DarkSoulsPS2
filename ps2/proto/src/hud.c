@@ -43,6 +43,8 @@ static const Sprite *spr;
 static const Glyph *gly;
 static const unsigned char *grad;  /* 16 B per gradient: r, g, b, a of the top left, top right, bottom right, bottom left */
 static HudRect lay[HUD_LAYOUT_COUNT];
+static const unsigned short (*state_pic)[2];  /* STAT: SpEffect icon id, its sprite */
+static unsigned nstate_pic;
 static GSTEXTURE atlas[2];
 static int ok;
 static const char *fail = "MENU.PAK MISSING";  /* why hud_init failed, shown instead of the HUD */
@@ -55,7 +57,7 @@ int hud_init(GSGLOBAL *g, const void *menu_bin, unsigned size)
         return -1;
     fail = "MENU.BIN BAD";
     ChunkFile f;
-    unsigned n[8];
+    unsigned n[9];
     if (!chunk_open(&f, menu_bin, size, CHUNK_ID('M', 'E', 'N', 'U'), "menu.bin"))
         return -1;
     hdr = chunk_get(&f, CHUNK_ID('M', 'H', 'D', 'R'), 1, &n[0]);
@@ -66,7 +68,8 @@ int hud_init(GSGLOBAL *g, const void *menu_bin, unsigned size)
     const LayoutEntry *le = chunk_get(&f, CHUNK_ID('L', 'A', 'Y', 'T'), 1, &n[5]);
     grad = chunk_get(&f, CHUNK_ID('G', 'R', 'A', 'D'), 1, &n[6]);
     strs = chunk_get(&f, CHUNK_ID('S', 'T', 'R', 'S'), 1, &n[7]);
-    if (!hdr || !ae || !texl || !spr || !gly || !le || !grad || !strs || n[0] != sizeof *hdr || hdr->atlases != 2 ||
+    state_pic = chunk_get(&f, CHUNK_ID('S', 'T', 'A', 'T'), 1, &n[8]), nstate_pic = n[8] / sizeof *state_pic;
+    if (!state_pic || !hdr || !ae || !texl || !spr || !gly || !le || !grad || !strs || n[0] != sizeof *hdr || hdr->atlases != 2 ||
         hdr->glyphs < 95 || n[4] != hdr->glyphs * sizeof *gly || hdr->layout != HUD_LAYOUT_COUNT || hdr->strings != STR_COUNT || n[1] != 2 * sizeof *ae ||
         n[3] != hdr->sprites * sizeof *spr || n[5] != hdr->layout * sizeof *le || n[6] != 16 * hdr->grads ||
         n[7] < 4 * hdr->strings) {
@@ -441,8 +444,8 @@ static void slot_icon(int layout, int kit, int si)
  * tens always shown ("07"; FUN_140675760 shows humanNum_1<n / 10> and humanNum_0<n % 10>); while Hollow (chrType 8:
  * the exe's table 0x141a2b1e0 is 1 only there) the digits take MenuColorTableParam 60's grey (the TINT export_menu.py
  * stored in the digit entries). Not drawn (TECH_DEBT hud-3): the flame (Null elements icon_fire_0..9 swapped by the
- * F20_icon_fire_<min(humanity, 9)> animation, FUN_140675530) and the curse skull (icon_stone, shown while PlayerIns
- * +0x117 is set: the port has no curse). */
+ * F20_icon_fire_<min(humanity, 9)> animation, FUN_140675530). The skull icon_stone lies over it while the player is
+ * cursed (PlayerGameData +0x117). */
 #define HUM_RING_FADE 70  /* FUN_1406753f0: icon_ring_0's FrpgMenuDlgObjFadePlate value 0x1bee = 70 by default, taken as
                            * alpha percent (ASSUMED, TECH_DEBT hud-3) */
 static void humanity_counter(void)
@@ -456,6 +459,8 @@ static void humanity_counter(void)
         int c = prog.chr_type == CHR_HOLLOW ? 0x80 * e->r / 255 : 0x80;  /* r = g = b in row 60 */
         hud_sprite(e->sprite, e->x, e->y, e->w, e->h, c, c, c, 0x80);
     }
+    if (sp_curses(combat_player()))
+        draw_layout(HUD_HUM_STONE, 0x80);
 }
 
 /* ---- boss bars (EMEVD 2003[11]) ---- */
@@ -553,6 +558,83 @@ static void boss_bars(void)
     }
 }
 
+/* ---- what works on the player ---- */
+
+static void state_icon(int id, const HudRect *e)
+{
+    for (unsigned k = 0; k < nstate_pic; k++)
+        if (state_pic[k][0] == id)
+            hud_sprite(state_pic[k][1], e->x, e->y, e->w, e->h, 0x80, 0x80, 0x80, 0x80);
+}
+
+typedef struct { int n, id[19]; float left[SPG_COUNT]; } Shown;
+
+/* one of the player's effects: its icon (FUN_140408b90: a working row's, each icon once, in the order they came), and
+ * the share of its time a poison, toxic, bleed or curse has left */
+static void shown(void *user, int id, float left, float tick, int flags)
+{
+    static const unsigned char state_of[SPG_COUNT] = {2, 5, 6, 116};  /* stateInfo */
+    Shown *s = user;
+    const SpRow *r = sp_row(id);
+    (void)tick;
+    if (!r || (flags & (SP_NEW | SP_COND | SP_HELD)))
+        return;
+    for (int g = 0; g < SPG_COUNT; g++)
+        if (r->state == state_of[g] && r->time > 0 && left > 0)
+            s->left[g] = left / r->time;
+    if (r->icon < 0 || s->n == 19)
+        return;
+    for (int k = 0; k < s->n; k++)
+        if (s->id[k] == r->icon)
+            return;
+    s->id[s->n++] = r->icon;
+}
+
+/* The effect icons and the build-up bars (FUN_14072bb10, FUN_14072b130): a bar for each gauge that is not full, filling
+ * with what hits took off it, then emptying with the effect's time; its length by the resistance; in the order they
+ * began. Not done (TECH_DEBT hud-3): the bars' glide to a new value and to a new place */
+static void effects(void)
+{
+    static const unsigned short icon[SPG_COUNT] = {6002, 6001, 6000, 6003};
+    static const float size[3][2] = {{20, 0.2f}, {100, 0.5f}, {500, 1}};  /* 0x141A33178: a resistance, the length */
+    static signed char at[SPG_COUNT] = {-1, -1, -1, -1};  /* the gauge of each place */
+    const CombatChr *c = combat_player();
+    Shown s = {0};
+    sp_each(c, shown, &s);
+    for (int k = 0; k < s.n; k++)
+        state_icon(s.id[k], &lay[HUD_STATE + k]);
+    int n = 0;
+    for (int k = 0; k < SPG_COUNT; k++)  /* (the ended ones out) */
+        if (at[k] >= 0 && (s.left[at[k]] > 0 || c->fx.spent[at[k]] > 0))
+            at[n++] = at[k];
+    while (n < SPG_COUNT)
+        at[n++] = -1;
+    for (int g = 0; g < SPG_COUNT; g++) {
+        int k = 0;
+        while (k < SPG_COUNT && at[k] >= 0 && at[k] != g)
+            k++;
+        if (k < SPG_COUNT && (s.left[g] > 0 || c->fx.spent[g] > 0))
+            at[k] = g;
+    }
+    for (int k = 0; k < SPG_COUNT && at[k] >= 0; k++) {
+        const int g = at[k], max = c->fx.resist[g], runs = s.left[g] > 0;
+        const float y = (lay[HUD_AB_ICON1].y - lay[HUD_AB_ICON].y) * k;
+        const float *a = size[max >= size[1][0]], *b = a + 2;
+        const float len = max < size[0][0] ? size[0][1] : max >= size[2][0] ? 1 : a[1] + (b[1] - a[1]) * (max - a[0]) / (b[0] - a[0]);
+        const float f = runs ? s.left[g] : max > 0 ? (float)c->fx.spent[g] / max : 0;
+        HudRect i = lay[HUD_AB_ICON];
+        i.y += y;
+        state_icon(icon[g], &i);
+        const HudRect *p = &lay[HUD_AB_PLATE], *b0 = &lay[runs ? HUD_AB_LEFT : HUD_AB_BUILT], *fr = &lay[HUD_AB_FRAME];
+        const HudRect *st = &lay[HUD_AB_START], *en = &lay[HUD_AB_END];
+        hud_fill(p->x, p->y + y, p->w * len, p->h, p->r, p->g, p->b, p->a);
+        hud_sprite(b0->sprite, b0->x, b0->y + y, b0->w * len * (f > 1 ? 1 : f), b0->h, b0->r, b0->g, b0->b, b0->a);
+        hud_sprite(fr->sprite, fr->x, fr->y + y, fr->w * len, fr->h, 0x80, 0x80, 0x80, 0x80);
+        hud_sprite(st->sprite, st->x, st->y + y, st->w, st->h, 0x80, 0x80, 0x80, 0x80);
+        hud_sprite(en->sprite, fr->x + fr->w * len, en->y + y, en->w, en->h, 0x80, 0x80, 0x80, 0x80);
+    }
+}
+
 void hud_draw(const Player *p, float dt)
 {
     if (!ok) {
@@ -571,6 +653,7 @@ void hud_draw(const Player *p, float dt)
     draw_layout(HUD_BAR_START1, 0x80);
     draw_layout(HUD_BAR_START, 0x80);
     humanity_counter();
+    effects();
     /* quick slots: left hand (shield), right hand (sword), item (Estus Flask) */
     draw_layout(HUD_SLOT_L_PLATE, 0x80);
     slots_step();
@@ -610,18 +693,20 @@ void hud_draw(const Player *p, float dt)
     static float tt;
     died_t = (tt += dt) > 3 ? died_t + dt : 0;
 #else
-    died_t = p->hp < 0 ? died_t + dt : 0;  /* the ESD's death test; hp is back at hp_max after the respawn */
+    died_t = combat_death_time();
 #endif
     if (died_t > 0) {
         float f = died_t * 60;
+        /* (and away again: SoloPlayDeath_2 2.5 s in, 0.5 s; live DSR) */
+        const float out = f > 150 ? f < 180 ? powf((180 - f) / 30, 1 / 2.2f) : 0 : 1;
         int ba = f >= 30 ? 0x80 : (int)(0x80 * powf(f / 30, 1 / 2.2f));
         for (int i = HUD_DIED_BG; i < HUD_DIED_TEXT; i++)
-            draw_layout(i, ba);
+            draw_layout(i, (int)(ba * out));
         float ta = f >= 90 ? 1 : f < 30 ? 20 / 255.0f * f / 30 : (20 + 235 * (f - 30) / 60) / 255;
         float s = f >= 90 ? 1 : 0.85f + 0.15f * f / 90, cx = 640 * 640 / 1280.0f, cy = 360 * 448 / 720.0f;
         const HudRect *e = &lay[HUD_DIED_TEXT];
         hud_sprite(e->sprite, cx + (e->x - cx) * s, cy + (e->y - cy) * s, e->w * s, e->h * s, 0x80, 0x80, 0x80,
-                   (int)(0x80 * powf(ta, 1 / 2.2f)));
+                   (int)(0x80 * powf(ta, 1 / 2.2f) * out));
     }
     bonfire_hud(dt);  /* BONFIRE LIT, HUMANITY RESTORED (src/bonfire.c) */
     hud_end();

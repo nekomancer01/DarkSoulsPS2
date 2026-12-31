@@ -290,9 +290,12 @@ void esd_step(Player *p, const Input *in, float dt)
     esd_update(&esd);
     if (!(esd_action(p) && IS_QTURN(p->anim)))  /* (the request holds while the quick turn plays) */
         p->ctx_1dc &= ~3u, p->quick_turn = 0;
-    if (test_active()) {  /* test runs: the action group's state changes, for scripts that check a move */
-        static int last1 = -1;
-        int s1 = esd_state(&esd, 1);
+    if (test_active()) {  /* test runs: both groups' state changes, for scripts that check a move */
+        static int last0 = -1, last1 = -1;
+        const int s0 = esd_state(&esd, 0), s1 = esd_state(&esd, 1);
+        if (s0 != last0)
+            printf("player: esd 0 state %d (anim %s t %.2f)\n", s0, esd_action(p) ? anims[p->anim].name : "-", p->t);
+        last0 = s0;
         if (s1 != last1)
             printf("player: esd 1 state %d (anim %s t %.2f) at %.2f %.2f yaw %.2f\n", s1,
                    esd_action(p) ? anims[p->anim].name : "-", p->t, p->pos.x, p->pos.z, p->yaw);
@@ -314,7 +317,7 @@ int run_up_for(const Player *p, int anim)
      * not an action that ended before (p->anim keeps naming it); a dash is locomotion */
     const int src = p->state == ST_ROLL ? p->anim : p->fade_stop ? p->fade_anim : -1;
     const int b = src >= 0 ? anim_base(src) : -1;
-    const int bstep = b == ANIM_BACKSTEP || (b >= ANIM_STEP_M && b <= ANIM_STEP_O);
+    const int bstep = b == ANIM_BACKSTEP || (b >= ANIM_STEP_M && b <= ANIM_STEP_U);
     const int r = anim_key(anims[anim].key + (bstep ? 1 : 2));
     return r >= 0 && anims[r].id >= 0 && model_anim(anims[r].id) >= 0 ? r : -1;
 }
@@ -462,6 +465,7 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
     case 298: v = (p->ctx_a4 >> 11) & 1; break;    /* flag 84 Special Transition 2 */
     case 299: v = (p->ctx_1dc >> 18) & 1; break;
     case 300: v = (p->ctx_a0 >> 20) & 1; break;    /* flag 32 Generic Anim Cancel */
+    case 305: v = sp_state(combat_player(), s); break;  /* HasSpEffectStateInfo */
     case 1000: v = p->hp; break;
     case 1001: v = p->stamina; break;
     case 1003: v = n >= 2 ? (float)((int)a[0] + rand() % ((int)a[1] - (int)a[0] + 1)) : 0; break;  /* RandInt */
@@ -598,10 +602,10 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
         const int base = anim_base(anim);
         PlayerState st = base == ANIM_JUMP ? ST_JUMP : ATTACK_SET(anims[anim].key / 10000) ? ST_ATTACK : ST_ROLL;
         float tp[3];
-        if (player_lock_target(p, tp) && !(base >= ANIM_ROLL_B && base <= ANIM_STEP_O) && base != ANIM_ROLL &&
+        if (player_lock_target(p, tp) && !(base >= ANIM_ROLL_B && base <= ANIM_STEP_U) && base != ANIM_ROLL &&
             base != ANIM_BACKSTEP)
             p->yaw = atan2f(tp[0] - p->pos.x, tp[2] - p->pos.z);  /* attacks go at the target */
-        else if ((base == ANIM_ROLL || (base >= ANIM_ROLL_B && base <= ANIM_STEP_O)) && p->roll_yaw_set && !p->lock &&
+        else if ((base == ANIM_ROLL || (base >= ANIM_ROLL_B && base <= ANIM_STEP_U)) && p->roll_yaw_set && !p->lock &&
                  !p->lock_keep)
             p->yaw = p->roll_yaw;  /* the remembered stick (roll_memory): it may be centred by now */
         else if (esd_moving && base != ANIM_BACKSTEP && !p->lock && !p->lock_keep && !(p->ctx_1dc & 3u))

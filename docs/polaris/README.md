@@ -53,7 +53,7 @@ Each numbered step is about one PR, on by default with one fallback switch. Phas
 | 2 Renderer | Material table from MTD, prebuilt character packets, env and specular, character lights, shadows, effects on VU1, VRAM enforcement and mips | In progress |
 | 3 Pipeline | One recipe file for every export step, a shared cache, versioned chunk streams, coverage scan, report gates (the browser converter on the recipe is retired for now, TECH_DEBT build-23) | Planned |
 | 4 World and disc | Split of `world.c` / `map.c` / `mapstream.c`, one level chain, streaming sources, DSR's read priority, IOP split, disc alignment, whole-game manifest | Planned |
-| 5 Characters and scripting | Handles, one character table, shared animation / TAE / control / hit, live Lua with hot reload, SpEffect system, full damage and poise | Planned |
+| 5 Characters and scripting | Handles, one character table, shared animation / TAE / control / hit, live Lua with hot reload, full damage and poise | Planned |
 | 6 Parity | Throws, bullets and magic, part assembly, human NPCs, EMEVD op table, talk ESD and shops, objects, bosses, a vertical slice from the Asylum to the Bell Gargoyles | Planned |
 | 7 Front end | Screen stack, the missing menus, HUD, audio quality, effects coverage, cutscenes and movies, background saves | Planned |
 | 8 Hardware and whole game | Console loop, display modes, disc robustness, every area exported and smoke-tested | Planned |

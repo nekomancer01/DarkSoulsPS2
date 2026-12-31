@@ -81,7 +81,7 @@ int items_init(void)
     core = pack_load_static(&mp, "items.bin", &size);  /* boot lifetime (src/mem.h) */
     ChunkFile f;  /* items.bin: chunk file 'ITEM' (tools/export_items.py), read in place */
     if (chunk_open(&f, core, size, CHUNK_ID('I', 'T', 'E', 'M'), "items.bin")) {
-        goods = chunk_get(&f, CHUNK_ID('G', 'O', 'O', 'D'), 2, &n1);
+        goods = chunk_get(&f, CHUNK_ID('G', 'O', 'O', 'D'), 3, &n1);
         inva = chunk_get(&f, CHUNK_ID('I', 'N', 'V', 'A'), 1, &n6);
         ammo = chunk_get(&f, CHUNK_ID('A', 'M', 'M', 'O'), 1, &n2);
         idx = chunk_get(&f, CHUNK_ID('I', 'D', 'X', ' '), 2, &n3);
@@ -89,7 +89,7 @@ int items_init(void)
         reip = chunk_get(&f, CHUNK_ID('R', 'E', 'I', 'P'), 1, &n7);
         forge = chunk_get(&f, CHUNK_ID('F', 'O', 'R', 'G'), 1, &n8);
         forge_kind = chunk_get(&f, CHUNK_ID('F', 'K', 'N', 'D'), 1, &n9);
-        wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 3, &n4);
+        wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 4, &n4);
     }
     if (!core || !goods || !inva || !ammo || !idx || !rein || !reip || !forge || !wepn || n9 < n3 / sizeof(Idx)) {
         printf("items: items.bin missing or bad\n");
@@ -107,7 +107,7 @@ int items_init(void)
     if (menu_pack_head("cards.bin", ch, sizeof ch, &off, &csize) &&
         chunk_open_part(&f, ch, sizeof ch, csize, CHUNK_ID('C', 'A', 'R', 'D'), "cards.bin")) {
         const u32 *h = chunk_get(&f, CHUNK_ID('C', 'H', 'D', 'R'), 1, NULL);
-        const void *c = chunk_get(&f, CHUNK_ID('C', 'A', 'R', 'D'), 3, NULL);
+        const void *c = chunk_get(&f, CHUNK_ID('C', 'A', 'R', 'D'), 4, NULL);
         if (h && c && h[1] == sizeof(ItemCard) && h[2] == ITEM_ICON)
             ncards = h[0], cards_off = off + chunk_offset(&f, c);
     }

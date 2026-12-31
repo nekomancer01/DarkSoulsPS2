@@ -55,6 +55,7 @@ typedef struct {
     int damaged;             /* a hit landed this frame */
     float eye_h;             /* sight ray start above pos (the exe's sight record +0x30) */
     float target_h;          /* sight ray end above the target's feet (target chr +0x224, record +0x4C) */
+    float target_seen, target_heard;  /* x 0..1: how far its effects let it be seen, heard (sp_shown) */
     float target_r;          /* target capsule radius, added to the sight ranges (record +0x50) */
     float dt;
 } AiFrame;

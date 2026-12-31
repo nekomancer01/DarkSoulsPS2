@@ -104,18 +104,24 @@ float root_yaw_at(int anim, float t)
     return a->root[i].yaw + (a->root[i + 1].yaw - a->root[i].yaw) * (f - i);
 }
 
-/* Movement set (MoveParam row of f110, TECH_DEBT gameplay-13): by equip load against 40 + END, light <= 25 %, medium
- * <= 50 %, heavy <= 100 %, overloaded above, a boundary itself in the lighter class. Read live (2026-12-04): the
- * object at ChrCtrl+0x390 holds a table of 20 MoveParam rows at +0x1C0 (16 | 0 5 10 15 | 36 | 20 25 30 35 | 56 | ...)
- * and the index at +0x210 GetRollAnimId reads (FUN_14037AAE0); saves at 24.5 / 25.0 / 25.5 %, 49.1 / 50.0 / 51.0 %,
- * 97.9 / 100.0 / 102.2 % and 121 % give indices 1 1 2, 2 2 3, 3 3 4, 4. The code that picks the index was not found
- * (its setters are virtual, FUN_140380E30 / FUN_140381C80). Rows 1 / 6 / 16 are ring variants */
+/* Movement set: the place of its MoveParam row in DSR's table (ChrCtrl+0x390, +0x1C0; the index at +0x210, which
+ * GetRollAnimId reads, FUN_14037AAE0): four groups (as ever, disguised, in deep water or tar, iron body: a working
+ * effect's moveType 3, 4, 5, FUN_1404040a0) of five load classes (the Dark Wood Grain Ring's, light <= 25 %, medium
+ * <= 50 %, heavy <= 100 % of the maximum load, overloaded above; FUN_1402e1a10), a boundary itself in the lighter class.
+ * Live DSR: saves at 24.5 / 25.0 / 25.5 %, 49.1 / 50.0 / 51.0 %, 97.9 / 100.0 / 102.2 % and 121 % give the indices
+ * 1 1 2, 2 2 3, 3 3 4, 4. An effect of state 102 overloads whoever carries it */
+enum { ST_NIMBLE = 115, ST_OVERLOAD = 102 };
 int move_set(void)
 {
+    const CombatChr *c = combat_player();
     if (!chr_stats.valid || chr_stats.equip_max <= 0)
-        return 0;
-    float r = chr_stats.equip_weight / chr_stats.equip_max;
-    return r <= 0.25f ? 0 : r <= 0.5f ? 1 : r <= 1.0f ? 2 : 3;
+        return 1;
+    const float r = chr_stats.equip_weight / chr_stats.equip_max;
+    int group = 0;
+    for (int t = 3; t <= 5 && !group; t++)
+        group = sp_has(c, SPF_moveType, t) ? t - 2 : 0;
+    return group * MOVE_CLASSES + (r > 1 || sp_state(c, ST_OVERLOAD) ? 4 : r > 0.5f ? 3 : r > 0.25f ? 2 :
+                                   sp_state(c, ST_NIMBLE) ? 0 : 1);
 }
 
 /* The position inside the load class (PlayerIns vt+0x580 FUN_1403608a0 -> FUN_1402e1a70(equip weight, max load)):
@@ -130,55 +136,63 @@ float load_class_pos(void)
     return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-/* The locomotion loops of each movement set (MoveParam walkF / dashF / superDash of rows 0 / 5 / 10; row 15 has no
- * run or dash: it walks the heavy walk) and the gait of a loop (ESD f219: 1 walk, 2 run, 3 dash). As a00's anims:
- * DSR plays the ids from the weapon's locomotion set (FUN_140325f70 weaponSel 2: two-handing the Longsword, a10; live
- * DSR, the two-handed run is key 100500 and lk_2h_walk_90 / lk_2h_run_90 play 100203 / 100503), LOCO_ANIM /
- * STRAFE_ANIM / loco_clip; where that set has no such id, a00's (a10 has no heavy dash 770 in the port) */
-const int loco_anim[4][3] = {{ANIM_WALK, ANIM_RUN, ANIM_DASH}, {ANIM_WALK_M, ANIM_RUN_M, ANIM_DASH_M},
-                                    {ANIM_WALK_H, ANIM_RUN_H, ANIM_DASH_H}, {ANIM_WALK_H, ANIM_WALK_H, ANIM_WALK_H}};
+/* The locomotion loops of the light, medium and heavy sets, forward / back / left / right (MoveParam walkF .., dashF ..,
+ * superDash of rows 0, 5, 10), as a00's anims: DSR plays the ids from the weapon's locomotion set (FUN_140325f70
+ * weaponSel 2: two-handing the Longsword, a10; live DSR, the two-handed run is key 100500 and lk_2h_walk_90 /
+ * lk_2h_run_90 play 100203 / 100503), LOCO_ANIM / STRAFE_ANIM / loco_clip; where that set has no such id, a00's (a10 has
+ * no heavy dash 770 in the port) */
+const int walk_anim[3][4] = {{ANIM_WALK, ANIM_WALK_B, ANIM_WALK_L, ANIM_WALK_R},
+                             {ANIM_WALK_M, ANIM_WALK_M_B, ANIM_WALK_M_L, ANIM_WALK_M_R},
+                             {ANIM_WALK_H, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R}};
+const int run_anim[3][4] = {{ANIM_RUN, ANIM_RUN_B, ANIM_RUN_L, ANIM_RUN_R},
+                            {ANIM_RUN_M, ANIM_RUN_M_B, ANIM_RUN_M_L, ANIM_RUN_M_R},
+                            {ANIM_RUN_H, ANIM_RUN_H_B, ANIM_RUN_H_L, ANIM_RUN_H_R}};
 
-/* locked on, the directional loops per movement set (MoveParam rows 0 / 5 / 10 / 15 walkF / B / L / R and
- * dashF / B / L / R; the overloaded row walks only) */
-const int strafe_anim[4][2][4] = {
-    {{ANIM_WALK, ANIM_WALK_B, ANIM_WALK_L, ANIM_WALK_R}, {ANIM_RUN, ANIM_RUN_B, ANIM_RUN_L, ANIM_RUN_R}},
-    {{ANIM_WALK_M, ANIM_WALK_M_B, ANIM_WALK_M_L, ANIM_WALK_M_R},
-     {ANIM_RUN_M, ANIM_RUN_M_B, ANIM_RUN_M_L, ANIM_RUN_M_R}},
-    {{ANIM_WALK_H, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R},
-     {ANIM_RUN_H, ANIM_RUN_H_B, ANIM_RUN_H_L, ANIM_RUN_H_R}},
-    {{ANIM_WALK_H, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R},
-     {ANIM_WALK_H, ANIM_WALK_H_B, ANIM_WALK_H_L, ANIM_WALK_H_R}}};
+/* Which of them each movement set has: a set without a run walks (ASSUMED: MoveParam has -1), and what it dashes with */
+enum { LIGHT, MEDIUM, HEAVY, NONE = -1 };
+static const struct { signed char walk, run; short dash; } move_loops[4][MOVE_CLASSES] = {
+    {{LIGHT, LIGHT, ANIM_DASH}, {LIGHT, LIGHT, ANIM_DASH}, {MEDIUM, MEDIUM, ANIM_DASH_M}, {HEAVY, HEAVY, ANIM_DASH_H},
+     {HEAVY, NONE, NONE}},
+    {{LIGHT, NONE, NONE}, {LIGHT, NONE, NONE}, {MEDIUM, NONE, NONE}, {HEAVY, NONE, NONE}, {HEAVY, NONE, NONE}},
+    {{MEDIUM, NONE, ANIM_RUN_M}, {MEDIUM, NONE, ANIM_RUN_M}, {HEAVY, NONE, ANIM_RUN_H}, {HEAVY, NONE, ANIM_RUN_H},
+     {HEAVY, NONE, NONE}},
+    {{HEAVY, NONE, NONE}, {HEAVY, NONE, NONE}, {HEAVY, NONE, NONE}, {HEAVY, NONE, NONE}, {HEAVY, NONE, NONE}}};
+
+int strafe_anim(int set, int run, int dir)
+{
+    const int g = set / MOVE_CLASSES, c = set % MOVE_CLASSES;
+    return run && move_loops[g][c].run >= 0 ? run_anim[(int)move_loops[g][c].run][dir]
+                                            : walk_anim[(int)move_loops[g][c].walk][dir];
+}
+
+int loco_anim(int set, int gait)
+{
+    const int dash = move_loops[set / MOVE_CLASSES][set % MOVE_CLASSES].dash;
+    return gait == 2 && dash >= 0 ? dash : strafe_anim(set, gait > 0, 0);
+}
 
 int is_side_strafe(int a)
 {
     a = anim_base(a);
     for (int s = 0; s < 3; s++)
-        for (int g = 0; g < 2; g++)
-            if (a == strafe_anim[s][g][2] || a == strafe_anim[s][g][3])
-                return 1;
+        if (a == walk_anim[s][2] || a == walk_anim[s][3] || a == run_anim[s][2] || a == run_anim[s][3])
+            return 1;
     return 0;
 }
 
 int loco_gait(int a)
 {
     a = anim_base(a);
-    for (int s = 0; s < 3; s++)
-        for (int g = 0; g < 3; g++)
-            if (loco_anim[s][g] == a)
-                return g + 1;
-    return 1;  /* (not a loop of the sets: the lock-on strafes walk / run B / L / R, which f219 counts as walking) */
+    if (a == ANIM_DASH || a == ANIM_DASH_M || a == ANIM_DASH_H ||
+        a == move_loops[move_set() / MOVE_CLASSES][move_set() % MOVE_CLASSES].dash)
+        return 3;
+    return a == ANIM_RUN || a == ANIM_RUN_M || a == ANIM_RUN_H ? 2 : 1;  /* (f219 counts the strafes as walking) */
 }
 
 /* The dash stop by movement set: the light set's a00 511, the medium and heavy sets' 761 (live DSR's anim pool: the
  * dashes 760 and 770 both fade into it, there is no 771; it holds regen to 1.333 s against 511's 1.0, its move cancel
  * from 0.8 s), from the locomotion set. The overloaded set does not dash */
-int dash_stop_anim(const Player *p) { return loco_clip(p, move_set() >= 1 ? ANIM_DASH_STOP_M : ANIM_DASH_STOP); }
-
-int player_move_set(void)
-{
-    static const int rows[4] = {0, 5, 10, 15};
-    return rows[move_set()];
-}
+int dash_stop_anim(const Player *p) { return loco_clip(p, move_set() % MOVE_CLASSES >= 2 ? ANIM_DASH_STOP_M : ANIM_DASH_STOP); }
 
 /* One frame of a locomotion loop's root motion from loop time t (wrapping at the loop's end): forward / side metres */
 static void loop_step(int anim, float t, float dt, float *df, float *ds)

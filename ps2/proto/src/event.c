@@ -7,6 +7,7 @@
 #include <tamtypes.h>
 
 #include "bonfire.h"
+#include "chrstat.h"
 #include "frame.h"
 #include "ui_req.h"
 #include "collision.h"
@@ -110,7 +111,9 @@ typedef struct {
 typedef struct { s32 id, flag; u16 first; u8 n, rarity; } EvLot;  /* ItemLotParam row: getItemFlagId, its weighted
                                                                      * items, lotItem_Rarity */
 typedef struct { s32 npc, lot; } EvNpcLot;  /* NpcParam id -> itemLotId_1 (enemy drops) */
-typedef struct { s32 item, flag; u16 point; u8 num, cat; } EvLotItem;  /* cat = lotItemCategory >> 28, 15 = none */
+typedef struct { s32 item, flag; u16 point; u8 num, cat; } EvLotItem;  /* cat = lotItemCategory >> 28, 15 = none;
+                                                                     * + LOT_LUCKY: enableLuck, item discovery helps it */
+#define LOT_LUCKY 0x10
 enum { ENT_OBJECT = 2, ENT_ENEMY = 3, ENT_COLLISION = 5, ENT_REGION = 10 };
 enum { SH_POINT, SH_CIRCLE, SH_SPHERE, SH_CYLINDER, SH_RECT, SH_BOX };
 #define PLAYER_ENTITY 10000
@@ -467,9 +470,9 @@ static int eval_cond(Inst *in, const Reg *r, int depth)
     case OP_C_EVENT_MSG: return (enemy_entity_msg(iw[1], iw[2]) != 0) == (iw[3] != 0);  /* (entity, message, has) */
     case OP_C_MP_EVENT: case OP_C_DROPPED_AREA: case OP_C_DROPPED: case OP_C_MP_COUNT:
         return 0;  /* nothing of that kind happens offline / in the port yet */
-    /* characters (ev_chr.c); the player's SpEffects are A6's: false as before */
+    /* characters (ev_chr.c) */
     case OP_C_DAMAGED: return ev_chr_damaged(iw[1], iw[2]) == 1;
-    case OP_C_SPEFFECT: return iw[1] != PLAYER_ENTITY && ev_chr_has_speffect(iw[1], iw[2]) == (iw[3] != 0);
+    case OP_C_SPEFFECT: return ev_chr_has_speffect(iw[1], iw[2]) == (iw[3] != 0);
     case OP_C_PART_HP: { int hp; return ev_chr_part_hp(iw[1], iw[2], &hp) > 0 && cmp(iw[4], hp, iw[3]); }
     case OP_C_OBJ_DESTROYED: {  /* 5[00] (group, destroyed state, object entity): breakables (objects.c) */
         int broken = 0;
@@ -855,8 +858,8 @@ static int lot_left(const EvLot *l, const EvLotItem *it)
 /* ItemLotParam draw as DSR's FUN_1403f5d90 (called through FUN_1403fc940 for AwardItemLot and treasures, through
  * FUN_1403fc600 for enemy drops): the lot and every row after it (id + 1, ... while one exists) each roll one of their
  * items, weighted by lotItemBasePoint, leaving out items whose get flag is on; "nothing" (lotItemNum 0, id or category
- * < 0) gives nothing. Luck (enableLuck x item discovery) and cumulate counters (cumulateLotPoint / cumulateNumFlagId)
- * are left out: TECH_DEBT event-6. Fills out (up to max), returns the count; -1 when the lot is not exported. */
+ * < 0) gives nothing. Item discovery multiplies the weight of the items with enableLuck. The cumulate counters
+ * (cumulateLotPoint / cumulateNumFlagId) are left out: TECH_DEBT event-6. Fills out (up to max), returns the count; -1 when the lot is not exported. */
 int event_lot_roll(s32 id, PickItem *out, int max)
 {
     const EvLotItem *it;
@@ -864,11 +867,12 @@ int event_lot_roll(s32 id, PickItem *out, int max)
     if (!l)
         return -1;
     int n_out = 0;
+    const float luck = chrstat_discovery(&chr_stats);
     for (s32 r = id; l; l = find_lot(++r, &it)) {
         int w[8], total = 0, n = l->n < 8 ? l->n : 8;
         for (int k = 0; k < n; k++) {
             s32 f = lot_flag(l, &it[k]);
-            w[k] = f > 0 && flag_get(f) ? 0 : it[k].point;
+            w[k] = f > 0 && flag_get(f) ? 0 : (int)(it[k].point * 100 * (it[k].cat & LOT_LUCKY ? luck : 1));
             total += w[k];
         }
         if (!total)
@@ -877,12 +881,12 @@ int event_lot_roll(s32 id, PickItem *out, int max)
         while (k < n - 1 && roll >= w[k])
             roll -= w[k++];
         const EvLotItem *g = &it[k];
-        if (!g->num || g->item < 0 || g->cat == 15) {
+        if (!g->num || g->item < 0 || (g->cat & 15) == 15) {
             printf("EVT item lot %d: nothing\n", (int)r);
             continue;
         }
         if (n_out < max) {
-            out[n_out].item = (u32)g->cat << 28 | ((u32)g->item & 0x0FFFFFFFu);  /* category = progress.h ITEM_* */
+            out[n_out].item = (u32)(g->cat & 15) << 28 | ((u32)g->item & 0x0FFFFFFFu);  /* category = progress.h ITEM_* */
             out[n_out].num = g->num, out[n_out].flag = lot_flag(l, g), out[n_out].rarity = l->rarity;
             n_out++;
         }
@@ -973,11 +977,6 @@ static void treasure_state(s32 entity, int on)
                 s->tr_state[i] = (s->tr_state[i] & ~1) | (on != 0);
     }
 }
-
-/* SpEffect 4150, which map scripts keep on the player on the side a one-sided door opens from (effectEndurance 3 s) */
-#define FX_DOOR_SIDE 4150
-#define FX_DOOR_SIDE_T 3.0f
-static float door_side_t;
 
 /* 2005[05] / [06] an ObjAct on or off, 2005[14] one of its places (at 0-3: a door opened from the front, from behind, closed
  * from either; the scripts of locked doors switch all four off once open, so those do not close). param: its ObjActParam,
@@ -1227,10 +1226,6 @@ static void run(Inst *in)
         case OP_AI_STATE: if (!ev_chr_ai(iw[0], iw[1] != 0)) stub(in, op); break;
         case OP_TEAM: case OP_TEAM_EXIT: if (!ev_chr_team(iw[0], (s8)iw[1], op == OP_TEAM_EXIT)) stub(in, op); break;
         case OP_SPEFFECT: case OP_CLEAR_SPEFFECT:
-            if (iw[0] == PLAYER_ENTITY && iw[1] == FX_DOOR_SIDE) {
-                door_side_t = op == OP_SPEFFECT ? FX_DOOR_SIDE_T : 0;
-                break;
-            }
             if (!ev_chr_speffect(iw[0], iw[1], op == OP_SPEFFECT))
                 stub(in, op);
             break;
@@ -1527,8 +1522,8 @@ void event_action(void) { act_press = 1; }
 void event_action_cancel(void) { act_press = 0; }
 
 
-/* ObjActParam key (spQualifiedType 1 = a good in the inventory, either of the two; 2 = a SpEffect on the player, of which
- * only FX_DOOR_SIDE is known here; ASSUMED: other types unmet, TECH_DEBT event-11); spQualifiedPassEventFlag (on once the door was opened from the other side) opens it as well */
+/* ObjActParam key (spQualifiedType 1 = a good in the inventory, either of the two; 2 = a SpEffect on the player: 4150,
+ * which map scripts keep there on the side a one-sided door opens from; ASSUMED: other types unmet, TECH_DEBT event-11); spQualifiedPassEventFlag (on once the door was opened from the other side) opens it as well */
 static int objact_key(const EvObjAct *oa)
 {
     if (!oa->sp_type && !oa->sp_type2)
@@ -1537,7 +1532,7 @@ static int objact_key(const EvObjAct *oa)
         return 1;
     return (oa->sp_type == 1 && inv_count(ITEM_GOODS | (u32)oa->sp_id) > 0) ||
            (oa->sp_type2 == 1 && inv_count(ITEM_GOODS | (u32)oa->sp_id2) > 0) ||
-           (oa->sp_type == 2 && oa->sp_id == FX_DOOR_SIDE && door_side_t > 0);
+           (oa->sp_type == 2 && sp_on(combat_player(), oa->sp_id));
 }
 
 /* ObjAct state flags (MSB event flag: 6AABBnnn) on: the object holds the end of its ObjAct anim (an opened door after a
@@ -1768,7 +1763,6 @@ void event_update(Player *p, float dt)
     }
     objact_flags();
     treasure_shines();
-    door_side_t -= door_side_t > 0 ? dt : 0;
     act_press = 0;
     event_stats.running = act, event_stats.waiting = waiting;
     if (act > event_stats.peak)

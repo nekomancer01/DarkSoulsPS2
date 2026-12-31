@@ -250,7 +250,7 @@ args = ["{GAME}", "{G}/esd.bin"]
 out = ["{G}/esd.bin"]
 tools = ["export_esd.py", "esd.py", "souls.py"]
 
-# player.gd / combat.gd / progress.gd: the game values the engine loads at boot (src/gamedata.c, tools/gamedata.py);
+# player.gd / combat.gd / progress.gd / speffect.gd: the game values the engine loads at boot (src/gamedata.c, tools/gamedata.py);
 # their layouts are the committed src/*_data.h (tools/gamedata.py header <name>), so the ELF needs no game
 [[step]]
 name = "player values"
@@ -279,6 +279,15 @@ args = ["{GAME}", "{G}/progress.gd"]
 out = ["{G}/progress.gd"]
 tools = ["export_progress.py", "gamedata.py", "params.py", "souls.py"]
 
+# SpEffectParam, whole: everything that acts on a character (src/speffect.c)
+[[step]]
+name = "effect values"
+scope = "shared"
+tool = "export_speffect.py"
+args = ["{GAME}", "{G}/speffect.gd"]
+out = ["{G}/speffect.gd"]
+tools = ["export_speffect.py", "gamedata.py", "params.py", "souls.py"]
+
 [[step]]
 name = "player pack"
 scope = "shared"
@@ -287,7 +296,7 @@ goal = true
 args = ["{D}/c0000.pak"]
 out = ["{D}/c0000.pak"]
 entries = ["model.bin={G}/model.bin", "esd.bin={G}/esd.bin", "player.gd={G}/player.gd", "combat.gd={G}/combat.gd",
-           "progress.gd={G}/progress.gd"]
+           "progress.gd={G}/progress.gd", "speffect.gd={G}/speffect.gd"]
 tools = ["pack.py", "native/lz4pack.c"]
 
 # Every weapon of the game, loaded when equipped (src/weapres.c): its mesh and hit dummies, raw for in-place reads

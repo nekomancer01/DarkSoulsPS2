@@ -1,0 +1,28 @@
+# The ground's effects (HitMtrlParam, src/speffect.c sp_ground) in the Asylum's flooded hall: deep water (material 21, row
+# 4100, movement set 11: a00 300 walks, no run), the Rusted Iron Ring (125, row 2120) that answers it, and dry ground. Checked:
+# which rows are on; the walk through the water is for the shot and the log.
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/effects_ground.txt <out> --iso build/proto.iso --timeout 600
+option save host fxground
+option hud
+option nodemo
+wait 3
+wipe
+spawn -15.45 184.7 -46.8 0.6
+wait 8
+spawn 35.6 192.4 -24.1 0
+wait 2
+stats
+check fx 4100 1
+shot s0_1
+stick 0 1
+wait 1
+stick 0 0
+wait 1
+item 0x2000007D 1
+equip 12 125
+wait 1
+check fx 2120 1
+spawn -47.4 -59.8 53.3 0
+wait 4
+check fx 4100 0
+end

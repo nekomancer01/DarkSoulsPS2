@@ -6,6 +6,7 @@
 #define PROGRESS_H
 
 #include <tamtypes.h>
+#include "speffect.h"
 
 /* Item id category in the top nibble, as DSR passes item ids (FUN_1402d93f0 switches on 0 / 0x10000000 / 0x20000000 /
  * 0x40000000): weapon (EquipParamWeapon), protector, accessory (ring), goods */
@@ -32,7 +33,8 @@ enum { ST_VIT, ST_ATT, ST_END, ST_STR, ST_DEX, ST_RES, ST_INT, ST_FAI, ST_COUNT 
 typedef struct {
     u32 id;      /* ITEM_* | param row */
     u16 num;     /* stack count */
-    u16 wear;    /* durability spent (weapons / armour): durabilityMax - wear is DSR's entry +0x14; 0 = as new */
+    u16 wear : 11;  /* durability spent (weapons / armour): durabilityMax - wear is DSR's entry +0x14; 0 = as new */
+    u16 blows : 5;  /* its entry +0x18: the blows since it last lost a point (chrstat_hit_wear) */
 } InvItem;
 
 /* Saved as is (save.c, SAVE_VERSION): append fields at the end only, and bump the version for any other change */
@@ -73,6 +75,7 @@ typedef struct {
     /* Gestures by number (gesture.c): the known ones as bits (n - 1), and what the bar's seven places hold (0 nothing) */
     u32 gestures;
     u8 gesture_slot[8];
+    SpSaved fx[SP_SAVED];    /* the effects that outlast the session (poison, a curse) */
 } Progress;
 
 extern Progress prog;

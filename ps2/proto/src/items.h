@@ -30,6 +30,7 @@ enum { GOODS_NORMAL = 0, GOODS_KEY = 1, GOODS_MATERIAL = 2, GOODS_HUMANITY = 4, 
 #define GR_VOW 128    /* for members of some covenants */
 #define GR_WORLD 256  /* only in another world (the Black Separation Crystal) */
 #define GR_MANY 512   /* the menu asks how many */
+#define GR_GROUP(r) ((r) >> 10 & 3)  /* useLimitCategory: not while an effect of the group runs, 0 none */
 /* weapon slot bits (item_slots) */
 #define WS_RIGHT 1
 #define WS_LEFT 2
@@ -46,14 +47,15 @@ enum { WC_BOW = 10, WC_CROSSBOW = 11, WC_ARROW = 13, WC_BOLT = 14 };
 /* places in ItemRow.st, by kind of item (export_items.py's cards.bin) */
 /* weapon: attack per element; scaling and need by STR / DEX / INT / FTH; guard cut per element */
 enum { WST_ATK = 0, WST_COR = 4, WST_REQ = 8, WST_CUT = 12 };
-/* armour, and a ring where it changes these: physical, strike / slash / thrust, the elements, resistances, poise */
-enum { AST_DEF = 0, AST_TYPED = 1, AST_MAG = 4, AST_FIRE, AST_THUN, AST_RES = 7, AST_POISE = 11 };
-/* ring: rates in %, attunement slots */
-enum { RST_HP = 1, RST_STAMINA, RST_LOAD, RST_SLOTS = 12 };
-/* goods. A spell: slots, need by INT / FTH, uses, school. Others, what a use gives: souls (low, high 16 bits), humanity
- * lost, HP */
-enum { GST_USE_ANIM = 1, GST_SLOTS = 5, GST_REQ = 6, GST_USES = 8, GST_SCHOOL = 9,
-       GST_SOULS = 9, GST_HUMANITY = 11, GST_HEAL = 12 };
+/* armour: physical, strike / slash / thrust, the elements, resistances, poise */
+/* and the effects it puts on its wearer (SpEffectParam rows, <= 0 none) */
+enum { AST_DEF = 0, AST_TYPED = 1, AST_MAG = 4, AST_FIRE, AST_THUN, AST_RES = 7, AST_POISE = 11, AST_FX = 12 };
+/* ring: the effect it puts on */
+enum { RST_FX = 0 };
+/* goods. A spell: slots, need by INT / FTH, uses, school. Others: the effects a use puts on, one after the other */
+enum { GST_USE_ANIM = 1, GST_SLOTS = 5, GST_REQ = 6, GST_USES = 8, GST_SCHOOL = 9, GST_FX = 10 };
+#define ITEM_FX_N 5
+#define ITEM_CHAIN_T 0.05f  /* s between them: the 0.03 s life of the bullets that carry them, as live (3 frames) */
 
 /* cards.bin: an item's row (export_items.py, whose x0 .. x3 are the four after dur) */
 typedef struct ItemRow {
@@ -118,7 +120,10 @@ typedef struct {
                                               * 300 cancel ramps (player_esd.c cancel_ramps) */
     u8 throw_rate;                           /* throwAtkRate: a backstab / riposte deals (100 + it) % (the Dagger
                                               * 31, the Rapier 20; most weapons 0) */
-    u8 pad[3];
+    u8 guard_res[4];                         /* poison / disease / blood / curseGuardResist, % */
+    u8 pad;
+    s16 fx, hit_fx[2];                       /* residentSpEffectId: on the one who holds it; spEffectBehaviorId0 / 1: on
+                                              * whom it hits (the third, and residentSpEffectId1 / 2, no weapon has) */
 } ItemWeapon;
 #define ITEM_FISTS 900000  /* EquipParamWeapon "Fists": the weapon DSR gives an empty hand */
 #define ITEM_BARE 900000   /* EquipParamProtector: what an empty head slot holds, + 1000 chest, + 2000 hands, + 3000 legs */

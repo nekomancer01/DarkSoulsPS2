@@ -30,10 +30,15 @@ $(G)/progress.gd: $(TS)/export_progress.py.sum $(TS)/gamedata.py.sum $(TS)/param
 	@mkdir -p $(@D)
 	python3 -I ../../tools/stepcache.py $(BUILD) 'progress values' $(G)/progress.gd :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_progress.py "$(GAME)" $(G)/progress.gd
 
-# player pack (shared): tools/pack.py
-$(D)/c0000.pak: $(G)/model.bin $(G)/esd.bin $(G)/player.gd $(G)/combat.gd $(G)/progress.gd $(TS)/pack.py.sum $(TS)/native/lz4pack.c.sum
+# effect values (shared): tools/export_speffect.py
+$(G)/speffect.gd: $(TS)/export_speffect.py.sum $(TS)/gamedata.py.sum $(TS)/params.py.sum $(TS)/souls.py.sum
 	@mkdir -p $(@D)
-	python3 -I ../../tools/pack.py $(D)/c0000.pak model.bin=$(G)/model.bin esd.bin=$(G)/esd.bin player.gd=$(G)/player.gd combat.gd=$(G)/combat.gd progress.gd=$(G)/progress.gd
+	python3 -I ../../tools/stepcache.py $(BUILD) 'effect values' $(G)/speffect.gd :: $^ ::  :: BUMP_BAKE MAP_CHUNKS :: ../../tools/export_speffect.py "$(GAME)" $(G)/speffect.gd
+
+# player pack (shared): tools/pack.py
+$(D)/c0000.pak: $(G)/model.bin $(G)/esd.bin $(G)/player.gd $(G)/combat.gd $(G)/progress.gd $(G)/speffect.gd $(TS)/pack.py.sum $(TS)/native/lz4pack.c.sum
+	@mkdir -p $(@D)
+	python3 -I ../../tools/pack.py $(D)/c0000.pak model.bin=$(G)/model.bin esd.bin=$(G)/esd.bin player.gd=$(G)/player.gd combat.gd=$(G)/combat.gd progress.gd=$(G)/progress.gd speffect.gd=$(G)/speffect.gd
 
 # weapons (shared): tools/export_weapons.py
 $(D)/weapons.pak: src/weapres.h $(TS)/export_weapons.py.sum $(TS)/export_model.py.sum $(TS)/export_player.py.sum $(TS)/export_combat.py.sum $(TS)/havok_ragdoll.py.sum $(TS)/weapon_moves.py.sum $(TS)/anim_vr.py.sum $(TS)/gamedata.py.sum $(TS)/chunkfile.py.sum $(TS)/pack.py.sum $(TS)/native/lz4pack.c.sum $(TS)/resample.py.sum $(TS)/havok_anim.py.sum $(TS)/souls.py.sum $(TS)/export_effects.py.sum $(TS)/ffx.py.sum $(TS)/material.py.sum $(TS)/dsr_light.py.sum $(TS)/srcsum.py.sum $(TS)/area.py.sum

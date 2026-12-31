@@ -125,7 +125,7 @@ resident, after a settle wait: disc timing is not deterministic.
 
 The Lab (`ps2/proto/lab/`, full reference in its `README.md`) is the simulate phase built as a 32-bit host program
 and driven from Python (`tools/lab.py`). It runs the game's own code for game data, flags, progress, stats, items,
-saves, the player (ESD, combat, physics, status), the navmesh, the static world (blocks, collision, breakables,
+saves, the player (ESD, combat, physics, effects), the navmesh, the static world (blocks, collision, breakables,
 events, pickups, the bonfire), enemies with their Lua AI, and draw groups. It leaves out sound, drawing, menus and
 the streaming waits: every read completes at once.
 

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include "itemuse.h"
 #include "chrstat.h"
+#include "combat.h"
 #include "drb.h"
 #include "hud.h"
 #include "items.h"
@@ -17,6 +18,8 @@
 /* How long a use from the menu, or its question, waits for the player to be free, then nothing happens (LIVE: 35 frames
  * of 60 yes, 38 no) */
 #define USE_WAIT 0.6f
+
+#define SP_GROUP 9999  /* + useLimitCategory: the spCategory of the effects of a group's items (LIVE) */
 
 static const Player *pl;
 static u32 ask_id;           /* the question up: the item, 0 none */
@@ -39,6 +42,8 @@ int item_usable(u32 id)
     if (!(r & (prog.chr_type == CHR_HUMAN ? GR_LIVE : GR_GRAY)))
         return 0;
     if ((r & GR_HAND) && !equip_item(chr_hand_slot[HAND_R] & 1 ? EQ_WEP_R2 : EQ_WEP_R1))
+        return 0;
+    if (GR_GROUP(r) && sp_group(combat_player(), SP_GROUP + GR_GROUP(r)))
         return 0;
     return !pl || item_place(id, (const float[3]){pl->pos.x, pl->pos.y, pl->pos.z}) != 0;
 }

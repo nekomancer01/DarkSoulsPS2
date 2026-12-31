@@ -106,7 +106,7 @@ static int launch_row(const BulletOwner *o, const BulletRow *r, const float pos[
 {
     const int n = r->num > 0 ? r->num : 1;
     if (r->sp_shooter > 0 && o->src)  /* spEffectIDForShooter: once a volley (READ: FUN_140422a70; Havel's buffs) */
-        sp_apply(o->src, o->variation, r->sp_shooter, SP_SELF);
+        sp_put(o->src, r->sp_shooter, o->src);
     int got = 0;
     for (int i = 0; i < n; i++) {
         const float y = yaw + (r->ang + i * r->ang_iv) * DEG;
@@ -214,8 +214,11 @@ static int attack(const Bullet *b, CombatAttack *atk)
         return 0;  /* no damage (the rows of the specials that only carry an effect: touch() instead) */
     atk->poise_dmg = b->o.poise_dmg * ar->sa_corr / 100.0f;
     atk->damage_level = ar->dmg_level, atk->attr = ar->attr, atk->knock = ar->knock;
-    atk->stam_dmg = ar->stam;
+    atk->stam_dmg = ar->stam, atk->arrow = ar->arrow;
     atk->src = b->o.src;
+    memcpy(atk->fx, b->row.sp, sizeof b->row.sp);  /* spEffectId0-4 with the damage */
+    atk->fx[5] = b->o.fx[0], atk->fx[6] = b->o.fx[1];
+    memcpy(atk->dmg_rate, b->o.dmg_rate, sizeof atk->dmg_rate);
     memcpy(atk->src_pos, b->pos, 12);
     atk->window = -1;  /* (combat_sweep_list keeps the bullet's own hit list) */
     return 1;
@@ -232,8 +235,8 @@ static int touch(Bullet *b, const float a[3], const float c[3], float rad, unsig
     const int n = combat_sweep_list(a, c, rad, &t, &lists[b->list].mask, got);
     for (int i = 0; i < 32 && n; i++)
         if (*got >> i & 1) {
-            CombatChr *ch = combat_chr(i);
-            sp_apply(ch, b->o.variation, b->row.sp, ch && ch->team == b->o.team ? SP_FRIEND : SP_ENEMY);
+            for (int k = 0; k < 5; k++)
+                sp_put(combat_chr(i), b->row.sp[k], b->o.src);
         }
     return n;
 }
@@ -303,7 +306,7 @@ static void step(Bullet *b, float dt)
     CombatAttack atk;
     unsigned got = 0;
     if (!attack(b, &atk)) {
-        if (r->sp > 0)
+        if (r->sp[0] > 0)
             touch(b, prev, b->pos, rad, &got);
         for (int i = 0; i < 32; i++)
             if (got >> i & 1)
@@ -311,11 +314,8 @@ static void step(Bullet *b, float dt)
     } else {
         const int n = combat_sweep_list(prev, b->pos, rad, &atk, &L->mask, &got);
         for (int i = 0; i < 32; i++)
-            if (got >> i & 1) {
+            if (got >> i & 1)
                 L->when[i] = clock_s;
-                if (r->sp > 0)  /* spEffectId0 with the damage */
-                    sp_apply(combat_chr(i), b->o.variation, r->sp, SP_ENEMY);
-            }
         bullet_stats.hits += n;
         if (n && !r->pen) {
             end(b, END_CHR);

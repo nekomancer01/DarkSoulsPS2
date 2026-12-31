@@ -25,7 +25,7 @@ item is still missing (named in the Left column).
 | 4 | Real collision | Done | Havok collision decoded, DSR's character proxy (src/pxproxy.c, notes/MOVEMENT.md), falls, 16 m collision tiles: collision-1..21, world-15 |
 | 5 | ESD runtime | Done | c0000.esd interpreted (src/esd.c, player_esd.c, esd_env_move.c): esd-1..9 |
 | 6 | Real-hardware test loop | Open | No run on a PS2 yet; tools/ps2-run.sh untested: hw-1 |
-| 7 | Exact player numbers | Partial | Several found in the exe (notes/EXE_FINDINGS.md); movement-set tiers not decoded: gameplay-13 |
+| 7 | Exact player numbers | Partial | Several found in the exe (notes/EXE_FINDINGS.md) |
 | 8 | Full movement set | Partial | Rolls, backstep, jump, falls in; no lock-on (esd-7), no player ladders |
 | 9 | Animation system | Partial | Fixed 0.15 s crossfade, layer args ignored: esd-6, esd-9 |
 | 10 | Combat | Partial | Physical damage only, no player poise / defence, no parry / backstab: combat-2..6 |

@@ -27,7 +27,6 @@
 #include "collision.h"
 #include "combat.h"
 #include "chrstat.h"
-#include "status.h"
 #include "pack.h"
 #include "mapfile.h"
 #include "enemy.h"
@@ -472,9 +471,8 @@ int main(int argc, char **argv)
         free(lua_blob);
     lua_blob = NULL;
     loading_tick(1);
-    combat_sweep_hook = objects_sweep_hook;
-    combat_throw_hook = enemy_throw_try;
-    status_init();  /* the player's poison / toxic / bleed / curse (combat_status_hook) */  /* the player's backstabs / ripostes (ThrowParam) */  /* every weapon sweep (player and enemies) can break them */
+    combat_sweep_hook = objects_sweep_hook;  /* every weapon sweep (player and enemies) can break them */
+    combat_throw_hook = enemy_throw_try;  /* the player's backstabs / ripostes (ThrowParam) */
     if (vram_free >= 0)
         vram_free = r_vram_avail(gs);
     printf("DSRPROTO vram: free %d (%d after the last page), r_vram %d blocks in %d pages (gsKit sizes: %d blocks)\n",
