@@ -443,7 +443,7 @@ a picture of its own).
   with some 13 to come they came after the last of them, more than a minute after the death. With one to come nothing changes,
   since it is over before YOU DIED is due (6.6 s).
 
-The port reads one name at a time from the disc (`names.bin`, 251 KB for 32 names) into a corner of the HUD's texture, in
+The port reads one name at a time from the disc (`names.bin`, 251 KB for 32 names) into a free part of the icons' sheet, in
 those 0.8 s. When the words change while they are up, the old ones stay for the time of that read (DSR: at once).
 
 ## 11. How the port does it

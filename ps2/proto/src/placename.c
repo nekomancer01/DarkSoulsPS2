@@ -2,7 +2,7 @@
  * showings come one after the other, and what one says is the place the player is in at that moment: turning back while a
  * name is up changes the words, not the fade. A stretch between two places belongs to neither (dg_floor_name 0): running
  * about there asks for nothing.
- * One name is in memory and in the HUD's texture at a time: it is read as soon as the player stands in its place, which
+ * One name is in memory and in the icons' sheet at a time: it is read as soon as the player stands in its place, which
  * leaves the read the 0.8 s DSR waits anyway. */
 #include <stdio.h>
 #include <string.h>
