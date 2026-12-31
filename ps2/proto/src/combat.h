@@ -4,6 +4,8 @@
 #ifndef COMBAT_H
 #define COMBAT_H
 
+#include "speffect.h"
+
 #define COMBAT_MAX_CHRS 32
 
 enum { TEAM_PLAYER, TEAM_ENEMY, TEAM_DUMMY };
@@ -29,7 +31,9 @@ typedef struct CombatChr {
     void *owner;
     float reach, top;      /* bounds of the finer hurtbox around pos (0: the vertical capsule's) */
     int team;              /* attacks never hit their own team */
+    SpList fx;             /* the effects on it (speffect.h) */
     int hp, hp_max;
+    /* defences, poise and guard before its effects (sp_defence, combat_poise_max) */
     float def_phys;        /* physical defence (flat, the character's total) */
     float absorb_phys;     /* physical absorption 0..1 (armour cut), applied after defence */
     float poise_max;       /* 0 = always staggered */
@@ -41,9 +45,11 @@ typedef struct CombatChr {
     /* guard (owner-set each frame): raised, the shield's guard cut % per element, staminaGuardDef, guardLevel */
     int guarding;
     float guard_cut[4], guard_stab;
+    float guard_res[4];    /* what a guard keeps of a hit's poison / toxic / bleed / curse, % (*GuardResist) */
     int guard_level;
     /* combat-set by a guarded hit: stamina the owner takes off, and whether that broke the guard (owner decides) */
     int guard_hit, guard_broken;
+    int blows, guarded;    /* combat-set: hits it took in the open and on its guard, for the owner to take off what wears */
     float guard_stamina_dmg;
     int *stamina;          /* owner's stamina (optional): a guarded hit takes its cost here */
     int parrying;          /* owner-set: a parry window is open (player.c) */
@@ -75,6 +81,7 @@ typedef struct CombatChr {
 } CombatChr;
 #define COMBAT_LOCK_PTS 8
 
+#define ATK_FX 9
 /* An attack: what the attacker's TAE AttackBehavior window + BehaviorParam/AtkParam rows resolve to */
 typedef struct CombatAttack {
     int team;              /* attacker's team */
@@ -94,9 +101,10 @@ typedef struct CombatAttack {
     int parryable;         /* the attacker's anim has ChrActionFlag 5 "Parry Possible" at this time */
     struct CombatChr *src; /* the attacker's hurtbox (optional): told when it is parried */
     int is_throw;          /* backstab / riposte damage: hits through i-frames, no guard / parry / poise */
-    /* status buildup carried by the hit (AtkParam spEffectId -> SpEffectParam, chr.bin window): type 1 poison,
-     * 2 toxic, 3 bleed, 4 curse; buildup; and the effect when the meter fills */
-    struct { int type, build; float hp, tick, time, rate; } st;
+    int fx[ATK_FX];        /* the effects a hit puts on: AtkParam spEffectId0-4, the weapon's spEffectBehaviorId0-1,
+                            * and those the attacker's own effects add (combat_attack_fx) */
+    float dmg_rate[4];     /* the attacker's effects' rates on each element's damage (SpAttack.rate; 0: 1) */
+    float counter_rate;    /* its rate on a counter-hit (state 197, the Leo Ring; 0: 1) */
     float knock;           /* AtkParam knockbackDist (m) */
     float prev_a[3], prev_b[3];  /* the hit shape's ends last frame (has_prev): DSR casts it from there to now */
     int has_prev;
@@ -108,6 +116,18 @@ typedef struct CombatAttack {
 
 int combat_register(CombatChr *c);    /* returns a slot (>= 0) or -1 when full */
 void combat_unregister(CombatChr *c);
+void combat_remove(CombatChr *c);
+struct Player;
+/* A rest: Util_RequestRegene's rows (100 heals, 101 cures) on the player. A respawn: what the death ends goes first */
+void combat_player_rest(void);
+void combat_player_loaded(void);                    /* a save was loaded: its effects instead of those on */
+int combat_player_death(void);                      /* the moment of death: 1 the first time (a ring may break) */
+float combat_death_time(void);                      /* s since then, < 0 before */
+int combat_death_kept(void);                        /* it costs nothing */
+void combat_player_respawn(struct Player *p);     /* it goes for good (its memory is used again): its effects, its bullets too */
+float combat_poise_max(const CombatChr *c);  /* its poise with its effects' (changeSuperArmorPoint) */
+/* What c's effects make of an attack of category (SPC_*): atk's ratings, rates */
+void combat_attack_fx(const CombatChr *c, int category, CombatAttack *atk);
 /* Capsule from a to b with radius r (the attack's dummy-poly segment this frame); hits every registered hurtbox
  * of another team that it touches and that was not already hit in this window. Returns the number of hits. */
 /* DSR's hit test of one attack shape (FUN_1403c6850): the capsule a-b (radius r) cast with this orientation from
@@ -125,7 +145,7 @@ int combat_apply(CombatChr *target, const CombatAttack *atk);
 int combat_damage(float atk_phys, float def_phys, float absorb);
 /* Damage of an attack on a hurtbox (FUN_1402d9660: the four elements summed, each through the defence curve) */
 float combat_damage_on(const CombatChr *t, const CombatAttack *atk);
-/* Per frame: poise regeneration */
+/* Per frame: poise regeneration, the effects of every registered character */
 void combat_update(float dt);
 
 /* The player's throws (backstab / riposte, ThrowParam): enemy.c finds a target and starts its side; the player
@@ -158,9 +178,6 @@ void combat_knock_step(CombatChr *c, float dt, float out[2]);
  * target's facing, rad): 2 front, 3 behind, 1 / 0 the sides */
 int combat_damage_dir(float a);
 
-/* Status hook (status.c): a hit with st.type set landed on t (called by combat_apply unless guarded / parried) */
-extern void (*combat_status_hook)(CombatChr *t, const CombatAttack *atk);
-
 /* Debug dummy target (COMBAT_DUMMY builds / HUD): NpcParam 206000's hurtbox and defence */
 extern CombatChr combat_dummy;
 void combat_dummy_place(const float pos[3], float yaw);
@@ -180,6 +197,7 @@ float combat_player_ar(void);
  * (combat.gd); 0 / -1 when there is none (not loaded yet) */
 int combat_behavior_stamina(int variation, int judge);
 int combat_behavior_ref(int variation, int judge, int *ref_type);
+int combat_behavior_category(int variation, int judge);
 int combat_behavior_mp(int variation, int judge);  /* the row's mp: a weapon special's durability cost */
 /* combat_sweep against a hit list of the caller's (bit i: combat slot i, skipped once hit; set by its hits); *slots
  * gets this sweep's hits (may be NULL) */

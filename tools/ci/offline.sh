@@ -5,9 +5,11 @@
 #   3 the generated VU1 programs are up to date: tools/vu1/gen.py <kind> == ps2/proto/src/<file>.vsm (AGENTS.md 5:
 #     generated files are never hand-edited; regenerate and commit both)
 #   3b the export rules ps2/proto/export_{vars,rules}.mk are generated from tools/recipe.toml (tools/recipe.py make)
-#   4 the game-data headers ps2/proto/src/{player,combat,progress}_data.h match tools/gamedata.py header <name>, and
+#   4 the game-data headers ps2/proto/src/{player,combat,progress,speffect}_data.h match tools/gamedata.py header <name>, and
 #     tools/gamedata_test.py (blob layout = what the EE compiler lays out, checked against offsetof tables)
 #   4b tools/material.py test (the classifier against the exporter's old per-mesh checks) and material_table.h up to date
+#   4c ps2/proto/src/speffect.c (the effects on a character) against what DSR did, recorded frame by frame with made-up
+#     rows (ps2/proto/tests/speffect_test.c, speffect_cases.txt)
 #   5 tools/ci/test_residency.py: the per-block budgets of ps2/proto/src/residency.h fit the arena, and
 #     tools/world_budget.py --strict fails a spot over the room (synthetic block, no game data)
 #   5b tools/ci/test_audio_rate.py: the sound exporter's band loss and per-sample rate pick (synthetic signals)
@@ -72,13 +74,17 @@ echo "== export rules generated from the recipe"
     fail "ps2/proto/export_*.mk differ from tools/recipe.toml (regenerate: python3 tools/recipe.py make)"
 echo "== generated game-data headers up to date"
 cd "$ROOT" || exit 1
-for k in player combat progress; do
+for k in player combat progress speffect; do
     h=ps2/proto/src/${k}_data.h
     "$PY" -I tools/gamedata.py header "$k" > "$TMP/$k.h" 2> "$TMP/$k.err" || { tail -5 "$TMP/$k.err"; fail "gamedata.py header $k"; continue; }
     if cmp -s "$TMP/$k.h" "$h"; then echo "$h: up to date"
     else diff -u "$h" "$TMP/$k.h" | head -20; fail "$h differs (regenerate: python3 tools/gamedata.py header $k > $h)"; fi
 done
 "$PY" -I tools/gamedata_test.py || fail "tools/gamedata_test.py"
+echo "== effects on a character (ps2/proto/src/speffect.c) against DSR's frames"
+cc -std=gnu99 -O2 -ffp-contract=off -Ips2/proto/src '-D_Static_assert(a,b)=' ps2/proto/tests/speffect_test.c \
+    ps2/proto/src/speffect.c -lm -o "$TMP/speffect_test" && "$TMP/speffect_test" ps2/proto/tests/speffect_cases.txt ||
+    fail "ps2/proto/tests/speffect_test.c"
 echo "== material classes (Polaris 2.1): tools/material.py self-test, ps2/proto/src/material_table.h up to date"
 "$PY" -I tools/material.py test || fail "tools/material.py test"
 h=ps2/proto/src/material_table.h

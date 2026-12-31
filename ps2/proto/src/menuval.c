@@ -1,4 +1,5 @@
 /* The character's values as the menus' columns show them (menu_i.h), DS1 rules; formulas marked where assumed */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "menu_i.h"
@@ -93,7 +94,7 @@ static const char *show(int what, int k, const Player *p)
     case V_LOAD: return load_value(chr_stats.equip_weight, WITH->equip_weight, 1);
     case V_LOAD_MAX: return load_value(chr_stats.equip_max, WITH->equip_max, 0);
     case V_SLOTS: return value(menu_attune_slots(prog.stats[ST_ATT]) + chr_stats.ring_slots, menu_attunement(), 0);
-    case V_DISCOVERY: return num(100 + (prog.humanity < 10 ? prog.humanity : 10));  /* ASSUMED (TECH_DEBT menu-4): no rings */
+    case V_DISCOVERY: return value(ceilf((int)(chrstat_discovery(&chr_stats) * 1000) / 10.0f), ceilf((int)(chrstat_discovery(WITH) * 1000) / 10.0f), 0);
     case V_POISE: return VALUE(poise);
     case V_DEF: return VALUE(def[k]);
     case V_DEF_TYPED: return VALUE(def_typed[k]);

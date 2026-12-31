@@ -35,7 +35,7 @@ def read(t, b, o, base):
 
 def main():
     base = 0x00400000
-    for name in ("player", "combat", "progress"):
+    for name in ("player", "combat", "progress", "speffect"):
         mod = gamedata._module(name)
         _, lid = mod.HEADER()
         value = fake(mod.RECORD, 1)

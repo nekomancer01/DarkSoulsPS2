@@ -543,11 +543,12 @@ def param_rows(b, fields):
         end = bounds[bisect.bisect_right(bounds, doff)]
         vals, pos, unit, unit_bits, unit_size = {}, doff, 0, 0, None
         for fname, itype, nbytes, bits, arr in fields:
-            if pos + (struct.calcsize(FIELD_FMT.get(itype, "B")) if bits is not None else nbytes) > end:
+            size = struct.calcsize(FIELD_FMT.get(itype, "B")) if bits is not None else nbytes
+            opens = bits is None or unit_size != size or unit_bits + bits > size * 8  # (a bit in an open unit is there)
+            if opens and pos + size > end:
                 break
             if bits is not None:
-                size = struct.calcsize(FIELD_FMT.get(itype, "B"))
-                if unit_size != size or unit_bits + bits > size * 8:
+                if opens:
                     unit = int.from_bytes(b[pos:pos + size], "little")
                     pos += size
                     unit_bits, unit_size = 0, size

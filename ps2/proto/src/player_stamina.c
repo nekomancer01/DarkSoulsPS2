@@ -29,8 +29,7 @@
 
 /* Stamina is an int (chr+0x3F8); the setter FUN_140322cf0 clamps it to [-50, max] */
 #define STAMINA_FLOOR (-50)
-/* Player regen: PlayerIns vtable+0x1F0 FUN_14035ed00 = 45.0 (0x141A2BE40) + SpEffect staminaRecoverChangeSpeed
- * (none here), times the TAE 225 percent (ctx+0x9C), applied in FUN_14031fca0 */
+/* Player regen: PlayerIns vtable+0x1F0 FUN_14035ed00 = 45.0 (0x141A2BE40) + SpEffect staminaRecoverChangeSpeed, times the TAE 225 percent (ctx+0x9C), applied in FUN_14031fca0 */
 #define STAMINA_REGEN 45.0f
 
 /* Dash (FUN_14031fca0 @0x14031FD40): -1 stamina per 0.1 s (0x141A2BC28) and no regen; a tick that leaves stamina
@@ -38,11 +37,9 @@
 #define DASH_TICK 0.1f
 #define DASH_LOCKOUT 3.0f
 
-/* heavy movement set (load > 50 %; the overloaded set too, not measured over 100 %): live DSR regenerates 3/4 as fast
- * (a backstep at 9 loads: 44.9 pt/s at 23 %,
- * 43.7-43.9 at 38-45 %, 33.7-35.2 from 52 to 88 %; where the exe takes it from is not decoded: TECH_DEBT
- * gameplay-28) */
-#define REGEN_HEAVY 0.75f
+/* The load class's part (PlayerIns +0x1E4, which FUN_1404040a0 sets with the movement set; live DSR: 45, 36 and 31.5 a
+ * second) */
+static const float LOAD_REGEN[MOVE_CLASSES] = {1, 1, 1, 0.8f, 0.7f};
 
 /* SetSPRegenRatePercent (TAE 225, written to ctx+0x9C by FUN_14033fd90) windows are exported as type -2 - percent;
  * 100% when none is active (ASSUMED, TECH_DEBT gameplay-12: the per-frame reset was not located) or for anim -1 (idle,
@@ -129,8 +126,8 @@ void stamina_tick(Player *p, int anim, float t, float dt)
         p->dash_lock -= dt;
     if (dashing || (p->ctx_1dc & 8))  /* ctx+0x1DC bit 3 (ESD c1_110) also stops regen */
         return;
-    float heavy = move_set() >= 2 ? REGEN_HEAVY : 1;
-    float acc = STAMINA_REGEN * heavy * regen + p->regen_acc;
+    const float heavy = LOAD_REGEN[move_set() % MOVE_CLASSES];
+    float acc = (STAMINA_REGEN + sp_sum(combat_player(), SPF_staminaRecoverChangeSpeed)) * heavy * regen + p->regen_acc;
     int n = (int)acc;
     p->regen_acc = acc - n;
     set_stamina(p, p->stamina + n);

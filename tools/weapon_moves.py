@@ -68,6 +68,9 @@ MOVES = [
     ("ESD_FALL_IMPACT_END", 2, 6170, False, "FC"),
     ("ESD_LAND_DEATH", 2, 6073, False, "FC"),
     ("ESD_LAND_DEATH_END", 2, 6173, False, "FC"),
+    # a curse got through (SpEffect state 117 or 136): group 0 states 63 -> 64
+    ("CURSE_DEATH", 2, 6083, False, "CC"),
+    ("CURSE_DEATH_END", 2, 6183, False, "CC"),
     # Running (dash) attack, ESD group 1 state 59: c1_3(1, 3500); rolling attack, state 41: c1_3(1, 3900)
     ("R1_DASH", 1, 3500, False, "FC"),
     ("R1_ROLL", 1, 3900, False, "FC"),
@@ -124,6 +127,10 @@ MOVES = [
     # Throws (ThrowParam atkAnimId on the right weapon's motion, played by the engine, not an ESD state): backstab
     # 3400, riposte 3201
     ("BACKSTAB", 1, 3400, False, "CC"),
+    # ... with the Hornet Ring (ThrowParam throwType 11, 12): the same clips, their own damage
+    ("BACKSTAB_UP", 1, 3402, False, "CC"), ("RIPOSTE_UP", 1, 3203, False, "CC"),
+    # ... on a human: clips of their own
+    ("BACKSTAB_UP_MAN", 1, 3401, False, "CC"), ("RIPOSTE_UP_MAN", 1, 3202, False, "CC"),
     # Item use (Square = request slot 14, Item Key Input): group 1 state 0 branches on f231 = the quick item's
     # goodsUseAnim (EquipParamGoods +0x3E, FUN_140323b20) and plays c1_3(3, a00 id) on layer 6; the anim's TAE 65
     # ConsumeCurrentGoods is the moment the item takes effect. Estus (goodsUseAnim 10, empty flask 254): state 16 7585
@@ -165,7 +172,11 @@ MOVES = [
     ("ROLL_M_R", 2, 713, False, "VC"), ("ROLL_H_F", 2, 720, False, "VC"), ("ROLL_H_B", 2, 721, False, "VC"),
     ("ROLL_H_L", 2, 722, False, "VC"), ("ROLL_H_R", 2, 723, False, "VC"), ("ROLL_O_F", 2, 730, False, "VC"),
     ("ROLL_O_B", 2, 731, False, "VC"), ("ROLL_O_L", 2, 732, False, "VC"), ("ROLL_O_R", 2, 733, False, "VC"),
+    # (the Dark Wood Grain Ring's, MoveParam row 16)
+    ("ROLL_U_F", 2, 735, False, "VC"), ("ROLL_U_B", 2, 736, False, "VC"), ("ROLL_U_L", 2, 737, False, "VC"),
+    ("ROLL_U_R", 2, 738, False, "VC"),
     ("STEP_M", 2, 690, False, "VC"), ("STEP_H", 2, 695, False, "VC"), ("STEP_O", 2, 696, False, "VC"),
+    ("STEP_U", 2, 697, False, "VC"),
     ("WALK_B", 2, 201, True, "CC"), ("WALK_L", 2, 202, True, "CC"), ("WALK_R", 2, 203, True, "CC"),
     ("RUN_B", 2, 501, True, "CC"), ("RUN_L", 2, 502, True, "CC"), ("RUN_R", 2, 503, True, "CC"),
     ("RIPOSTE", 1, 3201, False, "CC"),

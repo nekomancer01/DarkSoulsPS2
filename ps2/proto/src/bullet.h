@@ -21,6 +21,7 @@ typedef struct BulletOwner {
     CombatChr *src;
     const float *pos;  /* the shooter's feet (followed while the bullet follows) */
     int dist_rate;     /* a bow's bowDistRate: the range (dist) + that percent (ASSUMED a percentage) */
+    float dmg_rate[4]; /* the shooter's effects' rates on the damage (combat_attack_fx) */
     int ammo;          /* an arrow / bolt: drawn as a shaft, stays stuck where it meets the map until its life ends */
 } BulletOwner;
 

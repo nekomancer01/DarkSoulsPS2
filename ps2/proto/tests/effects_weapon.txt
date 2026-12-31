@@ -1,0 +1,47 @@
+# Effects bound to a weapon, as DSR live: a resin (row 3160) stays through the two-hand grip and a left-hand switch and
+# goes when the right hand changes slot, to an identical weapon too; the resin already on stays when a second is used; the
+# Ring of Calamity (150) doubles a typed or elemental hit, not a physical one of no type.
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/effects_weapon.txt <out> --iso build/proto.iso --timeout 600
+option hud
+option nodemo
+wait 3
+equip 1 201000
+equip 3 201000
+wait 1.5
+fx 0 3160
+wait 0.5
+check fx 3160 1
+fx 0 3170
+wait 0.3
+check fx 3160 1
+check fx 3170 0
+triangle
+wait 1.5
+check fx 3160 1
+triangle
+wait 1.5
+dpad 4
+wait 1.5
+check fx 3160 1
+dpad 8
+wait 1
+check fx 3160 0
+# the ring
+equip 12 -1
+wait 0.6
+ev hurt -9999
+wait 0.2
+hit 100 0
+wait 1.5
+hitel 100 0 0
+wait 1.5
+equip 12 150
+wait 0.6
+ev hurt -9999
+wait 0.2
+hit 100 0
+wait 1.5
+hitel 100 0 0
+wait 1.5
+end

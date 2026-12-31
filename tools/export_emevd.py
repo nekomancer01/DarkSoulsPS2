@@ -45,7 +45,8 @@ Version 2: objacts grew from 40 B (key and anim fields), colliders cover every o
 Version 5: from 132 B (closing a door, the text of a locked one).
   lots     count = rows: s32 lot id, s32 getItemFlagId, u16 first item, u8 items, u8 0                  (12 B)
            sorted by id, then the items of all rows: s32 lotItemId, s32 getItemFlagId0N, u16 lotItemBasePoint,
-           u8 lotItemNum, u8 category (lotItemCategory >> 28: 0 weapon, 1 armor, 2 ring, 4 good, 15 = < 0)  (12 B)
+           u8 lotItemNum, u8 category (lotItemCategory >> 28: 0 weapon, 1 armor, 2 ring, 4 good, 15 = < 0;
+           + 0x10 enableLuck: item discovery raises its weight)  (12 B)
            only the items with a weight (lotItemBasePoint > 0). Every referenced lot comes with the rows that follow
            it (id + 1, id + 2, ... while they exist): DSR's draw (FUN_1403f5d90) rolls one item from each row of that run
 Version 3: lots carry every weighted item of each row (was: the first item, 20 B).
@@ -418,7 +419,7 @@ def treasures_objacts_lots(game, msb, E, common):
         if r is None:
             continue
         its = [struct.pack("<iiHBB", r[f"lotItemId0{k}"], r[f"getItemFlagId0{k}"], r[f"lotItemBasePoint0{k}"],
-                           min(r[f"lotItemNum0{k}"], 255), (r[f"lotItemCategory0{k}"] & 0xFFFFFFFF) >> 28)
+                           min(r[f"lotItemNum0{k}"], 255), (r[f"lotItemCategory0{k}"] & 0xFFFFFFFF) >> 28 | r[f"enableLuck0{k}"] << 4)
                for k in range(1, 9) if r[f"lotItemBasePoint0{k}"] > 0]
         rows.append(struct.pack("<iiHBB", lid, r.getItemFlagId, len(items), len(its), r.lotItem_Rarity & 0xFF))
         items += its

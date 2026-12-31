@@ -9,8 +9,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gamedata, havok_anim, souls, weapon_moves
 from gamedata import CHAR, FLOAT, INT, S16, Ptr, Struct
 
-# Movement sets by equip load (MoveParam rows: light, medium, heavy, overloaded; f110, src/player_loco.c move_set)
-MOVE_SETS = (0, 5, 10, 15)
+# Movement sets (MoveParam rows, src/player_loco.c move_set): the Dark Wood Grain Ring's, light, medium, heavy,
+# overloaded; then the same disguised, in deep water, with an iron body
+MOVE_SETS = tuple(g + c for g in (0, 20, 40, 60) for c in (16, 0, 5, 10, 15))
 
 # Played by the event Lua, which goes on at OnChrAnimEnd: the Havok clip's end, not the TAE's last event (their sound
 # events run past it, e.g. 7700: clip 66 frames = 2.17 s, TAE to 5.2 s). (Every one-shot anim now ends at its clip:
@@ -18,7 +19,7 @@ MOVE_SETS = (0, 5, 10, 15)
 CLIP_LENGTH = {7697, 7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721, 7722}
 # The death anims keep the TAE's last event as their length: player.c respawns once they have played, a wait that
 # stands in for DSR's event-script timing (TECH_DEBT a4-4), not for their clips (6170 / 6173 are 1-frame poses)
-DEATH_TAE_LENGTH = {6065, 6067, 6070, 6170, 6073, 6173}
+DEATH_TAE_LENGTH = {6065, 6067, 6070, 6170, 6073, 6173, 6183}
 # ChrActionFlag (TAE event 0) values the controller reads; names from DSAnimStudio's TAE.Template.DS1.xml
 FLAGS = {4: "RH_ATTACK_CANCEL", 7: "DISABLE_TURNING", 8: "INVINCIBLE", 11: "MOVE_CANCEL", 26: "STEP_CANCEL",
          27: "IGNORE_GRAVITY", 32: "GENERIC_CANCEL", 51: "DISABLE_FALL_MOTION"}
@@ -62,6 +63,12 @@ TRAIL_B, TRAIL_T, DUMMY_MAX = -20000, -21000, 1000
 # arrow) and BULLET_D - the dummy poly it leaves from (c0000's body dummies: 1 the right hand, 3 the left, 9 the
 # pelvis, 100 / 101 / 111 along the right weapon), two windows over the same time
 BULLET_J, BULLET_D = -22000, -24000
+# Window type of TAE 66 / 67 (AddSpEffect): FX_ON - the SpEffectParam row that is on the player while it lasts
+# (FUN_140341f20): 31, a thrust hurts more, over every attack and roll
+FX_ON = -25000
+# Window type of TAE 302 / 401: FX_ONCE - the SpEffectParam row put on the player once, at the event's first frame
+# (FUN_140343710): 39 as a landing starts, 1520 / 1530 the dragon stones, 55 the kindling
+FX_ONCE, FX_ONCE_MAX = -5000, 5000
 # Window type of TAE 33 SwitchWeapon slot 2 / 3 (a00 96 / 95): the left / right hand's ammo swap (FUN_140341980):
 # SWITCH_WEAPON - slot (src/player_bow.c). Slots 0 / 1, the weapon switch, the port makes at the d-pad press
 SWITCH_WEAPON = -11000
@@ -77,7 +84,7 @@ WINDOW = Struct("Window", [("type", S16), ("start", FLOAT), ("end", FLOAT)],
                 "type: ChrActionFlag id, or -1 hit, -2 - sp regen %, ITEM_USE, STAMINA_AT, PARRY_AT, TORSO_AIM, "
                 "EZ_MESSAGE - n, "
                 "BEH_J / BEH_C / THROW_J / ATK_J / BULLET_J - judge, TRAIL_B / TRAIL_T / BULLET_D - dummy, "
-                "SWITCH_WEAPON - slot, HOLD_STYLE - style")
+                "FX_ON / FX_ONCE - SpEffect, SWITCH_WEAPON - slot, HOLD_STYLE - style")
 ROOT = Struct("RootSample", [("x", FLOAT), ("z", FLOAT), ("yaw", FLOAT)], "30 fps; forward is -z")
 GRAD = Struct("Grad", [("type", S16), ("start", FLOAT), ("end", FLOAT), ("v0", FLOAT), ("v1", FLOAT)],
               "value ramp from v0 at start to v1 at end: type 27 gravity multiplier, 236 root-motion reduction")
@@ -112,10 +119,10 @@ LOCKCAM = Struct("LockCamRow", [("id", INT), ("cam_dist", FLOAT), ("rot_min_x", 
                  "LockCamParam: camDistTarget (m), rotRangeMinX (deg), lockRotXShiftRatio, chrOrgOffset_Y (m), "
                  "chrLockRangeMaxRadius (m), camFovY (deg)")
 RECORD = Struct("PlayerData", [
-    ("start_end", INT), ("idle_blend", FLOAT), ("move_escape", S16, 24), ("anims", Ptr(ANIM)), ("nanims", INT),
+    ("start_end", INT), ("idle_blend", FLOAT), ("move_escape", S16, 120), ("anims", Ptr(ANIM)), ("nanims", INT),
     ("foot_ik", FLOAT, len(FOOT_IK)), ("foot_bones", INT, len(FOOT_BONES)), ("twist_bones", INT, len(TWIST_BONES)),
     ("lockcam", Ptr(LOCKCAM)), ("nlockcam", INT)],
-    f"Warrior (CharaInitParam {WARRIOR}); move_escape = f110(n) per movement set (equip load: MoveParam rows 0 / 5 / 10 / 15, 6 each): escapeF/B/L/R, "
+    f"Warrior (CharaInitParam {WARRIOR}); move_escape = f110(n) per movement set (MOVE_SETS, 6 each): escapeF/B/L/R, "
     "stepMove, dashEscapeF; anims: one entry per move (ANIM_<move>), then every a00 version a weapon "
     "resolves to (tools/weapon_moves.py; the other sets: weapons.pak); the weapons: items.bin WEPN")
 
@@ -142,6 +149,9 @@ def HEADER():
                f"#define BULLET_J ({BULLET_J})  /* BULLET_J - judge: a BulletBehavior (TAE 2); BULLET_D - dummy its "
                "dummy poly (c0000's), the same time */",
                f"#define BULLET_D ({BULLET_D})",
+               f"#define FX_ON ({FX_ON})  /* FX_ON - row and below: a SpEffect on the player while it lasts (TAE 66 / 67) */",
+               f"#define FX_ONCE ({FX_ONCE})  /* FX_ONCE - row: a SpEffect put on once, at the start (TAE 302 / 401) */",
+               f"#define FX_ONCE_MAX {FX_ONCE_MAX}",
                f"#define SWITCH_WEAPON ({SWITCH_WEAPON})  /* TAE 33 SwitchWeapon slot 2 / 3 (the ammo swap): "
                "SWITCH_WEAPON - slot */",
                f"#define HOLD_STYLE ({HOLD_STYLE})  /* TAE 32: HOLD_STYLE - the hold style it sets (1 / 3) */",
@@ -220,6 +230,10 @@ def anim_record(inv, ent):
                 # the Drake Sword's durability drops at a58 4300's 1.233 s event); src/bullet.c spawns it
                 wins.append((BULLET_J - p[2], s, e))
                 wins.append((BULLET_D - p[0], s, e))
+            elif etype in (66, 67) and p and 0 < p[0] <= 32768 + FX_ON:
+                wins.append((FX_ON - p[0], s, e))
+            elif etype in (302, 401) and p and 0 < p[0] < FX_ONCE_MAX:
+                wins.append((FX_ONCE - p[0], s, e))
             elif etype == 33 and p and p[0] in (2, 3):  # SwitchWeapon slot 2 / 3: the ammo swap (a00 95 / 96)
                 wins.append((SWITCH_WEAPON - p[0], s, e))
             elif etype == 32 and p and p[0] in (1, 2, 3):  # the hold style (the hold changes' TAE 32)

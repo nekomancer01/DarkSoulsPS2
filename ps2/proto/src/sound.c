@@ -986,7 +986,7 @@ static int floor_material(const float pos[3])
     /* bytes 254 / 253 are ids 300-399 / 400-599 kept as the proxy's slide classes (export_collision.py); they play
      * as the 255 they were before */
     const int m = h.material == 253 || h.material == 254 ? 255 : h.material;
-    return m % 100;  /* ASSUMED: materials >= 100 (101, 102, 201, 301, ...) play their last two digits */
+    return m % 100;  /* (the last two digits: FUN_14032d410 reads the ground's effects so) */
 }
 
 static void cue_fire(const Bank *cb, const SCue *c, unsigned owner, int anim, const float pos[3])

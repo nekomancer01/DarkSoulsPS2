@@ -65,6 +65,8 @@
 
 #define ROLL_MEM_DECAY 0.9f
 
+#define DEATH_T 5.4f           /* live DSR: s from the moment of death to the souls' loss and the fade to the load */
+#define DEATH_KEPT_T 4.7f      /* the same when a ring or an effect keeps them */
 #define HALF_DSR_FRAME (0.5f / 60)
 
 /* Turning on the spot without lock-on (TurnAnim's free path FUN_1403A0440): standing (no move input) for more than
@@ -243,7 +245,7 @@ void player_init(Player *p)
 {
     *p = (Player){0};
     p->stamina = p->stamina_max = chr_stats.valid ? chr_stats.stamina_max : stamina_max_for(START_END);
-    p->hp_own = chr_stats.valid ? chr_stats.hp_own : combat_player_hp_max();
+    p->hp_own = chr_stats.valid ? chr_stats.own.hp : combat_player_hp_max();
     p->hp = p->hp_max = combat_player_hp_max();  /* CalcCorrectGraph row 100 at VIT (FUN_1402df9a0): 594 */
     p->state = ST_IDLE;
     p->ovl_anim = p->motion_mode = -1;
@@ -485,13 +487,12 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     p->dash_t = p->state == ST_MOVE && IS_DASH(p->loco) ? p->dash_t + dt : 0;  /* (WalkAnim's dash timer) */
     p->stand_t += dt;
     /* stats / equipment changed in a menu (level up, armour): new maxima at once (chrstat.c) */
-    if (chr_stats.valid && (p->hp_max != chr_stats.hp_max || p->stamina_max != chr_stats.stamina_max)) {
-        if (p->hp > 0)
-            p->hp = p->hp + (chr_stats.hp_own - p->hp_own) > 0 ? p->hp + (chr_stats.hp_own - p->hp_own) : 1;
-        p->hp_own = chr_stats.hp_own;  /* (a ring's HP comes empty: bCurrHPIndependeMaxHP) */
-        p->hp_max = chr_stats.hp_max, p->stamina_max = chr_stats.stamina_max;
-        if (p->hp > p->hp_max)
-            p->hp = p->hp_max;
+    if (chr_stats.valid && (p->hp_own != chr_stats.own.hp || p->stamina_max != chr_stats.stamina_max)) {
+        const int more = chr_stats.own.hp - p->hp_own;
+        if (p->hp > 0 && more)
+            p->hp = p->hp + more > 0 ? p->hp + more : 1;
+        p->hp_own = chr_stats.own.hp, p->hp_max += more;  /* (what its effects make of it: speffect.c max_hp) */
+        p->stamina_max = chr_stats.stamina_max;
         set_stamina(p, p->stamina);
     }
     /* the move vector (input_move: DSR's dead zone already applied) and its camera-relative heading */
@@ -835,6 +836,9 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
      * (Estus: a charge for goods 201's heal; drinking again restarts 7586, so a restart re-arms it). Not while an
      * event anim plays: a00 7503 (goodsUseAnim 8, the pickup anim until 2026-11-30) carries TAE 65 too, and in DSR a
      * pickup uses no item; the item anims come from the ESD, never through player_event_anim */
+    static short fx_next[ITEM_FX_N - 1];  /* a use's effects still to come (items.h GST_FX) */
+    static float fx_t;
+    static int fx_k;
     if (!esd_action(p) || p->t < p->item_t)
         p->item_used = 0;
     if (esd_action(p) && !player_event_anim_playing(p) && in_window(p->anim, ITEM_USE, p->t) &&
@@ -847,16 +851,18 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                 prog.estus--;
             else if (chr_stats.item_consume)
                 inv_add(chr_stats.item_id, -n), equip_check();
-            if (chr_stats.item_heal && p->hp > 0)
-                p->hp = p->hp + chr_stats.item_heal > p->hp_max ? p->hp_max : p->hp + chr_stats.item_heal;
-            if (chr_stats.item_hum)
-                progress_add_humanity(chr_stats.item_hum * n);
-            if (chr_stats.item_souls)
-                progress_add_souls(chr_stats.item_souls * n);
+            const int fx = chr_stats.item_fx[0], on = sp_put(combat_player(), fx, combat_player());
+            memcpy(fx_next, chr_stats.item_fx + 1, sizeof fx_next), fx_k = 0, fx_t = 0;
+            if (n > 1 && on)  /* (several at once: the same as one after the other) */
+                progress_add_souls((int)sp_value(sp_row(fx), SPF_soul) * (n - 1)),
+                    progress_add_humanity(-(int)sp_value(sp_row(fx), SPF_heroPointDamage) * (n - 1));
             progress_touch();
-            printf("player: used item %08x x%d (heal %d), HP %d, Estus %d\n", chr_stats.item_id, n, chr_stats.item_heal, p->hp,
-                   prog.estus);
+            printf("player: used item %08x x%d (effect %d%s), HP %d, Estus %d\n", chr_stats.item_id, n, fx,
+                   on ? "" : " refused", p->hp, prog.estus);
         }
+    } else {  /* the rest of what it does */
+        for (fx_t += dt; fx_k < ITEM_FX_N - 1 && fx_next[fx_k] > 0 && fx_t >= ITEM_CHAIN_T; fx_t -= ITEM_CHAIN_T)
+            sp_put(combat_player(), fx_next[fx_k++], combat_player());
     }
     /* parry: an AttackBehavior window of AttackType 64 "Parry" (export_player.py PARRY_AT; the shields' a48 5100) */
     bow_events(p);  /* the ammo swap and the hold style (player_bow.c; the shot: combat.c's BulletBehavior) */
@@ -883,13 +889,14 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                     map_spawn(&at, &yaw);
                 world_source(WSRC_RESPAWN, (float *)&at);  /* (V3 as float[3]) */
             }
-            /* the ESD switches the death anims; the engine side respawns once the last one has played: 6067 (state 59,
-             * death in the air), 6170 (98, lethal landing), 6173 (100, died on a short landing) */
-            /* a death on the ground (enemy hit, hurt): the ESD's death anim, once it ends with the player on the floor
-             * (ASSUMED: DSR fades to the load after YOU DIED, TECH_DEBT a4-4) */
+            /* the ESD switches the death anims; ChrActionFlag 12 in them is the moment of death (combat.c). An anim
+             * that ends without one is that moment too (ASSUMED) */
             int ended = p->t >= anims[p->anim].length, base = anim_base(p->anim);
             if (ended && (base == ANIM_FALL_DEATH_LAND || base == ANIM_ESD_FALL_IMPACT_END ||
                           base == ANIM_ESD_LAND_DEATH_END || (p->hp < 0 && !p->airborne && !anims[p->anim].loop))) {
+                combat_player_death();
+            }
+            if (combat_death_time() >= (combat_death_kept() ? DEATH_KEPT_T : DEATH_T)) {
                 respawn(p);
                 old = p->pos;  /* constrain() below resolves from the spawn, not the death site */
             }
@@ -1158,10 +1165,9 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
                 int stop = -1, walk = 0;  /* (every movement set's run strafes: the medium set's the same way, live) */
                 const int ma = m->kind == 1 ? anim_base(m->anim) : -1, mset = anims[m->anim].key / 10000;
                 for (int s = 0; s < 3 && m->kind == 1; s++) {
-                    walk |= ma == loco_anim[s][0];
                     for (int c = 0; c < 4; c++) {  /* (from the strafe's own set: two-handed, a10's 805-807) */
-                        walk |= ma == strafe_anim[s][0][c];
-                        if (c && ma == strafe_anim[s][1][c])
+                        walk |= ma == walk_anim[s][c];
+                        if (c && ma == run_anim[s][c])
                             stop = loco_clip_in(LOCO_SET(mset) ? mset : 0, ANIM_STOP_B + c - 1);
                     }
                 }

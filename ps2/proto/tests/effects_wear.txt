@@ -1,0 +1,191 @@
+# Durability (src/chrstat.c chrstat_hit_wear, chrstat_durability), as DSR live: ten blows cost what they wear a point, twenty
+# with the East Wood Grain Ring (145, row 2270): the armour when they land, the shield alone when it guards them, the
+# weapon that lands them; acid (row 1220) takes a point from both hands' weapons and
+# the armour, Repair Powder's row (3100) gives 100 to the right hand's weapon alone, the miracle's (1330) 150 to all.
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/effects_wear.txt <out> --iso build/proto.iso --timeout 600
+option hud
+option nodemo
+option god
+wait 3
+# effects
+fx 0 1220
+wait 0.5
+check dur 201000 199
+check dur 1450000 249
+check dur 268646456 249
+dur 201000 50
+dur 1450000 50
+dur 268646456 50
+wait 0.2
+fx 0 3100
+wait 0.5
+check dur 201000 150
+check dur 1450000 50
+check dur 268646456 50
+fx 0 1330
+wait 0.5
+check dur 201000 200
+check dur 1450000 200
+check dur 268646456 200
+# blows taken: in the open, then on the shield
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+check dur 268646456 200
+hit 5 0
+wait 0.7
+check dur 268646456 199
+check dur 1450000 200
+l1 1
+wait 0.6
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+l1 0
+check dur 268646456 199
+check dur 1450000 199
+wait 0.5
+# the ring: ten more leave it, ten more after that cost a point
+item 0x20000091 1
+equip 12 145
+wait 0.5
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+check dur 268646456 199
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+hit 5 0
+wait 0.7
+check dur 268646456 198
+# blows landed, on hollows that stand still (ten to nineteen of the fourteen swings)
+spawn -48.5 -21.8 -35.5 3.14
+cam 3.14 0.25
+wait 1
+ai 0
+equip 12 -1
+wait 8
+front 1.1
+wait 0.1
+r1
+wait 1.7
+front 1.1
+wait 0.1
+r1
+wait 1.7
+front 1.1
+wait 0.1
+r1
+wait 1.7
+front 1.1
+wait 0.1
+r1
+wait 1.7
+front 1.1
+wait 0.1
+r1
+wait 1.7
+front 1.1
+wait 0.1
+r1
+wait 1.7
+front 1.1
+wait 0.1
+r1
+wait 1.7
+front 1.1
+wait 0.1
+r1
+wait 1.7
+front 1.1
+wait 0.1
+r1
+wait 1.7
+front 1.1
+wait 0.1
+r1
+wait 1.7
+front 1.1
+wait 0.1
+r1
+wait 1.7
+front 1.1
+wait 0.1
+r1
+wait 1.7
+front 1.1
+wait 0.1
+r1
+wait 1.7
+front 1.1
+wait 0.1
+r1
+wait 1.7
+check dur 201000 199
+end

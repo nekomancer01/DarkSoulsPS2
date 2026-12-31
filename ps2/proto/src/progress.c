@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "progress.h"
+#include "combat.h"
 #include "progress_data.h"
 #include "items.h"
 #include "flags.h"
@@ -88,10 +89,16 @@ void progress_add_humanity(int n)
  * 4-bit drop count at flag_top + 16, < 10) is set and reached, the counter restarts at 0, the count goes up (cap 10,
  * FUN_14052bb20) and the player gets 1 humanity. ASSUMED (TECH_DEBT hum-1): the award (an Arxan-obfuscated call,
  * thunk 0x1428c7f67 -> 0x140359210, passed 1) adds 1 humanity directly; flag_value bit order as flags.h. */
+#define ST_KILL_HEAL 199   /* the Ring of the Evil Eye: a kill gives */
+#define FX_KILL_HEAL 2241  /* 30 HP */
+
 int progress_enemy_killed(int souls, int points, int zone)
 {
+    CombatChr *me = combat_player();
+    if (me->hp > 0 && sp_state(me, ST_KILL_HEAL))  /* (FUN_14032f900) */
+        sp_put(me, FX_KILL_HEAL, me);
     if (souls > 0)
-        progress_add_souls(souls);  /* soul rate multipliers (rings, FUN_140359300) not applied: TECH_DEBT hum-2 */
+        progress_add_souls((int)(souls * sp_mul(combat_player(), SPF_soulRate)));  /* (FUN_140403cd0) */
     if (points <= 0 || zone <= 0 || !progress_data)
         return 0;
     const HumanityZone *z = NULL;

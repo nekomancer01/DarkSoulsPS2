@@ -7,10 +7,12 @@
 #include "player_data.h"
 #include "combat_data.h"
 #include "progress_data.h"
+#include "speffect_data.h"
 
 const PlayerData *player_data;
 const CombatData *combat_data;
 const ProgressData *progress_data;
+const SpeffectData *speffect_data;
 
 #define GD_MAGIC 0x54414447u  /* "GDAT" */
 #define GD_HDR 0x20
@@ -56,10 +58,11 @@ int gamedata_init(void)
     player_data = load(&pk, "player.gd", PLAYER_LAYOUT, sizeof(PlayerData));
     combat_data = load(&pk, "combat.gd", COMBAT_LAYOUT, sizeof(CombatData));
     progress_data = load(&pk, "progress.gd", PROGRESS_LAYOUT, sizeof(ProgressData));
+    speffect_data = load(&pk, "speffect.gd", SPEFFECT_LAYOUT, sizeof(SpeffectData));
     pack_close(&pk);
     if (combat_data && combat_data->sk_bones > SK_BONES_MAX) {
         printf("DSRPROTO gamedata: %d bones, SK_BONES_MAX %d\n", combat_data->sk_bones, SK_BONES_MAX);
         combat_data = 0;
     }
-    return player_data && combat_data && progress_data;
+    return player_data && combat_data && progress_data && speffect_data;
 }

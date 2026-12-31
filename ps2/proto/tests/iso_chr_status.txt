@@ -7,10 +7,18 @@ option nodemo
 wait 3
 spawn -48.5 -21.8 -35.5 0
 wait 2
-status 0 400 3 0
+fx 0 1200
+fx 0 1200
+fx 0 1200
+fx 0 1200
+fx 0 1200
+fx 0 1200
+fx 0 1200
 wait 5
+fx 0 0
 stats
-status 2 400 0 15
+fx 0 6400
 wait 1
+fx 0 0
 stats
 end

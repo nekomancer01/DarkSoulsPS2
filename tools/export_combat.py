@@ -46,11 +46,12 @@ HIT = Struct("AtkHit", [("r", FLOAT), ("dp1", S16), ("dp2", S16), ("type", S8), 
 ATKROW = Struct("AtkRow", [("id", INT), ("phys_corr", INT), ("sa_corr", INT), ("dmg_level", INT), ("nhit", INT),
                            ("hit", HIT, 4), ("attr", INT), ("mag_corr", INT), ("fire_corr", INT), ("thun_corr", INT),
                            ("hit_stop", FLOAT), ("knock", FLOAT), ("src", INT), ("base", INT, 4),
-                           ("stam", INT)],
+                           ("stam", INT), ("sp", S16, 5), ("pad", S16)],
                 "AtkParam_Pc row, sorted by id: atkPhysCorrection, atkSuperArmorCorrection, dmgLevel, hit shapes, "
                 "atkAttribute (1 slash, 2 blow, 3 thrust, else untyped), atkMag / Fire / ThunCorrection, "
                 "hitStopTime, knockbackDist, hitSourceType (0 the weapon's dummy polys, 1 the body's); base: atkPhys / "
-                "Mag / Fire / Thun (a bullet's own attack: the Dragonslayer Spear's lightning), stam: atkStam")
+                "Mag / Fire / Thun (a bullet's own attack: the Dragonslayer Spear's lightning), stam: atkStam, sp: "
+                "spEffectId0-4 (what a hit puts on)")
 ATTACH = Struct("WeaponAttach", [("id", S16), ("bone", S16), ("f", FLOAT, 12)],
                 "a point a weapon is attached to: the dummy poly, its skeleton bone, and an exported weapon model's frame "
                 "in that bone's space (an M34: rotation rows, translation)")
@@ -68,44 +69,38 @@ KNOCK = Struct("KnockRow", [("cont", FLOAT, 8), ("dec", FLOAT, 8)],
 THROW = Struct("ThrowRow", [("def_chr", INT), ("dist", FLOAT), ("ang_min", FLOAT), ("ang_max", FLOAT), ("type", INT),
                             ("atk_anim", INT), ("def_anim", INT)],
                "ThrowParam row of the player (AtkChrId 0): DefChrId (0 = any), Dist, DiffAngMin / Max (deg, between the "
-               "two facings), throwType (0 backstab, 8 riposte), atkAnimId (on the right weapon's motion), defAnimId")
+               "two facings), throwType (0 backstab, 8 riposte, 11 and 12: with the Hornet Ring), atkAnimId (on the right weapon's motion), defAnimId")
 GRAPH = Struct("GraphRow", [("id", INT), ("g", FLOAT, 15)],
                "CalcCorrectGraph row: id, stageMaxVal[5], stageMaxGrowVal[5], adjPt_maxGrowVal[5]")
 BEHAV = Struct("BehaviorRow", [("id", INT), ("ref_id", INT), ("stamina", S16), ("ref_type", S16), ("mp", S16),
-                                ("pad", S16)],
+                                ("cat", S16)],
                "BehaviorParam_PC row, sorted by id: 100000000 + behaviorVariationId x 1000 + BehaviorJudgeID (a common "
                "row: the judge alone); refId (AtkParam_Pc row, or Bullet row for refType 1), stamina, refType, mp (a "
-               "weapon special's durability cost: live DSR, the Drake Sword's 30 per shockwave)")
+               "weapon special's durability cost: live DSR, the Drake Sword's 30 per shockwave), category (which of the "
+               "attacker's effects count: speffect.h SPC_*)")
 BULLET = Struct("BulletRow", [
     ("id", INT), ("atk", INT), ("sfx", INT), ("sfx_hit", INT), ("life", FLOAT), ("dist", FLOAT), ("grav_in", FLOAT),
     ("grav_out", FLOAT), ("v0", FLOAT), ("acc_in", FLOAT), ("acc_out", FLOAT), ("vmax", FLOAT), ("vmin", FLOAT),
     ("acc_time", FLOAT), ("r0", FLOAT), ("r1", FLOAT), ("spread", FLOAT), ("rehit", FLOAT), ("sp_shooter", INT),
-    ("child", INT), ("sp", INT), ("num", S16), ("ang", S16), ("ang_iv", S16), ("pitch", S16), ("lock_ang", S16),
+    ("child", INT), ("sp", INT, 5), ("num", S16), ("ang", S16), ("ang_iv", S16), ("pitch", S16), ("lock_ang", S16),
     ("launch", S16), ("follow", S8), ("emit", S8), ("pen", S8), ("pen_map", S8), ("both", S8), ("shared", S8),
     ("attach", S8), ("pad", S8), ("model", INT), ("model_scale", FLOAT, 3), ("tr_time", FLOAT), ("tr_w", FLOAT, 2),
     ("tr_rgba", INT, 4)],
     "Bullet row, sorted by id: atkId_Bullet (AtkParam_Pc), sfxId_Bullet / Hit, life (s, -1 endless), dist (m: past it "
     "the out-of-range gravity / accel), gravityIn / OutRange, initVellocity, accelIn / OutRange, max / minVellocity, "
     "accelTime, hitRadius, hitRadiusMax (-1 = hitRadius), spreadTime, dmgHitRecordLifeTime (s a target stays hit, <= 0 "
-    "for good), spEffectIDForShooter, HitBulletID (the bullet it spawns, -1 none), spEffectId0, numShoot, shootAngle, "
+    "for good), spEffectIDForShooter, HitBulletID (the bullet it spawns, -1 none), spEffectId0-4, numShoot, shootAngle, "
     "shootAngleInterval, shootAngleXZ (deg above the horizontal), lockShootLimitAng, launchConditionType, FollowType, "
     "EmittePosType, isPenetrate, isPenetrateMap, isHitBothTeam, isUseSharedHitList, attachEffectType; model: the "
     "weapons.pak model its sfxId_Bullet effect draws (10000 + the effect model's id: the arrow, the bolt; 0 none) and "
     "its scale; its tracer (FFX action 40): TrailMaxTime (s, 0 none), Scale1Y / Scale2Y (the width at the head / the "
     "tail, x BULLET_TRAIL_W in src/bullet.c), colour 0..0x80")
-SPROW = Struct("SpRow", [("id", INT), ("time", FLOAT), ("atk_rate", FLOAT, 4), ("flick", INT), ("state", INT),
-                         ("targets", INT), ("dmg_lv", S8, 12)],
-               "SpEffectParam row a weapon special's bullet puts on (spEffectIDForShooter / spEffectId0), sorted by id: "
-               "effectEndurance (s, -1 for good), physics / magic / fire / thunderAttackPowerRate, defFlickPower, "
-               "stateInfo, effectTarget flags (1 self, 2 friend, 4 enemy), dmgLv_S .. dmgLv_Breath at [1..11] (the "
-               "damage level that level n is replaced by, 0 kept)")
 VARROWS = Struct("VariationRows", [("rows", Ptr(BEHAV)), ("nrows", INT), ("atk", Ptr(ATKROW)),
-                                   ("natk", INT), ("bullets", Ptr(BULLET)), ("nbullets", INT), ("sp", Ptr(SPROW)),
-                                   ("nsp", INT)],
+                                   ("natk", INT), ("bullets", Ptr(BULLET)), ("nbullets", INT)],
                  "a behaviorVariationId's rows (weapons.pak v<variation> chunk VROW, tools/export_weapons.py: a "
                  "gamedata blob of this header's layout): its BehaviorParam_PC rows, the AtkParam_Pc rows they name, "
                  "the Bullet rows its refType-1 rows name with the bullets those spawn (HitBulletID), whose AtkParam_Pc "
-                 "rows are in atk too, and the SpEffectParam rows the bullets put on")
+                 "rows are in atk too")
 RECORD = Struct("CombatData", [
     ("pl_vit", INT), ("pl_str", INT), ("pl_dex", INT), ("pl_end", INT), ("pl_equip_weight", FLOAT),
     ("wep_atk_phys", INT), ("wep_correct_str", FLOAT), ("wep_correct_dex", FLOAT), ("wep_req_str", INT),
@@ -128,7 +123,7 @@ RECORD = Struct("CombatData", [
 
 def behavior_value(beh, k):
     return {"id": k, "ref_id": beh[k][1]["refId"], "stamina": beh[k][1]["stamina"], "ref_type": beh[k][1]["refType"],
-            "mp": beh[k][1]["mp"], "pad": 0}
+            "mp": beh[k][1]["mp"], "cat": beh[k][1]["category"]}
 
 
 def bullet_chain(bl, root):
@@ -150,7 +145,7 @@ def bullet_value(bl, k, model=None):
             "vmax": r3(b["maxVellocity"]), "vmin": r3(b["minVellocity"]), "acc_time": r3(b["accelTime"]),
             "r0": r3(b["hitRadius"]), "r1": r3(b["hitRadiusMax"]), "spread": r3(b["spreadTime"]),
             "rehit": r3(b["dmgHitRecordLifeTime"]), "sp_shooter": b["spEffectIDForShooter"], "child": b["HitBulletID"],
-            "sp": b["spEffectId0"], "num": b["numShoot"], "ang": b["shootAngle"], "ang_iv": b["shootAngleInterval"],
+            "sp": [b[f"spEffectId{n}"] for n in range(5)], "num": b["numShoot"], "ang": b["shootAngle"], "ang_iv": b["shootAngleInterval"],
             "pitch": b["shootAngleXZ"], "lock_ang": b["lockShootLimitAng"], "launch": b["launchConditionType"],
             "follow": b["FollowType"], "emit": b["EmittePosType"], "pen": min(127, b["isPenetrate"]),
             "pen_map": b["isPenetrateMap"], "both": b["isHitBothTeam"], "shared": b["isUseSharedHitList"],
@@ -160,24 +155,8 @@ def bullet_value(bl, k, model=None):
             else [0, 0], "tr_rgba": list(model[2][2]) if model and model[2] else [0, 0, 0, 0]}
 
 
-DMG_LV = ("S", "M", "L", "BlowM", "Push", "Strike", "BlowS", "Min", "Uppercut", "BlowLL", "Breath")  # dmgLv_* 1..11
-
-
-def sp_value(sp, k):
-    """a SpEffectParam row's SpRow value (k None: an empty row)"""
-    if k is None:
-        return {"id": -1, "time": 0, "atk_rate": [1, 1, 1, 1], "flick": 0, "state": 0, "targets": 0, "dmg_lv": [0] * 12}
-    s = sp[k][1]
-    return {"id": k, "time": round(s["effectEndurance"], 3),
-            "atk_rate": [round(s[f"{e}AttackPowerRate"], 4) for e in ("physics", "magic", "fire", "thunder")],
-            "flick": s["defFlickPower"], "state": s["stateInfo"],
-            "targets": (1 if s["effectTargetSelf"] else 0) | (2 if s["effectTargetFriend"] else 0) |
-                       (4 if s["effectTargetEnemy"] else 0),
-            "dmg_lv": [0] + [s[f"dmgLv_{n}"] for n in DMG_LV]}
-
-
 def bullet_empty():
-    return {k: 0 for k, *_ in BULLET.fields} | {"id": -1, "model_scale": [1, 1, 1], "tr_w": [0, 0],
+    return {k: 0 for k, *_ in BULLET.fields} | {"id": -1, "sp": [0] * 5, "model_scale": [1, 1, 1], "tr_w": [0, 0],
                                                 "tr_rgba": [0, 0, 0, 0]}
 
 
@@ -188,7 +167,7 @@ def atk_value(atk, rid):
         return {"id": -1, "phys_corr": 0, "sa_corr": 0, "dmg_level": 0, "nhit": 0,
                 "hit": [{"r": 0, "dp1": 0, "dp2": 0, "type": 0, "pad": [0, 0, 0]}] * 4,
                 "attr": 0, "mag_corr": 0, "fire_corr": 0, "thun_corr": 0, "hit_stop": 0, "knock": 0, "src": 0,
-                "base": [0, 0, 0, 0], "stam": 0}
+                "base": [0, 0, 0, 0], "stam": 0, "sp": [0] * 5, "pad": 0}
     a = atk[rid][1]
     hits = [(a[f"hit{h}_Radius"], a[f"hit{h}_DmyPoly1"], a[f"hit{h}_DmyPoly2"], a[f"hit{h}_hitType"]) for h in range(4)]
     hits = [(r, d1, d2 if d2 >= 0 else d1, t) for r, d1, d2, t in hits if r > 0 and d1 >= 0]
@@ -199,7 +178,7 @@ def atk_value(atk, rid):
             "attr": a["atkAttribute"], "mag_corr": a["atkMagCorrection"], "fire_corr": a["atkFireCorrection"],
             "thun_corr": a["atkThunCorrection"], "hit_stop": r3(a["hitStopTime"]), "knock": r3(a["knockbackDist"]),
             "src": a["hitSourceType"], "base": [a["atkPhys"], a["atkMag"], a["atkFire"], a["atkThun"]],
-            "stam": a["atkStam"]}
+            "stam": a["atkStam"], "sp": [a[f"spEffectId{n}"] for n in range(5)], "pad": 0}
 
 
 TAE_BLADE = 118  # SpawnFFX_Blade (DSAnimStudio TAE.Template.DS1.xml)
@@ -242,7 +221,7 @@ def HEADER():
     macros += [f"#define {a} (combat_data->{a})" for a in
                ["graph_weapon"] + [f"graph_{rid}" for rid in GRAPH_ROWS] + ["sk_parent", "graphs", "throws", "knock_rows",
                 "trail_time", "trail_rgba", "behaviors", "body_dummies"]]
-    return gamedata.header("combat", [HIT, ATKROW, ATTACH, BODYDUMMY, RAG, GRAPH, THROW, KNOCK, BEHAV, BULLET, SPROW, VARROWS, RECORD], RECORD,
+    return gamedata.header("combat", [HIT, ATKROW, ATTACH, BODYDUMMY, RAG, GRAPH, THROW, KNOCK, BEHAV, BULLET, VARROWS, RECORD], RECORD,
                            ([f"#define SK_BONES_MAX {SK_BONES_MAX}  /* cap for arrays sized by the skeleton */",
                             f"#define ATTACH_CAT0 {ATTACH_CAT0}", f"#define ATTACH_ROWS {ATTACH_ROWS}"], macros))
 
@@ -399,7 +378,7 @@ def main():
     throws = []
     for _, f in sorted(P["ThrowParam"].items()):
         f = f[1]
-        if f["AtkChrId"] != 0 or f["atkAnimId"] <= 0 or f["throwType"] not in (0, 8):
+        if f["AtkChrId"] != 0 or f["atkAnimId"] <= 0 or f["throwType"] not in (0, 8, 11, 12):
             continue
         throws.append({"def_chr": f["DefChrId"], "dist": r3(f["Dist"]), "ang_min": f["DiffAngMin"],
                        "ang_max": f["DiffAngMax"], "type": f["throwType"], "atk_anim": f["atkAnimId"],

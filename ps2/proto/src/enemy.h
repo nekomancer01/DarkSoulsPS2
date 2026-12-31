@@ -88,6 +88,7 @@ int enemy_act_near(V3 p, float r, int anim);   /* test hook (chract): the neares
 int enemy_warp_near(const float at[3], const float to[3], int set_yaw, float yaw, int fall);  /* chrwarp / chrdrop */
 /* A hit of hp from the player (test scripts: "ev chr ID damage HP"); 1 if it has such a character */
 int enemy_entity_damage(int entity, int hp);
+struct CombatChr *enemy_entity_chr(int entity);  /* the first placed one (c0000 stand-ins too), NULL none */
 /* ev_chr.c: its record for that entity was created (placed characters read it from then on) */
 struct EvChr;
 void enemy_entity_bind(int entity, struct EvChr *c);

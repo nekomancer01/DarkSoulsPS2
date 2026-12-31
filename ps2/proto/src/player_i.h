@@ -44,16 +44,18 @@ float loop_len(int anim);
 void turn_toward(Player *p, float target, float dt);
 void face_snap(Player *p, float yaw);  /* the facing snaps to yaw; the drawn body follows (body_turn) */
 void body_turn(Player *p, float dt);
+#define MOVE_CLASSES 5  /* a movement set: its group x 5 + the load class (0 the Dark Wood Grain Ring's, 1 .. 4 by load) */
 int move_set(void);
 float load_class_pos(void);
 #define CTX_A0_MOVE_CANCEL 0x20  /* ctx+0xA0 bit 5: ChrActionFlag 11 / 78 or flag 11's TAE 300 ramp (FUN_14037b3e0) */  /* the position inside the equip load class, 0..1 (TAE 300 cancel ramps' input 1) */
-/* the locomotion loops (walk / run / dash) per movement set as a00's anims, which loco_clip plays from the weapon's
+/* the locomotion loops (0 walk / 1 run / 2 dash) of a movement set as a00's anims, which loco_clip plays from the weapon's
  * locomotion set (two-handing the Longsword: a10's), and a loop's gait (ESD f219: 1 walk, 2 run, 3 dash) */
-extern const int loco_anim[4][3];
-#define LOCO_ANIM(p, set, gait) loco_clip(p, loco_anim[set][gait])
-/* locked on: [movement set][walk, run][forward, back, left, right] */
-extern const int strafe_anim[4][2][4];
-#define STRAFE_ANIM(p, set, run, dir) loco_clip(p, strafe_anim[set][run][dir])
+int loco_anim(int set, int gait);
+#define LOCO_ANIM(p, set, gait) loco_clip(p, loco_anim(set, gait))
+/* locked on: walk or run, forward / back / left / right */
+int strafe_anim(int set, int run, int dir);
+#define STRAFE_ANIM(p, set, run, dir) loco_clip(p, strafe_anim(set, run, dir))
+extern const int walk_anim[3][4], run_anim[3][4];  /* the light, medium and heavy sets' */
 #define STOP_IDLE (-2)  /* p->stop_anim: a walk's stop, drawn as the idle (not a00 804) */
 int loco_gait(int a);
 #define IS_RUN(a) (loco_gait(a) == 2)

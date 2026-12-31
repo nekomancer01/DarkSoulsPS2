@@ -32,16 +32,17 @@ into menu.pak:
               a blacksmith's ascension); u8 how many of it x 16}: notes/MENUS.md section 8
       FKND v1 u8 per IDX row: 0 cannot be reinforced, else the number of its FORG entry + 1; + 128 disableRepair (the
               crystal weapons)
-      WEPN v3 {u32 base weapon row; u8 wepmotionCategory, OneHandId, BothHandId, spAtkcategory; u16
+      WEPN v4 {u32 base weapon row; u8 wepmotionCategory, OneHandId, BothHandId, spAtkcategory; u16
               behaviorVariationId; u8 weaponCategory, flags (1 isDragonSlayer, 2 arrowSlotEquipable, 4
               boltSlotEquipable, 8 enableGuard, 16 enableParry, 32 any of enableMagic / Sorcery / Miracle /
               VowMagic); s8 bowDistRate; u8 guardmotionCategory; u16 equipModelId; u16 durabilityMax; u8
               isDurabilityDivergence (the hands whose special spends durability: ESD f312); u8 weaponWeightRate x 100;
-              u8 throwAtkRate; 3 pad} sorted by row,
+              u8 throwAtkRate; u8 poison / disease / blood / curseGuardResist %; pad; s16 residentSpEffectId,
+              spEffectBehaviorId0, 1} sorted by row,
               base rows only (items.h ItemWeapon)
   cards.bin   'CARD', stored raw: everything a menu row shows of an item in one read (src/items.c keeps a few dozen)
       CHDR v1 {u32 cards; u32 bytes per card; u32 icon size (ICON); u32 0}
-      CARD v3 (64-byte aligned in the file) CARD_BYTES per item (weapons at level 0), in list order:
+      CARD v4 (64-byte aligned in the file) CARD_BYTES per item (weapons at level 0), in list order:
         72 B: u32 id, u32 sortId, u32 text offset (into desc.bin's TEXT), u16 help line's place in the card's text, u16
               basicPrice (souls to reinforce it once), u16 fixPrice (to repair it from 0), u16 description bytes (with
               the NUL), u16 icon id, u8 tab (TAB_*), u8 sub, u16 weight x100,
@@ -61,13 +62,12 @@ into menu.pak:
         protector:  sub protectorCategory, x1 slot 0 head / 1 body / 2 arms / 3 legs, x2 reinforceTypeId, st: defense physics, blow
                     (strike), slash, thrust, magic, fire, thunder, resist poison, disease (toxic), blood, curse,
                     saDurability (poise)
-        accessory:  x0 isEquipOutBrake (it breaks when taken off), st (ring_stats): what its SpEffect changes of the
-                    wearer's values, in the protector's places
+                    [12..14] residentSpEffectId, 2, 3: the SpEffects it puts on its wearer (-1 none)
+        accessory:  x0 isEquipOutBrake (it breaks when taken off), st[0] refId: the SpEffect it puts on its wearer
         goods:      sub goodsType, x1 flags as items.bin, st: consumeHeroPoint, goodsUseAnim, refId, opmeMenuType,
-                    maxNum, [5..8] spells only: Magic slotLength, requirementIntellect, requirementFaith,
-                    maxQuantity, ezStateBehaviorType (0 sorcery, 1 miracle, 2 pyromancy), [9, 10] souls given on use (SpEffectParam.soul of refId, low / high 16 bits),
-                    [11] SpEffectParam.heroPointDamage of refId (humanity lost on use: -1 Humanity, -2 Twin
-                    Humanities, -5 Fire Keeper Soul, 99 Darksign), [12] HP healed on use (-changeHpPoint of refId)
+                    maxNum, [5..9] spells only: Magic slotLength, requirementIntellect, requirementFaith,
+                    maxQuantity, ezStateBehaviorType (0 sorcery, 1 miracle, 2 pyromancy), [10..14] the SpEffects a use
+                    puts on its user, 0 none (use_effects)
   desc.bin    'DESC', stored raw: the long descriptions, read a DESC_BLOCK at a time (src/items.c item_text)
       TEXT v2 (64-byte aligned in the file) each card's description in card order, ASCII, NUL-terminated, none across a
               DESC_BLOCK boundary
@@ -135,22 +135,30 @@ def goods_rules(f):
             (GR_WHITE, f["enable_white"]), (GR_BLACK, f["enable_black"]), (GR_HAND, f["isDisableHand"]),
             (GR_VOW, not all(f[f"vowType{k}"] for k in range(16))), (GR_WORLD, f["opmeMenuType"] == 4),
             (GR_MANY, f["goodsUseAnim"] == 9 and f["goodsType"] == 0 and not ask)]  # "Use item. Specify quantity."
-    return sum(b for b, on in bits if on)
+    group = f["useLimitCategory"]  # one of a group at a time: 1 the resins, 2 Green Blossom and others, 3 the dragon stones
+    assert 0 <= group <= 3
+    return sum(b for b, on in bits if on) | group << 10
 
 
-def ring_stats(sp, ref):
-    """What a ring's SpEffect changes of the values the menus show (live DSR 2026-12-29, every ring over an empty slot):
-    [0] physical defence, all types, [1..3] the rates of HP, stamina and equip load in %, [4..6] magic / fire /
-    lightning defence, [7..10] the rates of the poison / toxic / bleed / curse resistance from the stats in %, [11]
-    poise, [12] attunement slots. A conditional effect (the tearstones' conditionHp) is not in it: DSR shows none"""
-    f = sp[ref][1] if ref in sp else None
-    if not f or f["conditionHp"] > 0:
-        return [0, 100, 100, 100, 0, 0, 0, 100, 100, 100, 100, 0, 0]
-    pct = lambda k: round(f[k] * 100)
-    return [f["physicsDiffence"], pct("maxHpRate"), pct("maxStaminaRate"), pct("equipWeightChangeRate"),
-            f["magicDiffence"], f["fireDiffence"], f["thunderDiffence"], pct("registPoizonChangeRate"),
-            pct("registIllnessChangeRate"), pct("registBloodChangeRate"), pct("registCurseChangeRate"),
-            round(f["changeSuperArmorPoint"]), f["changeMagicSlot"]]
+USE_EFFECTS = 5
+
+
+def use_effects(P, f):
+    """the SpEffects using an item puts on its user, in order: its own (refCategory 2; Estus 201: 3020), or those for
+    the shooter (spEffectIDForShooter) of the bullet it launches (refCategory 1) and of the ones that follow at its end.
+    The moss clumps and Divine Blessing are chains of bullets that go nowhere, each there for its effect alone"""
+    if f["refCategory"] == 2:
+        return [f["refId"]]
+    out, seen, b = [], set(), f["refId"] if f["refCategory"] == 1 else 0
+    while b in P["Bullet"] and b not in seen:
+        seen.add(b)
+        r = P["Bullet"][b][1]
+        if r["spEffectIDForShooter"] > 0:
+            assert all(abs(P["Bullet"][s][1]["life"] - 0.03) < 1e-3 for s in seen - {b}), b  # (items.h ITEM_CHAIN_T)
+            out.append(r["spEffectIDForShooter"])
+        b = r["HitBulletID"]
+    assert len(out) <= USE_EFFECTS
+    return out
 
 
 def aux_effects(f, sp):
@@ -253,7 +261,8 @@ def build(game):
         slot = 0 if f["headEquip"] else 1 if f["bodyEquip"] else 2 if f["armEquip"] else 3
         st = [f["defensePhysics"], f["defenseBlow"], f["defenseSlash"], f["defenseThrust"], f["defenseMagic"],
               f["defenseFire"], f["defenseThunder"], f["resistPoison"], f["resistDisease"], f["resistBlood"],
-              f["resistCurse"], f["saDurability"]]
+              f["resistCurse"], f["saDurability"], *[f[k] for k in ("residentSpEffectId", "residentSpEffectId2",
+                                                                    "residentSpEffectId3")]]
         name, hlp, desc = text("Armor", i, i - i % 1000)
         rows.append((CAT_PROTECTOR | i, f["sortId"], name, hlp, desc, f["iconIdM"], TAB_ARMOR,
                      f["protectorCategory"], f["weight"], f["durabilityMax"], 0, slot, st, f["reinforceTypeId"], 0, 0))
@@ -261,7 +270,7 @@ def build(game):
         name, hlp, desc = text("Accessory", i)
         rows.append((CAT_ACCESSORY | i, f["sortId"], name, hlp, desc, f["iconId"], TAB_RING,
                      f["accessoryCategory"], f["weight"], 0, int(bool(f["isEquipOutBrake"])), 0,
-                     ring_stats(P["SpEffectParam"], f["refId"]), 0, 0, 0))
+                     [f["refId"] if f["refCategory"] == 2 else 0], 0, 0, 0))
     magic = P["Magic"]
     for i, (_, f) in sorted(P["EquipParamGoods"].items()):
         st = [f["consumeHeroPoint"], f["goodsUseAnim"], f["refId"], f["opmeMenuType"], f["maxNum"]]
@@ -269,16 +278,8 @@ def build(game):
             m = magic[f["magicId"]][1]
             st += [m["slotLength"], m["requirementIntellect"], m["requirementFaith"], m["maxQuantity"],
                    m["ezStateBehaviorType"]]
-        sp = P["SpEffectParam"].get(f["refId"]) if f["refCategory"] == 2 else None
-        if sp and sp[1]["soul"] > 0:  # soul items: SpEffectParam.soul souls on use
-            st = (st + [0] * 16)[:16]
-            st[9], st[10] = s16(sp[1]["soul"] & 0xFFFF), s16(sp[1]["soul"] >> 16)
-        if sp and sp[1]["changeHpPoint"] < 0:  # healing items: -changeHpPoint of refId (Estus 201: SpEffect 3020, 300)
-            st = (st + [0] * 16)[:16]
-            st[12] = min(-sp[1]["changeHpPoint"], 0x7FFF)
-        if sp and sp[1]["heroPointDamage"]:  # humanity items: SpEffectParam.heroPointDamage (-1 Humanity, -2 Twin)
-            st = (st + [0] * 16)[:16]
-            st[11] = sp[1]["heroPointDamage"]
+        if f["goodsType"] != 5:
+            st = (st + [0] * 10)[:10] + use_effects(P, f)
         name, hlp, desc = text("Item", i)
         rows.append((CAT_GOODS | i, f["sortId"], name, hlp, desc, f["iconId"], goods_tab(f), f["goodsType"],
                      f["weight"], 0, 0, goods_flags(f), st, 0, 0, 0))
@@ -300,14 +301,16 @@ def build(game):
         flags = (1 if f["isDragonSlayer"] else 0) | (2 if f["arrowSlotEquipable"] else 0) | \
             (4 if f["boltSlotEquipable"] else 0) | (8 if f["enableGuard"] else 0) | \
             (16 if f["enableParry"] else 0) | (32 if cast else 0)
-        wepn.append(struct.pack("<I4BHBBbBHHBBBxxx", i, f["wepmotionCategory"] & 0xFF, f["wepmotionOneHandId"] & 0xFF,
+        wepn.append(struct.pack("<I4BHBBbBHHBBB4Bx3h", i, f["wepmotionCategory"] & 0xFF, f["wepmotionOneHandId"] & 0xFF,
                                 f["wepmotionBothHandId"] & 0xFF, f["spAtkcategory"] & 0xFF,
                                 f["behaviorVariationId"] & 0xFFFF, f["weaponCategory"] & 0xFF, flags,
                                 max(-128, min(127, f["bowDistRate"])), f["guardmotionCategory"] & 0xFF,
                                 f["equipModelId"] & 0xFFFF, max(0, f["durabilityMax"]) & 0xFFFF,
                                 f["isDurabilityDivergence"] & 0xFF,
                                 max(0, min(255, round(f["weaponWeightRate"] * 100))),
-                                f["throwAtkRate"]))
+                                f["throwAtkRate"],
+                                *[max(0, min(100, f[f"{k}GuardResist"])) for k in ("poison", "disease", "blood", "curse")],
+                                f["residentSpEffectId"], f["spEffectBehaviorId0"], f["spEffectBehaviorId1"]))
     rein = []
     for i, (_, f) in sorted(P["ReinforceParamWeapon"].items()):
         k = lambda n: min(0xFFFF, max(0, int(round(f[n] * 1000))))
@@ -342,7 +345,7 @@ def build(game):
         (b"REIP", 1, b"".join(armour)),
         (b"FORG", 1, b"".join(struct.pack("<16H16B", *[g for g, _ in w], *[n for _, n in w]) for w in forge)),
         (b"FKND", 1, bytes(forge_of.get(r[0], 0) | (128 if r[0] in no_repair else 0) for r in rows)),
-        (b"WEPN", 3, b"".join(wepn))])
+        (b"WEPN", 4, b"".join(wepn))])
 
     # cards.bin + desc.bin
     desc, cards, icon_of = bytearray(), bytearray(), {}
@@ -367,7 +370,7 @@ def build(game):
         assert len(body) == CARD_BYTES and not CARD_BYTES % 64
         cards += body
     cards = chunkfile.pack(b"CARD", [(b"CHDR", 1, struct.pack("<4I", len(order), CARD_BYTES, ICON, 0)),
-                                     (b"CARD", 3, cards, 64)])
+                                     (b"CARD", 4, cards, 64)])
     desc += bytes(-len(desc) % DESC_BLOCK)
     desc = chunkfile.pack(b"DESC", [(b"TEXT", 2, desc, 64)])
     return order, bytes(items), bytes(cards), bytes(desc), icon_of

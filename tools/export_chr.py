@@ -25,7 +25,7 @@ they leave to Common_Battle_Activate), plus the NpcParam.animIdOffset versions (
 for variants that use them.
 
 chr.bin (little-endian):
-  header  "DSRC", u32 version 18, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
+  header  "DSRC", u32 version 19, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
           u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone: it and its descendants
           are the guard pose layer; -1 none; parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
           the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks,
@@ -38,25 +38,24 @@ chr.bin (little-endian):
           f32 def_mag, def_fire, def_thunder (NpcParam), f32 def_slash, def_blow, def_thrust (NpcParam % adjustments of
           def_phys against typed attacks), f32 nose_dist, ear_ang_x, ear_ang_y (deg), i32 skip_arrival_visible_check
           (NpcThinkParam nose_dist, ear_angX, ear_angY, skipArrivalVisibleCheck), f32 weight (NpcParam, kg),
-          f32 lock_dist (NpcParam lockDist, m: the lock-on's extra radius), u16 atk_rate[4] (x1000: physics,
-          magic, fire, thunder AttackPowerRate of the NpcParam spEffectID0..7 rows, multiplied)            (272 B)
-          hp and the four defences are those rows' maxHpRate / <element>DiffenceRate times NpcParam's (npc_scaling);
+          f32 lock_dist (NpcParam lockDist, m: the lock-on's extra radius), i32 effects[8] (NpcParam spEffectID0..7, the
+          SpEffects it is born with: the area tiers 7000-7011 ...; <= 0 none), i16 resist[4] (poison, toxic, bleed,
+          curse) (NpcParam);
           f32 part_rate[10] (by damage part id: 0 = 1, 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
-          partsDamageRate7 / 8), i32 parts_type (NpcParam partsDamageType)                                (316 B)
+          partsDamageRate7 / 8), i32 parts_type (NpcParam partsDamageType)
           i32 turn_anim[5] (MoveParam turnL, trunR, largeTurnL, largeTurnR, 606), f32 turn_thr (deg), u8 turn_keep,
-          turn_wait, move_type, chr_layer (the proxy's Havok layer), undulate (deg), 3 pad                (348 B)
+          turn_wait, move_type, chr_layer (the proxy's Havok layer), undulate (deg), 3 pad                (380 B)
   anim    i32 id, f32 length s, u32 first window, u32 windows, u32 first root sample, u32 root samples,
           i32 first root height (-1 none: only anims with an IGNORE_GRAVITY window that move up or down)    (28 B)
-  window  i16 type (ChrActionFlag id, -1 = attack hit, 10000 + id = TAE 231 event message), i16 bone A, i16 bone B, i16 damage level (AtkParam
+  window  i16 type (ChrActionFlag id, -1 = attack hit, -2 = turn speed, -3 = holds the SpEffect in the AtkParam field on itself
+          (TAE 66, 67, 302), 10000 + id = TAE 231 event message), i16 bone A, i16 bone B, i16 damage level (AtkParam
           dmgLevel), i32 AtkParam_Npc row, f32 start, end, atkPhys, radius, poise damage (atkSuperArmor),
           f32 a[3], b[3] (capsule ends, bone-local: AtkParam hit0_DmyPoly1 / 2),
           f32 atkPhysCorrection / 100 (0 on the NPC rows read as 1), i32 atkAttribute (1 slash, 2 blow, 3 thrust),
           f32 atkMag, atkFire, atkThun (each x its atk*Correction / 100, 0 read as 1),
           f32 atkStam (stamina a guard pays), i32 disableGuard,
-          i32 status type (0 none, 1 poison, 2 toxic, 3 bleed, 4 curse), i32 buildup, f32 hp per tick
-          (changeHpPoint), tick s (motionInterval), duration s (effectEndurance), hp % of max (changeHpRate): the
-          first of AtkParam spEffectId0-4 whose SpEffectParam carries poizonAttackPower / registIllness /
-          registBlood / registCurse, f32 knockbackDist, hitStopTime                                          (116 B)
+          i32 effects[5] (AtkParam spEffectId0-4: what a hit puts on), i32 category (BehaviorParam: which of the
+          attacker's own effects count), f32 knockbackDist, hitStopTime                                          (116 B)
   root    f32 x, z, yaw at 30 fps from the anim start (forward = -z), as souls.root_motion
   ragdoll (havok_ragdoll.py: the chrbnd hkx's hkaRagdollInstance) per body: i16 bone (skeleton bone it follows),
           i16 parent body (its joint's other body, -1 the root), f32 a[3], b[3] (capsule ends in the bone's space),
@@ -456,28 +455,6 @@ def turn_set(P, npc):
             min(255, int(npc.get("maxUndurationAng", 0))) if npc.get("isUnduration") else 0, 0, 0, 0)
 
 
-def npc_scaling(P, npc):
-    """The NpcParam's resident SpEffects (spEffectID0..7: the area tiers 7000-7011, the 7100 elite rate ...) multiplied:
-    (hp rate, [def rate phys, mag, fire, thun], [atk rate phys, mag, fire, thun]). DSR applies the attack rates to an
-    NPC's AtkParam_Npc attack (FUN_1402db190: atkPhys x the attack record's rate + its additive; live, a Firelink
-    hollow (NpcParam 254000, SpEffect 7002) hit the player with 110 x 1.125 = 123.75). The HP and defence rates are
-    the same rows' (ASSUMED: unmeasured above x1)"""
-    S = P["SpEffectParam"]
-    f32 = lambda x: struct.unpack("<f", struct.pack("<f", x))[0]  # noqa: E731  (the exe's float products)
-    hp, dfn, atk = 1.0, [1.0] * 4, [1.0] * 4
-    for k in range(8):
-        sid = npc.get(f"spEffectID{k}", 0)
-        if sid <= 0 or sid not in S:
-            continue
-        r = S[sid][1]
-        for e, el in enumerate(("physics", "magic", "fire", "thunder")):
-            assert not r.get(f"{el}AttackPower") and not r.get(f"{el}Diffence"), f"SpEffect {sid}: additive power"
-            atk[e] *= r[f"{el}AttackPowerRate"]
-            dfn[e] *= r[f"{el}DiffenceRate"]
-        hp = f32(hp * r["maxHpRate"])
-    return hp, dfn, atk
-
-
 def think_values(think, npc):
     ex = [0.0] * 24
     for i, f in enumerate(EXCEL):
@@ -490,21 +467,10 @@ def think_values(think, npc):
     return ex
 
 
-STATUS_FIELDS = (("poizonAttackPower", 1), ("registIllness", 2), ("registBlood", 3), ("registCurse", 4))
-
-
-def status_of(P, a):
-    """(type, buildup, hp per tick, tick s, duration s, hp %) of an AtkParam's first status SpEffect (chr.bin window)"""
-    for k in range(5):
-        sp = P["SpEffectParam"].get(a.get(f"spEffectId{k}", -1))
-        if not sp:
-            continue
-        sp = sp[1]
-        for field, kind in STATUS_FIELDS:
-            if sp.get(field, 0) > 0:
-                return (kind, sp[field], float(sp["changeHpPoint"]), float(sp["motionInterval"]),
-                        float(sp["effectEndurance"]), float(sp["changeHpRate"]))
-    return (0, 0, 0, 0, 0, 0)
+def attack_effects(P, a, behaviour):
+    """the SpEffects an AtkParam's hit puts on (spEffectId0-4), and its behaviour's category (which of the attacker's own
+    effects count: speffect.h SPC_*)"""
+    return (*(a.get(f"spEffectId{k}", -1) for k in range(5)), behaviour["category"])
 
 
 def main():
@@ -702,6 +668,9 @@ def main():
                 spd = struct.unpack("<f", struct.pack("<I", p[0] & 0xFFFFFFFF))[0]
                 windows.append((-2, 0, 0, 0, 0, s, e, spd, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
                                 (0, 0, 0, 0, 0, 0), 0.0, 0.0))
+            elif etype in (66, 67, 302) and p and p[0] > 0:  # AddSpEffect: the thrust weakness (31), a boss's armour
+                windows.append((-3, 0, 0, 0, p[0], s, e, 0, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
+                                (0, 0, 0, 0, 0, 0), 0.0, 0.0))
             elif etype == 1:  # AttackBehavior: AttackType, AttackIndex, BehaviorJudgeID
                 b = beh.get(200000000 + npc0["behaviorVariationId"] * 1000 + p[2])
                 a = atk.get(b[1]["refId"]) if b and b[1]["refId"] >= 0 else None
@@ -716,13 +685,13 @@ def main():
                                 a["atkSuperArmor"], pa, pb, a["atkPhysCorrection"] / 100 or 1.0, a["atkAttribute"],
                                 *(a[f"atk{k}"] * (a[f"atk{k}Correction"] / 100 or 1.0) for k in ("Mag", "Fire", "Thun")),
                                 a["atkStam"] * (a["atkStamCorrection"] / 100 or 1.0), a["disableGuard"],
-                                status_of(P, a), a["knockbackDist"], a["hitStopTime"]))
+                                attack_effects(P, a, b[1]), a["knockbackDist"], a["hitStopTime"]))
         info.append((full, length, first_win, len(windows) - first_win, first_root, len(roots) - first_root, first_y))
 
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
     append_vr_anims(os.path.join(out_dir, "model.bin"), anim_vr.Skeleton(names, parents, ref), anims)
-    HDR, VAR, WIN = 80, 348, 116
+    HDR, VAR, WIN = 80, 380, 116
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
     win_off = anim_off + 28 * len(info)
@@ -735,21 +704,21 @@ def main():
     for npc_id, tid, npc, t in variants:
         show = sum(1 << (8 + k) for k in range(16) if npc.get(f"modelDispMask{k}", 0))
         hide_bits |= show
-        hp_rate, def_rate, atk_rate = npc_scaling(P, npc)
-        v = struct.pack("<6iI5f11f4i2fi", npc_id, tid, int(struct.unpack("<f", struct.pack("<f", npc["hp"] * hp_rate))[0]), t["logicId"], t["battleGoalID"],
+        v = struct.pack("<6iI5f11f4i2fi", npc_id, tid, npc["hp"], t["logicId"], t["battleGoalID"],
                         npc["animIdOffset"], show, npc["hitRadius"], npc["hitHeight"], npc["turnVellocity"],
-                        npc["def_phys"] * def_rate[0],
+                        npc["def_phys"],
                         npc["superArmorDurability"], t["eye_dist"], t["eye_angX"], t["eye_angY"], t["ear_dist"],
                         t["ear_soundcut_dist"], t["nearDist"], t["midDist"], t["farDist"], t["outDist"],
                         t["SightTargetForgetTime"] / FORGET_FPS, t["SoundTargetForgetTime"] / FORGET_FPS,
                         t["goalAction_ToCaution"], t["goalID_ToCaution"], t["goalAction_ToFind"], t["goalID_ToFind"],
                         t["callHelp_CallValidRange"], t["callHelp_CallValidMinDistTarget"], npc["teamType"])
         v += struct.pack("<24f", *think_values(t, npc))
-        v += struct.pack("<9fi", npc["def_mag"] * def_rate[1], npc["def_fire"] * def_rate[2],
-                         npc["def_thunder"] * def_rate[3], npc["def_slash"], npc["def_blow"],
+        v += struct.pack("<9fi", npc["def_mag"], npc["def_fire"],
+                         npc["def_thunder"], npc["def_slash"], npc["def_blow"],
                          npc["def_thrust"], t["nose_dist"], t["ear_angX"], t["ear_angY"], t["skipArrivalVisibleCheck"])
         # NpcParam weight (kg): the capsule push share (enemy.c); lockDist (m): the lock-on's extra radius (combat.c)
-        v += struct.pack("<2f4H", npc["weight"], npc["lockDist"], *(round(r * 1000) for r in atk_rate))
+        v += struct.pack("<2f8i4h", npc["weight"], npc["lockDist"], *(npc[f"spEffectID{k}"] for k in range(8)),
+                         *(npc[f"resist_{k}"] for k in ("poison", "desease", "blood", "curse")))
         # the damage parts' rates by part id 0..9 (FUN_14052e560: 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
         # partsDamageRate7 / 8) and partsDamageType (0: a hit in an attack's core is x1.125, the rates unused: FUN_14034b250)
         prates = [1.0] + [npc[f"partsDamageRate{k}"] for k in range(1, 7)] + [npc["weakPartsDamageRate"],
@@ -772,7 +741,7 @@ def main():
         print(f"{cid}: {len(locks)} lock points, the first 8 kept (enemy.c COMBAT_LOCK_PTS)")
         locks = locks[:8]
     lock_off = rag_off + len(rag_blob) + 4 * len(roots_y)
-    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 18, len(info), len(windows), len(variants), anim_off, win_off, root_off,
+    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 19, len(info), len(windows), len(variants), anim_off, win_off, root_off,
                       var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top, lock_off,
                       len(locks), *lod_m)
     assert len(hdr) == HDR

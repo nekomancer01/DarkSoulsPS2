@@ -7,18 +7,27 @@
 #define CHRSTAT_H
 
 enum { EL_PHYS, EL_MAG, EL_FIRE, EL_THUN, EL_COUNT };    /* damage elements, AtkParam / EquipParam order */
-enum { ATK_NONE = 0, ATK_SLASH = 1, ATK_BLOW = 2, ATK_THRUST = 3 };  /* AtkParam.atkAttribute (typed physical) */
+enum { ATK_NONE = 0, ATK_SLASH = 1, ATK_BLOW = 2, ATK_THRUST = 3, ATK_STANDARD = 4 };  /* AtkParam.atkAttribute */
 enum { HAND_R, HAND_L };
 
 typedef struct { unsigned id; float ar[EL_COUNT], ar2h[EL_COUNT], poise_dmg, guard_cut[EL_COUNT]; int types, guard_stab, guard_level, str_req, luck, shown; }
     ChrWep;
-typedef struct { unsigned id; int anim, heal, hum, souls, consume; } ChrQuick;
+typedef struct { unsigned id; int anim, consume; short fx[5]; } ChrQuick;  /* fx: ITEM_FX_N */
+
+/* What the stats and the worn items' own numbers give, before any SpEffect (combat.c adds what is on the player) */
+typedef struct {
+    int hp, stamina;
+    float load, poise, def[EL_COUNT], def_typed[4];
+    int resist[4];              /* the stats' part of the resistances: effects scale it alone */
+    float resist_armour[4];
+} ChrOwn;
 
 typedef struct ChrStats {
     int valid;                  /* 0 until the first recalc: users fall back to the class start values */
     int hp_max, stamina_max;
-    int hp_own;                 /* the HP of the stats, without rings */
-    int ring_slots;             /* the attunement slots rings add */
+    ChrOwn own;
+    int ring_slots;             /* the attunement slots effects add */
+    float ring_luck;            /* the item discovery effects add (the Covetous Gold Serpent Ring) */
     float equip_weight, equip_max;
     float def[EL_COUNT];        /* total defence: base from stats (graph 102) + armour (x its durability factor) */
     float def_own[EL_COUNT];    /* the part of it without armour (the Status screen's brackets) */
@@ -31,10 +40,11 @@ typedef struct ChrStats {
     int guard_stab[2];          /* staminaGuardDef (stability) */
     int guard_level[2];         /* guardLevel (0-4): the guard row of the reaction table (ESD f237) */
     float resist[4];            /* poison, toxic, bleed, curse: stat graph (FUN_1402dddd0) + armour's x its durability factor */
-    /* the selected quick item (chr_quick; Estus = goods 201's row): id, goodsUseAnim (ESD f231), HP healed,
-     * humanity (st 11) and souls (st 9 / 10) given, consumed on use */
+    /* the selected quick item (chr_quick; Estus = goods 201's row): id, goodsUseAnim (ESD f231), the SpEffect it puts on,
+     * consumed on use */
     unsigned item_id;
-    int item_anim, item_heal, item_hum, item_souls, item_consume, item_n;  /* n: how many this use takes */
+    short item_fx[5];
+    int item_anim, item_consume, item_n;  /* n: how many this use takes */
     /* both slots of each hand and all five quick slots, so the d-pad can switch without a recalc */
     ChrWep wep[2][2];
     int hum_at;                   /* the humanity the isLuckCorrect weapons' ratings were computed at (chrstat_humanity) */
@@ -55,6 +65,16 @@ int chrstat_cycle_quick(void);   /* next quick slot holding an item; 1 if it cha
  * 0 while its card is not in memory */
 int chrstat_use_item(unsigned id, int n);
 
+/* Once a frame, c the player's: the effects of what is worn now go on it, those of what no longer is come off (a hand's
+ * resin with the weapon it was on), and the totals above follow the effects on it */
+struct CombatChr;
+/* Durability by effects (live DSR): acid takes from both hands' weapons and the armour, Repair Powder gives to the
+ * right hand's weapon, the miracle to all of them */
+void chrstat_durability(int acid, int powder, int miracle);
+/* What a blow wears: the hand's weapon that struck or guarded, or (hand < 0) each worn piece of armour struck */
+void chrstat_hit_wear(int hand);
+void chrstat_effects(struct CombatChr *c);
+float chrstat_discovery(const ChrStats *c);  /* 1 .. 4.1: the weight of the lucky items in a drop */
 /* From prog + the worn items' cards; returns 0 (snapshot unchanged) while one is not in memory */
 int chrstat_recalc(void);
 /* Boot, after the save loaded: waits for the worn items' cards, recalcs */

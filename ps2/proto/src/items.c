@@ -86,7 +86,7 @@ int items_init(void)
         reip = chunk_get(&f, CHUNK_ID('R', 'E', 'I', 'P'), 1, &n7);
         forge = chunk_get(&f, CHUNK_ID('F', 'O', 'R', 'G'), 1, &n8);
         forge_kind = chunk_get(&f, CHUNK_ID('F', 'K', 'N', 'D'), 1, &n9);
-        wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 3, &n4);
+        wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 4, &n4);
     }
     if (!core || !goods || !inva || !ammo || !idx || !rein || !reip || !forge || !wepn || n9 < n3 / sizeof(Idx)) {
         printf("items: items.bin missing or bad\n");
@@ -104,7 +104,7 @@ int items_init(void)
     if (pack_entry_raw(&mp, "cards.bin", &off, &csize) && read_head(off, ch, sizeof ch) &&
         chunk_open_part(&f, ch, sizeof ch, csize, CHUNK_ID('C', 'A', 'R', 'D'), "cards.bin")) {
         const u32 *h = chunk_get(&f, CHUNK_ID('C', 'H', 'D', 'R'), 1, NULL);
-        const void *c = chunk_get(&f, CHUNK_ID('C', 'A', 'R', 'D'), 3, NULL);
+        const void *c = chunk_get(&f, CHUNK_ID('C', 'A', 'R', 'D'), 4, NULL);
         if (h && c && h[1] == sizeof(ItemCard) && h[2] == ITEM_ICON)
             ncards = h[0], cards_off = off + chunk_offset(&f, c);
     }

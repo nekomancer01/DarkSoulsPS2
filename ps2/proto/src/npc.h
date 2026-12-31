@@ -19,6 +19,7 @@ int npc_entity(int entity, V3 *pos, int *dead, float *hp_ratio, int *active);
 int npc_entity_enable(int entity, int on, int bit);
 int npc_entity_kill(int entity);
 int npc_entity_damage(int entity, int hp);
+struct CombatChr *npc_entity_chr(int entity);
 struct EvChr;
 void npc_entity_bind(int entity, struct EvChr *c);
 extern int npc_count, npc_drawn;
