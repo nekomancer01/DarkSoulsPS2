@@ -1,7 +1,7 @@
 /* The place's name on entering it (placename.h). As in DSR (live), each entry into another place asks for one showing, the
  * showings come one after the other, and what one says is the place the player is in at that moment: turning back while a
- * name is up changes the words, not the fade. Where two places meet lies a stretch that belongs to neither
- * (dg_floor_name 0), so running about there asks for nothing.
+ * name is up changes the words, not the fade. A stretch between two places belongs to neither (dg_floor_name 0): running
+ * about there asks for nothing.
  * One name is in memory and in the HUD's texture at a time: it is read as soon as the player stands in its place, which
  * leaves the read the 0.8 s DSR waits anyway. */
 #include <stdio.h>
@@ -20,7 +20,7 @@
 #define IN 1.2f
 #define HOLD 2.3f
 #define OUT 0.5f
-#define ASKED_MAX 17  /* (40 entries within 12 s and within 24 s left DSR with 17 or 18 to come) */
+#define ASKED_MAX 17  /* (40 entries within 12 s left DSR with 18 to come, within 24 s with 17) */
 
 typedef struct { u32 id; s16 x, y; u16 w, h; u32 off; } Name;  /* names.bin NREC v1 */
 #define NAMES_MAX 48
@@ -36,7 +36,7 @@ static int asked;    /* showings to come */
 static float t;      /* seconds into one, < 0 none */
 static const Name *have, *want;  /* in the texture; being read */
 static int tk;
-static const Name *failed;  /* the last that could not be read */
+static const Name *failed;  /* could not be read; tried again on the next entry into a place */
 
 static int up;       /* its name is on the screen */
 
@@ -70,7 +70,8 @@ static const Name *find(int id)
     return NULL;
 }
 
-/* The texture on its way to name n: what it holds stays until the read is there */
+/* The texture on its way to name n: what it holds stays until the read is there. A read that comes too late, the player in
+ * another place by then, is thrown away */
 static void read_name(const Name *n)
 {
     if (tk) {
@@ -78,10 +79,10 @@ static void read_name(const Name *n)
         if (!pack_req_done(tk, &got))
             return;
         tk = 0;
-        if (got == want->w * want->h)
-            hud_name_send(pix, want->w, want->h), have = want;
-        else
+        if (got != want->w * want->h)
             printf("TEST error: placename: name %d not read (%d)\n", (int)want->id, got), failed = want;
+        else if (want == n)
+            hud_name_send(pix, want->w, want->h), have = want;
     }
     if (!n || have == n || failed == n)
         return;
@@ -97,13 +98,14 @@ static void step(float dt)
     if (place < 0)
         place = before = id;  /* where a game goes on it says nothing; from an edge (0) the next place does, whichever (LIVE) */
     if (id > 0 && id != place) {
-        place = id;
+        place = id, failed = NULL;
         if (find(id) && asked < ASKED_MAX)  /* (F23 has no picture for some) */
             asked++;
     }
     read_name(find(place));
-    if (covered) {  /* one showing at most comes of a load; one that was up does not go on after it (ASSUMED) */
-        t = -1, asked = place != before && find(place);
+    if (covered) {  /* one showing at most comes of a load: for another place, or for one whose words were still to come. (In
+                     * DSR a death waits for every showing asked for, so none is left when its load comes: hud-10) */
+        asked = (place != before || asked || (t >= 0 && !up)) && find(place), t = -1;
         return;
     }
     before = place;

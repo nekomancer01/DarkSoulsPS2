@@ -1,4 +1,5 @@
-# A place's name on entering it, against DSR's times (notes/MENUS.md "Place names"). Boot the ISO:
+# A place's name on entering it, against DSR's times (notes/MENUS.md "Place names"): the disc, the map's floors and the HUD.
+# What going back and forth asks for: tests/placename_test.c (offline). Boot the ISO:
 #   tools/test-run.py build/proto.sym.elf ps2/proto/tests/place_names.txt <out> --iso build/proto.iso --timeout 600
 option nodemo
 option godmode

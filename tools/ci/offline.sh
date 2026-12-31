@@ -79,6 +79,9 @@ for k in player combat progress; do
     else diff -u "$h" "$TMP/$k.h" | head -20; fail "$h differs (regenerate: python3 tools/gamedata.py header $k > $h)"; fi
 done
 "$PY" -I tools/gamedata_test.py || fail "tools/gamedata_test.py"
+echo "== a place's name on entering it (ps2/proto/src/placename.c) against DSR's times"
+cc -std=gnu99 -O2 -Ips2/proto/lab/stub -Ips2/proto/src ps2/proto/tests/placename_test.c -o "$TMP/placename_test" &&
+    "$TMP/placename_test" || fail "ps2/proto/tests/placename_test.c"
 echo "== material classes (Polaris 2.1): tools/material.py self-test, ps2/proto/src/material_table.h up to date"
 "$PY" -I tools/material.py test || fail "tools/material.py test"
 h=ps2/proto/src/material_table.h
