@@ -262,6 +262,7 @@ int player_esd_state(int group);
 int player_breaks_objects(const Player *p);
 /* TAE id of the attack animation playing (combat.c weapon sweeps), or -1 */
 int player_attack_anim(const Player *p);
+int player_action_id(const Player *p);
 /* The weapon in a hand (HAND_R / HAND_L) as combat uses it (player_weapon.c): the behaviorVariationId its attacks'
  * BehaviorParam_PC rows use (a variation the build carries rows for), its model (equipModelId: the hit dummies) */
 int player_weapon_variation(int hand);

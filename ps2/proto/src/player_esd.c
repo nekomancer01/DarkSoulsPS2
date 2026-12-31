@@ -546,8 +546,8 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
     case 13: {  /* (weaponSel, animId, layer, blend, loop, ...): a looping c1_4, the guard holds (group 1 states 77,
                  * 80-82) */
         /* Layer 4 is the upper-body layer: the guard raise / hold / lower / hit anims of group 1 states 75-85 play
-         * over the locomotion instead of replacing it (ASSUMED: drawn on the Spine bone and its children, as
-         * enemy.c's guard pose layer; the exe's per-bone layer masks were not decoded, TECH_DEBT esd-9) */
+         * over the locomotion instead of replacing it (ASSUMED: drawn on the Spine bone and its children;
+         * the exe's per-bone layer masks were not decoded, TECH_DEBT esd-9) */
         int lay = id == 12 ? (n > 3 ? (int)a[3] : 0) : (n > 2 ? (int)a[2] : 0);
         if (lay == 4 && id != 12 && n >= 2) {
             int oa = (int)a[1] < 0 ? -1 : esd_anim_for(p, (int)a[0], (int)a[1]);

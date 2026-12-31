@@ -26,8 +26,8 @@ for variants that use them.
 
 chr.bin (little-endian):
   header  "DSRC", u32 version 21, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
-          u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone: it and its descendants
-          are the guard pose layer; -1 none; parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
+          u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone, -1 none; no use;
+          parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
           the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks,
           f32 lod_m[2] (camera distance up to which LOD0 / LOD1 are drawn, LOD2 beyond: [lod0 m] [lod1 m]) (80 B)
   variant i32 npc, think, hp, logic, battle, anim_offset; u32 show_bits;
@@ -109,7 +109,7 @@ LODS = {0: 0x0, 1: 0x1000000, 2: 0x2000000}  # FLVER face set flags
 LOD_SHIFT = 24  # group flag bit of LOD k: 1 << (24 + k) (model.h MDL_LOD; bits 8-23 the #NN# masks, 28-31 spec k)
 PALETTE = 61  # bones one VU1 window holds (vu1.c palette room); above it the unused bones are folded
 MAX_SKELETON = 255  # u8 bone ids (model.bin vertices, compact anims): the highest [max bones]
-MAX_ANIMS = 64  # model.c table
+MAX_ANIMS = 80  # a type's clips, for the RAM they take while it is loaded (model.c's table is sized to them)
 # enemy clips' VR error budget (mm at a bone's reach; the player's and the weapon sets' stay at export_model.VR_MM 2.5):
 # 10 mm costs a type's clips about 30 % less than 2.5 (c2540: 222 -> 154 KB before the chord blocks), the attack shapes
 # ride the hand / weapon bones within 1 cm of DSR's curve at the frames and half frames (TECH_DEBT enemy-15)
@@ -612,7 +612,7 @@ def main():
         if first:
             ids.insert(0, (first[0][:3], int(first[0][4:8]), 0))
     if len(ids) > MAX_ANIMS:  # (said, not silent: an anim the AI asks for may be among them)
-        print(f"  c{chr_num:04d}: {len(ids)} anims over the {MAX_ANIMS} of model.c's table, left out: "
+        print(f"  c{chr_num:04d}: {len(ids)} anims over the {MAX_ANIMS} a type may have, left out: "
               f"{[i[2] for i in ids[MAX_ANIMS:]]}")
     ids = ids[:MAX_ANIMS]
     tae_name = next((k for k in anibnd if k.endswith(".tae")), None)
@@ -764,7 +764,7 @@ def main():
         assert len(v) == VAR, len(v)
         var_blob += v
     spine = next((i for i, n in enumerate(names) if "spine" in n.lower()), -1)
-    assert all(p < i for i, p in enumerate(parents)), f"{cid}: a parent after its child (enemy.c guard layer)"
+    assert all(p < i for i, p in enumerate(parents)), f"{cid}: a parent after its child"
     # the lock-on points (FUN_140810180: one per dummy poly 220-227 the model has, every one of a repeated id; 228 is
     # the camera's push-out sphere, not a point), after the root heights
     locks = []

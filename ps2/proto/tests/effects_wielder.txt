@@ -33,7 +33,7 @@ check hp 285 594
 equip 1 703000
 wait 5
 front 1.1
-chrhp -52.9 -64.6 52.6 1
+chrhp -53.1 -64.6 52 1
 wait 0.5
 r1
 wait 2.5

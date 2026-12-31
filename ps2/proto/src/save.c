@@ -677,6 +677,8 @@ int save_test_cmd(const char *line, const Player *pl)
             snprintf(t, sizeof t, "fx %lu", a);
             return check(t, sp_on(combat_player(), a), b);
         }
+        if (!strcmp(what, "anim") && pl && sscanf(r, "%lu", &a) == 1)  /* the player's action: 3200 */
+            return check("anim", player_action_id(pl), a);
         if (!strcmp(what, "hp") && sscanf(r, "%lu %lu", &a, &b) == 2)  /* the player's HP and maximum */
             return check("hp", combat_player()->hp, a) | check("hp max", combat_player()->hp_max, b);
         long hp, st, def;  /* derived stats from the save's stats / equipment (chrstat.c) */

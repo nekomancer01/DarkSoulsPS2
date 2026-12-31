@@ -440,6 +440,9 @@ int player_attack_anim(const Player *p)
     return p->state == ST_ATTACK ? p->anim : -1;
 }
 
+/* the id of the action it plays (tests), without its motion set: a23 3200 is 3200; -1 none */
+int player_action_id(const Player *p) { return esd_action(p) && anims[p->anim].id >= 0 ? anims[p->anim].id % 10000 : -1; }
+
 int esd_action(const Player *p) { return p->state == ST_ATTACK || p->state == ST_ROLL || p->state == ST_JUMP; }
 int player_free(const Player *p) { return (p->state == ST_IDLE || p->state == ST_MOVE) && !p->airborne && p->ovl_anim < 0; }
 

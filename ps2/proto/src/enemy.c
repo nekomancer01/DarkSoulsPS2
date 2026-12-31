@@ -1000,9 +1000,11 @@ static int enemy_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
         e->loco_enabled = n > 0 && a[0] != 0;
         return 1;
     /* c1_100: a reaction (group 0) holds the actions (group 1) in their first state until it ends. ASSUMED from where the
-     * script calls it: on entering and leaving each of group 0's 105 reactions, and nowhere else (TECH_DEBT esd-1) */
+     * script calls it: on entering and leaving each of group 0's reactions (group 1's ladder states call it as well,
+     * never reached here: not on themselves) (TECH_DEBT esd-1) */
     case 100:
-        esd_hold(c, 1, n > 0 && a[0] == 0);
+        if (c->group == 0)
+            esd_hold(c, 1, n > 0 && a[0] == 0);
         return 1;
     case 110:
         e->no_regen = n > 0 && a[0] != 0;
@@ -2453,7 +2455,7 @@ static int dead_ragdoll(Enemy *e, float dt)
  * turn speed (turn_speed: TAE 224, else turnVellocity), its remainder under a step x the mode of the step before
  * (+0x2C from WalkAnim +0x1C8). "May turn in place": ChrCtrl+0x1B0 (FUN_140378D00) and WalkAnim not moving (+0x140
  * -1): LIVE +0x1B0 was 0 on every action frame of five takes (1,468) and 1 on every loco / turn one; its stamina term
- * (ChrIns+0x3F8 >= 1, +0x1F4 <= 0) is not modelled (the port's enemies have no stamina). A large turn takes 606 past
+ * (ChrIns+0x3F8 >= 1, +0x1F4 <= 0) is not modelled (its second value is not known). A large turn takes 606 past
  * 0.5 s of the move anim (WalkAnim +0x1B8) when the type has one (only c1200 does). */
 #define TURN_BLEND 0.25f  /* s: the anim pool's blend into a turn anim (LIVE: 602 from 0 over 0.25 s) */
 static float turn_len(const Enemy *e)
@@ -3812,6 +3814,7 @@ int enemy_entity_damage(int entity, int hp)
         if (e->entity != entity || e->cc.dead || (e->ev && e->ev->invincible))
             continue;
         e->cc.hp -= hp, e->cc.hit_count++;  /* update_one sees a hit (hostile, damage reaction) */
+        e->cc.guard_hit = e->cc.guard_broken = 0;
         if (e->cc.hp <= 0)
             e->cc.hp = -1, e->cc.dead = 1;  /* below 0: the ESD death test f1000() < 0 */
         if (e->ev && e->ev->immortal && e->cc.hp < 1)
