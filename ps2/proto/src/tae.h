@@ -18,8 +18,7 @@
 
 #define TAE_EPS 1e-4f           /* the events lie on the frame grid; the clock's float sum lands a hair off it */
 #define TAE_DT (1 / 60.0f)      /* DSR's frame */
-#define TAE_LIVE_MAX 24         /* in one frame: 17 is the player's most, 9 an enemy's */
-#define TAE_STEPS_MAX 4
+#define TAE_LIVE_MAX 32         /* in one frame: 17 is the player's most, 9 an enemy's (24 in any set of the game) */
 
 /* An animation's events: the player's (player_data.h Window) and an enemy's (enemy.c ChrWin) are records of their own */
 typedef struct {
@@ -31,7 +30,7 @@ typedef struct {
 typedef struct {
     TaeList list;
     float t0, t1;              /* the stretch this frame covered */
-    unsigned char fresh;       /* played, not stepped yet */
+    unsigned char fresh;       /* played, and nobody has looked yet: its events at 0 are still to come */
     unsigned char n;
     struct {
         short type, ev;
@@ -43,16 +42,15 @@ void tae_play(TaeTrack *k, TaeList list, float t);  /* a new play of an animatio
 void tae_swap(TaeTrack *k, TaeList list);           /* another animation in its place, or none (list.n 0): the play goes on, so
                                                   * what lies before now does not begin */
 void tae_step(TaeTrack *k, TaeList list, float t0, float t1);  /* once a frame, when its clock has moved from t0 to t1 (or
-                                                  * stands, a hit stop: t0 = t1); the list again, its data may have moved.
-                                                  * t0 -1: from before its start, for a play nobody looked at yet */
+                                                  * stands, a hit stop: t0 = t1); the list again, its data may have moved */
 void tae_wrap(TaeTrack *k, float len);             /* after a step past a loop's end: the clock goes on from t1 - len, and the
                                                   * events of the loop's start are this frame's too */
 
+static inline void tae_seen(TaeTrack *k) { k->fresh = 0; }  /* once a frame, where its one-time events are acted on */
+
 int tae_on(const TaeTrack *k, int type);           /* is an event of this type on: its number + 1 */
-int tae_began(const TaeTrack *k, int type);        /* did one begin in this frame: the same */
 int tae_on_at(const TaeTrack *k, int type, float t);  /* the same in the one 60 Hz frame that ends at t */
 int tae_began_late(const TaeTrack *k, int ev);     /* event number ev began, a 60 Hz frame late (after the step) */
-int tae_steps(const TaeTrack *k, float t[TAE_STEPS_MAX]);  /* the 60 Hz frames in this frame, the last at t1 */
 
 static inline float tae_start(const TaeList *l, int i)
 {

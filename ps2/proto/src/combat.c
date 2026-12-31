@@ -1095,6 +1095,7 @@ static void player_effects(Player *p)
         anim_effects(&p->ev);
     if (p->ovl_anim >= 0)
         anim_effects(&p->ovl_ev);
+    tae_seen(&p->ev), tae_seen(&p->ovl_ev);
 }
 
 int combat_player_frame(Player *p, int anim, float t, float dt)

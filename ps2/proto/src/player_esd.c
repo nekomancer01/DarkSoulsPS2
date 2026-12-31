@@ -326,7 +326,6 @@ void run_up_end(Player *p)
     const int a = p->chain_next - 1, h = p->chain_hand;
     start_anim(p, p->state, a, anim_stamina(a, h));
     anim_set_hand(p, h);
-    stamina_due_tick(p);
     p->anim_src = 1;
     p->pose_blend = anims[a].blend >= 0 ? anims[a].blend : 0;
 }

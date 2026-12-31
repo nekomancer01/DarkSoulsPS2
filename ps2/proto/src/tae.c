@@ -43,7 +43,7 @@ void tae_step(TaeTrack *k, TaeList list, float t0, float t1)
     k->list = list;
     k->t0 = t0, k->t1 = t1;
     k->n = 0;
-    walk(k, t0, t1, t0);
+    walk(k, t0, t1, k->fresh ? -1 : t0);
     k->fresh = 0;
 }
 
@@ -61,14 +61,6 @@ int tae_on(const TaeTrack *k, int type)
     return 0;
 }
 
-int tae_began(const TaeTrack *k, int type)
-{
-    for (int i = 0; i < k->n; i++)
-        if (k->live[i].type == type && k->live[i].began)
-            return k->live[i].ev + 1;
-    return 0;
-}
-
 int tae_on_at(const TaeTrack *k, int type, float t)
 {
     for (int i = 0; i < k->list.n; i++)
@@ -81,13 +73,4 @@ int tae_began_late(const TaeTrack *k, int ev)
 {
     const float s = tae_due(tae_start(&k->list, ev)) + TAE_DT;
     return s <= k->t1 + TAE_EPS && s > k->t0 + TAE_EPS;
-}
-
-int tae_steps(const TaeTrack *k, float t[TAE_STEPS_MAX])
-{
-    int n = (int)((k->t1 - k->t0) / TAE_DT + 0.5f);
-    n = n < 1 ? 1 : n > TAE_STEPS_MAX ? TAE_STEPS_MAX : n;
-    for (int i = 0; i < n; i++)
-        t[i] = k->t1 - (k->t1 - k->t0) * (n - 1 - i) / n;
-    return n;
 }

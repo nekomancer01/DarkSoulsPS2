@@ -57,12 +57,13 @@ static void play(unsigned seed, int rate, int stops)
     tae_play(&k, list_of(r, N), 0);
     float t = 0;
     int f = 0, f0;
-    if (seed & 1)  /* (looked at only after its first step: that one from before the start) */
-        tae_step(&k, list_of(r, N), -1, 0);
+    if (seed & 1)  /* (nobody looked before its first step: what begins at 0 is still to come) */
+        tae_step(&k, list_of(r, N), 0, 0);
     for (int i = 0; i < N; i++) {
         CHECK(live(&k, i, 1) == (s[i] == 0) && live(&k, i, 0) == (s[i] == 0), "seed %u: event %d (%d) on the first frame", seed, i, s[i]);
         began[i] += live(&k, i, 1);
     }
+    tae_seen(&k);
     while (f < FRAMES) {
         int step = rate ? rate : 1 + rand() % 4;
         if (stops && rand() % 5 == 0)
@@ -71,9 +72,6 @@ static void play(unsigned seed, int rate, int stops)
         const float was = t;
         t += step * TAE_DT;  /* (a float sum, as the game's clock) */
         tae_step(&k, list_of(r, N), was, t);
-        float at[TAE_STEPS_MAX];
-        const int n = tae_steps(&k, at);
-        CHECK(n == (step ? step : 1), "seed %u: %d steps for %d", seed, n, step);
         for (int i = 0; i < N; i++) {
             const int on = step ? dsr_on(s[i], e[i], f0, f) : F(s[i]) <= dsr_clock[f] && dsr_clock[f] < F(e[i]);
             CHECK(live(&k, i, 0) == on && (tae_on(&k, i) != 0) == on, "seed %u rate %d frame %d-%d: event %d (%d-%d) on %d",
@@ -83,8 +81,8 @@ static void play(unsigned seed, int rate, int stops)
             late[i] += lb;
             CHECK(!lb || (first + 1 > f0 && first + 1 <= f), "seed %u frame %d: event %d (%d) began late", seed, f, i, s[i]);
             CHECK(!live(&k, i, 1) || (first > f0 && first <= f), "seed %u frame %d: event %d (%d) began", seed, f, i, s[i]);
-            for (int j = 0; step && j < n; j++)
-                CHECK((tae_on_at(&k, i, at[j]) != 0) == dsr_on(s[i], e[i], f0 + j, f0 + j + 1), "seed %u step %d", seed, j);
+            for (int j = 0; j < step; j++)
+                CHECK((tae_on_at(&k, i, t - (step - 1 - j) * TAE_DT) != 0) == dsr_on(s[i], e[i], f0 + j, f0 + j + 1), "seed %u step %d", seed, j);
         }
     }
     for (int i = 0; i < N; i++)
@@ -101,6 +99,7 @@ static void loops(void)
         tae_play(&k, list_of(r, 4), 0);
         for (int i = 0; i < 4; i++)
             began[i] += live(&k, i, 1);
+        tae_seen(&k);
         for (int f = 0; f < 3 * 60 + 30; f += rate) {
             const float was = t;
             tae_step(&k, list_of(r, 4), was, t += rate * TAE_DT);

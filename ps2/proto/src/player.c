@@ -188,8 +188,8 @@ static void item_use(Player *p)
            p->hp, prog.estus);
 }
 
-/* The body's events that act a 60 Hz frame late (tae.h; live DSR for the item, the grip change and the ammo swap; ASSUMED
- * for the throws) */
+/* The body's events that act a 60 Hz frame late (tae.h; live DSR for the item and the weapon switch; ASSUMED for the
+ * throws, the grip change and the ammo swap, TECH_DEBT esd-18) */
 static void late_events(Player *p)
 {
     for (int i = 0; i < p->ev.list.n; i++) {

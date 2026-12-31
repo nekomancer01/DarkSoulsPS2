@@ -855,6 +855,7 @@ static void anim_effects(Enemy *e)
         else if (w->type == W_EFFECT_ONCE && e->act_ev.live[i].began)
             sp_put(&e->cc, w->atk_param, &e->cc);
     }
+    tae_seen(&e->act_ev);
 }
 
 static float act_length(const Enemy *e)
@@ -2437,18 +2438,18 @@ static void turn_end(Enemy *e)
 
 /* the turn speed (deg/s) now: the TAE 224 window of the current anim (the action, else the turn anim, else the
  * locomotion loop: DSR's latest-started anim's, LIVE the rat's walk 201 at 60 deg/s blending in under its 604),
- * else NpcParam turnVellocity (the -1 default, FUN_14038A3E0). act_ts: the action's time to test */
-static float turn_speed(const Enemy *e, float act_ts)
+ * else NpcParam turnVellocity (the -1 default, FUN_14038A3E0), `back` seconds ago */
+static float turn_speed(const Enemy *e, float back)
 {
     int info = 0;
     float t = 0;
     if (e->act >= 0 && e->act_info && !act_ended(e))
-        info = e->act_info, t = act_ts;
+        info = e->act_info, t = e->act_t - back;
     else if (e->turn_id >= 0 && e->turn_info)
-        info = e->turn_info, t = e->turn_t;
+        info = e->turn_info, t = e->turn_t - back;
     else if (e->loco_info) {
         const float len = e->ct->anims[e->loco_info - 1].length;
-        info = e->loco_info, t = len > 0 ? fmodf(e->loco_t, len) : 0;
+        info = e->loco_info, t = len > 0 ? fmodf(e->loco_t > back ? e->loco_t - back : 0, len) : 0;
     }
     if (info) {
         const ChrAnim *a = &e->ct->anims[info - 1];
@@ -2616,7 +2617,7 @@ static void update_one(Enemy *e, Player *pl, float dt)
     if (e->act >= 0) {
         e->act_prev_t = e->act_t;
         e->act_t += dt;
-        tae_step(&e->act_ev, act_events(e), e->act_ev.fresh ? -1 : e->act_prev_t, e->act_t);  /* (started before this in the frame) */
+        tae_step(&e->act_ev, act_events(e), e->act_prev_t, e->act_t);
         float len = act_length(e);
         if (e->act_loop && len > 0 && e->act_t >= len)
             e->act_t -= len, e->act_prev_t -= len, tae_wrap(&e->act_ev, len);
@@ -2733,7 +2734,7 @@ static void update_one(Enemy *e, Player *pl, float dt)
             const int free_ = !moving && !e->air && (e->act < 0 || act_ended(e));
             if ((free_ || e->turn_id >= 0) && !turn_step(e, o->face_yaw, free_))
                 continue;
-            const float ts = e->act_t - (1 - k) * dt * 0.5f - TAE_DT, d = wrap(o->face_yaw - e->yaw);
+            const float back = (1 - k) * dt * 0.5f + TAE_DT, d = wrap(o->face_yaw - e->yaw);
             const unsigned char mode = e->turn_mode;
             /* WalkAnim's turn-rate class of this step's remaining angle (FUN_1403A2700: over 75 deg/s x dt 3 / 4, over
              * 30 1 / 2; only with locomotion on, +0x160), for the next step's plain turn (EnemyTurnAnim +0x2C) */
@@ -2741,11 +2742,11 @@ static void update_one(Enemy *e, Player *pl, float dt)
                 const float ad = fabsf(d), h = dt * 0.5f * (PI / 180);
                 e->turn_mode = ad > 75 * h ? (d > 0 ? 4 : 3) : ad > 30 * h ? (d > 0 ? 2 : 1) : 0;
             }
-            if (in_window_at(e, F_NO_TURN, ts))  /* (last frame's: tae.h) */
+            if (in_window_at(e, F_NO_TURN, e->act_t - back))  /* (last frame's: tae.h) */
                 continue;
             /* the plain turn (state 2): a full step at the turn speed, a remainder under it x the mode's factor
              * (LIVE, the rat's capture: 0.0216 -> 0.0378 in mode 4, -0.0167 -> -0.0208 in mode 1) */
-            const float step = turn_speed(e, ts) * (PI / 180) * dt * 0.5f;
+            const float step = turn_speed(e, back) * (PI / 180) * dt * 0.5f;
             const float mult = mode == 1 || mode == 2 ? 1.25f : mode == 3 || mode == 4 ? 1.75f : 1.0f;
             e->yaw = wrap(e->yaw + (fabsf(d) >= step && d != 0 ? copysignf(step, d) : d * mult));  /* (speed 0: none) */
         }
