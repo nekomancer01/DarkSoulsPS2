@@ -51,8 +51,7 @@ static float regen_rate(int anim, float t)
         return 1.0f;
     const AnimData *a = &anims[anim];
     for (int i = 0; i < a->nwin; i++)
-        if (a->win[i].type <= -2 && a->win[i].type > EZ_MESSAGE && t >= a->win[i].start &&
-            t <= a->win[i].end + 1e-4f)
+        if (a->win[i].type <= -2 && a->win[i].type > EZ_MESSAGE && tae_in(a->win[i].start, a->win[i].end, t))
             return (-2 - a->win[i].type) / 100.0f;
     return 1.0f;
 }
@@ -75,12 +74,10 @@ void stamina_due_tick(Player *p)
 {
     if (!p->stamina_due || p->anim < 0)
         return;
-    const AnimData *an = &anims[p->anim];
-    for (int w = 0; w < an->nwin && w < 64; w++) {
-        const int t = an->win[w].type, common = t <= BEH_C && t > BEH_C - JUDGE_MAX;
-        if ((!common && !(t <= BEH_J && t > BEH_J - JUDGE_MAX)) || p->t < an->win[w].start || (p->stamina_paid >> w & 1))
+    for (int i = 0; i < p->ev.n; i++) {
+        const int t = p->ev.live[i].type, common = t <= BEH_C && t > BEH_C - JUDGE_MAX;
+        if (!p->ev.live[i].began || (!common && !(t <= BEH_J && t > BEH_J - JUDGE_MAX)))
             continue;
-        p->stamina_paid |= 1ull << w;
         set_stamina(p, p->stamina - combat_behavior_stamina(common ? -1 : p->anim_var, (common ? BEH_C : BEH_J) - t));
     }
 }
