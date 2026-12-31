@@ -139,24 +139,19 @@ static void swap_ammo(Player *p, int slot)
         printf("player: ammo swap %s to slot %d\n", h == HAND_L ? "left" : "right", next);
 }
 
-/* the ammo swap (TAE 33) and hold style (TAE 32) events that begin in this frame */
-static void bow_layer(Player *p, const TaeTrack *k)
+/* The ammo swap (TAE 33) and hold style (TAE 32) events */
+void bow_event(Player *p, int type)
 {
-    for (int i = 0; i < k->n; i++) {
-        const int type = k->live[i].type;
-        if (!k->live[i].began)
-            continue;
-        if (type <= SWITCH_WEAPON && type > SWITCH_WEAPON - 4)
-            swap_ammo(p, SWITCH_WEAPON - type);
-        else if (type <= HOLD_STYLE - 1 && type >= HOLD_STYLE - 3)
-            player_set_hold(p, HOLD_STYLE - type);
-    }
+    if (type <= SWITCH_WEAPON && type > SWITCH_WEAPON - 4)
+        swap_ammo(p, SWITCH_WEAPON - type);
+    else if (type <= HOLD_STYLE - 1 && type >= HOLD_STYLE - 3)
+        player_set_hold(p, HOLD_STYLE - type);
 }
 
+/* ... of the upper body (c1_4 on layer 4: the ammo swaps a00 95 / 96, the hold changes); the body's: player.c late_events */
 void bow_events(Player *p)
 {
-    if (esd_action(p))
-        bow_layer(p, &p->ev);
-    if (p->ovl_anim >= 0)  /* (c1_4 on layer 4: the ammo swaps a00 95 / 96, the hold changes) */
-        bow_layer(p, &p->ovl_ev);
+    for (int i = 0; p->ovl_anim >= 0 && i < p->ovl_ev.n; i++)
+        if (p->ovl_ev.live[i].began)
+            bow_event(p, p->ovl_ev.live[i].type);
 }

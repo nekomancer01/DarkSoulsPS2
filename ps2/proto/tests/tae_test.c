@@ -1,5 +1,5 @@
 /* Host test of src/tae.c: made-up animations, stepped at many rates, against DSR's rule worked out on its own 60 Hz
- * frames. cc -std=gnu99 -O2 -Ips2/proto/src ps2/proto/tests/tae_test.c ps2/proto/src/tae.c -lm */
+ * frames and its own clock, a running float sum compared with no tolerance. cc -std=gnu99 -O2 -Ips2/proto/src ps2/proto/tests/tae_test.c ps2/proto/src/tae.c -lm */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,7 +7,7 @@
 
 typedef struct { short type; float start, end; } Rec;         /* as player_data.h Window */
 typedef struct { short type, a, b, c; int d; float start, end, more[8]; } Big;  /* as enemy.c ChrWin: times further in */
-enum { N = 40, FRAMES = 150 };
+enum { N = 40, FRAMES = 760 };
 static int fails, checks;
 
 #define CHECK(c, ...) do { checks++; if (!(c)) { if (fails++ < 10) printf("FAIL " __VA_ARGS__), putchar('\n'); } } while (0)
@@ -15,13 +15,24 @@ static int fails, checks;
 
 static TaeList list_of(const Rec *r, int n) { return (TaeList){r, n, sizeof *r, 4}; }
 
+static float dsr_clock[FRAMES + 8];
+
 /* DSR on whole frames: is event (s, e) on in one of the 60 Hz frames t0 + 1 .. t1? */
 static int dsr_on(int s, int e, int t0, int t1)
 {
     for (int f = t0 + 1; f <= t1; f++)
-        if (s <= f && f - 1 < e)
+        if (F(s) <= dsr_clock[f] && dsr_clock[f - 1] < F(e))
             return 1;
     return 0;
+}
+
+/* the first frame whose clock has reached event time s */
+static int dsr_first(int s)
+{
+    int f = 0;
+    while (dsr_clock[f] < F(s))
+        f++;
+    return f;
 }
 
 static int live(const TaeTrack *k, int ev, int began)
@@ -36,10 +47,10 @@ static int live(const TaeTrack *k, int ev, int began)
 static void play(unsigned seed, int rate, int stops)
 {
     Rec r[N];
-    int s[N], e[N], began[N] = {0};
+    int s[N], e[N], began[N] = {0}, late[N] = {0};
     srand(seed);
     for (int i = 0; i < N; i++) {
-        s[i] = rand() % 100, e[i] = s[i] + 1 + rand() % (i % 4 ? 12 : 60);
+        s[i] = rand() % (i % 3 ? 100 : 700), e[i] = s[i] + 1 + rand() % (i % 4 ? 12 : 60);
         r[i] = (Rec){(short)i, F(s[i]), F(e[i])};
     }
     TaeTrack k;
@@ -64,17 +75,20 @@ static void play(unsigned seed, int rate, int stops)
         const int n = tae_steps(&k, at);
         CHECK(n == (step ? step : 1), "seed %u: %d steps for %d", seed, n, step);
         for (int i = 0; i < N; i++) {
-            const int on = step ? dsr_on(s[i], e[i], f0, f) : s[i] <= f && f < e[i];
+            const int on = step ? dsr_on(s[i], e[i], f0, f) : F(s[i]) <= dsr_clock[f] && dsr_clock[f] < F(e[i]);
             CHECK(live(&k, i, 0) == on && (tae_on(&k, i) != 0) == on, "seed %u rate %d frame %d-%d: event %d (%d-%d) on %d",
                   seed, rate, f0, f, i, s[i], e[i], on);
             began[i] += live(&k, i, 1);
-            CHECK(!live(&k, i, 1) || (s[i] > f0 && s[i] <= f), "seed %u frame %d: event %d (%d) began", seed, f, i, s[i]);
+            const int first = dsr_first(s[i]), lb = tae_began_late(&k, i);
+            late[i] += lb;
+            CHECK(!lb || (first + 1 > f0 && first + 1 <= f), "seed %u frame %d: event %d (%d) began late", seed, f, i, s[i]);
+            CHECK(!live(&k, i, 1) || (first > f0 && first <= f), "seed %u frame %d: event %d (%d) began", seed, f, i, s[i]);
             for (int j = 0; step && j < n; j++)
                 CHECK((tae_on_at(&k, i, at[j]) != 0) == dsr_on(s[i], e[i], f0 + j, f0 + j + 1), "seed %u step %d", seed, j);
         }
     }
     for (int i = 0; i < N; i++)
-        CHECK(began[i] == 1, "seed %u rate %d: event %d began %d times", seed, rate, i, began[i]);
+        CHECK(began[i] == 1 && late[i] == 1, "seed %u rate %d: event %d began %d times, late %d", seed, rate, i, began[i], late[i]);
 }
 
 static void loops(void)
@@ -132,6 +146,10 @@ static void swaps(void)
 
 int main(void)
 {
+    for (int f = 1; f < FRAMES + 8; f++) {
+        volatile float sum = dsr_clock[f - 1] + F(1);  /* (float, whatever the host's registers hold) */
+        dsr_clock[f] = sum;
+    }
     for (unsigned seed = 1; seed <= 60; seed++)
         for (int rate = 0; rate <= 4; rate++)
             play(seed, rate, 0), play(seed, rate, 1);

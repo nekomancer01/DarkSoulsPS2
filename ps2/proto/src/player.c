@@ -143,13 +143,66 @@ TaeList anim_events(int anim)
 /* the playing anim's clock moved from t0: its events of this frame */
 static void step_events(Player *p, float t0) { tae_step(&p->ev, anim_events(p->anim), t0, p->t); }
 
-static int in_window(int anim, int type, float t)
+/* A throw's ThrowAttackBehavior deals its damage: each element of the AR x that judge's correction x (100 + the weapon's
+ * throwAtkRate) / 100, through i-frames and guards (the axes' and greatswords' backstabs have two: judges 500 and 501).
+ * Live DSR (2026-12-13, a hollow's HP drops): the Dagger's backstab 147 (rate 31), the Rapier's 147 (20), 13 other
+ * weapons' (rate 0) as the plain AR x correction */
+static void throw_damage(Player *p, int judge)
 {
-    const AnimData *a = &anims[anim];
-    for (int i = 0; i < a->nwin; i++)
-        if (a->win[i].type == type && t >= a->win[i].start && t < a->win[i].end)
-            return 1;
-    return 0;
+    static int win = 0x7E000000;
+    const ItemWeapon *w = hand_weapon(HAND_R);
+    CombatAttack atk = {.team = TEAM_PLAYER, .window = win++, .is_throw = 1};
+    if (!p->throw_cc || !combat_throw_attack(HAND_R, judge, (100 + (w ? w->throw_rate : 0)) / 100.0f *
+                                             weapon_dur_factor(p, HAND_R), &atk))
+        return;
+    atk.src_pos[0] = p->pos.x, atk.src_pos[1] = p->pos.y, atk.src_pos[2] = p->pos.z;
+    combat_apply((CombatChr *)p->throw_cc, &atk);
+}
+
+static short fx_next[ITEM_FX_N - 1];  /* a use's effects still to come (items.h GST_FX) */
+static float fx_t;
+static int fx_k;
+
+/* The item anim's TAE 65 ConsumeCurrentGoods applies the quick item (Estus: a charge for goods 201's heal; drinking again
+ * restarts 7586). Not while an event anim plays: a00 7503 (goodsUseAnim 8, the pickup anim until 2026-11-30) carries TAE 65
+ * too, and in DSR a pickup uses no item; the item anims come from the ESD, never through player_event_anim */
+static void item_use(Player *p)
+{
+    if (!esd_action(p) || player_event_anim_playing(p) || !chr_stats.valid)
+        return;
+    p->item_used = 1;
+    const int estus = chr_stats.item_id == (ITEM_GOODS | ESTUS_ID), n = chr_stats.item_n;
+    if (!(estus ? prog.estus > 0 : inv_count(chr_stats.item_id) >= n))
+        return;
+    if (estus)
+        prog.estus--;
+    else if (chr_stats.item_consume)
+        inv_add(chr_stats.item_id, -n), equip_check();
+    const int fx = chr_stats.item_fx[0], on = sp_put(combat_player(), fx, combat_player());
+    memcpy(fx_next, chr_stats.item_fx + 1, sizeof fx_next), fx_k = 0, fx_t = 0;
+    if (n > 1 && on)  /* (several at once: the same as one after the other) */
+        progress_add_souls((int)sp_value(sp_row(fx), SPF_soul) * (n - 1)),
+            progress_add_humanity(-(int)sp_value(sp_row(fx), SPF_heroPointDamage) * (n - 1));
+    progress_touch();
+    printf("player: used item %08x x%d (effect %d%s), HP %d, Estus %d\n", chr_stats.item_id, n, fx, on ? "" : " refused",
+           p->hp, prog.estus);
+}
+
+/* The body's events that act a 60 Hz frame late (tae.h; live DSR for the item, the grip change and the ammo swap; ASSUMED
+ * for the throws) */
+static void late_events(Player *p)
+{
+    for (int i = 0; i < p->ev.list.n; i++) {
+        if (!tae_began_late(&p->ev, i))
+            continue;
+        const int type = tae_type(&p->ev.list, i);
+        if (type == ITEM_USE)
+            item_use(p);
+        else if (type <= THROW_J && type > THROW_J - JUDGE_MAX)
+            throw_damage(p, THROW_J - type);
+        else if (esd_action(p))
+            bow_event(p, type);
+    }
 }
 
 /* DSR's lock-on manager (LockTgtManImp, constructor FUN_14040AD70; combat.c has the pick) */
@@ -791,63 +844,17 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         p->idle_t = 0, p->stand_stop = 0;
     p->ovl_was = p->ovl_anim >= 0;
     p->guarding = p->ovl_anim >= 0 && p->motion_mode == 11 && !esd_action(p);
-    /* throw in progress: the thrower is invincible (ASSUMED, TAE flags 67 / 68 of the anim are not read) and each
-     * of its ThrowAttackBehavior windows deals its damage at its start: each element of the AR x that judge's correction x
-     * (100 + the weapon's throwAtkRate) / 100, through i-frames and guards (the axes' and greatswords' backstabs have
-     * two: judges 500 and 501). Live DSR (2026-12-13, a hollow's HP drops): the Dagger's backstab 147 (rate 31), the
-     * Rapier's 147 (20), 13 other weapons' (rate 0) as the plain AR x correction */
+    /* throw in progress: the thrower is invincible (ASSUMED, TAE flags 67 / 68 of the anim are not read) */
     if (p->throw_cc && (p->state != ST_ATTACK || p->anim != p->throw_anim))
         p->throw_cc = 0, p->throw_anim = -1;
-    for (int i = 0; p->throw_cc && i < p->ev.n; i++) {
-        const int type = p->ev.live[i].type;
-        if (!p->ev.live[i].began || type > THROW_J || type <= THROW_J - JUDGE_MAX)
-            continue;
-        static int win = 0x7E000000;
-        const ItemWeapon *tw_w = hand_weapon(HAND_R);
-        CombatAttack atk = {.team = TEAM_PLAYER, .window = win++, .is_throw = 1};
-        if (!combat_throw_attack(HAND_R, THROW_J - type, (100 + (tw_w ? tw_w->throw_rate : 0)) / 100.0f *
-                                 weapon_dur_factor(p, HAND_R), &atk))
-            continue;
-        atk.src_pos[0] = p->pos.x, atk.src_pos[1] = p->pos.y, atk.src_pos[2] = p->pos.z;
-        combat_apply((CombatChr *)p->throw_cc, &atk);
-    }
-    /* item use: the item anim's TAE 65 ConsumeCurrentGoods window applies the quick item once per play of the anim
-     * (Estus: a charge for goods 201's heal; drinking again restarts 7586, so a restart re-arms it). Not while an
-     * event anim plays: a00 7503 (goodsUseAnim 8, the pickup anim until 2026-11-30) carries TAE 65 too, and in DSR a
-     * pickup uses no item; the item anims come from the ESD, never through player_event_anim */
-    static short fx_next[ITEM_FX_N - 1];  /* a use's effects still to come (items.h GST_FX) */
-    static float fx_t;
-    static int fx_k;
     if (!esd_action(p))
         p->item_used = 0;
     if (p->hp < 0 || !chr_stats.valid)
         fx_k = ITEM_FX_N;  /* (a death takes what an item had still to give) */
-    if (esd_action(p) && !player_event_anim_playing(p) && tae_began(&p->ev, ITEM_USE) &&
-        !p->item_used && chr_stats.valid) {
-        p->item_used = 1;
-        int estus = chr_stats.item_id == (ITEM_GOODS | ESTUS_ID);
-        const int n = chr_stats.item_n;
-        if (estus ? prog.estus > 0 : inv_count(chr_stats.item_id) >= n) {
-            if (estus)
-                prog.estus--;
-            else if (chr_stats.item_consume)
-                inv_add(chr_stats.item_id, -n), equip_check();
-            const int fx = chr_stats.item_fx[0], on = sp_put(combat_player(), fx, combat_player());
-            memcpy(fx_next, chr_stats.item_fx + 1, sizeof fx_next), fx_k = 0, fx_t = 0;
-            if (n > 1 && on)  /* (several at once: the same as one after the other) */
-                progress_add_souls((int)sp_value(sp_row(fx), SPF_soul) * (n - 1)),
-                    progress_add_humanity(-(int)sp_value(sp_row(fx), SPF_heroPointDamage) * (n - 1));
-            progress_touch();
-            printf("player: used item %08x x%d (effect %d%s), HP %d, Estus %d\n", chr_stats.item_id, n, fx,
-                   on ? "" : " refused", p->hp, prog.estus);
-        }
-    } else {  /* the rest of what it does */
-        for (fx_t += dt; fx_k < ITEM_FX_N - 1 && fx_next[fx_k] > 0 && fx_t >= ITEM_CHAIN_T; fx_t -= ITEM_CHAIN_T)
-            sp_put(combat_player(), fx_next[fx_k++], combat_player());
-    }
-    /* parry: an AttackBehavior window of AttackType 64 "Parry" (export_player.py PARRY_AT; the shields' a48 5100) */
-    bow_events(p);  /* the ammo swap and the hold style (player_bow.c; the shot: combat.c's BulletBehavior) */
-    p->parrying = esd_action(p) && in_window(p->anim, PARRY_AT, p->t);
+    for (fx_t += dt; fx_k < ITEM_FX_N - 1 && fx_next[fx_k] > 0 && fx_t >= ITEM_CHAIN_T; fx_t -= ITEM_CHAIN_T)
+        sp_put(combat_player(), fx_next[fx_k++], combat_player());
+    bow_events(p);
+    p->parrying = 0;
 
     int ticked = 0, land_ended = 0;
     if (respawn_src && p->hp >= 0) {  /* hp restored without a respawn (test god, regen) */
@@ -901,16 +908,24 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
             t_prev = p->t;  /* (the facing and the turn window read the attack from its start, not the run-up's time) */
         } else
             step_events(p, t_prev);
+        late_events(p);
+        /* parry: an AttackBehavior of AttackType 64 (export_player.py PARRY_AT; the shields' a48 5100). Live DSR: its hit
+         * tests run on the event's frames, as an attack's */
+        p->parrying = esd_action(p) && tae_on(&p->ev, PARRY_AT);
         stamina_due_tick(p);
         root_at(p->anim, p->t, &f1, &s1);
         /* the root's rotation turns the facing (the large / quick turns 620 / 640); its translation is in the anim's
          * own start frame, so it goes along the facing the anim started from (live DSR: 620 moves straight back from
          * where it began while it turns) */
-        if (!p->turning && (moving || p->lock || p->lock_keep || p->aim) &&
-            !tae_on_at(&p->ev, FLAG_DISABLE_TURNING, t_prev) && p->anim != event_anim && !(p->ctx_1dc & 3u) &&
+        float turn_dt = 0;  /* (the frame's 60 Hz frames whose last one had no flag 7: tae.h. Live DSR lk_roll_90 /
+                             * lk_dash_90: a00 703, flag 7 over 0.133 - 0.6, turns through its 9th frame and again from its
+                             * 39th) */
+        const int subs = (int)(dt / DSR_FRAME + 0.5f) > 1 ? (int)(dt / DSR_FRAME + 0.5f) : 1;
+        for (int k = 0; k < subs; k++)
+            if (!tae_on_at(&p->ev, FLAG_DISABLE_TURNING, t_prev + k * TAE_DT))
+                turn_dt += dt / subs;
+        if (!p->turning && (moving || p->lock || p->lock_keep || p->aim) && turn_dt > 0 && p->anim != event_anim && !(p->ctx_1dc & 3u) &&
             !IS_LOCK_TURN(p->anim)) {
-            /* the turning reads the flag a 60 Hz frame late: on the time the frame began at (live DSR lk_roll_90 /
-             * lk_dash_90: a00 703, flag 7 over 0.133 - 0.6, turns through its 9th frame and again from its 39th) */
             /* locked on, actions turn to the target outside TAE flag 7, the stick held or not (live DSR: the side
              * rolls a00 702 / 703 follow the target for their first 0.133 s, 700 / 701 for 0.067 s: their flag 7
              * windows); the locked turns' clips turn by their root alone (TurnAnim: the clip plays, the facing is
@@ -918,10 +933,10 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
              * lk_roll_hold_90: the roll's step stays 90 deg off the facing through its 12 deg a frame turn back) */
             float tp[3];
             if (!player_lock_target(p, tp))
-                turn_toward(p, stick_yaw, dt);
+                turn_toward(p, stick_yaw, turn_dt);
             else  /* (the target's heading from where the frame began, as the strafes' turn: live DSR lk_roll_90's
                    * facing a frame behind the roll's sideways step) */
-                turn_toward(p, atan2f(tp[0] - old.x, tp[2] - old.z), dt);
+                turn_toward(p, atan2f(tp[0] - old.x, tp[2] - old.z), turn_dt);
         }
         twist_step(p, 0, 0, dt);
         const float ry0 = root_yaw_at(p->anim, t_prev), ry1 = root_yaw_at(p->anim, p->t),

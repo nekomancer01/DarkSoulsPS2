@@ -145,7 +145,7 @@ static void apply_flag(Player *p, int f)
 static int flag_on(const Window *w, float t0, float t1)
 {
     if (t1 < t0)  /* (a loop wrapped this frame: (t0, length] and [0, t1]) */
-        return t0 + TAE_EPS < w->end || w->start <= t1 + TAE_EPS;
+        return t0 + TAE_EPS < tae_due(w->end) || tae_due(w->start) <= t1 + TAE_EPS;
     return tae_over(w->start, w->end, t0, t1);
 }
 

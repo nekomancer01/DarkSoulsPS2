@@ -2171,11 +2171,9 @@ static int nav_route(Enemy *e, V3 dest, V3 *wp)
     return 1;
 }
 
-/* DSR's hit test of an enemy's attack (FUN_1403c8dd0 -> FUN_1403c6850, one call per hit shape per 60 Hz frame). Live
- * (shelf enematk, hardware traps on hollow A's 3000 / 3001 at the player): an AttackBehavior's hit record is made in a
- * frame's TAE update and tested from the next frame's hit pass, every 60 Hz frame, until the frame after the one its end
- * falls in (3000's window 0.8667-1.0333: tests at anim time 0.8833 ... 1.0500; 3001's 0.8000-0.9333: 0.8167 ...
- * 0.9500): a test at ts when the window was open at ts - 1/60 by DSR's event rule (start <= t, t_prev < end). Each test
+/* DSR's hit test of an enemy's attack (FUN_1403c8dd0 -> FUN_1403c6850, one call per hit shape per 60 Hz frame): on every
+ * frame its AttackBehavior event is on (tae.h; live, shelf enematk, hardware traps on hollow A's 3000 / 3001 at the player:
+ * 3000's window 0.8667-1.0333 tested at anim time 0.8833 ... 1.0500, 3001's 0.8000-0.9333 at 0.8167 ... 0.9500). Each test
  * casts the shape with this frame's orientation from the last test's place of its first dummy poly (the record's first
  * test: no cast, and it finds nothing, combat_cast) against the player's hit capsules on the drawn pose (combat_cast, player_first_part); the contact, the
  * damage sum and the HP write fall in one frame. A 30 Hz frame tests its two 60 Hz frames, the first at the action
@@ -2183,7 +2181,7 @@ static int nav_route(Enemy *e, V3 dest, V3 *wp)
 #define HIT_DT (1 / 60.0f)
 static int hit_live(const ChrWin *w, float ts)
 {
-    return tae_in(w->start, w->end, ts - TAE_DT);
+    return tae_in(w->start, w->end, ts);
 }
 
 #define HIT_REC 64  /* open hit records, every enemy together (a crowd's windows at once: 16 cycled each other out) */
@@ -2456,7 +2454,7 @@ static float turn_speed(const Enemy *e, float act_ts)
         const ChrAnim *a = &e->ct->anims[info - 1];
         for (unsigned i = 0; i < a->nwin; i++) {
             const ChrWin *w = &e->ct->wins[a->first_win + i];
-            if (w->type == W_TURN_SPEED && w->start <= t + 1e-4f && t + 1e-4f < w->end)
+            if (w->type == W_TURN_SPEED && tae_in(w->start, w->end, t))
                 return w->phys;
         }
     }
@@ -2727,15 +2725,15 @@ static void update_one(Enemy *e, Player *pl, float dt)
                  acting ? e->act_t : len > 0 ? fmodf(e->loco_t, len) : e->loco_t, (const float *)&e->pos);
     }
     /* turning: NpcParam turnVellocity, not inside TAE "disable turning" windows, as DSR's two 60 Hz frames of a 30 Hz
-     * one, each with its own flag 7 test (live, hollow A's 3000: the turn stops on the 60 Hz frame its window opens,
-     * shelf enematk replay.py traj; one test at 30 Hz lost half a frame's turn at each edge, 2-3 deg) */
+     * one, each with its own flag 7 and turn speed (live, two hollows' fight: 942 frames that turn, by last frame's
+     * flag; one test at 30 Hz lost half a frame's turn at each edge, 2-3 deg) */
     if (o->face && !e->cc.dead)
         for (int k = 0; k < 2; k++) {
             /* the turn-in-place controller (turn_step) when it stands; the plain turn otherwise */
             const int free_ = !moving && !e->air && (e->act < 0 || act_ended(e));
             if ((free_ || e->turn_id >= 0) && !turn_step(e, o->face_yaw, free_))
                 continue;
-            const float ts = e->act_t - (1 - k) * dt * 0.5f, d = wrap(o->face_yaw - e->yaw);
+            const float ts = e->act_t - (1 - k) * dt * 0.5f - TAE_DT, d = wrap(o->face_yaw - e->yaw);
             const unsigned char mode = e->turn_mode;
             /* WalkAnim's turn-rate class of this step's remaining angle (FUN_1403A2700: over 75 deg/s x dt 3 / 4, over
              * 30 1 / 2; only with locomotion on, +0x160), for the next step's plain turn (EnemyTurnAnim +0x2C) */
@@ -2743,7 +2741,7 @@ static void update_one(Enemy *e, Player *pl, float dt)
                 const float ad = fabsf(d), h = dt * 0.5f * (PI / 180);
                 e->turn_mode = ad > 75 * h ? (d > 0 ? 4 : 3) : ad > 30 * h ? (d > 0 ? 2 : 1) : 0;
             }
-            if (in_window_at(e, F_NO_TURN, ts))
+            if (in_window_at(e, F_NO_TURN, ts))  /* (last frame's: tae.h) */
                 continue;
             /* the plain turn (state 2): a full step at the turn speed, a remainder under it x the mode's factor
              * (LIVE, the rat's capture: 0.0216 -> 0.0378 in mode 4, -0.0167 -> -0.0208 in mode 1) */

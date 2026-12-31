@@ -1354,7 +1354,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     trail_tick(dt);  /* the weapon trail (trail.c): base and tip each frame of a SpawnFFX_Blade window */
     for (int w = 0; an && w < an->nwin; w++) {  /* (TRAIL_B - base and TRAIL_T - tip: two windows, the same time) */
         const Window *tb = &an->win[w];
-        if (tb->type > TRAIL_B || tb->type <= TRAIL_B - DUMMY_MAX || t < tb->start || t >= tb->end)
+        if (tb->type > TRAIL_B || tb->type <= TRAIL_B - DUMMY_MAX || !tae_in(tb->start, tb->end, t))
             continue;
         const Window *tt = 0;
         for (int k = 0; k < an->nwin && !tt; k++)

@@ -6,8 +6,8 @@
 static void walk(TaeTrack *k, float t0, float t1, float from)
 {
     for (int i = 0; i < k->list.n; i++) {
-        const float s = tae_start(&k->list, i);
-        const int began = s <= t1 + TAE_EPS && s > from + TAE_EPS, on = tae_over(s, tae_end(&k->list, i), t0, t1);
+        const float s = tae_due(tae_start(&k->list, i));
+        const int began = s <= t1 + TAE_EPS && s > from + TAE_EPS, on = s <= t1 + TAE_EPS && t0 + TAE_EPS < tae_due(tae_end(&k->list, i));
         if (!began && !on)
             continue;
         int h = 0;
@@ -75,6 +75,12 @@ int tae_on_at(const TaeTrack *k, int type, float t)
         if (tae_type(&k->list, i) == type && tae_in(tae_start(&k->list, i), tae_end(&k->list, i), t))
             return i + 1;
     return 0;
+}
+
+int tae_began_late(const TaeTrack *k, int ev)
+{
+    const float s = tae_due(tae_start(&k->list, ev)) + TAE_DT;
+    return s <= k->t1 + TAE_EPS && s > k->t0 + TAE_EPS;
 }
 
 int tae_steps(const TaeTrack *k, float t[TAE_STEPS_MAX])
