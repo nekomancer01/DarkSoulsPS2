@@ -55,14 +55,46 @@ static int last_game(void)  /* the one played last, -1 none */
 {
     int k = -1;
     for (int i = 0; i < SAVE_GAMES; i++)
-        if (info[i].used && (k < 0 || info[i].seq > info[k].seq))
+        if (info[i].used > 0 && (k < 0 || info[i].seq > info[k].seq))
             k = i;
     return k;
 }
 
-static int free_game(void)  /* the first one not used, SAVE_GAMES none */
+static void read_game_info(int k)  /* (a game that was there and does not answer now stays in the list) */
+{
+    SaveInfo now;
+    save_info(k, &now);
+    if (now.used >= 0 || info[k].used <= 0)
+        info[k] = now;
+    if (k == kept && now.used > 0 && !now.damaged && (now.seq != save_kept() || strcmp(now.name, behind.name)))
+        kept = -1;  /* another card's game has that place: it is not the one in memory, which is on the card it was saved to */
+}
+
+static void read_info(void)
+{
+    for (int k = 0; k < SAVE_GAMES; k++)
+        read_game_info(k);
+}
+
+/* before game k is entered or deleted: 0 when the card was changed and it is not the one the list shows, which is made
+ * anew then. One that does not answer may be the one */
+static int same_game(int k)
+{
+    const int in_memory = k == kept;
+    const u32 seq = info[k].seq;
+    read_game_info(k);
+    if (in_memory ? kept == k : info[k].used > 0 && info[k].seq == seq)
+        return 1;
+    read_info();
+    return 0;
+}
+
+/* the first one not used, SAVE_GAMES none. The files are read again: what the title found when it came up may be a card
+ * that was out, and a game made then would be written over one that is on it */
+static int free_game(void)
 {
     int k = 0;
+    read_info();
     while (k < SAVE_GAMES && info[k].used)
         k++;
     return k;
@@ -72,7 +104,7 @@ static void list_build(void)
 {
     const int any = last_game() >= 0;
     rows = sel = win = 0;
-    if (any || kept == NOT_SAVED)
+    if (any || kept >= 0)
         row[rows++] = L_CONTINUE;
     if (any)
         row[rows++] = L_LOAD;
@@ -160,8 +192,8 @@ void front_open(int saved)
 {
     kept = save_off() || !saved ? pl ? NOT_SAVED : -1 : save_kept() ? save_game() : -1;  /* (pl: not at boot) */
     behind = prog;
-    for (int k = 0; k < SAVE_GAMES; k++)
-        save_info(k, &info[k]);
+    memset(info, 0, sizeof info);
+    read_info();
     by_test = test_active(), since = 0;
     go(F_PRESS);
 }
@@ -187,10 +219,15 @@ static void leave(void)
 /* into game k; fresh: the one just made */
 static void enter(int k, int fresh)
 {
+    if (!fresh && k != NOT_SAVED && !same_game(k)) {
+        if (mode == F_LIST)
+            title();
+        return;
+    }
     const int load = !fresh && k != kept;
     if (load && !save_enter(k)) {  /* (it was there when the list was made: the card was pulled) */
         printf("front: game %d did not load\n", k);
-        save_info(k, &info[k]);
+        read_game_info(k);
         if (mode == F_LIST)
             title();
         return;
@@ -214,14 +251,19 @@ static void list_input(u16 hit)
     if (!(hit & PAD_CROSS))
         return;
     switch (row[sel]) {
-    case L_CONTINUE: enter(kept == NOT_SAVED ? kept : last_game(), 0); break;
+    case L_CONTINUE: enter(kept >= 0 ? kept : last_game(), 0);  /* (kept: the last one played) */ break;
     case L_LOAD:
         data_sel = last_game(), data_top = data_sel < DATA_ROWS ? 0 : data_sel - DATA_ROWS + 1;
         go(F_DATA);
         break;
     case L_NEW:
-        if (free_game() == SAVE_GAMES)  /* ASSUMED: all ten taken, nothing happens (TECH_DEBT menu-5) */
+        if (free_game() == SAVE_GAMES) {  /* ASSUMED: all ten taken, or no card, nothing happens (TECH_DEBT menu-5) */
+            list_build();  /* (what was just read may have brought Continue and Load Game) */
+            while (row[sel] != L_NEW)
+                sel++;
+            win = sel > 2 ? sel - 2 : 0;
             break;
+        }
         prog.name[0] = 0, memset(prog.look, 0, sizeof prog.look);
         face_reset();
         field = C_NAME, turn = 0;
@@ -238,7 +280,7 @@ static void data_input(u16 hit)
         return;
     }
     menu_row_move(&data_sel, &data_top, SAVE_GAMES, DATA_ROWS, hit);
-    if (!info[data_sel].used)
+    if (info[data_sel].used <= 0)
         return;
     if (hit & PAD_CROSS)
         enter(data_sel, 0);
@@ -259,10 +301,10 @@ static int box_input(u16 hit)
 static void delete_input(u16 hit)
 {
     const int r = box_input(hit);
-    if (r > 0) {
+    if (r > 0 && same_game(data_sel)) {
         save_delete(data_sel);
-        save_info(data_sel, &info[data_sel]);
-        kept = data_sel == kept ? -1 : kept;
+        read_game_info(data_sel);
+        kept = data_sel == kept && !info[data_sel].used ? -1 : kept;
     }
     if (r)
         mode = F_DATA;
@@ -458,7 +500,7 @@ int front_update(unsigned short pressed, unsigned short held, const Input *in, f
     }
     if (!st)
         return 1;
-    int r;
+    int r, k;
     switch (mode) {
     case F_PRESS: if (pressed) mode = F_OFFLINE; break;
     case F_OFFLINE: if (hit & (PAD_CROSS | PAD_CIRCLE)) title(); break;
@@ -478,8 +520,9 @@ int front_update(unsigned short pressed, unsigned short held, const Input *in, f
         break;
     case F_KEYS: keys_input(hit); break;
     case F_ACCEPT:
-        if ((r = box_input(hit)) > 0) enter(free_game(), 1);
-        else if (r) mode = F_MAKE;
+        r = box_input(hit);
+        if (r > 0 && (k = free_game()) < SAVE_GAMES) enter(k, 1);
+        else if (r) mode = F_MAKE;  /* (OK too: the card is out. ASSUMED) */
         break;
     case F_CANCEL:
         if ((r = box_input(hit)) > 0) put_back(), title();
@@ -589,7 +632,7 @@ static void draw_data(void)
     char nm[24];
     for (int r = 0; r < DATA_ROWS; r++) {
         snprintf(nm, sizeof nm, "button%d_0", r);
-        drb_show(drb_child(list, nm), info[data_top + r].used);
+        drb_show(drb_child(list, nm), info[data_top + r].used > 0);
         snprintf(nm, sizeof nm, "SYSTEX_MENU_PROF0%d", r);  /* the characters' pictures (TECH_DEBT menu-5) */
         drb_show(drb_child(list, nm), 0);
     }
@@ -856,7 +899,7 @@ void front_test_cmd(const char *cmd)
         s = s && *s ? s : "-";
         printf("TEST title %s: %s (%s)\n", cmd, !strcmp(s, text) ? "PASS" : "FAIL", s);
     } else if (sscanf(cmd, "used %d %15s", &n, w) == 2 && n >= 0 && n < SAVE_GAMES) {  /* game N's name, "-" none */
-        const char *s = info[n].used ? info[n].name : "-";
+        const char *s = info[n].used > 0 ? info[n].name : "-";
         printf("TEST title %s: %s (%s, level %d)\n", cmd, !strcmp(s, w) ? "PASS" : "FAIL", s, info[n].level);
     } else if (sscanf(cmd, "ok %d", &n) == 1) {
         printf("TEST title %s: %s (%d)\n", cmd, box == n ? "PASS" : "FAIL", box);

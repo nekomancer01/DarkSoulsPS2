@@ -1,0 +1,197 @@
+# The card out while the title is up: a game that could not be read is not a free place for a new one (front.c free_game).
+# And one game deleted leaves the other. Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/title_card.txt <out> --iso build/proto.iso --timeout 600
+option noenemies
+option nodemo
+option save host titlecard
+wait 2
+wipe
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title row New Game
+pad cross
+wait 1.5
+title at make 0
+title fill Alva 0
+wait 0.5
+pad cross
+wait 0.3
+title at accept
+pad left
+wait 0.3
+pad cross
+wait 5
+title at off
+save
+# out while the title comes up, in again before New Game: Alva's place is taken
+card 0
+pad start
+wait 0.7
+pad left
+wait 0.3
+pad cross
+wait 0.7
+menu at system
+pad up
+wait 0.3
+pad cross
+wait 0.3
+menu at quit
+pad left
+wait 0.3
+pad cross
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title used 0 -
+title row Continue
+pad down
+wait 0.3
+card 1
+title row New Game
+pad cross
+wait 1.5
+title at make 0
+title fill Bors 1
+wait 0.5
+pad cross
+wait 0.3
+title at accept
+pad left
+wait 0.3
+pad cross
+wait 5
+title at off
+title says pcName Bors
+save
+# out: New Game leads nowhere
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title used 0 Alva
+title used 1 Bors
+pad down
+wait 0.3
+pad down
+wait 0.3
+title row New Game
+card 0
+pad cross
+wait 1
+title at list 2
+# and the list still leads to the games it shows, which do not load (Bors would: that world is in memory)
+pad up
+wait 0.3
+title row Load Game
+pad cross
+wait 1
+title at data 1
+title used 0 Alva
+pad up
+wait 0.3
+pad cross
+wait 0.5
+title at data 0
+title used 0 Alva
+# nor is one deleted
+pad square
+wait 0.3
+pad left
+wait 0.3
+pad cross
+wait 0.7
+title at data 0
+title used 0 Alva
+pad circle
+wait 0.7
+title at list 0
+title row Continue
+card 1
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+pad down
+wait 0.3
+pad down
+wait 0.3
+# out once the character is made: nothing is begun, and once it is in again the third place is Carl's
+card 1
+title row New Game
+pad cross
+wait 1.5
+title at make 0
+title fill Carl 4
+wait 0.5
+pad cross
+wait 0.3
+title at accept
+card 0
+pad left
+wait 0.3
+pad cross
+wait 0.5
+title at make
+card 1
+pad cross
+wait 0.3
+title at accept
+pad left
+wait 0.3
+pad cross
+wait 5
+title at off
+save
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title used 0 Alva
+title used 1 Bors
+title used 2 Carl
+# Bors deleted, the others stay
+pad down
+wait 0.3
+title row Load Game
+pad cross
+wait 1
+title at data 2
+pad up
+wait 0.3
+title at data 1
+pad square
+wait 0.3
+pad left
+wait 0.3
+pad cross
+wait 0.7
+title used 0 Alva
+title used 1 -
+title used 2 Carl
+shot list
+pad up
+wait 0.3
+title at data 0
+pad cross
+wait 5
+title at off
+title says pcName Alva
+end

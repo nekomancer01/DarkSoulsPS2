@@ -8,6 +8,7 @@
 
 #include "bonfire.h"
 #include "chrstat.h"
+#include "combat.h"
 #include "drb.h"
 #include "status.h"
 #include "lpass.h" /* lpass_now */
@@ -261,9 +262,10 @@ void game_enter(Player *p, int fresh)
     chr_hand_slot[HAND_R] = chr_hand_slot[HAND_L] = chr_quick = chr_two_hand = 0;
     sp_clear(0);
     chrstat_boot();
-    const int on_map = p->on_map;
+    const int on_map = p->on_map, stood = p->stand_serial;
     player_init(p);
-    p->on_map = on_map;
+    p->on_map = on_map, p->stand_serial = stood;
+    combat_player_new();  /* (a hit on the other one in the last frame it was played) */
     if (fresh || !bonfire_spawn(&at, &yaw))
         map_spawn(&at, &yaw);
     talk_end();

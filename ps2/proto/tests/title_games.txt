@@ -1,5 +1,5 @@
 # Two saved games, each entered after the other has been played: neither leaves anything in the other (bonfire.c game_enter,
-# event.c event_restart). Firelink's chest and lid as in ev_firelink.txt.
+# event.c event_restart). Without enemies: title_far.txt. Firelink's chest and lid as in ev_firelink.txt.
 # Boot the ISO:
 #   tools/test-run.py build/proto.sym.elf ps2/proto/tests/title_games.txt <out> --iso build/proto.iso --timeout 600
 option hud
@@ -270,8 +270,10 @@ pad cross
 wait 1
 title at data 1
 title used 1 -
-pad up
-wait 0.3
+title used 0 -
+pad circle
+wait 0.7
+title row Continue
 pad cross
 wait 2
 title at off

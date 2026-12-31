@@ -37,17 +37,18 @@ int save_write(const Player *pl);  /* now; 0 ok */
 int save_load(void);  /* reload prog + flags of the game in use from the device; 1 ok */
 /* The saved games (front.c's Data List). The one in use is what save_load, save_write and the autosaves mean */
 #define SAVE_GAMES 10
-typedef struct { int used, level, place; u32 play_time, seq; char name[20]; } SaveInfo;
+typedef struct { int used /* -1: the card did not answer */, level, place; u32 play_time, seq; char name[20]; int damaged; /* one of its files cannot be used */ } SaveInfo;
 void save_info(int k, SaveInfo *out);  /* reads both its files */
 int save_look(int k);                  /* its progress alone into prog, to be shown: the game in use stays; 0 no valid file */
 int save_enter(int k);                 /* prog + flags from its files, and it is in use; 0 no valid file: nothing changed */
 void save_use(int k);                  /* a new game goes there: in use, nothing read */
 int save_game(void);                   /* the one in use */
-void save_delete(int k);
+void save_delete(int k);               /* nothing happens when the card does not answer */
 int save_off(void);                    /* no device: nothing is saved or loaded */
-int save_kept(void);                   /* the game in memory came from its files, or has been written to them */
+u32 save_kept(void);                   /* the sequence the game in memory was read from or written to its files with, 0: never */
 int save_resident_bytes(void);
-/* Test-script commands (testscript.c "flag / flags / souls / item / stat / equip / check / save / load / wipe"); 0 ok,
+/* Test-script commands (testscript.c "flag / flags / souls / item / stat / equip / check / save / load / wipe /
+ * card"); 0 ok,
  * -1 error (prints "TEST error ...") */
 int save_test_cmd(const char *line, const Player *pl);
 /* 1 while a stat / equip command's recalculation still waits for the items' cards (the script waits) */

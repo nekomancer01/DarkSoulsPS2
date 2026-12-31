@@ -1,0 +1,163 @@
+# Two cards changed while the title is up, each with a game in the first place: the world in memory is not taken for the other
+# card's game, and neither is written over (front.c read_game_info). Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/title_swap.txt <out> --iso build/proto.iso --timeout 600
+option noenemies
+option nodemo
+option save host titleswapb
+wait 2
+wipe
+card titleswapa
+wipe
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title row New Game
+pad cross
+wait 1.5
+title at make 0
+title fill Alva 0
+wait 0.5
+pad cross
+wait 0.3
+title at accept
+pad left
+wait 0.3
+pad cross
+wait 5
+title at off
+title says pcName Alva
+save
+# the other card, empty: Bors goes into its first place
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title used 0 Alva
+card titleswapb
+pad down
+wait 0.3
+pad down
+wait 0.3
+title row New Game
+pad cross
+wait 1.5
+title at make 0
+title fill Bors 1
+wait 0.5
+pad cross
+wait 0.3
+title at accept
+pad left
+wait 0.3
+pad cross
+wait 5
+title at off
+title says pcName Bors
+save
+# back to the first card with Bors' world in memory: a new game is given up, and the first place leads to Alva
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title used 0 Bors
+card titleswapa
+pad down
+wait 0.3
+pad down
+wait 0.3
+title row New Game
+pad cross
+wait 1.5
+title at make 0
+pad circle
+wait 0.3
+pad left
+wait 0.3
+pad cross
+wait 0.7
+title used 0 Alva
+title at list 0
+pad down
+wait 0.3
+title row Load Game
+pad cross
+wait 1
+title at data 0
+pad cross
+wait 5
+title at off
+title says pcName Alva
+save
+card titleswapb
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title used 0 Bors
+title row Continue
+pad cross
+wait 5
+title at off
+title says pcName Bors
+# the first card again, then Continue: nothing but a new list, whose Continue is Alva
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title used 0 Bors
+card titleswapa
+title row Continue
+pad cross
+wait 0.7
+title at list 0
+title used 0 Alva
+pad cross
+wait 5
+title at off
+title says pcName Alva
+# the second card in while Alva is in the Data List: Bors is not deleted in Alva's place, nor taken for Alva
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+pad down
+wait 0.3
+title row Load Game
+pad cross
+wait 1
+title at data 0
+card titleswapb
+pad square
+wait 0.3
+title at delete
+pad left
+wait 0.3
+pad cross
+wait 0.7
+title at data 0
+title used 0 Bors
+card titleswapa
+pad cross
+wait 0.7
+title at data 0
+title used 0 Alva
+end

@@ -199,6 +199,7 @@ float combat_fall_rate(float h);
  * time t. Returns the number of hits this frame. */
 struct Player;
 int combat_player_frame(struct Player *p, int anim, float t, float dt);  /* anim: player_attack_anim */
+void combat_player_new(void);  /* another game's character from here on: no hit is owed to it */
 CombatChr *combat_player(void);
 extern float combat_hit_a[3], combat_hit_b[3];  /* the blade capsule this frame (debug drawing) */
 extern int combat_hit_active;

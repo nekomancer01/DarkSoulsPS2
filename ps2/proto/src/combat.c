@@ -960,6 +960,10 @@ static int core_on(const AnimData *an, float ts)
 
 int combat_hit_active;
 
+static int synced, first = 1;  /* combat_player_frame's: the HP both sides agreed on; not yet */
+
+void combat_player_new(void) { first = 1, player_chr.new_hit = 0; }
+
 int combat_player_frame(Player *p, int anim, float t, float dt)
 {
     static int play = 0, last_anim = -1;
@@ -975,8 +979,6 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     player_chr.team = TEAM_PLAYER;
     /* HP: merge both sides since the last sync - the player side (fall damage, respawn, estus) changed p->hp, combat
      * (enemy sweeps, which run after this) changed player_chr.hp */
-    static int synced;
-    static int first = 1;
     if (first)
         synced = player_chr.hp = p->hp, first = 0;
     int hp = p->hp + (player_chr.hp - synced);

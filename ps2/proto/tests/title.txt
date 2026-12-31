@@ -304,7 +304,7 @@ wait 4
 title at off
 title says pcName Solaire
 shot loaded
-# a second game beside it, then the first deleted
+# a second game begun and given up, then the only one deleted
 title open
 wait 1.5
 title at press

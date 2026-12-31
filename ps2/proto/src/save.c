@@ -27,7 +27,8 @@
 static u8 buf[SAVE_BUF] __attribute__((aligned(64)));
 static int device = -1, mc_loaded, mc_lib, loaded, request;
 static int game, half = 1;  /* the game in use, which of its two files is written next */
-static int kept;        /* it is in them */
+static u32 kept;        /* the sequence it has in them, 0: it is in none */
+static int pulled;      /* test scripts ("card 0"): nothing can be read or written, as with the card out */
 static char host_name[32] = "dsrsave";
 static u32 seq;
 static const char *area;
@@ -223,27 +224,31 @@ static int open_write(const char *path)
     return fd >= 0 ? fd : fioOpen(path, FIO_O_WRONLY | FIO_O_CREAT);
 }
 
-/* Reads one slot into buf; returns its size if the header, size and CRC are valid, else 0 */
+/* Reads one slot into buf; returns its size if the header, size and CRC are valid, -1 if it is there and cannot be read,
+ * -2 if it is damaged, 0 if there is none */
 static int read_slot(int slot)
 {
     char path[64];
     slot_path(path, sizeof path, slot);
     mc_flush();
     pack_async_wait();
-    int fd = fioOpen(path, FIO_O_RDONLY);
+    int fd = pulled ? -1 : fioOpen(path, FIO_O_RDONLY);
     if (fd < 0)
         return 0;
     int n = fioRead(fd, buf, SAVE_BUF);
     fioClose(fd);
+    if (n < 0)
+        return -1;
     u32 h[8];
     if (n < HDR)
         return 0;
     memcpy(h, buf, HDR);
     if (h[0] != SAVE_MAGIC || (h[1] & 0xFFFF) > SAVE_VERSION || h[2] > (u32)n || h[2] < HDR ||
         h[3] != crc32(buf + HDR, h[2] - HDR) || HDR + h[5] + h[6] != h[2]) {
-        if (h[0])
-            printf("save: %s invalid (size %d)\n", path, n);
-        return 0;
+        if (!h[0])
+            return 0;  /* (save_delete's) */
+        printf("save: %s invalid (size %d)\n", path, n);
+        return -2;
     }
     return h[2];
 }
@@ -254,13 +259,13 @@ static int read_game(int k)
     u32 best = 0;
     int best_slot = -1;
     for (int s = FILE_OF(k, 0); s <= FILE_OF(k, 1) && device > SAVE_OFF; s++)
-        if (read_slot(s)) {
+        if (read_slot(s) > 0) {
             u32 q;
             memcpy(&q, buf + 16, 4);
             if (best_slot < 0 || q > best)
                 best = q, best_slot = s;
         }
-    return best_slot >= 0 && read_slot(best_slot) ? best_slot : -1;  /* (buf may hold the other one) */
+    return best_slot >= 0 && read_slot(best_slot) > 0 ? best_slot : -1;  /* (buf may hold the other one) */
 }
 
 /* buf's Progress into prog. Older / newer layouts: fields present in both are kept, the rest stay at their new-game
@@ -295,7 +300,7 @@ int save_enter(int k)
         return 0;
     u32 h[8];
     memcpy(h, buf, HDR);
-    game = k, half = !(slot & 1), kept = 1, request = 0;
+    game = k, half = !(slot & 1), kept = h[4], request = 0;
     take_progress();
     if (flags_load(buf + HDR + h[5], h[6]) < 0)
         printf("save: flag pages invalid\n");
@@ -334,21 +339,29 @@ static void last_played(void)
     seq = best;
 }
 
+static int answers(void) { return !pulled && (device != SAVE_MC || mc_ready()); }
+
 void save_info(int k, SaveInfo *out)
 {
+    int damaged = 0, lost = !answers();  /* before and after: no file and no card look the same to fioOpen, and it may go in meanwhile */
     memset(out, 0, sizeof *out);
     for (int s = FILE_OF(k, 0); s <= FILE_OF(k, 1) && device > SAVE_OFF; s++) {
         u32 h[8];
-        if (!read_slot(s))
+        const int n = read_slot(s);
+        lost |= n == -1, damaged |= n < 0;
+        if (n <= 0)
             continue;
         memcpy(h, buf, HDR);
-        if (out->used && h[4] < out->seq)
+        if (out->used > 0 && h[4] < out->seq)
             continue;
         const Progress *p = (const Progress *)(buf + HDR);
         *out = (SaveInfo){.used = 1, .level = p->level, .play_time = p->play_time, .seq = h[4]};
         if (h[5] >= offsetof(Progress, face))  /* (else from before a game had a name) */
             snprintf(out->name, sizeof out->name, "%.*s", CHR_NAME, p->name), out->place = p->place;
     }
+    if (!out->used && (lost || !answers()))
+        out->used = -1;
+    out->damaged = damaged;
 }
 
 void save_use(int k)
@@ -359,12 +372,14 @@ void save_use(int k)
 
 int save_game(void) { return game; }
 int save_off(void) { return device <= SAVE_OFF; }
-int save_kept(void) { return kept; }
+u32 save_kept(void) { return kept; }
 
 /* a zeroed header reads as no save (no fioRemove, see open_write) */
 void save_delete(int k)
 {
     mc_flush();
+    if (!answers())
+        return;
     for (int s = FILE_OF(k, 0); s <= FILE_OF(k, 1) && device > SAVE_OFF; s++) {
         char path[64];
         slot_path(path, sizeof path, s);
@@ -518,7 +533,7 @@ static void w_step(int r)
             w_state = W_IDLE;
             return;
         }
-        seen_flags = w_flags, seen_prog = w_prog, w_result = 0, half ^= 1, kept = 1;
+        seen_flags = w_flags, seen_prog = w_prog, w_result = 0, half ^= 1, kept = seq;
         printf("save: wrote mc0:%s %d B (seq %u, %d flag pages) in %u ms over %u frames\n", w_path, w_n,
                (unsigned)seq, flags_pages_used(), ms, w_frames);
         if (mc_icon_ok > 0) {
@@ -579,7 +594,7 @@ static int mc_start(const Player *pl)
 
 int save_write(const Player *pl)
 {
-    if (device <= SAVE_OFF)
+    if (device <= SAVE_OFF || pulled)
         return -1;
     if (device == SAVE_MC && mc_lib) {  /* now: start the background write and wait for it */
         mc_flush();
@@ -610,7 +625,7 @@ int save_write(const Player *pl)
         seq--;
         return -1;
     }
-    seen_flags = flags_changes(), seen_prog = progress_changes(), half ^= 1, kept = 1;
+    seen_flags = flags_changes(), seen_prog = progress_changes(), half ^= 1, kept = seq;
     since = 0;
     printf("save: wrote %s %d B (seq %u, %d flag pages) in %u ms\n", path, n, (unsigned)seq, flags_pages_used(), ms);
     return 0;
@@ -624,7 +639,7 @@ void save_tick(const Player *pl, float dt)
 {
     if ((play_acc += dt) >= 1)
         play_acc -= 1, prog.play_time++;
-    if (device <= SAVE_OFF)
+    if (device <= SAVE_OFF || pulled)
         return;
     if (w_state != W_IDLE) {
         w_frames++;
@@ -723,6 +738,11 @@ int save_test_cmd(const char *line, const Player *pl)
         return save_write(pl) ? (printf("TEST error save failed (device %d)\n", device), -1) : 0;
     else if (!strcmp(w, "load"))
         return save_load() ? 0 : (printf("TEST error load: no valid save\n"), -1);
+    else if (!strcmp(w, "card") && sscanf(r, "%15s", what) == 1) {  /* 0 out, 1 in, NAME another one (host:) */
+        pulled = !strcmp(what, "0");
+        if (!pulled && strcmp(what, "1"))
+            snprintf(host_name, sizeof host_name, "%s", what);
+    }
     else if (!strcmp(w, "wipe")) {
         for (int k = 0; k < SAVE_GAMES; k++)
             save_delete(k);
