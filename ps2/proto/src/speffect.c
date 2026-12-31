@@ -410,9 +410,8 @@ static SpOn *add(CombatChr *c, const SpRow *r, CombatChr *src)
     return &pool[k];
 }
 
-int sp_put(CombatChr *c, int id, CombatChr *src) { return sp_put_hit(c, id, src, 0); }
-
-int sp_put_hit(CombatChr *c, int id, CombatChr *src, const float *guard)
+/* guard: NULL, or the % of each gauge's loss it keeps off */
+static int put(CombatChr *c, int id, CombatChr *src, const float *guard)
 {
     static const int immune[SPG_COUNT] = {SPB_disablePoison, SPB_disableDisease, SPB_disableBlood, SPB_disableCurse};
     const SpRow *r = c && id > 0 ? sp_row(id) : 0;
@@ -438,7 +437,7 @@ int sp_put_hit(CombatChr *c, int id, CombatChr *src, const float *guard)
     if (g >= 0 && power >= 0) {
         if (sp_bit(c, immune[g]) || power == 0)
             return 0;
-        if (guard && src != c)  /* the shield's *GuardResist (live DSR: 0, 50 and 100) */
+        if (guard)
             power = (int)(power * (100 - guard[g]) / 100);
         c->fx.spent[g] += power;
         if (c->fx.spent[g] < c->fx.resist[g])
@@ -458,6 +457,15 @@ int sp_put_hit(CombatChr *c, int id, CombatChr *src, const float *guard)
     if (test_active())
         printf("speffect: %d on %p (%s)\n", id, (void *)c, !src ? "nobody" : src == c ? "self" : src->team == c->team ? "friend" : "enemy");
     return 1;
+}
+
+int sp_put(CombatChr *c, int id, CombatChr *src) { return put(c, id, src, 0); }
+
+int sp_put_hit(CombatChr *c, int id, CombatChr *src, int guarded)
+{
+    const SpRow *r = id > 0 ? sp_row(id) : 0;
+    CombatChr *on = r && (r->bits & SPB_effectTargetAttacker) ? src : c;
+    return on ? put(on, id, src, guarded ? on->guard_res : 0) : 0;
 }
 
 void sp_keep(CombatChr *c, int id)
@@ -546,18 +554,20 @@ static void ticks_hp(CombatChr *c)
 {
     float rate = 0, points = 0, heal = 1, blood = 1;
     int any_tick = 0;
-    EACH_WORKING(c, s)
-        heal *= sp_value(s->r, SPF_hpRecoverRate), blood *= sp_value(s->r, SPF_bloodDamageRate) / 100;
+    EACH_WORKING(c, s) {
+        const float *h = stored(s->r, SPF_hpRecoverRate), *b = stored(s->r, SPF_bloodDamageRate);
+        heal = h ? sp_product(heal, *h) : heal, blood = b ? sp_product(blood, sp_product(*b, 0.01f)) : blood;
+    }
     EACH_WORKING(c, s) {
         if (!(s->flags & SP_TICK))
             continue;
         float a = sp_value(s->r, SPF_changeHpRate), b = sp_value(s->r, SPF_changeHpPoint);
         if (a == 0 && b == 0)
             continue;
-        a = a < 0 ? a * heal : a, b = b < 0 ? b * heal : b;
+        a = a < 0 ? sp_product(a, heal) : a, b = b < 0 ? sp_product(b, heal) : b;
         if (s->r->state == ST_BLEED)
-            a *= blood, b *= blood;
-        rate += a, points += (int)b, any_tick = 1;
+            a = sp_product(a, blood), b = sp_product(b, blood);
+        rate = sp_plus(rate, a), points += (int)b, any_tick = 1;
     }
     if (!any_tick || c->dead || c->hp <= 0)
         return;

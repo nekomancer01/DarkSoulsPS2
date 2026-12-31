@@ -32,12 +32,13 @@ typedef struct {
 /* Row `id` on c, applied by src (c itself, another character, NULL nobody). 1: it is on; 0: refused (no such row, its
  * targets, its category, c immune) or it only took from a gauge */
 int sp_put(struct CombatChr *c, int id, struct CombatChr *src);
-/* An animation holds row id on c this frame (TAE 66, 67, 302): it goes on once and does not run out meanwhile */
+/* An animation holds row id on c this frame (TAE 66, 67): it goes on once and does not run out meanwhile */
 void sp_keep(struct CombatChr *c, int id);
 /* As c appears: what it was born with works at once, its HP full */
 void sp_born(struct CombatChr *c);
-/* The same for a hit's effect: guard (NULL: none) keeps guard[g] % of what it takes from gauge g */
-int sp_put_hit(struct CombatChr *c, int id, struct CombatChr *src, const float *guard);
+/* Row `id` of a hit src landed on c. It goes on c, or on src itself (effectTargetAttacker: the blows that heal or hurt who
+ * strikes). A guarded hit takes less from a gauge, by the guard_res of whom the row goes on (live DSR, 2026-12-30) */
+int sp_put_hit(struct CombatChr *c, int id, struct CombatChr *src, int guarded);
 int sp_off(struct CombatChr *c, int id);     /* the first one of that row; 1 when there was one */
 void sp_off_wep(struct CombatChr *c, int wep);  /* those bound to a hand (wepParamChange 1 right, 2 left): it changed
                                                 * (FUN_140402cd0, FUN_140402d30: whatever put them on) */

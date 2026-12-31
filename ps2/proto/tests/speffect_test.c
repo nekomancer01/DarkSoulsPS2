@@ -52,6 +52,49 @@ static const char *but_clocks(const char *s, char *to)
     return to;
 }
 
+/* One hit's effect, "me" on "other": who gets it, and what a guard leaves of it. The numbers are live DSR's (2026-12-30:
+ * the Butcher Knife +5 HP, the Chaos Blade -20, the Lifehunt Scythe's 40 bleed, on its wielder; a hollow whose *GuardResist
+ * is 65 loses 14 of its own 40 when its blow is guarded, whatever the shield) */
+static int hits(void)
+{
+    static const struct {
+        const char *name;
+        int on_src, target, guarded, src_guard, points, bleed, src_hp, src_spent, hp, spent;
+    } k[] = {
+        {"heals who strikes", 1, 0x1f, 0, 0, -5, 0, 305, 0, 300, 0},
+        {"hurts who strikes", 1, 0x1f, 0, 0, 20, 0, 280, 0, 300, 0},
+        {"bleeds who strikes", 1, 0x1f, 0, 65, 0, 40, 300, 40, 300, 0},
+        {"... guarded", 1, 0x1f, 1, 65, 0, 40, 300, 14, 300, 0},
+        {"bleeds who is hit", 0, 0x1f, 0, 65, 0, 40, 300, 0, 300, 40},
+        {"... guarded", 0, 0x1f, 1, 65, 0, 40, 300, 0, 300, 20},  /* (the shield of the one hit: 50) */
+        {"not without Self", 1, 0x1e, 0, 0, -5, 0, 300, 0, 300, 0},
+        {"not without Player", 1, 0x17, 0, 0, -5, 0, 300, 0, 300, 0},
+        {"without Enemy", 1, 0x1b, 0, 0, -5, 0, 305, 0, 300, 0},
+        {"without AI", 1, 0x0f, 0, 0, -5, 0, 305, 0, 300, 0}};
+    int bad = 0;
+    for (unsigned i = 0; i < sizeof k / sizeof *k; i++) {
+        sp_clear(&me), sp_clear(&other);
+        memset(&me, 0, sizeof me), memset(&other, 0, sizeof other), memset(rows, 0, sizeof rows);
+        me.team = TEAM_PLAYER, other.team = TEAM_ENEMY;
+        me.hp = other.hp = 300, me.hp_max = other.hp_max = me.fx.hp_base = other.fx.hp_base = 659;
+        me.fx.resist[SPG_BLEED] = other.fx.resist[SPG_BLEED] = 76;
+        me.guard_res[SPG_BLEED] = k[i].src_guard, other.guard_res[SPG_BLEED] = 50;
+        rows[0].id = 1, rows[0].cond_hp = -1, rows[0].save = -1, rows[0].target = k[i].target, rows[0].nval = 1;
+        rows[0].bits = k[i].on_src ? SPB_effectTargetAttacker : 0;
+        rows[0].state = k[i].bleed ? 6 : 0;
+        fields[0] = k[i].bleed ? SPF_registBlood : SPF_changeHpPoint, vals[0] = k[i].bleed ? k[i].bleed : k[i].points;
+        data.nrows = data.nvals = 1;
+        sp_put_hit(&other, 1, &me, k[i].guarded);
+        const int a = me.fx.spent[SPG_BLEED], b = other.fx.spent[SPG_BLEED];
+        for (int f = 0; f < 4; f++)
+            sp_update(&me, 1 / 60.0f), sp_update(&other, 1 / 60.0f);
+        if (me.hp != k[i].src_hp || a != k[i].src_spent || other.hp != k[i].hp || b != k[i].spent)
+            printf("FAIL a hit's effect %s: %d HP, %d bleed on who strikes, %d, %d on who is hit\n", k[i].name, me.hp, a,
+                   other.hp, b), bad++;
+    }
+    return bad;
+}
+
 int main(int argc, char **argv)
 {
     FILE *f = argc > 1 ? fopen(argv[1], "r") : 0;
@@ -112,6 +155,7 @@ int main(int argc, char **argv)
             strcpy(want, s);
         }
     }
+    bad += hits();
     printf("speffect_test: %d cases, %d frames, %d failed\n", cases, frames, bad);
     return bad != 0 || !cases;
 }

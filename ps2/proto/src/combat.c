@@ -611,7 +611,7 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
     }
     for (int k = 0; k < ATK_FX; k++)
         if (atk->fx[k] > 0)
-            sp_put_hit(t, atk->fx[k], atk->src, t->guard_hit ? t->guard_res : 0);
+            sp_put_hit(t, atk->fx[k], atk->src, t->guard_hit);
     if (t->hp <= 0) {
         t->hp = -1;  /* the ESD death branches test f1000() < 0 */
         t->dead = 1;

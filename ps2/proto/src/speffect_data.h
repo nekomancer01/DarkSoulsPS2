@@ -2,7 +2,7 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef SPEFFECT_DATA_H
 #define SPEFFECT_DATA_H
-#define SPEFFECT_LAYOUT 0x2351122fu
+#define SPEFFECT_LAYOUT 0x5b5259aeu
 
 #include <stddef.h>
 
@@ -124,6 +124,7 @@ enum {
 #define SPB_enableLifeTime (1 << 19)
 #define SPB_hasTarget (1 << 20)
 #define SPB_isExtendSpEffectLife (1 << 21)
+#define SPB_effectTargetAttacker (1 << 22)
 #define SPT_Self (1 << 0)
 #define SPT_Friend (1 << 1)
 #define SPT_Enemy (1 << 2)

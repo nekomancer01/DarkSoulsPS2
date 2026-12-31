@@ -4,7 +4,8 @@ of this table: rings, resins, poison, Estus, a rest, an area's enemy scaling.
 
 A row sets 6-7 of its 171 fields on average, so it is stored as a head (the fields its clock and its category rules read)
 plus the values that differ from the neutral one: vals[first .. first + nval), each named by fields[] (SPF_*, the param's
-own field names). The flags are bits (SPB_*); target holds the first eight effectTarget flags in the param's bit order.
+own field names). The flags are bits (SPB_*), effectTargetAttacker among them; target holds the first eight effectTarget
+flags in the param's bit order.
 The ground: HitMtrlParam spEffectIdOnHit0 / 1, what standing on a material puts on (mud 4100, a poison swamp, lava).
 Left out: the online requests, effectTargetBlackGhost, the vfx rows (SpEffectVfxParam) and the fields no row sets.
 
@@ -41,7 +42,7 @@ FIELDS = [
 BITS = ["bAdjustMagicAblity", "bAdjustFaithAblity", "bGameClearBonus", "magParamChange", "miracleParamChange", "clearSoul",
         "bCurrHPIndependeMaxHP", "corrosionIgnore", "sightSearchCutIgnore", "hearingSearchCutIgnore", "antiMagicIgnore",
         "fakeTargetIgnore", "fakeTargetIgnoreUndead", "grabityIgnore", "disablePoison", "disableDisease", "disableBlood",
-        "disableCurse", "enableCharm", "enableLifeTime", "hasTarget", "isExtendSpEffectLife"]
+        "disableCurse", "enableCharm", "enableLifeTime", "hasTarget", "isExtendSpEffectLife", "effectTargetAttacker"]
 TARGETS = ["Self", "Friend", "Enemy", "Player", "AI", "Live", "Ghost", "WhiteGhost"]  # effectTarget*, the param's bits 0-7
 NAMES = {f for f, _ in FIELDS}
 assert len(NAMES) == len(FIELDS) < 256 and len(BITS) <= 31
