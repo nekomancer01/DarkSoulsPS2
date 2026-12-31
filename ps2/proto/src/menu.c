@@ -777,6 +777,7 @@ static void draw_inventory(void)
     menu_list_draw(&(MenuList){.root = root, .panel = lst, .items = inv_list, .n = inv_n, .sel = inv_sel, .top = inv_top,
                                .rows = INV_ROWS, .page = menu_page_of(inv_tab, page), .with = BTN_COUNT | BTN_SEAL,
                                .text = menu_tag_text, .row = mode == M_PLACE ? move_grey : NULL});
+    status_spells(root);
     const int hk = drb_find(node_of("C07"), "C07-00");  /* I01 has no help line or key guide of its own */
     drb_text(drb_child(hk, "text_help"), 0, 0, menu_tag_text(-1, "lineHelp", 0), 0x80);
     drb_text(drb_child(hk, "text_key-guide"), 0, 0, menu_tag_text(-1, "keyGuide", 0), 0x80);

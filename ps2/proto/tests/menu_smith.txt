@@ -30,6 +30,7 @@ pad cross
 wait 1
 rest at forge 0
 rest says title Modify Equipment
+rest tabs 7
 shot modify
 pad square
 wait 0.5
@@ -67,6 +68,7 @@ rest at list 0
 pad cross  # again, with the same tabs as before
 wait 1
 rest at forge 0
+rest tabs 7
 shot modify_again
 pad circle
 wait 1

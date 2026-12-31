@@ -5,6 +5,7 @@ option godmode
 
 wait 3
 flag 719 1
+flag 11810000 1
 stat att 14
 stat int 16
 stat fai 12
@@ -47,6 +48,7 @@ pad cross
 wait 0.2
 pad cross  # (the same one again: nothing)
 wait 0.2
+rest says slot1 0
 rest says slot2 0
 rest find 0x4000145A
 pad cross
@@ -91,5 +93,27 @@ rest says slot1 0
 pad circle
 wait 0.5
 rest at list 0
+ev bf pick 1  # Level Up: the spell on the first page only
+pad cross
+wait 1
+rest at level 0
+shot level
+pad square
+wait 0.5
+shot level_page
 pad circle
+wait 0.6
+rest at list 0
+pad circle
+wait 3
+pad start  # and in the Inventory's third column
+wait 0.5
+pad cross
+wait 1
+menu at inv
+pad triangle
+wait 0.3
+pad triangle
+wait 0.5
+shot inventory
 end

@@ -48,7 +48,7 @@ static int nwho, ndir;
 static unsigned blob_off;
 
 /* the one near: who[at], its script loaded (st 2), being read (1) */
-static int at = -1, st, ticket;
+static int at = -1, st, ticket, reads;
 static EsdProgram prog_;
 static EsdCtx ctx;
 static const s32 *big;
@@ -342,7 +342,7 @@ static void choose(void)
         return;
     }
     if ((ticket = items_raw_start(blob_off + d->off, part, d->size)) > 0)
-        at = best, st = 1;
+        at = best, st = 1, reads++;
     else
         ticket = 0;  /* every request slot taken: next frame */
 }
@@ -360,9 +360,10 @@ void talk_update(Player *p, float dt)
         if (!st)
             at = -1;
     }
-    if (st == 2 && p->hp <= 0)  /* a death ends it (their script starts anew after the respawn) */
+    if (p->hp > 0)
+        choose();
+    else if (st == 2)  /* a death ends it (their script starts anew after the respawn) */
         leave();
-    choose();
     drb_near_people(st == 2 && dist < 5);
     if (st != 2 || menu_open())  /* (the Start menu is up: their script waits. ASSUMED) */
         return;
@@ -455,7 +456,7 @@ int talk_test_cmd(const char *cmd, float t, u16 *pad)
         const int is = st == 2 ? (int)who[at].talk : 0;
         if (is != n && t < 30)
             return 1;
-        printf("TEST talk meet %d: %d after %.1f s %s\n", n, is, t, is == n ? "ok" : "FAIL");
+        printf("TEST talk meet %d: %d after %.1f s %s\n", n, is, t, is == n ? "PASS" : "FAIL");
     } else if (!strcmp(cmd, "on")) {
         if (t < 0.1f)
             quiet = press = 0;
@@ -464,16 +465,18 @@ int talk_test_cmd(const char *cmd, float t, u16 *pad)
             *pad |= PAD_CROSS, press = 0;
         if (quiet < 0.8f && t < 90)
             return 1;
-        printf("TEST talk on: %.1f s %s\n", t, t < 90 ? "ok" : "FAIL");
+        printf("TEST talk on: %.1f s %s\n", t, t < 90 ? "PASS" : "FAIL");
     } else if (sscanf(cmd, "state %d", &n) == 1) {
         const int is = st == 2 ? esd_state(&ctx, 0) : -1;
-        printf("TEST talk state %d: %d %s\n", n, is, is == n ? "ok" : "FAIL");
-    } else if (sscanf(cmd, "menu %d", &n) == 1)
-        printf("TEST talk menu %d: %d %s\n", n, restmenu_peoples(), restmenu_peoples() == n ? "ok" : "FAIL");
+        printf("TEST talk state %d: %d %s\n", n, is, is == n ? "PASS" : "FAIL");
+    } else if (sscanf(cmd, "reads %d", &n) == 1)
+        printf("TEST talk reads %d: %d %s\n", n, reads, reads <= n ? "PASS" : "FAIL");
+    else if (sscanf(cmd, "menu %d", &n) == 1)
+        printf("TEST talk menu %d: %d %s\n", n, restmenu_peoples(), restmenu_peoples() == n ? "PASS" : "FAIL");
     else if (!strncmp(cmd, "says ", 5)) {
         const char *s = st == 2 && line >= 0 ? strs + lines[line].text : "";
         const int same = cmd[5] == '-' ? !*s : !strncmp(s, cmd + 5, strlen(cmd + 5));
-        printf("TEST talk says \"%s\": \"%s\" %s\n", cmd + 5, s, same ? "ok" : "FAIL");
+        printf("TEST talk says \"%s\": \"%s\" %s\n", cmd + 5, s, same ? "PASS" : "FAIL");
     } else
         printf("TEST error: talk %s\n", cmd);
     return 0;

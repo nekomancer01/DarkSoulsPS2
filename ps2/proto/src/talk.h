@@ -18,7 +18,8 @@ int talk_action(void);              /* Cross on it */
 int talk_soul_weapon(u32 id, int j, int undo, u32 *to, u32 *soul);
 void talk_draw(void);               /* the line being said */
 /* Test scripts ("talk <cmd>"): meet ID (waits until that talk id's script runs), on (Cross at each line until nothing more
- * is said), says TEXT ("-": nothing), state N, menu 0|1. 1: call again next frame, t s after the first; pad: to press */
+ * is said), says TEXT ("-": nothing), state N, menu 0|1, reads N (at
+ * most N scripts read since the boot). 1: call again next frame, t s after the first; pad: to press */
 int talk_test_cmd(const char *cmd, float t, u16 *pad);
 
 #endif

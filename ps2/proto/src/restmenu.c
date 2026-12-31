@@ -801,7 +801,8 @@ static void draw_level(void)
     menu_slot_rings(drb_child(right, panel[0]), menu_attune_slots(prog.stats[ST_ATT]) + chr_stats.ring_slots);
     itempage_item(0, 0, 0);
     drb_draw(root, 0, 0, 0x80, level_text, 0);
-    menu_slot_spells(drb_child(right, panel[0]));
+    if (!page)  /* (the other pages have no slots) */
+        menu_slot_spells(drb_child(right, panel[0]));
 }
 
 /* Reinforce: the box with the souls and the material of the item under the cursor */
@@ -1115,6 +1116,8 @@ void restmenu_test_cmd(const char *cmd)
     } else if (sscanf(cmd, "counts %d %d", &n, &ok) == 2) {  /* held and stored of the row under the cursor */
         const int h = inv_n ? held(sel) : -1, s = inv_n ? stored(sel) : -1;
         printf("TEST rest %s: %s (%d %d)\n", cmd, h == n && s == ok ? "PASS" : "FAIL", h, s);
+    } else if (sscanf(cmd, "tabs %d", &n) == 1) {  /* a smith's ways to modify */
+        printf("TEST rest %s: %s (%d)\n", cmd, nways == n ? "PASS" : "FAIL", nways);
     } else if (sscanf(cmd, "ask %d", &n) == 1) {  /* the box's cursor; 2 no box, -1 OK alone */
         const int at = box ? box_sel : mode == R_LINE || mode == R_NOTE ? line_sel : 2;
         printf("TEST rest %s: %s (%d)\n", cmd, at == n ? "PASS" : "FAIL", at);
