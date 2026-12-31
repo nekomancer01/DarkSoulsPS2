@@ -61,8 +61,10 @@ typedef struct CombatChr {
     int bounced;           /* combat-set on an attacker: its blow was repelled (its owner reacts and clears it) */
     int knock_row;         /* owner-set: KnockBackParam row (0 NPCs, 1 the player) */
     /* combat-set knockback of the latest hit: direction (unit x / z), speed, time at speed, time since the hit
-     * (knock_dec), slow-down time (knock_dec0) */
-    float knock_dir[2], knock_v, knock_cont, knock_dec, knock_dec0;
+     * (knock_dec), slow-down time (knock_dec0), distance made (knock_done), and whether it runs (knock_state: 0 its first
+     * step is still to come, 1 it waits for its start, 2 it moves) */
+    float knock_dir[2], knock_v, knock_cont, knock_dec, knock_dec0, knock_done;
+    int knock_state;
     int parried;           /* combat-set on an attacker a parry met (its owner reacts and clears it) */
     /* combat-set (read by the owner / ESD env functions) */
     float poise;           /* current poise; regenerates in combat_update */
@@ -181,6 +183,7 @@ int combat_lock_alive(const CombatChr *c);
 int combat_lockable(const CombatChr *c);
 
 /* Knockback this frame (owners move the character by it through their collision): x / z metres */
+extern float combat_last_push;  /* how far the latest push goes, m (the test command check push) */
 void combat_knock_step(CombatChr *c, float dt, float share, float out[2]);
 float combat_player_knock_share(const struct Player *p);
 /* DSR's GetDamageDirection (ESD f222, ctx+0x1E8) of a hit at angle a (hit_dir: the attacker's bearing from the

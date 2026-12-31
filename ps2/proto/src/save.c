@@ -698,6 +698,13 @@ int save_test_cmd(const char *line, const Player *pl)
                    px, py, pz, pr, pl->pos.x, pl->pos.y, pl->pos.z, d, d <= pr ? " ok" : "");
             return d <= pr ? 0 : -1;
         }
+        if (!strcmp(what, "push") && sscanf(r, "%f %f", &px, &pr) == 2) {  /* check push M TOL: how far the latest hit pushes */
+            const float is = combat_last_push;
+            const int in = fabsf(is - px) <= pr;
+            combat_last_push = 0;
+            printf("TEST %scheck push %.3f %.3f: %.3f%s\n", in ? "" : "error ", px, pr, is, in ? " ok" : "");
+            return in ? 0 : -1;
+        }
         printf("TEST error check: bad '%s'\n", line);
         return -1;
     } else {

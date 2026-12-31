@@ -524,19 +524,32 @@ int combat_damage_dir(float a)
 /* share: what the animation playing now lets through of a push (TAE 226 SetKnockbackPercent, 1 without). DSR reads it
  * once, as the push starts: the reaction's own, a guard's 40 / 30 / 20 % or a throw's 0 (live: its value rewritten in
  * memory moved the push with it, its end moved to 0.05 s changed nothing) */
+float combat_last_push;
+
 void combat_knock_step(CombatChr *c, float dt, float share, float out[2])
 {
     out[0] = out[1] = 0;
-    if (c->knock_v <= 0 || c->knock_dec > c->knock_cont + c->knock_dec0)
+    if (c->knock_v <= 0)
         return;
-    if (c->knock_dec < 1e-4f && c->knock_dec + dt > 1e-4f) {
-        c->knock_v *= share;
-        printf("combat: %s pushed %.3f m, its animation lets %.0f %% through\n", c->team == TEAM_PLAYER ? "player" : "enemy",
-               knock_dist(c, c->knock_cont + c->knock_dec0), share * 100);
+    c->knock_dec += dt;  /* the time since the hit */
+    if (c->knock_state == 0) {  /* (the reaction starts after this first step, however long: a slow frame's push catches up) */
+        c->knock_state = 1;
+        return;
     }
-    float d = knock_dist(c, c->knock_dec + dt) - knock_dist(c, c->knock_dec);  /* knock_dec: time since the hit */
-    c->knock_dec += dt;
+    if (c->knock_dec < 1e-4f)
+        return;
+    const float end = c->knock_cont + c->knock_dec0;
+    if (c->knock_state == 1) {
+        c->knock_state = 2, c->knock_v *= share;
+        combat_last_push = knock_dist(c, end);
+        printf("combat: %s pushed %.3f m, its animation lets %.0f %% through\n", c->team == TEAM_PLAYER ? "player" : "enemy",
+               combat_last_push, share * 100);
+    }
+    const float d = knock_dist(c, c->knock_dec) - c->knock_done;
+    c->knock_done += d;
     out[0] = c->knock_dir[0] * d, out[1] = c->knock_dir[1] * d;
+    if (c->knock_dec > end)
+        c->knock_v = 0;
 }
 
 int (*combat_throw_hook)(const float pos[3], float yaw, ThrowStart *out);
@@ -642,7 +655,7 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
      * KnockBackParam ContTime then slowing to 0 over DecTime: v0 = d / (cont + dec / 2); none when poise or super armour
      * takes the blow (live DSR) or with i-frames. A guard's has columns of its own, by the guard's reaction. The reaction's
      * animation has its say as the push starts (combat_knock_step) */
-    if (atk->knock > 0 && !atk->is_throw && !held) {
+    if (atk->knock > 0 && !atk->is_throw && !held && !t->super_armor) {
         const KnockRow *kr = &knock_rows[t->knock_row == 1];
         const int dl = sp_dmg_level(t, atk->damage_level, 0), gc = t->guard_hit ? combat_guard_class(t->guard_level, dl) : 0;
         const int k = t->guard_broken ? KNOCK_BREAK : gc == 1 ? KNOCK_GUARD_S : gc == 3 ? KNOCK_GUARD_L : gc ? KNOCK_GUARD_LL :
@@ -657,6 +670,7 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
             const float side = knock_side(atk, t->knock_dir);
             t->knock_v = d * side / (cont + dec * 0.5f), t->knock_cont = cont, t->knock_dec0 = dec;
             printf("combat: a push of %.2f m, %.1f %% of it from that side\n", d, side * 100);
+            t->knock_state = 0, t->knock_done = 0;
             t->knock_dec = -(KNOCK_DELAY + (atk->team == TEAM_PLAYER ? 1 / 30.0f : 0));
         }
     }
@@ -1154,11 +1168,13 @@ static void player_effects(Player *p)
 }
 
 /* the guard an animation of the player holds now: its ChrActionFlag 3's BehaviorJudgeID (430 a raised shield, 600 a
- * parry's), -1 none. A reaction or another action takes the arms too: with L1 still held a blow on a broken
- * guard is an open one, x1.4 (live DSR) */
+ * parry's), -1 none. A reaction or another action takes the arms too: with L1 still held a blow on a broken guard is an
+ * open one, x1.4 (live DSR). A quick turn is a clip under the upper body's and leaves the guard up */
+static int arms_taken(const Player *p) { return esd_action(p) && !IS_QTURN(p->anim); }
+
 static int guard_judge(const Player *p)
 {
-    const TaeTrack *k[2] = {playing_anim(p) ? &p->ev : 0, p->ovl_anim >= 0 && !esd_action(p) ? &p->ovl_ev : 0};
+    const TaeTrack *k[2] = {playing_anim(p) ? &p->ev : 0, p->ovl_anim >= 0 && !arms_taken(p) ? &p->ovl_ev : 0};
     for (int i = 0; i < 2; i++)
         for (int n = 0; k[i] && n < k[i]->n; n++)
             if (k[i]->live[n].on && k[i]->live[n].type <= GUARD_J && k[i]->live[n].type > GUARD_J - 1000)
@@ -1170,7 +1186,7 @@ static int guard_judge(const Player *p)
  * upper-body layer */
 float combat_player_knock_share(const Player *p)
 {
-    const int id[2] = {playing_anim(p) ? p->anim : -1, p->ovl_anim >= 0 && !esd_action(p) ? p->ovl_anim : -1};
+    const int id[2] = {playing_anim(p) ? p->anim : -1, p->ovl_anim >= 0 && !arms_taken(p) ? p->ovl_anim : -1};
     for (int i = 0; i < 2; i++)
         for (int n = 0; id[i] >= 0 && n < anims[id[i]].nwin; n++) {
             const int type = anims[id[i]].win[n].type;

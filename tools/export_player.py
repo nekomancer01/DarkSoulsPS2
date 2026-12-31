@@ -91,7 +91,7 @@ WINDOW = Struct("Window", [("type", S16), ("start", FLOAT), ("end", FLOAT)],
                 "type: ChrActionFlag id, or -1 hit, -2 - sp regen %, ITEM_USE, STAMINA_AT, PARRY_AT, TORSO_AIM, "
                 "EZ_MESSAGE - n, "
                 "BEH_J / BEH_C / THROW_J / ATK_J / BULLET_J - judge, TRAIL_B / TRAIL_T / BULLET_D - dummy, "
-                "FX_ON / FX_ONCE - SpEffect, SWITCH_WEAPON - slot, HOLD_STYLE - style, GUARD_J - judge")
+                "FX_ON / FX_ONCE - SpEffect, SWITCH_WEAPON - slot, HOLD_STYLE - style, GUARD_J - judge, KNOCK_PCT - %")
 ROOT = Struct("RootSample", [("x", FLOAT), ("z", FLOAT), ("yaw", FLOAT)], "30 fps; forward is -z")
 GRAD = Struct("Grad", [("type", S16), ("start", FLOAT), ("end", FLOAT), ("v0", FLOAT), ("v1", FLOAT)],
               "value ramp from v0 at start to v1 at end: type 27 gravity multiplier, 236 root-motion reduction")
