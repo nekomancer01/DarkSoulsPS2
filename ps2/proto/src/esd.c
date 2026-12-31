@@ -194,6 +194,7 @@ void esd_start(EsdCtx *c)
     if (!g)
         return;
     memset(c->reg, 0, sizeof c->reg);
+    c->held = 0;
     for (int k = 0; k < g->ngroups; k++) {
         c->group = k;
         c->cur[k] = g->groups[k].first;
@@ -211,6 +212,8 @@ void esd_update(EsdCtx *c)
     if (!g)
         return;
     for (int k = 0; k < g->ngroups; k++) {
+        if (c->held >> k & 1)
+            continue;
         c->group = k;
         const State *s = &g->states[c->cur[k]];
         int ci = check(c, s->conds, s->n_conds);
@@ -225,6 +228,23 @@ void esd_update(EsdCtx *c)
         s = &g->states[c->cur[k]];
         run_cmds(c, s->whl, s->n_while);
     }
+}
+
+void esd_hold(EsdCtx *c, int group, int on)
+{
+    const EsdProgram *g = c->prog;
+    if (!g || group < 0 || group >= g->ngroups)
+        return;
+    if (on && !(c->held >> group & 1)) {
+        const int from = c->group;
+        const State *s = &g->states[c->cur[group]], *s0 = &g->states[g->groups[group].first];
+        c->group = group;
+        run_cmds(c, s->exit, s->n_exit);
+        c->cur[group] = g->groups[group].first;
+        run_cmds(c, s0->entry, s0->n_entry);
+        c->group = from;
+    }
+    c->held = on ? c->held | 1u << group : c->held & ~(1u << group);
 }
 
 int esd_state(const EsdCtx *c, int group)

@@ -36,8 +36,10 @@ GRAPH_ROWS = (100, 150, 113, 102, 110, 111, 112)  # CalcCorrectGraph rows used b
 
 
 # KnockBackParam sizes by AtkParam dmgLevel 0..7 (ASSUMED order: none / small / medium / large / blow / push /
-# uppercut / strike; src/combat.c combat_knock)
-KNOCK_KINDS = ("Min", "S", "M", "L", "BlowS", "Push", "Uppercut", "Strike")
+# uppercut / strike; src/combat.c combat_apply), then a hit on a guard (its reaction small, large, very large) and one
+# that breaks it
+KNOCK_KINDS = ("damage_Min", "damage_S", "damage_M", "damage_L", "damage_BlowS", "damage_Push", "damage_Uppercut",
+               "damage_Strike", "guard_S", "guard_L", "guard_LL", "guardBrake")
 SK_BONES_MAX = 256  # world[] in combat.c is sized by this; the loader refuses a skeleton with more bones
 
 HIT = Struct("AtkHit", [("r", FLOAT), ("dp1", S16), ("dp2", S16), ("type", S8), ("pad", S8, 3)],
@@ -46,12 +48,15 @@ HIT = Struct("AtkHit", [("r", FLOAT), ("dp1", S16), ("dp2", S16), ("type", S8), 
 ATKROW = Struct("AtkRow", [("id", INT), ("phys_corr", INT), ("sa_corr", INT), ("dmg_level", INT), ("nhit", INT),
                            ("hit", HIT, 4), ("attr", INT), ("mag_corr", INT), ("fire_corr", INT), ("thun_corr", INT),
                            ("hit_stop", FLOAT), ("knock", FLOAT), ("src", INT), ("base", INT, 4),
-                           ("stam", INT), ("sp", S16, 5), ("arrow", S16)],
+                           ("stam", INT), ("sp", S16, 5), ("arrow", S16),
+                           ("stam_corr", S16), ("guard_atk", S16), ("guard_break", S16), ("guard_rate", S16)],
                 "AtkParam_Pc row, sorted by id: atkPhysCorrection, atkSuperArmorCorrection, dmgLevel, hit shapes, "
                 "atkAttribute (1 slash, 2 blow, 3 thrust, else untyped), atkMag / Fire / ThunCorrection, "
                 "hitStopTime, knockbackDist, hitSourceType (0 the weapon's dummy polys, 1 the body's); base: atkPhys / "
                 "Mag / Fire / Thun (a bullet's own attack: the Dragonslayer Spear's lightning), stam: atkStam, sp: "
-                "spEffectId0-4 (what a hit puts on), arrow: isArrowAtk (its hit takes the rate of the part it lands on)")
+                "spEffectId0-4 (what a hit puts on), arrow: isArrowAtk (its hit takes the rate of the part it lands on), "
+                "atkStamCorrection, guardAtkRateCorrection (what a guard pays, how hard it is to repel: % of the "
+                "weapon's); a guard's own row: guardBreakCorrection, guardRate (% of the weapon's repel, of its cut)")
 ATTACH = Struct("WeaponAttach", [("id", S16), ("bone", S16), ("f", FLOAT, 12)],
                 "a point a weapon is attached to: the dummy poly, its skeleton bone, and an exported weapon model's frame "
                 "in that bone's space (an M34: rotation rows, translation)")
@@ -64,7 +69,7 @@ RAG = Struct("PlayerRag", [("bone", S16), ("parent", S16), ("a", FLOAT, 3), ("b"
                            ("cone", FLOAT), ("twist_min", FLOAT), ("twist_max", FLOAT), ("part", S16), ("pad", S16)],
              "one of c0000.hkx's ragdoll bodies, laid out as src/ragdoll.h's RagBody (export_chr.py ragdoll_blob): the "
              "player's hit capsules, on its drawn pose (DSR casts an enemy's attack shapes against them)")
-KNOCK = Struct("KnockRow", [("cont", FLOAT, 8), ("dec", FLOAT, 8)],
+KNOCK = Struct("KnockRow", [("cont", FLOAT, len(KNOCK_KINDS)), ("dec", FLOAT, len(KNOCK_KINDS))],
                "KnockBackParam row: keep-speed and slow-down time (s) per reaction size, in the order of KNOCK_KINDS")
 THROW = Struct("ThrowRow", [("def_chr", INT), ("dist", FLOAT), ("ang_min", FLOAT), ("ang_max", FLOAT), ("type", INT),
                             ("atk_anim", INT), ("def_anim", INT)],
@@ -167,7 +172,8 @@ def atk_value(atk, rid):
         return {"id": -1, "phys_corr": 0, "sa_corr": 0, "dmg_level": 0, "nhit": 0,
                 "hit": [{"r": 0, "dp1": 0, "dp2": 0, "type": 0, "pad": [0, 0, 0]}] * 4,
                 "attr": 0, "mag_corr": 0, "fire_corr": 0, "thun_corr": 0, "hit_stop": 0, "knock": 0, "src": 0,
-                "base": [0, 0, 0, 0], "stam": 0, "sp": [0] * 5, "arrow": 0}
+                "base": [0, 0, 0, 0], "stam": 0, "sp": [0] * 5, "arrow": 0, "stam_corr": 0, "guard_atk": 0,
+                "guard_break": 0, "guard_rate": 0}
     a = atk[rid][1]
     hits = [(a[f"hit{h}_Radius"], a[f"hit{h}_DmyPoly1"], a[f"hit{h}_DmyPoly2"], a[f"hit{h}_hitType"]) for h in range(4)]
     hits = [(r, d1, d2 if d2 >= 0 else d1, t) for r, d1, d2, t in hits if r > 0 and d1 >= 0]
@@ -178,7 +184,9 @@ def atk_value(atk, rid):
             "attr": a["atkAttribute"], "mag_corr": a["atkMagCorrection"], "fire_corr": a["atkFireCorrection"],
             "thun_corr": a["atkThunCorrection"], "hit_stop": r3(a["hitStopTime"]), "knock": r3(a["knockbackDist"]),
             "src": a["hitSourceType"], "base": [a["atkPhys"], a["atkMag"], a["atkFire"], a["atkThun"]],
-            "stam": a["atkStam"], "sp": [a[f"spEffectId{n}"] for n in range(5)], "arrow": a["isArrowAtk"]}
+            "stam": a["atkStam"], "sp": [a[f"spEffectId{n}"] for n in range(5)], "arrow": a["isArrowAtk"],
+            "stam_corr": a["atkStamCorrection"], "guard_atk": a["guardAtkRateCorrection"],
+            "guard_break": a["guardBreakCorrection"], "guard_rate": a["guardRate"]}
 
 
 TAE_BLADE = 118  # SpawnFFX_Blade (DSAnimStudio TAE.Template.DS1.xml)
@@ -388,8 +396,8 @@ def main():
     value["nbehaviors"] = len(rows)
     # KnockBackParam rows 0 (generic: NPCs) and 1 (PC): per reaction size the time at full speed and the slow-down
     kb = P["KnockBackParam"]
-    value["knock_rows"] = [{"cont": [r3(kb[row][1][f"damage_{k}_ContTime"]) for k in KNOCK_KINDS],
-                       "dec": [r3(kb[row][1][f"damage_{k}_DecTime"]) for k in KNOCK_KINDS]} for row in (0, 1)]
+    value["knock_rows"] = [{"cont": [r3(kb[row][1][f"{k}_ContTime"]) for k in KNOCK_KINDS],
+                       "dec": [r3(kb[row][1][f"{k}_DecTime"]) for k in KNOCK_KINDS]} for row in (0, 1)]
     value["sk_spine"] = next((i for i, n in enumerate(names) if "spine" in n.lower()), -1)
     value["trail_time"], value["trail_rgba"] = trail_time, trail_rgba
     value["body_dummies"] = body_dummies(game, names)

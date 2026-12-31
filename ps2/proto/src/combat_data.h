@@ -2,7 +2,7 @@
  * game data: the values load at boot from c0000.pak (src/gamedata.c). */
 #ifndef COMBAT_DATA_H
 #define COMBAT_DATA_H
-#define COMBAT_LAYOUT 0xa5afe57eu
+#define COMBAT_LAYOUT 0x2de8a8e0u
 
 #include <stddef.h>
 
@@ -20,7 +20,7 @@ typedef struct {
 } AtkHit;
 _Static_assert(sizeof(AtkHit) == 12 && offsetof(AtkHit, r) == 0 && offsetof(AtkHit, dp1) == 4 && offsetof(AtkHit, dp2) == 6 && offsetof(AtkHit, type) == 8 && offsetof(AtkHit, pad) == 9, "AtkHit layout differs from tools/gamedata.py");
 
-/* AtkParam_Pc row, sorted by id: atkPhysCorrection, atkSuperArmorCorrection, dmgLevel, hit shapes, atkAttribute (1 slash, 2 blow, 3 thrust, else untyped), atkMag / Fire / ThunCorrection, hitStopTime, knockbackDist, hitSourceType (0 the weapon's dummy polys, 1 the body's); base: atkPhys / Mag / Fire / Thun (a bullet's own attack: the Dragonslayer Spear's lightning), stam: atkStam, sp: spEffectId0-4 (what a hit puts on), arrow: isArrowAtk (its hit takes the rate of the part it lands on) */
+/* AtkParam_Pc row, sorted by id: atkPhysCorrection, atkSuperArmorCorrection, dmgLevel, hit shapes, atkAttribute (1 slash, 2 blow, 3 thrust, else untyped), atkMag / Fire / ThunCorrection, hitStopTime, knockbackDist, hitSourceType (0 the weapon's dummy polys, 1 the body's); base: atkPhys / Mag / Fire / Thun (a bullet's own attack: the Dragonslayer Spear's lightning), stam: atkStam, sp: spEffectId0-4 (what a hit puts on), arrow: isArrowAtk (its hit takes the rate of the part it lands on), atkStamCorrection, guardAtkRateCorrection (what a guard pays, how hard it is to repel: % of the weapon's); a guard's own row: guardBreakCorrection, guardRate (% of the weapon's repel, of its cut) */
 typedef struct {
     int id;
     int phys_corr;
@@ -39,8 +39,12 @@ typedef struct {
     int stam;
     short sp[5];
     short arrow;
+    short stam_corr;
+    short guard_atk;
+    short guard_break;
+    short guard_rate;
 } AtkRow;
-_Static_assert(sizeof(AtkRow) == 128 && offsetof(AtkRow, id) == 0 && offsetof(AtkRow, phys_corr) == 4 && offsetof(AtkRow, sa_corr) == 8 && offsetof(AtkRow, dmg_level) == 12 && offsetof(AtkRow, nhit) == 16 && offsetof(AtkRow, hit) == 20 && offsetof(AtkRow, attr) == 68 && offsetof(AtkRow, mag_corr) == 72 && offsetof(AtkRow, fire_corr) == 76 && offsetof(AtkRow, thun_corr) == 80 && offsetof(AtkRow, hit_stop) == 84 && offsetof(AtkRow, knock) == 88 && offsetof(AtkRow, src) == 92 && offsetof(AtkRow, base) == 96 && offsetof(AtkRow, stam) == 112 && offsetof(AtkRow, sp) == 116 && offsetof(AtkRow, arrow) == 126, "AtkRow layout differs from tools/gamedata.py");
+_Static_assert(sizeof(AtkRow) == 136 && offsetof(AtkRow, id) == 0 && offsetof(AtkRow, phys_corr) == 4 && offsetof(AtkRow, sa_corr) == 8 && offsetof(AtkRow, dmg_level) == 12 && offsetof(AtkRow, nhit) == 16 && offsetof(AtkRow, hit) == 20 && offsetof(AtkRow, attr) == 68 && offsetof(AtkRow, mag_corr) == 72 && offsetof(AtkRow, fire_corr) == 76 && offsetof(AtkRow, thun_corr) == 80 && offsetof(AtkRow, hit_stop) == 84 && offsetof(AtkRow, knock) == 88 && offsetof(AtkRow, src) == 92 && offsetof(AtkRow, base) == 96 && offsetof(AtkRow, stam) == 112 && offsetof(AtkRow, sp) == 116 && offsetof(AtkRow, arrow) == 126 && offsetof(AtkRow, stam_corr) == 128 && offsetof(AtkRow, guard_atk) == 130 && offsetof(AtkRow, guard_break) == 132 && offsetof(AtkRow, guard_rate) == 134, "AtkRow layout differs from tools/gamedata.py");
 
 /* a point a weapon is attached to: the dummy poly, its skeleton bone, and an exported weapon model's frame in that bone's space (an M34: rotation rows, translation) */
 typedef struct {
@@ -103,10 +107,10 @@ _Static_assert(sizeof(ThrowRow) == 28 && offsetof(ThrowRow, def_chr) == 0 && off
 
 /* KnockBackParam row: keep-speed and slow-down time (s) per reaction size, in the order of KNOCK_KINDS */
 typedef struct {
-    float cont[8];
-    float dec[8];
+    float cont[12];
+    float dec[12];
 } KnockRow;
-_Static_assert(sizeof(KnockRow) == 64 && offsetof(KnockRow, cont) == 0 && offsetof(KnockRow, dec) == 32, "KnockRow layout differs from tools/gamedata.py");
+_Static_assert(sizeof(KnockRow) == 96 && offsetof(KnockRow, cont) == 0 && offsetof(KnockRow, dec) == 48, "KnockRow layout differs from tools/gamedata.py");
 
 /* BehaviorParam_PC row, sorted by id: 100000000 + behaviorVariationId x 1000 + BehaviorJudgeID (a common row: the judge alone); refId (AtkParam_Pc row, or Bullet row for refType 1), stamina, refType, mp (a weapon special's durability cost: live DSR, the Drake Sword's 30 per shockwave), category (which of the attacker's effects count: speffect.h SPC_*) */
 typedef struct {
@@ -222,7 +226,7 @@ typedef struct {
     unsigned char attach_row[180];
     int attach_quiver;
 } CombatData;
-_Static_assert(sizeof(CombatData) == 936 && offsetof(CombatData, pl_vit) == 0 && offsetof(CombatData, pl_str) == 4 && offsetof(CombatData, pl_dex) == 8 && offsetof(CombatData, pl_end) == 12 && offsetof(CombatData, pl_equip_weight) == 16 && offsetof(CombatData, wep_atk_phys) == 20 && offsetof(CombatData, wep_correct_str) == 24 && offsetof(CombatData, wep_correct_dex) == 28 && offsetof(CombatData, wep_req_str) == 32 && offsetof(CombatData, wep_req_dex) == 36 && offsetof(CombatData, wep_poise_dmg) == 40 && offsetof(CombatData, graph_weapon) == 44 && offsetof(CombatData, graph_100) == 104 && offsetof(CombatData, graph_150) == 164 && offsetof(CombatData, graph_113) == 224 && offsetof(CombatData, graph_102) == 284 && offsetof(CombatData, graph_110) == 344 && offsetof(CombatData, graph_111) == 404 && offsetof(CombatData, graph_112) == 464 && offsetof(CombatData, sk_bones) == 524 && offsetof(CombatData, sk_parent) == 528 && offsetof(CombatData, dummy_hp) == 532 && offsetof(CombatData, dummy_def_phys) == 536 && offsetof(CombatData, dummy_radius) == 540 && offsetof(CombatData, dummy_height) == 544 && offsetof(CombatData, dummy_poise) == 548 && offsetof(CombatData, graphs) == 552 && offsetof(CombatData, ngraphs) == 556 && offsetof(CombatData, sk_spine) == 560 && offsetof(CombatData, throws) == 564 && offsetof(CombatData, nthrows) == 568 && offsetof(CombatData, knock_rows) == 572 && offsetof(CombatData, trail_time) == 700 && offsetof(CombatData, trail_rgba) == 704 && offsetof(CombatData, behaviors) == 720 && offsetof(CombatData, nbehaviors) == 724 && offsetof(CombatData, body_dummies) == 728 && offsetof(CombatData, nbody_dummies) == 732 && offsetof(CombatData, rag) == 736 && offsetof(CombatData, nrag) == 740 && offsetof(CombatData, attach) == 744 && offsetof(CombatData, nattach) == 748 && offsetof(CombatData, attach_row) == 752 && offsetof(CombatData, attach_quiver) == 932, "CombatData layout differs from tools/gamedata.py");
+_Static_assert(sizeof(CombatData) == 1000 && offsetof(CombatData, pl_vit) == 0 && offsetof(CombatData, pl_str) == 4 && offsetof(CombatData, pl_dex) == 8 && offsetof(CombatData, pl_end) == 12 && offsetof(CombatData, pl_equip_weight) == 16 && offsetof(CombatData, wep_atk_phys) == 20 && offsetof(CombatData, wep_correct_str) == 24 && offsetof(CombatData, wep_correct_dex) == 28 && offsetof(CombatData, wep_req_str) == 32 && offsetof(CombatData, wep_req_dex) == 36 && offsetof(CombatData, wep_poise_dmg) == 40 && offsetof(CombatData, graph_weapon) == 44 && offsetof(CombatData, graph_100) == 104 && offsetof(CombatData, graph_150) == 164 && offsetof(CombatData, graph_113) == 224 && offsetof(CombatData, graph_102) == 284 && offsetof(CombatData, graph_110) == 344 && offsetof(CombatData, graph_111) == 404 && offsetof(CombatData, graph_112) == 464 && offsetof(CombatData, sk_bones) == 524 && offsetof(CombatData, sk_parent) == 528 && offsetof(CombatData, dummy_hp) == 532 && offsetof(CombatData, dummy_def_phys) == 536 && offsetof(CombatData, dummy_radius) == 540 && offsetof(CombatData, dummy_height) == 544 && offsetof(CombatData, dummy_poise) == 548 && offsetof(CombatData, graphs) == 552 && offsetof(CombatData, ngraphs) == 556 && offsetof(CombatData, sk_spine) == 560 && offsetof(CombatData, throws) == 564 && offsetof(CombatData, nthrows) == 568 && offsetof(CombatData, knock_rows) == 572 && offsetof(CombatData, trail_time) == 764 && offsetof(CombatData, trail_rgba) == 768 && offsetof(CombatData, behaviors) == 784 && offsetof(CombatData, nbehaviors) == 788 && offsetof(CombatData, body_dummies) == 792 && offsetof(CombatData, nbody_dummies) == 796 && offsetof(CombatData, rag) == 800 && offsetof(CombatData, nrag) == 804 && offsetof(CombatData, attach) == 808 && offsetof(CombatData, nattach) == 812 && offsetof(CombatData, attach_row) == 816 && offsetof(CombatData, attach_quiver) == 996, "CombatData layout differs from tools/gamedata.py");
 
 extern const CombatData *combat_data;  /* NULL until gamedata_init() */
 #define PL_VIT (combat_data->pl_vit)

@@ -292,6 +292,9 @@ int player_weapon_model(int h)
  * rows (500 / 510) and DSR does not throw with them (the exe's check, ThrowParam isSkipWepCate perhaps, was not read) */
 int throw_able(const Player *p)
 {
+    const ItemWeapon *w = hand_weapon(HAND_R);
+    if (w && (w->category == WC_BOW || w->category == WC_CROSSBOW))
+        return 0;  /* (live DSR, though they have the backstab's row) */
     const int a = anim_for(p, 1, 3400);
     for (int i = 0; a >= 0 && i < anims[a].nwin; i++) {
         const int t = anims[a].win[i].type;

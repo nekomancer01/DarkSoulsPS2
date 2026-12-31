@@ -10,7 +10,8 @@ enum { EL_PHYS, EL_MAG, EL_FIRE, EL_THUN, EL_COUNT };    /* damage elements, Atk
 enum { ATK_NONE = 0, ATK_SLASH = 1, ATK_BLOW = 2, ATK_THRUST = 3, ATK_STANDARD = 4 };  /* AtkParam.atkAttribute */
 enum { HAND_R, HAND_L };
 
-typedef struct { unsigned id; float ar[EL_COUNT], ar2h[EL_COUNT], poise_dmg, guard_cut[EL_COUNT]; int types, guard_stab, guard_level, str_req, luck, shown; }
+typedef struct { unsigned id; float ar[EL_COUNT], ar2h[EL_COUNT], poise_dmg, guard_cut[EL_COUNT]; int types, guard_stab, guard_level, str_req, luck, shown;
+    char unfit[2]; }  /* its requirements are not met: in one hand, in both (STR x1.5) */
     ChrWep;
 typedef struct { unsigned id; int anim, consume; short fx[5]; } ChrQuick;  /* fx: ITEM_FX_N */
 

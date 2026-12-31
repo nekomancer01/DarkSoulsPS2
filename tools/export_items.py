@@ -32,12 +32,13 @@ into menu.pak:
               a blacksmith's ascension); u8 how many of it x 16}: notes/MENUS.md section 8
       FKND v1 u8 per IDX row: 0 cannot be reinforced, else the number of its FORG entry + 1; + 128 disableRepair (the
               crystal weapons)
-      WEPN v4 {u32 base weapon row; u8 wepmotionCategory, OneHandId, BothHandId, spAtkcategory; u16
+      WEPN v5 {u32 base weapon row; u8 wepmotionCategory, OneHandId, BothHandId, spAtkcategory; u16
               behaviorVariationId; u8 weaponCategory, flags (1 isDragonSlayer, 2 arrowSlotEquipable, 4
               boltSlotEquipable, 8 enableGuard, 16 enableParry, 32 any of enableMagic / Sorcery / Miracle /
               VowMagic); s8 bowDistRate; u8 guardmotionCategory; u16 equipModelId; u16 durabilityMax; u8
               isDurabilityDivergence (the hands whose special spends durability: ESD f312); u8 weaponWeightRate x 100;
-              u8 throwAtkRate; u8 poison / disease / blood / curseGuardResist %; pad; s16 residentSpEffectId,
+              u8 throwAtkRate; u8 poison / disease / blood / curseGuardResist %; u8 attackBaseRepel, guardBaseRepel,
+              attackBaseStamina; 2 pad; s16 residentSpEffectId,
               spEffectBehaviorId0, 1} sorted by row,
               base rows only (items.h ItemWeapon)
   cards.bin   'CARD', stored raw: everything a menu row shows of an item in one read (src/items.c keeps a few dozen)
@@ -301,7 +302,7 @@ def build(game):
         flags = (1 if f["isDragonSlayer"] else 0) | (2 if f["arrowSlotEquipable"] else 0) | \
             (4 if f["boltSlotEquipable"] else 0) | (8 if f["enableGuard"] else 0) | \
             (16 if f["enableParry"] else 0) | (32 if cast else 0)
-        wepn.append(struct.pack("<I4BHBBbBHHBBB4Bx3h", i, f["wepmotionCategory"] & 0xFF, f["wepmotionOneHandId"] & 0xFF,
+        wepn.append(struct.pack("<I4BHBBbBHHBBB4B3B2x3h", i, f["wepmotionCategory"] & 0xFF, f["wepmotionOneHandId"] & 0xFF,
                                 f["wepmotionBothHandId"] & 0xFF, f["spAtkcategory"] & 0xFF,
                                 f["behaviorVariationId"] & 0xFFFF, f["weaponCategory"] & 0xFF, flags,
                                 max(-128, min(127, f["bowDistRate"])), f["guardmotionCategory"] & 0xFF,
@@ -310,6 +311,7 @@ def build(game):
                                 max(0, min(255, round(f["weaponWeightRate"] * 100))),
                                 f["throwAtkRate"],
                                 *[max(0, min(100, f[f"{k}GuardResist"])) for k in ("poison", "disease", "blood", "curse")],
+                                f["attackBaseRepel"], f["guardBaseRepel"], f["attackBaseStamina"],
                                 f["residentSpEffectId"], f["spEffectBehaviorId0"], f["spEffectBehaviorId1"]))
     rein = []
     for i, (_, f) in sorted(P["ReinforceParamWeapon"].items()):
@@ -345,7 +347,7 @@ def build(game):
         (b"REIP", 1, b"".join(armour)),
         (b"FORG", 1, b"".join(struct.pack("<16H16B", *[g for g, _ in w], *[n for _, n in w]) for w in forge)),
         (b"FKND", 1, bytes(forge_of.get(r[0], 0) | (128 if r[0] in no_repair else 0) for r in rows)),
-        (b"WEPN", 4, b"".join(wepn))])
+        (b"WEPN", 5, b"".join(wepn))])
 
     # cards.bin + desc.bin
     desc, cards, icon_of = bytearray(), bytearray(), {}

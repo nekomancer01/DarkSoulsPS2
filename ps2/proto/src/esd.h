@@ -51,6 +51,7 @@ typedef struct EsdCtx {
     float reg[8];              /* REG0..REG7 (shared by the machine's groups) */
     int cur[ESD_MAX_GROUPS];   /* current state index per group */
     int group;                 /* group whose commands / conditions run now (for the hooks) */
+    unsigned held;             /* groups that do not step (esd_hold), one bit each */
 } EsdCtx;
 
 /* Load a packed .esd; returns 0 on a bad blob (the blob must stay allocated while contexts use it) */
@@ -61,6 +62,9 @@ void esd_ctx_init(EsdCtx *c, const EsdProgram *prog, int kind, void *chr, EsdEnv
 void esd_start(EsdCtx *c);
 /* One frame: evaluate every group (set c->dt / c->in first) */
 void esd_update(EsdCtx *c);
+/* c1_100: 0 puts a group back in its first state (exit and entry commands run) and keeps it there, 1 lets it go on
+ * (on: hold it) */
+void esd_hold(EsdCtx *c, int group, int on);
 /* Current state id of a group (HUD / debugging), -1 if there is no such group */
 int esd_state(const EsdCtx *c, int group);
 

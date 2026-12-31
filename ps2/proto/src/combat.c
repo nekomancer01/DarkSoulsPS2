@@ -248,6 +248,9 @@ void combat_attack_fx(const CombatChr *c, int category, CombatAttack *atk)
         }
 }
 
+#define STAGGER_RATE 1.4f  /* FUN_1402d9660's p9: on a target whose ChrActionFlag 41 is open (live DSR: the hollow's 9930 and
+                            * 3500, 95 -> 133 inside the window, 95 after it) */
+
 /* FUN_1402d9660: per element the defence curve FUN_1402d9890 of (attack, defence) times the element's rates, floored
  * at 0, summed. Physical defence is the typed one for a slash / blow / thrust attack (FUN_1402dbda0 param 1-3). The
  * function's extra factors (x1.4 by a flag, x1.125 / x0.8 by a sign test at 0x141A2B5B4..BC) come from callers in
@@ -276,18 +279,23 @@ static float damage_rate(const CombatChr *t, const CombatAttack *atk, int e)
     return counter != 1 && atk->counter_rate != 0 ? k * atk->counter_rate : k;
 }
 
-float combat_damage_on(const CombatChr *t, const CombatAttack *atk)
+/* (keep: what a guard lets through of each element's damage) */
+static float damage_sum(const CombatChr *t, const CombatAttack *atk, const float keep[4])
 {
     float a[4], d[4];
     damage_inputs(t, atk, a, d);
-    float sum = combat_damage_f(a[0], d[0]) * (1 - t->absorb_phys) * damage_rate(t, atk, 0);
+    float sum = combat_damage_f(a[0], d[0]) * (1 - t->absorb_phys) * damage_rate(t, atk, 0) * keep[0];
     for (int e = 1; e < 4; e++)
         if (a[e] > 0)
-            sum += combat_damage_f(a[e], d[e]) * damage_rate(t, atk, e);
+            sum += combat_damage_f(a[e], d[e]) * damage_rate(t, atk, e) * keep[e];
     if (atk->core)  /* a hit in the attack's core (combat_cast): x1.125 or the part's rate */
         sum *= atk->core_rate;
+    if (t->staggered)
+        sum *= STAGGER_RATE;
     return sum > 0 ? sum : 0;
 }
+
+float combat_damage_on(const CombatChr *t, const CombatAttack *atk) { return damage_sum(t, atk, (const float[]){1, 1, 1, 1}); }
 
 /* Lock-on: DSR's lock target manager LockTgtManImp ([0x141C7A138]; FUN_14040B0F0 once a frame, the score
  * FUN_14040BE00, the stick's switch FUN_14040C150 / FUN_14040C2C0; the constants from its constructor FUN_14040AD70,
@@ -493,17 +501,16 @@ int combat_lockable(const CombatChr *c)
  * move 8.6 cm the third; hollow A hit by the player's R1 the same, 14.1 cm on the third): the profile from 2/60 s on */
 #define KNOCK_DELAY (2 / 60.0f)
 
-/* distance covered t s into a knockback: v0 for cont s, then slowing linearly to 0 over dec s */
+/* distance covered t s into a knockback: v0 for cont s, then slowing linearly to 0 over dec s, in 60 Hz frames that each
+ * go at the speed of their start (live DSR, to 0.2 % a frame) */
 static float knock_dist(const CombatChr *c, float t)
 {
-    if (t <= 0)
-        return 0;  /* (the delay after the hit: KNOCK_DELAY) */
-    float s = c->knock_v * (t < c->knock_cont ? t : c->knock_cont), u = t - c->knock_cont;
-    if (u > 0) {
-        u = u < c->knock_dec0 ? u : c->knock_dec0;
-        s += c->knock_v * (u - (c->knock_dec0 > 0 ? u * u / (2 * c->knock_dec0) : 0));
+    float d = 0;
+    for (float s = 0; s < t - 1e-4f && s < c->knock_cont + c->knock_dec0; s += TAE_DT) {  /* (t < 0: the delay, KNOCK_DELAY) */
+        const float u = s - c->knock_cont, left = t - s;
+        d += c->knock_v * (u > 1e-4f ? 1 - u / c->knock_dec0 : 1) * (left < TAE_DT ? left : TAE_DT);
     }
-    return s;
+    return d;
 }
 
 /* Live DSR (shelf enematk replay.py hits; the player turned by enemyrec.py --pyaw so hollow A's attacks came from every
@@ -526,50 +533,74 @@ void combat_knock_step(CombatChr *c, float dt, float out[2])
 
 int (*combat_throw_hook)(const float pos[3], float yaw, ThrowStart *out);
 
+int combat_guard_class(int guard, int level)
+{
+    static const unsigned char cls[5][12] = {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},  /* (0x141A2B780) */
+                                             {0, 1, 3, 3, 4, 1, 3, 3, 1, 3, 4, 3},
+                                             {0, 1, 1, 3, 3, 1, 3, 3, 1, 3, 4, 3},
+                                             {0, 1, 1, 3, 3, 1, 3, 3, 1, 3, 4, 3},
+                                             {0, 1, 1, 1, 3, 1, 3, 3, 1, 3, 4, 3}};
+    return guard >= 0 && guard < 5 && level >= 0 && level < 12 ? cls[guard][level] : 0;
+}
+
+/* KnockRow columns (export_combat.py KNOCK_KINDS): a guard's from KNOCK_GUARD_S on, and the hits' by dmgLevel, as the SpEffectParam's dmgLv_ fields name them (S, M, L, BlowM, Push, Strike, BlowS, Min,
+ * Uppercut, BlowLL, Breath). ASSUMED for the ones without a column of their own; an arrow's 8 measured (TECH_DEBT combat-12) */
+static const signed char knock_col[12] = {-1, 1, 2, 3, 4, 5, 7, 4, 0, 6, 4, -1};
+enum { KNOCK_GUARD_S = 8, KNOCK_GUARD_L, KNOCK_GUARD_LL, KNOCK_BREAK };
+#define REPELLED_RATE 0.25f  /* what a repelled blow, or one that breaks the guard, still deals of its damage (live) */
+/* what an NPC and the player take of a knockbackDist, in the open and guarding (live DSR, the first frame's speed over
+ * knockbackDist / (cont + dec / 2): the same for 0.45 to 1.8 m, any stability, shield, armour and distance; why the player's
+ * differ is not found, TECH_DEBT combat-12) */
+static const float knock_rate[2][2] = {{0.988f, 0.396f}, {0.962f, 0.289f}};
+
+/* A guard meets the attack: what it costs, whether that breaks it or repels the attacker. Every rule measured in live DSR
+ * (2026-12-31: a hollow's guard against the player's sword and the reverse, 14 stamina costs and 9 damages to the point):
+ * - it holds for an attacker within guardAngle of the facing, 90 deg when that is 0
+ * - it pays trunc(the attack's stamina x (99 - staminaGuardDef) / 100), and breaks when nothing is left
+ * - the attacker is repelled when its attack is no harder than the guard (attackBaseRepel, guardAtkRate against
+ *   guardBaseRepel, guardBreakRate), but not by a guard it breaks */
+static void guard_meets(CombatChr *t, const CombatAttack *atk, float a)
+{
+    t->guard_hit = t->guard_broken = 0;
+    const float lim = (t->guard_angle > 0 ? t->guard_angle : 90) * 0.01745329f;
+    if (atk->is_throw || !t->guarding || atk->unblockable || a <= -lim || a >= lim)
+        return;
+    t->guard_hit = 1;
+    const float st = atk->stam_dmg * (99 - t->guard_stab) / 100;
+    t->guard_stamina_dmg = st > 0 ? (int)(st + 1e-3f) : 0;
+    if (t->stamina) {
+        *t->stamina -= t->guard_stamina_dmg;
+        t->guard_broken = *t->stamina <= 0;
+        if (*t->stamina < -50)  /* (FUN_140322cf0) */
+            *t->stamina = -50;
+    }
+}
+
 int combat_apply(CombatChr *t, const CombatAttack *atk)
 {
+    if (atk->parry) {  /* (live DSR: whichever way its target faces; no damage) */
+        t->parried = 1;
+        printf("combat: %s parried\n", t->team == TEAM_PLAYER ? "player" : "enemy");
+        return 0;
+    }
     if (t->invincible && !atk->is_throw)
         return 0;
     float dx = atk->src_pos[0] - t->pos[0], dz = atk->src_pos[2] - t->pos[2], a = atan2f(dx, dz) - t->yaw;
     while (a > 3.14159265f) a -= 6.2831853f;
     while (a < -3.14159265f) a += 6.2831853f;
-    /* Guarding (player.c guard states; enemies' guard layer): a hit from the front half (ASSUMED: EquipParamWeapon
-     * guardAngle is 0 on the starting shields, the exe's angle test was not found) is cut per element by the
-     * shield's phys / mag / fire / thunGuardCutRate and costs stamina: AtkParam atkStam x (100 - staminaGuardDef)
-     * / 100 (ASSUMED, the community's DS1 rule; the exe's guard code is in the obfuscated .text, TECH_DEBT combat-9).
-     * Stamina below 0 breaks the guard. */
-    /* Parry: DS1's parry is an AttackBehavior of AttackType 64 that meets an attack whose anim is in a "Parry
-     * Possible" window (TAE flag 5). ASSUMED geometry (TECH_DEBT combat-10): an attack that reaches the parrying
-     * character from its front half while the window is open counts as met by the shield */
-    if (!atk->is_throw && t->parrying && atk->parryable && a > -1.5707963f && a < 1.5707963f) {
-        if (atk->src)
-            atk->src->parried = 1;
-        t->new_parry = 1;
-        printf("combat: %s parried a hit (atk %.0f)\n", t->team == TEAM_PLAYER ? "player" : "enemy",
-               atk->phys * atk->atk_phys_rate);
-        return 0;
-    }
-    t->guard_hit = t->guard_broken = 0;
-    float cut[4] = {1, 1, 1, 1};
-    if (!atk->is_throw && t->guarding && a > -1.5707963f && a < 1.5707963f && !atk->unblockable) {
-        for (int e = 0; e < 4; e++)
-            cut[e] = 1 - t->guard_cut[e] / 100;
-        float st = atk->stam_dmg * (100 - t->guard_stab) / 100;
-        t->guard_stamina_dmg = st > 0 ? st : 0;
-        t->guard_hit = 1;
-        if (t->stamina) {  /* below 0 breaks the guard (ASSUMED, TECH_DEBT combat-9); floor -50 as FUN_140322cf0 */
-            *t->stamina -= (int)(t->guard_stamina_dmg + 0.5f);
-            t->guard_broken = *t->stamina < 0;
-            if (*t->stamina < -50)
-                *t->stamina = -50;
-        }
-    }
+    guard_meets(t, atk, a);
+    /* repelled by the guard, or by a body as hard (NpcParam defFlickPower, 0 for most: an attack without force bounces off
+     * any body; its flickDamageCutRate comes off the damage) */
+    const int flick = !t->guard_hit && !atk->is_throw && atk->repel <= t->flick_power;
+    const int repelled = flick || (t->guard_hit && !t->guard_broken && atk->repel <= t->guard_repel);
+    if (repelled && atk->src && !atk->ranged)
+        atk->src->bounced = 1;
+    float keep[4];
+    for (int e = 0; e < 4; e++)
+        keep[e] = flick ? 1 - t->flick_cut / 100 : !t->guard_hit ? 1 :
+                  (1 - t->guard_cut[e] / 100) * (repelled || t->guard_broken ? REPELLED_RATE : 1);
     *(t->guard_hit ? &t->guarded : &t->blows) += 1;
-    CombatAttack ga = *atk;
-    ga.atk_phys_rate *= cut[0];
-    for (int e = 0; e < 3; e++)
-        ga.el_rate[e] *= cut[1 + e];
-    int dmg = (int)combat_damage_on(t, &ga);
+    int dmg = (int)damage_sum(t, atk, keep);
     t->hp -= dmg;
     t->hit_count++;
     t->new_hit = 1;
@@ -592,14 +623,16 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
     const int level = sp_dmg_level(t, atk->damage_level, held);
     t->damage_level = level;
     t->hit_dir = a;
-    /* knockback: AtkParam knockbackDist along the hit (attacker -> target), covered at constant speed for the
-     * reaction size's KnockBackParam ContTime then slowing to 0 over DecTime: v0 = d / (cont + dec / 2) (ASSUMED
-     * profile and dmgLevel -> size order, TECH_DEBT combat-12); none while guarding, super armour or i-frames */
+    /* knockback: AtkParam knockbackDist along the hit (attacker -> target), at constant speed for the reaction's
+     * KnockBackParam ContTime then slowing to 0 over DecTime: v0 = d / (cont + dec / 2); none with super armour or i-frames.
+     * A guard's has columns of its own, by the guard's reaction */
     if (atk->knock > 0 && !atk->is_throw && !t->super_armor) {
         const KnockRow *kr = &knock_rows[t->knock_row == 1];
-        const int dl = sp_dmg_level(t, atk->damage_level, 0);
-        int k = dl >= 0 && dl < 8 ? dl : 2;
-        float cont = kr->cont[k], dec = kr->dec[k], d = atk->knock * (t->guard_hit ? 0.5f : 1);
+        const int dl = sp_dmg_level(t, atk->damage_level, 0), gc = t->guard_hit ? combat_guard_class(t->guard_level, dl) : 0;
+        const int k = t->guard_broken ? KNOCK_BREAK : gc == 1 ? KNOCK_GUARD_S : gc == 3 ? KNOCK_GUARD_L : gc ? KNOCK_GUARD_LL :
+                      dl > 0 && dl < 12 ? knock_col[dl] : -1;
+        const float cont = k < 0 ? 0 : kr->cont[k], dec = k < 0 ? 0 : kr->dec[k];
+        const float d = atk->knock * (1 - t->knock_resist) * knock_rate[t->knock_row == 1][k >= KNOCK_GUARD_S];
         float len = sqrtf(dx * dx + dz * dz);
         if (cont + dec * 0.5f > 0 && len > 1e-3f) {
             t->knock_dir[0] = -dx / len, t->knock_dir[1] = -dz / len;
@@ -620,14 +653,16 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
         if (chrs[i] == t)
             since_hit[i] = 0;
     float ea[4], ed[4];
-    damage_inputs(t, &ga, ea, ed);
+    damage_inputs(t, atk, ea, ed);
     printf("combat: %s hit by %s, atk %.3f %.3f %.3f %.3f def %.1f %.1f %.1f %.1f dmg %d hp %d level %d dir %.0f ap %d parts %x first %d ht %d pf %.3f wk %d cast %d%s%s\n",
            t->team == TEAM_PLAYER ? "player" : t->team == TEAM_ENEMY ? "enemy" : "dummy",
            atk->team == TEAM_PLAYER ? "player" : "enemy", ea[0], ea[1], ea[2], ea[3], ed[0], ed[1], ed[2], ed[3], dmg,
            t->hp, level, a * 57.29578f, atk->atk_param, t->hit_parts, t->hit_first, atk->hit_type, t->part_factor, atk->wframe, atk->cast,
            t->guarding && !t->guard_hit ? " guard up" : "", t->guard_hit ? (t->guard_broken ? " guarded BROKEN" : " guarded") : "");
-    if (t->guard_hit)
-        printf("combat: guard stamina %.3f (atkStam x (100 - staminaGuardDef) / 100)\n", t->guard_stamina_dmg);
+    if (t->guard_hit || repelled)
+        printf("combat: guard stamina %d left %d repel %.0f / %.0f%s\n", t->guard_hit ? t->guard_stamina_dmg : 0,
+               t->stamina ? *t->stamina : 0, atk->repel, t->guard_hit ? t->guard_repel : t->flick_power,
+               repelled ? " REPELLED" : "");
     combat_last = (CombatLast){dmg, atk->atk_param, atk->phys * atk->atk_phys_rate, t->def_phys, t->hp, level};
     return dmg;
 }
@@ -734,6 +769,8 @@ int combat_cast(const float pa[3], const float pb[3], int has_prev, const float 
             if (body < 0)
                 continue;
         }
+        if (atk->parry && !c->parry_open)
+            continue;  /* (it may open while the parry is still out) */
         hit_mark(i, atk->window);
         CombatAttack ca = *atk;
         on_part(c, body, &ca);
@@ -1098,6 +1135,18 @@ static void player_effects(Player *p)
     tae_seen(&p->ev), tae_seen(&p->ovl_ev);
 }
 
+/* the guard an animation of the player holds now: its ChrActionFlag 3's BehaviorJudgeID (430 a raised shield, 600 a
+ * parry's), -1 none */
+static int guard_judge(const Player *p)
+{
+    const TaeTrack *k[2] = {playing_anim(p) ? &p->ev : 0, p->ovl_anim >= 0 ? &p->ovl_ev : 0};
+    for (int i = 0; i < 2; i++)
+        for (int n = 0; k[i] && n < k[i]->n; n++)
+            if (k[i]->live[n].on && k[i]->live[n].type <= GUARD_J && k[i]->live[n].type > GUARD_J - 1000)
+                return GUARD_J - k[i]->live[n].type;
+    return -1;
+}
+
 int combat_player_frame(Player *p, int anim, float t, float dt)
 {
     static int play = 0, last_anim = -1;
@@ -1128,6 +1177,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     else if (hp < 0)
         player_chr.dead = 1;  /* (by a fall or an event too: no effect gives a dead one HP) */
     player_chr.invincible = p->invincible;
+    const int judge = guard_judge(p);
     if (chr_stats.valid) {  /* armour + stats (chrstat.c); no absorption in DS1's armour */
         const ChrOwn *own = &chr_stats.own;
         player_chr.def_phys = own->def[EL_PHYS];
@@ -1137,17 +1187,23 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         player_chr.poise_max = own->poise;
         for (int g = 0; g < SPG_COUNT; g++)
             player_chr.fx.resist[g] = (int)chr_stats.resist[g];
-        const ItemWeapon *shield = hand_weapon(chr_two_hand ? HAND_R : HAND_L);
+        const int gh = chr_two_hand ? HAND_R : HAND_L;
+        const ItemWeapon *shield = hand_weapon(gh);
         for (int g = 0; g < SPG_COUNT; g++)
             player_chr.guard_res[g] = shield ? shield->guard_res[g] : 0;
+        /* how good a guard the animation's is: its judge's row for that weapon (a parry's: half the cut, no repelling) */
+        const AtkRow *gr = judge >= 0 ? variation_atk(player_weapon_variation(gh), judge) : 0;
+        player_chr.guard_repel = shield && gr ? shield->guard_repel * gr->guard_break / 100.0f : 0;
         /* guard with the left-hand weapon (the guard states play the left hand's guardmotionCategory, f278(0)) */
         for (int e = 0; e < 4; e++)
-            player_chr.guard_cut[e] = chr_stats.guard_cut[HAND_L][e];
+            player_chr.guard_cut[e] = chr_stats.guard_cut[HAND_L][e] * (gr ? 1 + gr->guard_rate / 100.0f : 1);
         player_chr.guard_stab = chr_stats.guard_stab[HAND_L];
         player_chr.guard_level = chr_stats.guard_level[HAND_L];
     }
-    player_chr.guarding = p->guarding;
-    player_chr.parrying = p->parrying;
+    player_chr.guarding = judge >= 0;
+    player_chr.staggered = (playing_anim(p) && tae_on(&p->ev, FLAG_STAGGERED)) ||
+                           (p->ovl_anim >= 0 && tae_on(&p->ovl_ev, FLAG_STAGGERED));
+    player_chr.bounced = player_chr.parried = 0;  /* (seen by the same ESD step) */
     player_chr.knock_row = 1;
     player_chr.stamina = &p->stamina;  /* a guarded hit takes its stamina cost at once (combat_apply) */
     player_chr.new_hit = 0;  /* the ESD (in player_update, before this) has seen last frame's hit */
@@ -1218,9 +1274,14 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         const ItemWeapon *held = hand_weapon(hand);
         for (int k = 0; held && ar->src == 0 && k < 2; k++)  /* (the kick's foot carries none of the weapon's) */
             atk.fx[5 + k] = held->hit_fx[k];
+        atk.stam_dmg = held ? held->atk_stam * ar->stam_corr / 100.0f : 0;
         combat_attack_fx(&player_chr, combat_behavior_category(p->anim_var, ATK_J - aw->type), &atk);
         atk.el_rate[0] = ar->mag_corr / 100.0f, atk.el_rate[1] = ar->fire_corr / 100.0f;
         atk.el_rate[2] = ar->thun_corr / 100.0f;
+        atk.repel = held && !chr_stats.wep[hand][chr_hand_slot[hand] & 1].unfit[chr_two_hand != 0] ?
+                    held->atk_repel * ar->guard_atk / 100.0f : 0;
+        for (int k = 0; k < an->nwin; k++)  /* (the parry's event is an attack of the shield's as well) */
+            atk.parry |= an->win[k].type == PARRY_AT && an->win[k].start == aw->start;
         /* DSR's hit test (FUN_1403c8dd0 -> FUN_1403c6850, one call per hit shape per 60 Hz frame): each shape (AtkParam
          * hitSourceType 0: the weapon model's dummy polys at its attach point, 1: the body's, the kick's foot) is cast
          * with this frame's orientation from last frame's position (its window's first frame: no cast) against the
@@ -1313,8 +1374,8 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         bones_world(p, clip, t, SK_BONES - 1);
         fade_in = 0;
         m34_apply(bd->bone < 0 ? &place : &world[bd->bone], bd->p, pos);
-        BulletOwner o = {TEAM_PLAYER, {0}, chr_stats.valid ? chr_stats.poise_dmg[hand] : WEP_POISE_DMG, var,
-                         &player_chr, player_chr.pos, .ammo = bow};
+        BulletOwner o = {.team = TEAM_PLAYER, .poise_dmg = chr_stats.valid ? chr_stats.poise_dmg[hand] : WEP_POISE_DMG,
+                         .variation = var, .src = &player_chr, .pos = player_chr.pos, .ammo = bow};
         const int as = bow ? bow_ammo_slot(p, hand) - EQ_ARROW : -1;
         for (int e = 0; e < 4; e++)
             o.ar[e] = chr_stats.valid ? chr_stats.ar[hand][e] : e ? 0 : combat_player_ar();
@@ -1325,12 +1386,16 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         if (as >= 0 && as < 4 && chr_stats.valid)
             o.poise_dmg = chr_stats.ammo_poise[as];
         const ItemWeapon *shaft = as >= 0 && as < 4 ? item_weapon(equip_item(EQ_ARROW + as)) : 0;
+        const ItemWeapon *force = shaft ? shaft : hand_weapon(hand);  /* (live DSR: the arrow's alone, not the bow's too) */
+        if (force)
+            o.stam = force->atk_stam, o.repel = force->atk_repel;
         for (int k = 0; shaft && k < 2; k++)  /* (the Poison Arrow) */
             o.fx[k] = shaft->hit_fx[k];
         for (int e = 0; e < 4; e++)  /* the launching weapon's durability factor (ASSUMED: on the whole shot) */
             o.ar[e] *= weapon_dur_factor(p, hand);
-        CombatAttack shot = {.phys = o.ar[0], .el = {o.ar[1], o.ar[2], o.ar[3]}};
+        CombatAttack shot = {.phys = o.ar[0], .el = {o.ar[1], o.ar[2], o.ar[3]}, .stam_dmg = o.stam};
         combat_attack_fx(&player_chr, combat_behavior_category(var, judge), &shot);
+        o.stam = shot.stam_dmg;
         o.ar[0] = shot.phys, memcpy(o.ar + 1, shot.el, sizeof shot.el), memcpy(o.dmg_rate, shot.dmg_rate, sizeof o.dmg_rate);
         if (bow) {
             const ItemWeapon *bw_ = hand_weapon(hand);

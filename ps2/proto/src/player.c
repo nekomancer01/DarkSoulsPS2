@@ -810,8 +810,10 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     }
     bow_aim_frame(p, p->pad_held[REQ_L1] && !p->pad_prev[REQ_L1]);  /* the bow's aim mode (player_bow.c) */
     /* R1 next to an enemy's back (or a parried enemy's front) throws instead of attacking: the engine starts the
-     * ThrowParam pair, outside the ESD (c0000.esd has no state for a23 3400 / 3201) */
-    if (p->trig[REQ_R1] && combat_throw_hook && !esd_action(p) && p->state != ST_FALL && p->state != ST_DEAD &&
+     * ThrowParam pair, outside the ESD (c0000.esd has no state for a23 3400 / 3201). From where the ESD would take it
+     * (f280 == 1 -> 225): its free state and the parry's (86), which R1 cuts short; not from a swing or a backstep
+     * (live DSR, 2026-12-31) */
+    if (p->trig[REQ_R1] && combat_throw_hook && (!esd_action(p) || player_esd_state(1) == ESD_PARRY) && p->state != ST_FALL && p->state != ST_DEAD &&
         !p->airborne) {
         ThrowStart ts;
         float pos[3] = {p->pos.x, p->pos.y, p->pos.z};
@@ -853,7 +855,6 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     for (fx_t += dt; fx_k < ITEM_FX_N - 1 && fx_next[fx_k] > 0 && fx_t >= ITEM_CHAIN_T; fx_t -= ITEM_CHAIN_T)
         sp_put(combat_player(), fx_next[fx_k++], combat_player());
     bow_events(p);
-    p->parrying = 0;
 
     int ticked = 0, land_ended = 0;
     if (respawn_src && p->hp >= 0) {  /* hp restored without a respawn (test god, regen) */
@@ -908,9 +909,6 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         } else
             step_events(p, t_prev);
         late_events(p);
-        /* parry: an AttackBehavior of AttackType 64 (export_player.py PARRY_AT; the shields' a48 5100). Live DSR: its hit
-         * tests run on the event's frames, as an attack's */
-        p->parrying = esd_action(p) && tae_on(&p->ev, PARRY_AT);
         stamina_due_tick(p);
         root_at(p->anim, p->t, &f1, &s1);
         /* the root's rotation turns the facing (the large / quick turns 620 / 640); its translation is in the anim's

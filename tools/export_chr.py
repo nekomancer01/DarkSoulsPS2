@@ -25,7 +25,7 @@ they leave to Common_Battle_Activate), plus the NpcParam.animIdOffset versions (
 for variants that use them.
 
 chr.bin (little-endian):
-  header  "DSRC", u32 version 20, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
+  header  "DSRC", u32 version 21, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
           u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone: it and its descendants
           are the guard pose layer; -1 none; parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
           the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks,
@@ -44,7 +44,10 @@ chr.bin (little-endian):
           f32 part_rate[10] (by damage part id: 0 = 1, 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
           partsDamageRate7 / 8), i32 parts_type (NpcParam partsDamageType)
           i32 turn_anim[5] (MoveParam turnL, trunR, largeTurnL, largeTurnR, 606), f32 turn_thr (deg), u8 turn_keep,
-          turn_wait, move_type, chr_layer (the proxy's Havok layer), undulate (deg), 3 pad                (380 B)
+          turn_wait, move_type, chr_layer (the proxy's Havok layer), undulate (deg), 3 pad,
+          f32 guard cut[4] (phys, magic, fire, lightning: %), staminaGuardDef, guardAngle (deg), stamina,
+          staminaRecoverBaseVel (per s), u8 guard resist[4] (poison, toxic, bleed, curse: %), i16 guardLevel,
+          defFlickPower, flickDamageCutRate, knockbackRate                                                        (424 B)
   anim    i32 id, f32 length s, u32 first window, u32 windows, u32 first root sample, u32 root samples,
           i32 first root height (-1 none: only anims with an IGNORE_GRAVITY window that move up or down)    (28 B)
   window  i16 type (ChrActionFlag id, -1 = attack hit, -2 = turn speed, -3 = holds the SpEffect in the AtkParam field on itself
@@ -55,7 +58,9 @@ chr.bin (little-endian):
           f32 atkMag, atkFire, atkThun (each x its atk*Correction / 100, 0 read as 1),
           f32 atkStam (stamina a guard pays), i32 disableGuard,
           i32 effects[5] (AtkParam spEffectId0-4: what a hit puts on), i32 category (BehaviorParam: which of the
-          attacker's own effects count), f32 knockbackDist, hitStopTime                                          (116 B)
+          attacker's own effects count), f32 knockbackDist, hitStopTime, i32 guardAtkRate (how hard it is to repel);
+          type 3, a guard: its own AtkParam_Npc row, its guardRate (% on the cut) and guardBreakRate (what it repels)
+          in atkPhys's and radius's place                                                                   (120 B)
   root    f32 x, z, yaw at 30 fps from the anim start (forward = -z), as souls.root_motion
   ragdoll (havok_ragdoll.py: the chrbnd hkx's hkaRagdollInstance) per body: i16 bone (skeleton bone it follows),
           i16 parent body (its joint's other body, -1 the root), f32 a[3], b[3] (capsule ends in the bone's space),
@@ -81,19 +86,24 @@ from export_model import MeshBuilder, bake, bind_world, to_local, write_model
 from area import enemy_parts
 
 # Anims every enemy needs (enemyCommon.esd): idle, walk F/B/L/R, run, steps, turns, damage (2000-2014 by level /
-# direction, f222), deaths 2200 / 2205, guard 9910 (DoEzAction while approaching)
-ANIMS = [0, 200, 201, 202, 203, 500, 700, 701, 702, 703, 2000, 2001, 2002, 2004, 2005, 2006, 2007, 2010, 2200, 2205,
-         9910]
+# direction, f222), parried 2100, deaths 2200 / 2205, the swing a guard or a hard body repelled 3500 / 3501
+ANIMS = [0, 200, 201, 202, 203, 500, 700, 701, 702, 703, 2000, 2001, 2002, 2004, 2005, 2006, 2007, 2010, 2100, 2200, 2205,
+         3500, 3501]
+# The guard's (NpcParam with a guard cut, or a script that asks for it): held 9900, raised 9910, let go 9920, walking 9100-9103 and running 9200 with it, a
+# hit on it 9600 / 9601, broken 9930; and those of the second guard (request 9920: raised 9311, let go 9312, held 9310,
+# walking 9300-9303)
+GUARD_ANIMS = [9100, 9101, 9102, 9103, 9200, 9600, 9601, 9900, 9910, 9920, 9930]
+GUARD2_ANIMS = [9300, 9301, 9302, 9303, 9310, 9311, 9312]
 # Script constants in these ranges name anims: attacks / special actions, steps, guard poses
 SCRIPT_ANIM = [(3000, 3999), (700, 799), (6000, 6999), (9900, 9999)]
-# ChrActionFlag: 5 parry window, 7 disable turning, 8 invincible, 24 super armour, and the enemy ESD gates (exe
+# ChrActionFlag: 3 guarding (with the BehaviorJudgeID whose AtkParam_Npc row is the guard's own), 5 parry window, 7 disable turning, 8 invincible, 24 super armour, and the enemy ESD gates (exe
 # FUN_140340580 -> ctx+0x19C): 23 bit0 (f107), 11 / 79 bit1 (f118 steps), 86 bit4 (f120 combo continuation);
 # 27 IGNORE_GRAVITY (export_player.py): inside it the root motion's height moves the character (the Taurus Demon's
 # 9061 jump down from its tower, 11.5 m; its 3008 jump attack);
 # 12: the ragdoll takes over (ASSUMED from where it sits: only in the deaths 22xx, ladder falls 16xx and thrown deaths
 # 25xx, near the moment the body reaches the ground; TECH_DEBT enemy-17);
 # 42 the attack's core: a hit while it is open takes FUN_1402d9660's x1.125, as the player's (live, TECH_DEBT enemy-28)
-FLAGS = (5, 7, 8, 11, 12, 23, 24, 27, 42, 79, 86)
+FLAGS = (3, 5, 7, 8, 11, 12, 23, 24, 27, 41, 42, 79, 86)
 EVENT_MSG = 10000  # window type of a TAE 231 event message: 10000 + its id (enemy.c W_EVENT_MSG)
 LODS = {0: 0x0, 1: 0x1000000, 2: 0x2000000}  # FLVER face set flags
 LOD_SHIFT = 24  # group flag bit of LOD k: 1 << (24 + k) (model.h MDL_LOD; bits 8-23 the #NN# masks, 28-31 spec k)
@@ -560,6 +570,12 @@ def main():
         b = bw[fbone] if fbone >= 0 else ((0, 0, 0), (0, 0, 0, 1))
         return sk, to_local(b, world)
 
+    def guard_row(judge):
+        """a guard's AtkParam_Npc row (id, fields) by its flag 3's BehaviorJudgeID"""
+        b = beh.get(200000000 + npc0["behaviorVariationId"] * 1000 + judge)
+        a = atk.get(b[1]["refId"]) if b and b[1]["refId"] >= 0 else None
+        return (b[1]["refId"], a[1]) if a else (0, None)
+
     # anim set: essentials + script constants (+ offset versions)
     goal_ids = {t["battleGoalID"] for _, _, _, t in variants} | {t["logicId"] for _, _, _, t in variants}
     # the player's throws on this character (ThrowParam AtkChrId 0: backstab / riposte): its side of each, plus the
@@ -574,9 +590,14 @@ def main():
     # MAX_ANIMS keeps the first ones: the essentials and the events' anims, then the script constants (attacks, throws),
     # the turn anims last (a type over the cap loses those first: turn_step falls back to the plain turn without them;
     # ranked with the essentials they had pushed the Burg hollows' 9000 / 9010 and other types' attacks out)
-    want = sorted(set(ANIMS) | turn_anims | throw_anims | script_anims(game, map_id, goal_ids) | ev_anims |
+    script = script_anims(game, map_id, goal_ids)
+    guards = set(GUARD_ANIMS) if 9910 in script or any(npc["physGuardCutRate"] > 0 for _, _, npc, _ in variants) else set()
+    if guards and 9920 in script:
+        guards |= set(GUARD2_ANIMS)
+    base = set(ANIMS) | guards
+    want = sorted(base | turn_anims | throw_anims | script | ev_anims |
                   {t["callHelp_CallActionId"] for _, _, _, t in variants if t["callHelp_CallActionId"] > 0},
-                  key=lambda a: (0 if a in ANIMS or a in ev_anims else 2 if a in turn_anims else 1, a))
+                  key=lambda a: (0 if a in base or a in ev_anims else 2 if a in turn_anims else 1, a))
     offsets = sorted({npc["animIdOffset"] for _, _, npc, _ in variants if npc["animIdOffset"] > 0})
     ids = []
     for aid in want:
@@ -653,24 +674,30 @@ def main():
             roots_y += [r[1] - y0 for r in root]
         else:
             first_y = -1
-        length = max([e[2] for e in events] + [(nf - 1) / 30])
+        # it ends with its motion, not with its last event (live DSR, the hollow's: 2000 at 40 of the 50 frames its events
+        # last, 9600 at 50 of 100, 9910 at 80 of 98); a death to its last event: its flag 12 starts the ragdoll
+        length = (nf - 1) / 30
+        if 2200 <= full % 10000 < 2300:
+            length = max([e[2] for e in events] + [length])
         first_win = len(windows)
         for etype, s, e, p in sorted(events, key=lambda e: e[1]):
             if etype == 0 and p[0] in FLAGS:
-                windows.append((p[0], 0, 0, 0, 0, s, e, 0, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
-                                (0, 0, 0, 0, 0, 0), 0.0, 0.0))
+                grow, gd = guard_row(p[2]) if p[0] == 3 else (0, None)
+                windows.append((p[0], 0, 0, 0, grow, s, e, gd["guardRate"] if gd else 0,
+                                gd["guardBreakRate"] if gd else 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
+                                (0, 0, 0, 0, 0, 0), 0.0, 0.0, 0))
             elif etype == 231 and p and 0 <= p[0] < 20000:  # event message (EMEVD 4[08] Character Has Event
                 # Message: the Taurus Demon's 3008 / 3009 jump attacks send 710 / 700, m10_01 event 11015386 aligns it)
                 windows.append((EVENT_MSG + p[0], 0, 0, 0, 0, s, e, 0, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0,
-                                0, (0, 0, 0, 0, 0, 0), 0.0, 0.0))
+                                0, (0, 0, 0, 0, 0, 0), 0.0, 0.0, 0))
             elif etype == 224 and p:  # the turn speed (deg/s) while it lasts (FUN_14033FD90 case 0xE0 ->
                 # [ChrCtrl+0x48]+0x98; -1 outside: NpcParam turnVellocity): its value in the phys field (enemy.c W_TURN_SPEED)
                 spd = struct.unpack("<f", struct.pack("<I", p[0] & 0xFFFFFFFF))[0]
                 windows.append((-2, 0, 0, 0, 0, s, e, spd, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
-                                (0, 0, 0, 0, 0, 0), 0.0, 0.0))
+                                (0, 0, 0, 0, 0, 0), 0.0, 0.0, 0))
             elif etype in (66, 67, 302, 401) and p and p[0] > 0:  # AddSpEffect: held (the thrust weakness 31), or once
                 windows.append((-3 if etype < 302 else -4, 0, 0, 0, p[0], s, e, 0, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
-                                (0, 0, 0, 0, 0, 0), 0.0, 0.0))
+                                (0, 0, 0, 0, 0, 0), 0.0, 0.0, 0))
             elif etype == 1:  # AttackBehavior: AttackType, AttackIndex, BehaviorJudgeID
                 b = beh.get(200000000 + npc0["behaviorVariationId"] * 1000 + p[2])
                 a = atk.get(b[1]["refId"]) if b and b[1]["refId"] >= 0 else None
@@ -685,13 +712,13 @@ def main():
                                 a["atkSuperArmor"], pa, pb, a["atkPhysCorrection"] / 100 or 1.0, a["atkAttribute"],
                                 *(a[f"atk{k}"] * (a[f"atk{k}Correction"] / 100 or 1.0) for k in ("Mag", "Fire", "Thun")),
                                 a["atkStam"] * (a["atkStamCorrection"] / 100 or 1.0), a["disableGuard"],
-                                attack_effects(P, a, b[1]), a["knockbackDist"], a["hitStopTime"]))
+                                attack_effects(P, a, b[1]), a["knockbackDist"], a["hitStopTime"], a["guardAtkRate"]))
         info.append((full, length, first_win, len(windows) - first_win, first_root, len(roots) - first_root, first_y))
 
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
     append_vr_anims(os.path.join(out_dir, "model.bin"), anim_vr.Skeleton(names, parents, ref), anims)
-    HDR, VAR, WIN = 80, 380, 116
+    HDR, VAR, WIN = 80, 424, 120
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
     win_off = anim_off + 28 * len(info)
@@ -727,6 +754,13 @@ def main():
         # the turn-in-place controller (enemy.c turn_step): its anims, the angle it starts a turn anim past (deg), and
         # NpcParam moveType 4's flag +0x34 / isMoveAnimWait's +0x35
         v += struct.pack("<5if8B", *turn_set(P, npc))
+        # its guard and stamina: the cuts (phys / magic / fire / lightning, %), staminaGuardDef, guardAngle (deg, 0: 90), its
+        # stamina and how much comes back a second, the status effects' cuts (%), guardLevel, and what repels a blow on its
+        # open body (defFlickPower, flickDamageCutRate %), and how much of a push it does not take (knockbackRate %)
+        v += struct.pack("<8f4B4h", *(npc[f"{k}GuardCutRate"] for k in ("phys", "mag", "fire", "thun")),
+                         npc["staminaGuardDef"], npc["guardAngle"], npc["stamina"], npc["staminaRecoverBaseVel"],
+                         *(max(0, min(100, npc[f"{k}GuardResist"])) for k in ("poison", "disease", "blood", "curse")),
+                         npc["guardLevel"], npc["defFlickPower"], npc["flickDamageCutRate"], npc["knockbackRate"])
         assert len(v) == VAR, len(v)
         var_blob += v
     spine = next((i for i, n in enumerate(names) if "spine" in n.lower()), -1)
@@ -741,14 +775,14 @@ def main():
         print(f"{cid}: {len(locks)} lock points, the first 8 kept (enemy.c COMBAT_LOCK_PTS)")
         locks = locks[:8]
     lock_off = rag_off + len(rag_blob) + 4 * len(roots_y)
-    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 20, len(info), len(windows), len(variants), anim_off, win_off, root_off,
+    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 21, len(info), len(windows), len(variants), anim_off, win_off, root_off,
                       var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top, lock_off,
                       len(locks), *lod_m)
     assert len(hdr) == HDR
     body = var_blob + b"".join(struct.pack("<if4Ii", *i) for i in info)
-    body += b"".join(struct.pack("<4hi5f6ffi3ffi6i2f", t, ba, bb, lvl, arow, s, e, dmg, rad, poise, *pa, *pb, rate,
-                                 attr, *el, stam, noguard, *st, kb, hs)
-                     for t, ba, bb, lvl, arow, s, e, dmg, rad, poise, pa, pb, rate, attr, *el, stam, noguard, st, kb, hs
+    body += b"".join(struct.pack("<4hi5f6ffi3ffi6i2fi", t, ba, bb, lvl, arow, s, e, dmg, rad, poise, *pa, *pb, rate,
+                                 attr, *el, stam, noguard, *st, kb, hs, rep)
+                     for t, ba, bb, lvl, arow, s, e, dmg, rad, poise, pa, pb, rate, attr, *el, stam, noguard, st, kb, hs, rep
                      in windows)
     body += b"".join(struct.pack("<3f", *r) for r in roots)
     body += rag_blob

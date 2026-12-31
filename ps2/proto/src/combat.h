@@ -42,24 +42,28 @@ typedef struct CombatChr {
     float def_el[3];       /* magic / fire / lightning defence (NpcParam def_mag / def_fire / def_thunder) */
     float def_typed[3];    /* physical defence against slash / blow / thrust attacks (has_typed; else def_phys) */
     int has_typed;
-    /* guard (owner-set each frame): raised, the shield's guard cut % per element, staminaGuardDef, guardLevel */
+    /* guard (owner-set each frame): its animation guards (ChrActionFlag 3), the guard cut % per element (with the guard's
+     * own row's guardRate), staminaGuardDef, guardLevel, guardAngle (deg to either side, 0: 90), what it repels */
     int guarding;
     float guard_cut[4], guard_stab;
     float guard_res[4];    /* what a guard keeps of a hit's poison / toxic / bleed / curse, % (*GuardResist) */
     int guard_level;
-    /* combat-set by a guarded hit: stamina the owner takes off, and whether that broke the guard (owner decides) */
+    float guard_angle, guard_repel;
+    int staggered;         /* owner-set: its animation is off balance (ChrActionFlag 41): hits do x1.4 */
+    float knock_resist;    /* owner-set: NpcParam knockbackRate / 100: 1 is never pushed */
+    float flick_power, flick_cut;  /* a hard body (NpcParam defFlickPower, flickDamageCutRate %): repels as a guard does */
+    /* combat-set by the latest hit: a guard met it, and that broke the guard */
     int guard_hit, guard_broken;
     int blows, guarded;    /* combat-set: hits it took in the open and on its guard, for the owner to take off what wears */
-    float guard_stamina_dmg;
-    int *stamina;          /* owner's stamina (optional): a guarded hit takes its cost here */
-    int parrying;          /* owner-set: a parry window is open (player.c) */
+    int guard_stamina_dmg;
+    int *stamina;          /* owner's stamina: a guarded hit takes its cost here */
+    int parry_open;        /* owner-set: its attack can be parried now (ChrActionFlag 5) */
+    int bounced;           /* combat-set on an attacker: its blow was repelled (its owner reacts and clears it) */
     int knock_row;         /* owner-set: KnockBackParam row (0 NPCs, 1 the player) */
     /* combat-set knockback of the latest hit: direction (unit x / z), speed, time at speed, time since the hit
      * (knock_dec), slow-down time (knock_dec0) */
     float knock_dir[2], knock_v, knock_cont, knock_dec, knock_dec0;
-    int parried;           /* combat-set on an attacker whose parryable attack met a parry (its owner reacts and
-                            * clears it); new_parry on the parrying side */
-    int new_parry;
+    int parried;           /* combat-set on an attacker a parry met (its owner reacts and clears it) */
     /* combat-set (read by the owner / ESD env functions) */
     float poise;           /* current poise; regenerates in combat_update */
     int hit_count;         /* +1 per hit taken (owners compare with their last seen value) */
@@ -96,10 +100,12 @@ typedef struct CombatAttack {
      * atkAttribute (chrstat.h ATK_*: slash / blow / thrust pick the target's typed physical defence) */
     float el[3], el_rate[3];
     int attr;
-    float stam_dmg;        /* AtkParam atkStam: stamina a guard pays for it */
+    float stam_dmg;        /* what a guard pays for it (AtkParam atkStam; the weapon's attackBaseStamina) */
+    float repel;           /* how hard it is to repel (AtkParam guardAtkRate; the weapon's attackBaseRepel) */
+    int ranged;            /* a bullet's: the one who shot it is not repelled with it */
+    int parry;             /* a parry (AttackType 64): no damage, it parries whom it touches */
     int unblockable;       /* AtkParam disableGuard */
-    int parryable;         /* the attacker's anim has ChrActionFlag 5 "Parry Possible" at this time */
-    struct CombatChr *src; /* the attacker's hurtbox (optional): told when it is parried */
+    struct CombatChr *src; /* the attacker's hurtbox (optional): told when it is parried or repelled */
     int is_throw;          /* backstab / riposte damage: hits through i-frames, no guard / parry / poise */
     int fx[ATK_FX];        /* the effects a hit puts on: AtkParam spEffectId0-4, the weapon's spEffectBehaviorId0-1,
                             * and those the attacker's own effects add (combat_attack_fx) */
@@ -179,6 +185,9 @@ void combat_knock_step(CombatChr *c, float dt, float out[2]);
 /* DSR's GetDamageDirection (ESD f222, ctx+0x1E8) of a hit at angle a (hit_dir: the attacker's bearing from the
  * target's facing, rad): 2 front, 3 behind, 1 / 0 the sides */
 int combat_damage_dir(float a);
+/* DSR's reaction to a hit of level (FUN_1402ddda0, ESD f237) on a guard of guardLevel guard (0 none): 0 the open one, 1 a
+ * small push of the guard, 3 a large one, 4 a very large one */
+int combat_guard_class(int guard, int level);
 
 /* Debug dummy target (COMBAT_DUMMY builds / HUD): NpcParam 206000's hurtbox and defence */
 extern CombatChr combat_dummy;

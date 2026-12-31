@@ -24,6 +24,9 @@
 #define F_FLAG_A4_10 271  /* ctx+0xA4 bit 10 (landing state 34 / 1790) */
 #define F_DAMAGE_CLASS 237 /* FUN_1402ddda0(level ctx+0x1EC, guard ctx+0x1F0): int table 0x141A2B780[guard * 12 + level],
                             * 0 for level >= 12 or guard >= 5 (dumped by exe-decoding) */
+#define F_HIT_RESULT 202    /* ctx+0x1E4: what became of a blow this frame: 99999 nothing, 1001 its guard is broken (a00 160),
+                            * 1000 / 1003 its own blow was repelled (right / left hand: a23 3200, 5200; both hands 4200),
+                            * 5 parried */
 #define F_DAMAGE_LEVEL 236  /* ctx+0x1EC (DmgLv): the reaction level of a hit landing this frame, 0 otherwise */
 #define F_DAMAGE_DIR 222    /* ctx+0x1E8 (DamageDir), 0-3 */
 #define F_FALL_DEATH 283  /* FUN_14033bd70: ctx+0x1E0 != -1 / ChrIns sub-state == 1; with f1000() < 0 it selects
@@ -40,21 +43,13 @@ int esd_env_move(EsdCtx *c, int id, const float *args, int nargs, float *out)
     case F_DAMAGE_LEVEL:
         *out = me->new_hit ? me->damage_level : 0;
         return 1;
-    case F_DAMAGE_CLASS: {
-        static const unsigned char cls[5][12] = {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-                                                 {0, 1, 3, 3, 4, 1, 3, 3, 1, 3, 4, 3},
-                                                 {0, 1, 1, 3, 3, 1, 3, 3, 1, 3, 4, 3},
-                                                 {0, 1, 1, 3, 3, 1, 3, 3, 1, 3, 4, 3},
-                                                 {0, 1, 1, 1, 3, 1, 3, 3, 1, 3, 4, 3}};
-        /* guard row ctx+0x1F0 = the guarding weapon's EquipParamWeapon.guardLevel (Heater Shield 4, Longsword 2;
-         * ASSUMED from the 0-4 range of both), 0 unguarded. A guard emptied of stamina breaks: class 4 (group 1
-         * state 85, ASSUMED: the exe's break test is in the obfuscated .text) */
-        int level = me->new_hit ? me->damage_level : 0;
-        int guard = me->new_hit && me->guard_hit ? me->guard_level : 0;
-        guard = guard < 0 ? 0 : guard > 4 ? 4 : guard;
-        *out = me->new_hit && me->guard_hit && me->guard_broken ? 4 : level >= 0 && level < 12 ? cls[guard][level] : 0;
+    case F_HIT_RESULT:
+        *out = me->new_hit && me->guard_broken ? 1001 : me->parried ? 5 : me->bounced ? (p->anim_hand == HAND_L ? 1003 : 1000) :
+               99999;
         return 1;
-    }
+    case F_DAMAGE_CLASS:  /* ctx+0x1F0: the guarding weapon's guardLevel, 0 unguarded (or a guard of level 0) */
+        *out = me->new_hit ? combat_guard_class(me->guard_hit ? me->guard_level : 0, me->damage_level) : 0;
+        return 1;
     case F_DAMAGE_DIR:  /* (combat_damage_dir: live DSR's a00 2000 + f222 for each side) */
         *out = combat_damage_dir(me->hit_dir);
         return 1;
