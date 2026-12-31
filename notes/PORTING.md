@@ -744,8 +744,9 @@ area.
 - Firelink: o1495 (mimic pot "擬態の壷", 7 parts, 29 pieces), o1496 (8, 32), o1497 (10, 29); nothing else at m10_02
   has a broken state. ObjectParam 1495-1497: hp 1, defense 0, isBreakByPlayerCollide 0, isChrHit 1, isCamHit 1,
   breakSfxId none / 33554431. The pot diffuse m10_obj_pot3 is in map/m10/m10_9999.tpf.dcx (area-shared TPF).
-- Exe: `map:/breakobj/%s.breakobj` (FUN_140263cd0, FUN_1403da550 loads it with the MSB) persists broken objects per
-  map; `IsTouchBreakableObject` / `SetObjDisableBreak` / `ReconstructBreak` are event functions. The break simulation is
+- Exe: `map:/breakobj/%s.breakobj` (FUN_140263cd0, FUN_1403da550 loads it with the MSB) names a file of broken objects
+  per map, but in play they are whole again after a death, a warp or once the map unloaded, and stay broken over a rest
+  (live, 2026-12-31); `IsTouchBreakableObject` / `SetObjDisableBreak` / `ReconstructBreak` are event functions. The break simulation is
   Havok's (hkpRigidBody per piece); its spawn impulse and fade timing were not found (ASSUMED values below).
 - tools/export_objects.py -> src/objects.bin (area pack): per type one model.bin (bone 0 intact, bones 1..n pieces;
   group bits 8 intact / 16 broken), piece rest transforms, box half extents (+ convex radius), centre, mass / inertia,

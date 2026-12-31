@@ -12,6 +12,8 @@
 /* A c0000 enemies.bin record (36 B) of world block `block` (0 = the boot area, placed at once) */
 void npc_keep(int block, const unsigned char *rec);
 void npc_block(int block, int on);
+/* An area load: each one placed afresh; the map's events take away the dead again (their flags) */
+void npc_respawn(void);
 void npc_update(const Player *pl, float dt);
 void npc_draw(void);
 /* As the enemy_entity_* functions (enemy.h); -1 / 0 when no stand-in has that entity id */

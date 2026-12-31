@@ -252,6 +252,14 @@ void ev_chr_player_hit(int attacker)
     player_hit_t = 0, player_hit_by = attacker;
 }
 
+void ev_chr_reset(void)
+{
+    for (int i = 0; i < nchr; i++)
+        enemy_entity_bind(chr[i].entity, NULL);
+    nchr = full_logged = 0;
+    player_hit_t = 1e6f, player_hit_by = 0;
+}
+
 void ev_chr_update(float dt)
 {
     player_hit_t += dt;

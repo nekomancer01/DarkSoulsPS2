@@ -42,6 +42,7 @@ unsigned dg_gen(void);
 int dg_entity(int id, int on);
 int dg_entity_drawn(int id);
 int dg_entity_hidden(int id);
+void dg_entities_reset(void);  /* none hidden (an area load: event_reload) */
 /* Characters (src/enemy.c): the piece-mask index of instance k's enemy part at MSB position pos (enemies.bin's
  * floats), -1 = not found (always shown); dg_mask_shown: 1 while that set shares a group with k's current part */
 int dg_char(int k, const float pos[3]);

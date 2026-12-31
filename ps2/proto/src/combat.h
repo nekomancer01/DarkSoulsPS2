@@ -135,6 +135,7 @@ int combat_player_death(void);                      /* the moment of death: 1 th
 float combat_death_time(void);                      /* s since then, < 0 before */
 int combat_death_kept(void);                        /* it costs nothing */
 void combat_player_respawn(struct Player *p);     /* it goes for good (its memory is used again): its effects, its bullets too */
+void combat_player_load(void);  /* a load without a death (a warp): the effects a save does not keep go */
 float combat_poise_max(const CombatChr *c);  /* its poise with its effects' (changeSuperArmorPoint) */
 /* What c's effects make of an attack of category (SPC_*): atk's ratings, rates */
 void combat_attack_fx(const CombatChr *c, int category, CombatAttack *atk);

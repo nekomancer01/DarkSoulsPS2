@@ -1743,9 +1743,10 @@ static int unplaced_rec(int entity, int *kp)
     return -1;
 }
 
-/* Bonfire rest / death (src/bonfire.c): every placed character (all blocks that are on) back to its MSB placement with
- * full HP, its AI and ESD from the start, as when its block was placed. Event state stays (ev_bind: disabled ones stay
- * off, ones killed by an event stay dead); the restarted events set the rest again. c0000 NPCs (npc.c) are not
+/* Bonfire rest / map load (src/bonfire.c): every placed character (all blocks that are on) back to its MSB placement with
+ * full HP, its AI and ESD from the start, as when its block was placed. At a rest the event state stays (ev_bind:
+ * disabled ones stay off, ones killed by an event stay dead) and the restarted events set the rest again; at a load
+ * event_reload has forgotten it before. c0000 NPCs (npc.c) are not
  * revived: DSR keeps a killed NPC dead through its event flags. */
 void enemy_respawn(void)
 {

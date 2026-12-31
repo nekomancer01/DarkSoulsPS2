@@ -295,6 +295,12 @@ int dg_entity_hidden(int id)
     return 0;
 }
 
+void dg_entities_reset(void)
+{
+    hidden_gen += n_hidden > 0;
+    n_hidden = 0;
+}
+
 int dg_entity(int id, int on)
 {
     int i;

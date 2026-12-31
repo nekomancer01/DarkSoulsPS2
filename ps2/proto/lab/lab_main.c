@@ -219,6 +219,7 @@ static void world_step(void)
             break;  /* a wanted block waits for something only time or the player's moving frees (a slot): the
                      * console's own rule, not a read in flight */
     }
+    event_reload_end();  /* (as phase_world: a respawn nearby settles no block) */
 }
 
 /* frame.c phase_world's draw-group calls (its last ones, every frame from the first): which groups show, so which

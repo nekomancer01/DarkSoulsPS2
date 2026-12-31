@@ -126,6 +126,7 @@ typedef struct {
     const EvEvent *ev;
     const EvEnt *ent;
     int nev, nent, block, live;  /* live: this set runs the map's events (another block of the same map: entities only) */
+    int todo;                    /* event_reload: its constructors start once the loads of that frame are done */
     u8 *ent_off;                 /* per entity: 1 = disabled by an event (objects, map parts, SFX, hits) */
     u8 *tr_state;                /* per treasure: bit 0 on, bit 1 taken */
     s16 *tr_shine;               /* per treasure: its shine (src/pickup.c), -1 none */
@@ -169,6 +170,10 @@ static unsigned ev_frame;  /* event_update calls (LOGIC_SPREAD: which half of th
 static Player *pl;
 static float dtime;
 static int act_press, act_used, act_shown, trace = 1;  /* act_shown: what the prompt said at the press (pickup.h ACT_*) */
+static int act_new, act_hold;  /* the press came this frame; the instances still to see it, as oa_hold */
+static int prompt_at = -1;     /* the instance whose action event_stats.prompt is: up until that one has run again */
+static int nseen;              /* ninst when the last event_update ended: those added since are to see both as well */
+static int oa_hold;  /* objact_seen: instances still to see an ObjAct's use */
 static u8 stub_seen[(OP_COUNT + 7) / 8];
 static int test_pass, test_fail;
 static u32 rng = 0x2545F491;
@@ -406,7 +411,7 @@ static int action_reach(const Inst *in, const u32 *w, int line)
                 return 0;
         }
     }
-    event_stats.prompt = (s32)w[6];
+    event_stats.prompt = (s32)w[6], prompt_at = in - inst;
     return 1;
 }
 
@@ -1325,6 +1330,8 @@ static void run(Inst *in)
 /* ---- public ---- */
 /* blob: the events.bin; h: its header (split: the block's own copy), mid: NULL, or the block's entities .. colliders
  * read from file offset mid_off (the rest from blob, whose header gives its own offsets) */
+static void set_begin(Set *s);
+
 static int load_set(Set *s, const void *blob, int block, const EvHdr *h, const u8 *mid, u32 mid_off)
 {
     const EvHdr *bh = blob;
@@ -1352,6 +1359,16 @@ static int load_set(Set *s, const void *blob, int block, const EvHdr *h, const u
         memset(s, 0, sizeof *s);
         return 0;
     }
+    set_begin(s);
+    s->live = 1;
+    return 1;
+}
+
+/* A set's state as its map loads: nothing switched by an event, treasures and ObjActs by their flags */
+static void set_begin(Set *s)
+{
+    memset(s->ent_off, 0, s->nent + 1);
+    memset(s->ev_live, 0, (s->nev + 1) * sizeof *s->ev_live);
     const EvTreasure *t = SEC(s, S_TREASURES, EvTreasure);
     for (int i = 0; i < NSEC(s, S_TREASURES); i++) {
         int left = 0;
@@ -1371,9 +1388,9 @@ static int load_set(Set *s, const void *blob, int block, const EvHdr *h, const u
          * entity flag until their state flag is */
         s->oa_state[i] = oa[i].state == 1 || !(oa[i].entity > 0 ? flag_get(oa[i].entity) : done);
     }
-    s->live = 1;
-    return 1;
 }
+
+static void start_todo(void);
 
 static void start_ctor(int k)
 {
@@ -1483,7 +1500,7 @@ void event_block_off(int block)
             objact_copy(s, &sets[heir]);
             memcpy(sets[heir].ev_live, s->ev_live, (s->nev + 1) * sizeof *s->ev_live);
             memcpy(sets[heir].tr_state, s->tr_state, NSEC(s, S_TREASURES));  /* taken / disabled treasures */
-            sets[heir].live = 1;
+            sets[heir].live = 1, sets[heir].todo = s->todo;
             ev_bonfire_move(k, heir);
             printf("EVT block %d off: m%02d_%02d events (%d instances) go on in block %d\n", block, s->h->map[0],
                    s->h->map[1], moved, sets[heir].block);
@@ -1496,12 +1513,66 @@ void event_block_off(int block)
     }
 }
 
+/* DSR's area load (a death, a Homeward Bone, a bonfire warp; live, 2026-12-31): every map's events start from their
+ * constructors with nothing left of what they had done but the flags that last. First half, before the blocks of the new
+ * place come in: every instance ends and what is remembered of any area goes, on or not. The constructors of the blocks
+ * that are on wait for event_reload_end: one that turns off meanwhile runs nothing, one that turns on starts as ever */
+void event_reload(void)
+{
+    if (!inst)
+        return;
+    for (int i = 0; i < ninst; i++)
+        if (inst[i].state != I_FREE)
+            free_inst(&inst[i]);
+    printf("EVT reload: %d instances end, %d entity switches forgotten\n", ninst, nkept);
+    ninst = free_hint = 0;
+    nkept = 0;
+    act_press = act_used = oa_hold = 0;
+    event_stats.prompt = prompt_at = -1;
+    ev_temp_flags_reset(1);
+    ev_chr_reset();
+    dg_entities_reset();
+    snd_entities_reset();
+    col_tris_reset();
+    ui_req_boss_bar(-1, -1, 0);
+    for (int k = 0; k < EV_SETS; k++) {
+        Set *s = &sets[k];
+        if (!s->blob)
+            continue;
+        for (int i = 0; i < NSEC(s, S_TREASURES); i++)
+            pickup_shine_del(s->tr_shine[i]);
+        ev_bonfire_drop(k);
+        set_begin(s);
+        s->todo = k && s->live;
+    }
+    start_ctor(0);  /* the common events first, as at boot */
+}
+
+static void start_todo(void)
+{
+    for (int k = 1; k < EV_SETS; k++)
+        if (sets[k].todo) {
+            sets[k].todo = 0;
+            start_ctor(k);
+        }
+}
+
+void event_reload_end(void)
+{
+    for (int k = 1; k < EV_SETS; k++)
+        if (sets[k].todo) {
+            event_flush();
+            return;
+        }
+}
+
 /* event-14: a warp's load (world.c settle) is DSR's loading screen: the constructors of the blocks it turned on and
  * whatever they start run to their first wait now, not over the next frames' EV_BUDGET_US */
 void event_flush(void)
 {
     if (!inst || !pl)
         return;
+    start_todo();
     unsigned t0 = ticks();
     int runs = 0;
     for (int pass = 0; pass < 16; pass++) {
@@ -1518,7 +1589,7 @@ void event_flush(void)
         printf("EVT flush: %d instance runs in %u us\n", runs, (ticks() - t0) / 295);
 }
 
-void event_action(void) { act_press = 1; }
+void event_action(void) { act_press = act_new = 1; }
 void event_action_cancel(void) { act_press = 0; }
 
 
@@ -1634,7 +1705,6 @@ int event_objact_prompt(void)
 
 /* ObjAct "used": up until every instance has run once since, which takes more than the frame of the press when that one is
  * over EV_BUDGET_US (a chest's event missed its opening) */
-static int oa_hold;  /* instances still to see it */
 static void objact_seen(void)
 {
     for (int k = 0; k < EV_SETS; k++)
@@ -1731,8 +1801,16 @@ void event_update(Player *p, float dt)
     ev_frame++;
     ev_chr_update(dt);
     ev_misc_update(dt);
-    event_stats.prompt = -1;
-    act_used = act_press && use_action();
+    if (prompt_at >= ninst)
+        event_stats.prompt = prompt_at = -1;
+    if (ninst > nseen)
+        act_hold += (act_hold > 0) * (ninst - nseen), oa_hold += (oa_hold > 0) * (ninst - nseen);
+    if (act_press && act_new)  /* up until an event takes it, the player cannot act or each has
+                                * run once since, however many frames that is */
+        act_hold = ninst, act_used = use_action();
+    else if (act_press && !pickup_can_act(pl))
+        act_press = 0;
+    act_new = 0;
     /* EV_BUDGET_US per frame: a map's constructors (300+ instances at a block load, 12-20 ms) spread over a few
      * frames, round robin from where the last frame stopped (TECH_DEBT event-14); the instances an InitializeEvent
      * adds behind the cursor run in the same pass */
@@ -1741,8 +1819,14 @@ void event_update(Player *p, float dt)
     for (int n = 0; n < ninst; n++) {
         int i = n < n0 ? (rr + n) % n0 : n;
         Inst *in = &inst[i];
+        const int had = ninst;
+        if (prompt_at == i)
+            event_stats.prompt = prompt_at = -1;
         if (in->state != I_FREE && in->state != I_DONE && in->state != I_STOPPED)
             run(in);
+        if (ninst > had)
+            act_hold += (act_hold > 0) * (ninst - had), oa_hold += (oa_hold > 0) * (ninst - had);
+        act_hold -= act_hold > 0;
         if (oa_hold > 0 && --oa_hold == 0)
             objact_seen();
         if (n + 1 < ninst && frame_budget_clock() - t0c > EV_BUDGET_US * 295u) {  /* (by work with fixeddt: frame.h) */
@@ -1763,7 +1847,9 @@ void event_update(Player *p, float dt)
     }
     objact_flags();
     treasure_shines();
-    act_press = 0;
+    if (act_used || !act_hold)
+        act_press = 0;
+    nseen = ninst;
     event_stats.running = act, event_stats.waiting = waiting;
     if (act > event_stats.peak)
         event_stats.peak = act;
@@ -1942,6 +2028,16 @@ void event_test_cmd(const char *cmd)
         test_pass += ok, test_fail += !ok;
         printf("TEST ev expect mapevents m%02d_%02d in block %d: block %d, %d instances %s\n", id, val, want, got, n,
                ok ? "PASS" : "FAIL");
+    } else if (sscanf(cmd, "entity %d %d", &id, &val) == 2) {  /* switched as 2005[03] does, kept for its block's return */
+        set_entity(0, id, val != 0, 0), ev_obj_enable(id, val != 0), dg_entity(id, val != 0);
+        printf("TEST ev entity %d %d\n", id, val);
+    } else if (sscanf(cmd, "smash %f", &v) == 1 && pl) {  /* the breakables within so many metres of the player */
+        const float at[3] = {pl->pos.x, pl->pos.y, pl->pos.z};
+        printf("TEST ev smash %.1f: %d broken\n", v, objects_smash(at, v));
+    } else if (sscanf(cmd, "expect broken %d", &val) == 1) {  /* breakables broken now, every block on */
+        const int got = objects_broken(), ok = got == val;
+        test_pass += ok, test_fail += !ok;
+        printf("TEST ev expect broken %d: %d %s\n", val, got, ok ? "PASS" : "FAIL");
     } else if (!strcmp(cmd, "expect settled")) {  /* nothing left to run behind the last warp's load (event-14) */
         int n = 0;
         for (int i = 0; i < ninst; i++)

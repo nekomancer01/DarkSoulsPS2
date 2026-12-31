@@ -89,6 +89,13 @@ void npc_block(int block, int on)
         printf("npc: block %d %s: %d c0000 stand-ins\n", block, on ? "on" : "off", k);
 }
 
+void npc_respawn(void)
+{
+    for (int i = 0; i < npc_count; i++)
+        if (npcs[i].on)
+            place(&npcs[i]);
+}
+
 static int shown(const Npc *n) { return n->on && !n->off && !n->cc.dead; }
 
 void npc_update(const Player *pl, float dt)

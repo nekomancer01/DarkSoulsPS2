@@ -56,6 +56,11 @@ int objects_entity(int entity, float *pos, int *broken);
 int objects_entity_break(int entity);
 int objects_entity_restore(int entity);
 int objects_entity_enable(int entity, int on);
+/* An area load: every object whole, in place and unswitched. objects_broken: how many are broken; objects_smash: breaks
+ * those within r of p (test scripts) */
+void objects_reset(void);
+int objects_broken(void);
+int objects_smash(const float p[3], float r);
 /* Animated objects (objects.bin v3: doors, levers, gates, chests; src/ev_obj.c drives them) by MSB entity id.
  * _play starts Havok anim `anim` (a00_NNNN id) from its first frame and returns its length in s, -1 if the entity is
  * no animated object or has no such anim; _end puts it at the anim's last frame (EMEVD 2005[07], open doors after a
