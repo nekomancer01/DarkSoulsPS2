@@ -506,6 +506,9 @@ static int compute(ChrStats *out)
             const ItemRow *r = id ? item_row(id) : 0;
             if (r) {
                 w->poise_dmg = ROW_POISE_DMG(r), w->types = ROW_ATK_TYPES(r), w->guard_level = ROW_GUARD_LEVEL(r);
+                for (int g = 0; g < 2; g++)
+                    w->unfit[g] = r->st[WST_REQ] > (g ? s[ST_STR] * 3 / 2 : s[ST_STR]) || r->st[WST_REQ + 1] > s[ST_DEX] ||
+                                  r->st[WST_REQ + 2] > s[ST_INT] || r->st[WST_REQ + 3] > s[ST_FAI];
                 w->str_req = r->st[WST_REQ];  /* properStrength (the heavy-weapon anims: player_weapon.c weapon_too_heavy) */
                 w->luck = ROW_LUCK(r);
                 const ItemReinforce *rf = item_reinforce(r->reinforce, ITEM_LEVEL(id));

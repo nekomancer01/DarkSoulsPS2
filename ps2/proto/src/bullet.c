@@ -214,7 +214,8 @@ static int attack(const Bullet *b, CombatAttack *atk)
         return 0;  /* no damage (the rows of the specials that only carry an effect: touch() instead) */
     atk->poise_dmg = b->o.poise_dmg * ar->sa_corr / 100.0f;
     atk->damage_level = ar->dmg_level, atk->attr = ar->attr, atk->knock = ar->knock;
-    atk->stam_dmg = ar->stam, atk->arrow = ar->arrow;
+    atk->stam_dmg = b->o.stam * ar->stam_corr / 100.0f, atk->repel = b->o.repel * ar->guard_atk / 100.0f;
+    atk->arrow = ar->arrow, atk->ranged = 1;
     atk->src = b->o.src;
     memcpy(atk->fx, b->row.sp, sizeof b->row.sp);  /* spEffectId0-4 with the damage */
     atk->fx[5] = b->o.fx[0], atk->fx[6] = b->o.fx[1];

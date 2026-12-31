@@ -100,8 +100,6 @@ typedef struct Player {
     int ovl_cmd;           /* ESD command that started it: 3 (c1_3, ends f0) or 4 / 13 (end f1) */
     int motion_mode;       /* c1_109 (chr+0x270): 11 in every guard state of group 1 */
     int guarding;          /* guard up: an upper-body guard anim in motion mode 11 */
-    int guard_hit;         /* a guarded hit landed this frame (f237 picks the guard row) */
-    int parrying;          /* the parry anim's Parry attack window (TAE AttackType 64) is open */
     float fwd_flick;       /* time since the stick went from the dead zone to forward (f212, kick / jump attack) */
     float prev_tilt;
     void *lock;            /* lock-on target (CombatChr), NULL none (DSR's lock byte, PlayerIns+0x1A0) */
@@ -259,10 +257,12 @@ void player_esd_reset(Player *p);
 void player_stand(Player *p);
 /* Current ESD state id of a group (0 airborne / damage, 1 actions), -1 without an ESD (test scripts, HUD) */
 int player_esd_state(int group);
+#define ESD_PARRY 86  /* c0000.esd group 1: the parry */
 /* Rolling / backstepping (ESD group 1 states 32-35, 37-40) or dashing: breaks objects it runs into (objects.c) */
 int player_breaks_objects(const Player *p);
 /* TAE id of the attack animation playing (combat.c weapon sweeps), or -1 */
 int player_attack_anim(const Player *p);
+int player_action_id(const Player *p);
 /* The weapon in a hand (HAND_R / HAND_L) as combat uses it (player_weapon.c): the behaviorVariationId its attacks'
  * BehaviorParam_PC rows use (a variation the build carries rows for), its model (equipModelId: the hit dummies) */
 int player_weapon_variation(int hand);

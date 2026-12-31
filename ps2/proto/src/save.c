@@ -677,6 +677,8 @@ int save_test_cmd(const char *line, const Player *pl)
             snprintf(t, sizeof t, "fx %lu", a);
             return check(t, sp_on(combat_player(), a), b);
         }
+        if (!strcmp(what, "anim") && pl && sscanf(r, "%lu", &a) == 1)  /* the player's action: 3200 */
+            return check("anim", player_action_id(pl), a);
         if (!strcmp(what, "hp") && sscanf(r, "%lu %lu", &a, &b) == 2)  /* the player's HP and maximum */
             return check("hp", combat_player()->hp, a) | check("hp max", combat_player()->hp_max, b);
         long hp, st, def;  /* derived stats from the save's stats / equipment (chrstat.c) */
@@ -695,6 +697,13 @@ int save_test_cmd(const char *line, const Player *pl)
             printf("TEST %scheck near %.2f %.2f %.2f %.1f: at %.2f %.2f %.2f (%.2f m)%s\n", d <= pr ? "" : "error ",
                    px, py, pz, pr, pl->pos.x, pl->pos.y, pl->pos.z, d, d <= pr ? " ok" : "");
             return d <= pr ? 0 : -1;
+        }
+        if (!strcmp(what, "push") && sscanf(r, "%f %f", &px, &pr) == 2) {  /* check push M TOL: how far the latest hit pushes */
+            const float is = combat_last_push;
+            const int in = fabsf(is - px) <= pr;
+            combat_last_push = 0;
+            printf("TEST %scheck push %.3f %.3f: %.3f%s\n", in ? "" : "error ", px, pr, is, in ? " ok" : "");
+            return in ? 0 : -1;
         }
         printf("TEST error check: bad '%s'\n", line);
         return -1;

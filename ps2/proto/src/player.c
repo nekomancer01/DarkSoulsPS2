@@ -159,6 +159,15 @@ static void throw_damage(Player *p, int judge)
     combat_apply((CombatChr *)p->throw_cc, &atk);
 }
 
+/* From where the ESD takes a throw (f280 == 1 -> 225): group 1's free state, whatever reaction group 0 plays (out of a
+ * flinch or lying on the ground, live DSR 2026-12-31), and the parry's, which R1 cuts short; so not from a swing, a
+ * backstep, a broken guard or a guard raised or on its way down */
+static int throw_from(const Player *p)
+{
+    const int g1 = player_esd_state(1);
+    return !p->throw_cc && !player_event_anim_playing(p) && (g1 <= 0 || g1 == ESD_PARRY);
+}
+
 static short fx_next[ITEM_FX_N - 1];  /* a use's effects still to come (items.h GST_FX) */
 static float fx_t;
 static int fx_k;
@@ -439,6 +448,9 @@ int player_attack_anim(const Player *p)
 {
     return p->state == ST_ATTACK ? p->anim : -1;
 }
+
+/* the id of the action it plays (tests), without its motion set: a23 3200 is 3200; -1 none */
+int player_action_id(const Player *p) { return esd_action(p) && anims[p->anim].id >= 0 ? anims[p->anim].id % 10000 : -1; }
 
 int esd_action(const Player *p) { return p->state == ST_ATTACK || p->state == ST_ROLL || p->state == ST_JUMP; }
 int player_free(const Player *p) { return (p->state == ST_IDLE || p->state == ST_MOVE) && !p->airborne && p->ovl_anim < 0; }
@@ -811,7 +823,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     bow_aim_frame(p, p->pad_held[REQ_L1] && !p->pad_prev[REQ_L1]);  /* the bow's aim mode (player_bow.c) */
     /* R1 next to an enemy's back (or a parried enemy's front) throws instead of attacking: the engine starts the
      * ThrowParam pair, outside the ESD (c0000.esd has no state for a23 3400 / 3201) */
-    if (p->trig[REQ_R1] && combat_throw_hook && !esd_action(p) && p->state != ST_FALL && p->state != ST_DEAD &&
+    if (p->trig[REQ_R1] && combat_throw_hook && throw_from(p) && p->state != ST_FALL && p->state != ST_DEAD &&
         !p->airborne) {
         ThrowStart ts;
         float pos[3] = {p->pos.x, p->pos.y, p->pos.z};
@@ -853,7 +865,6 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     for (fx_t += dt; fx_k < ITEM_FX_N - 1 && fx_next[fx_k] > 0 && fx_t >= ITEM_CHAIN_T; fx_t -= ITEM_CHAIN_T)
         sp_put(combat_player(), fx_next[fx_k++], combat_player());
     bow_events(p);
-    p->parrying = 0;
 
     int ticked = 0, land_ended = 0;
     if (respawn_src && p->hp >= 0) {  /* hp restored without a respawn (test god, regen) */
@@ -908,9 +919,6 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         } else
             step_events(p, t_prev);
         late_events(p);
-        /* parry: an AttackBehavior of AttackType 64 (export_player.py PARRY_AT; the shields' a48 5100). Live DSR: its hit
-         * tests run on the event's frames, as an attack's */
-        p->parrying = esd_action(p) && tae_on(&p->ev, PARRY_AT);
         stamina_due_tick(p);
         root_at(p->anim, p->t, &f1, &s1);
         /* the root's rotation turns the facing (the large / quick turns 620 / 640); its translation is in the anim's
@@ -1213,7 +1221,7 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     }
     {   /* knockback of the latest hit (combat_knock_step): through constrain() as any other move */
         float k[2];
-        combat_knock_step(combat_player(), dt, k);
+        combat_knock_step(combat_player(), dt, combat_player_knock_share(p), k);
         p->pos.x += k[0], p->pos.z += k[1];
     }
     p->want_yaw_prev = moving ? stick_yaw : p->yaw;

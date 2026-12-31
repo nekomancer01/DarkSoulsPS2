@@ -121,7 +121,10 @@ typedef struct {
     u8 throw_rate;                           /* throwAtkRate: a backstab / riposte deals (100 + it) % (the Dagger
                                               * 31, the Rapier 20; most weapons 0) */
     u8 guard_res[4];                         /* poison / disease / blood / curseGuardResist, % */
-    u8 pad;
+    u8 atk_repel, guard_repel;               /* attackBaseRepel, guardBaseRepel: an attack no harder than the guard it
+                                              * meets is repelled (combat.c) */
+    u8 atk_stam;                             /* attackBaseStamina: what a guard pays for its hit */
+    u8 pad[2];
     s16 fx, hit_fx[2];                       /* residentSpEffectId: on the one who holds it; spEffectBehaviorId0 / 1: on
                                               * whom it hits (the third, and residentSpEffectId1 / 2, no weapon has) */
 } ItemWeapon;

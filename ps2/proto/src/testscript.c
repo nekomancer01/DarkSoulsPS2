@@ -39,7 +39,7 @@ int test_god;
 
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_HITEL, C_BEHIND, C_FRONT, C_LOCK, C_FX, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
        C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_PADHOLD, C_LOADSCR, C_PARK, C_PICKUP, C_MENU, C_REST, C_GESTURE, C_PLACE, C_LOADED, C_SND, C_TAPE, C_AI,
-       C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY };
+       C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY, C_CHRREQ, C_CHRIS };
 
 /* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
  * read as a huge finite value), so a NaN marker would pass for the yaw, and wrap() (vmath.h) never ends on it */
@@ -122,8 +122,8 @@ static int parse(Prog *p, char *text)
         /* fx <0 the player, 1 the nearest enemy> <row, -row off, 0 list>: a SpEffect; fx 3 <row, 0 none>: what a `hit` brings */
         {"fx", C_FX, 2},
         {"behind", C_BEHIND, 1},  /* behind <m>: the player that far behind the nearest living enemy, same facing */
-        {"front", C_FRONT, 1},  /* front <m>: the player that far in front of the nearest living enemy, facing it */
-        {"hit", C_HIT, 2},  /* hit <physical attack> <stamina damage>: a parryable enemy hit from 1 m in front */
+        {"front", C_FRONT, 1},  /* front <m> [DEG]: the player that far in front of the nearest living enemy, facing it, or DEG off it */
+        {"hit", C_HIT, 2},  /* hit <physical attack> <stamina damage>: an enemy hit from 1 m in front that no guard repels */
         {"hitel", C_HITEL, 3},  /* hitel <magic> <fire> <lightning attack>: the same, elemental damage alone */
         {"hitlv", C_HITLV, 3},  /* hitlv <physical attack> <stamina damage> <AtkParam dmgLevel>: the same at that level */   {"wait", C_WAIT, 1},   {"frames", C_FRAMES, 1},
         {"ai", C_AI, 1},  /* ai 0: every character's logic off (enemy_ai_all_off, DSR's ChrDbg AllNoUpdateAI) */
@@ -137,6 +137,10 @@ static int parse(Prog *p, char *text)
         {"chrhp", C_CHRHP, 4},  /* chrhp X Y Z HP: the living enemy nearest it gets HP (damage tests: many hits) */
         {"chry", C_CHRY, 4},  /* chry X Z MIN MAX: the living enemy nearest (X, MIN, Z), within 0.5 m across, stands in [MIN, MAX] */
         {"chract", C_CHRACT, 4},  /* chract X Y Z ANIM: the living enemy there starts action ANIM (a DSR take's attack) */
+        /* chrreq X Y Z ANIM: the AI of the living enemy there asks for ANIM (with "ai 0"): 9910 its guard, held until the
+         * next chrreq (-1: nothing); an attack, once. Its animation, place and stamina are logged every frame from then on */
+        {"chrreq", C_CHRREQ, 4},
+        {"chris", C_CHRIS, 4},  /* chris X Y Z ANIM: the living enemy there plays ANIM */
         {"loadscreen", C_LOADSCR, 1},  /* the loading screen held open for n s (src/loading.c), for screenshots */
         {"padhold", C_PADHOLD, 0},
         {"pad", C_PAD, 0},  /* one press of the named buttons (menus, bonfire): test_pad() */  /* player HP below 0, as EMEVD's kill of the player (event.c OP_KILL): ESD death, respawn */
@@ -592,7 +596,7 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             const float d = c->op == C_FRONT ? -c->a[0] : c->a[0];
             if (enemy_nearest_live(pp, &bp, &by)) {
                 pl->pos = v3(bp.x - sinf(by) * d, bp.y, bp.z - cosf(by) * d);
-                pl->yaw = c->op == C_FRONT ? by + 3.14159265f : by;
+                pl->yaw = c->op == C_FRONT ? by + 3.14159265f + c->a[1] * 0.01745329f : by;
                 printf("TEST %s enemy at %.1f %.1f %.1f yaw %.2f\n", c->op == C_FRONT ? "front of" : "behind", bp.x,
                        bp.y, bp.z, by);
             } else {
@@ -607,7 +611,7 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             CombatAttack atk = {.team = TEAM_ENEMY, .phys = c->a[0], .atk_phys_rate = 1,
                                 .damage_level = c->op == C_HITLV ? (int)c->a[2] : 1,
                                 .poise_dmg = c->op == C_HITLV ? 1000.0f : 0.0f,  /* (hitlv: through any poise) */
-                                .window = win++, .stam_dmg = c->a[1], .parryable = 1, .knock = 0.7f, .fx = {hit_fx}};
+                                .window = win++, .stam_dmg = c->a[1], .repel = 9999, .knock = 0.7f, .fx = {hit_fx}};
             if (c->op == C_HITEL) {
                 atk.phys = 0, atk.stam_dmg = 0;
                 for (int k = 0; k < 3; k++)
@@ -679,6 +683,16 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             const V3 at = v3(c->a[0], c->a[1], c->a[2]);
             if (!enemy_act_near(at, 0.5f, (int)c->a[3]))
                 printf("TEST error chract: none near %.2f %.2f %.2f\n", (double)at.x, (double)at.y, (double)at.z);
+            break;
+        }
+        case C_CHRREQ:
+        case C_CHRIS: {
+            const V3 at = v3(c->a[0], c->a[1], c->a[2]);
+            const int is = enemy_req_near(at, 4.0f, (int)c->a[3], c->op == C_CHRREQ);
+            if (is < 0)
+                printf("TEST error chrreq: none near %.2f %.2f %.2f\n", (double)at.x, (double)at.y, (double)at.z);
+            else if (c->op == C_CHRIS)
+                printf("TEST chr expect anim %d: %d %s\n", (int)c->a[3], is, is == (int)c->a[3] ? "PASS" : "FAIL");
             break;
         }
         case C_LOADSCR: loading_show(c->a[0]); break;

@@ -17,6 +17,7 @@
 typedef struct BulletOwner {
     int team;
     float ar[4], poise_dmg;
+    float stam, repel; /* attackBaseStamina and attackBaseRepel: the weapon's, an arrow's or a bolt's own */
     int variation;
     CombatChr *src;
     const float *pos;  /* the shooter's feet (followed while the bullet follows) */

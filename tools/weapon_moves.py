@@ -113,6 +113,12 @@ MOVES = [
     ("GUARD_HIT_S", 2, G5(140), False, "CC"),
     ("GUARD_HIT_L", 2, G5(141), False, "CC"),
     ("GUARD_BREAK", 2, G5(142), False, "CC"),
+    # Its guard broken, its blow repelled (f202: esd_env_move.c): group 0 states 55 / 56 = c1_3(2, 160 + 2 f278), and
+    # states 2 / 3 / 4 = c1_3(1, 3200), c1_3(0, 5200), c1_3(1, 4200) by the hand that struck
+    ("GUARD_BROKEN", 2, G2(160), False, "CC"),
+    ("BOUNCE", 1, 3200, False, "CC"),
+    ("BOUNCE_L", 0, 5200, False, "CC"),
+    ("BOUNCE_2H", 1, 4200, False, "CC"),
     # R2 (slot 5): group 1 state 89 = c1_3(1, 3300), the R2 after an R1 / R2 = state 88 3301, state 90 = 3310
     ("R2_1", 1, 3300, False, "CC"),
     ("R2_2", 1, 3301, False, "CC"),

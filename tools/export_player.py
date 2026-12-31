@@ -22,7 +22,7 @@ CLIP_LENGTH = {7697, 7698, 7699, 7700, 7701, 7702, 7710, 7711, 7712, 7720, 7721,
 DEATH_TAE_LENGTH = {6065, 6067, 6070, 6170, 6073, 6173, 6183}
 # ChrActionFlag (TAE event 0) values the controller reads; names from DSAnimStudio's TAE.Template.DS1.xml
 FLAGS = {4: "RH_ATTACK_CANCEL", 7: "DISABLE_TURNING", 8: "INVINCIBLE", 11: "MOVE_CANCEL", 26: "STEP_CANCEL",
-         27: "IGNORE_GRAVITY", 32: "GENERIC_CANCEL", 51: "DISABLE_FALL_MOTION"}
+         27: "IGNORE_GRAVITY", 32: "GENERIC_CANCEL", 41: "STAGGERED", 51: "DISABLE_FALL_MOTION"}
 # Value ramps over an event window (Grad): TAE 300 ChrActionGradient with output 27 = gravity multiplier
 # (FUN_1403410f0 -> ctx+0x448 -> proxy+0x1E4), TAE 236 RootMotionReduction (FUN_140343660 -> ctx+0x198)
 GRAD_GRAVITY, GRAD_ROOT_REDUCTION = 27, 236
@@ -46,6 +46,13 @@ PARRY_AT = -800
 # Window type of TAE 232 AllowVerticalTorsoAim (u8 x 4, AnimData.torso): the anim's torso tilts toward the aim's pitch
 # over the window (src/player_draw.c torso_aim; DSR's ArrowTurnAnim, PlayerCtrl+0x310: FUN_14039BD40)
 TORSO_AIM = -900
+# Window type of ChrActionFlag 3, a guard: GUARD_J - judge, the BehaviorParam_PC row (the guarding weapon's variation)
+# whose AtkParam_Pc row says how good a guard it is (430 a raised shield, 600 a parry's); flag 3 is a window of its own too
+GUARD_J = -1000
+# Window type of TAE 226 SetKnockbackPercent: KNOCK_PCT - %, what a reaction lets through of the push of its blow
+# (src/combat.c combat_player_knock_share). DSR reads it once, as the push starts, so only a window that is on from the
+# anim's start counts: the attacks' 80 % (over their blow) is never read, every reaction seen cuts the attack first
+KNOCK_PCT, KNOCK_START = -2100, 0.02
 PARRY_TYPE = 64
 # Window types naming a BehaviorParam_PC row by its BehaviorJudgeID j, which the weapon's behaviorVariationId completes
 # at run time (row 100000000 + variation x 1000 + j; combat_data's behaviour rows, src/player_weapon.c anim_stamina):
@@ -84,7 +91,7 @@ WINDOW = Struct("Window", [("type", S16), ("start", FLOAT), ("end", FLOAT)],
                 "type: ChrActionFlag id, or -1 hit, -2 - sp regen %, ITEM_USE, STAMINA_AT, PARRY_AT, TORSO_AIM, "
                 "EZ_MESSAGE - n, "
                 "BEH_J / BEH_C / THROW_J / ATK_J / BULLET_J - judge, TRAIL_B / TRAIL_T / BULLET_D - dummy, "
-                "FX_ON / FX_ONCE - SpEffect, SWITCH_WEAPON - slot, HOLD_STYLE - style")
+                "FX_ON / FX_ONCE - SpEffect, SWITCH_WEAPON - slot, HOLD_STYLE - style, GUARD_J - judge, KNOCK_PCT - %")
 ROOT = Struct("RootSample", [("x", FLOAT), ("z", FLOAT), ("yaw", FLOAT)], "30 fps; forward is -z")
 GRAD = Struct("Grad", [("type", S16), ("start", FLOAT), ("end", FLOAT), ("v0", FLOAT), ("v1", FLOAT)],
               "value ramp from v0 at start to v1 at end: type 27 gravity multiplier, 236 root-motion reduction")
@@ -136,6 +143,8 @@ def HEADER():
                f"#define TORSO_AIM ({TORSO_AIM})  /* Window type: TAE 232 AllowVerticalTorsoAim (its bytes: "
                "AnimData.torso) */",
                f"#define PARRY_AT ({PARRY_AT})  /* Window type: an AttackBehavior of AttackType {PARRY_TYPE} (Parry) */",
+               f"#define GUARD_J ({GUARD_J})  /* GUARD_J - judge: a guard (ChrActionFlag 3) of that judge's row */",
+               f"#define KNOCK_PCT ({KNOCK_PCT})  /* KNOCK_PCT - %: what a reaction lets through of a push (TAE 226) */",
                f"#define BEH_J ({BEH_J})  /* Window type BEH_J - judge: an AttackBehavior / PCBehavior's "
                "BehaviorJudgeID (the weapon's variation row) */",
                f"#define BEH_C ({BEH_C})  /* BEH_C - judge: a PCBehavior's common row (judge, no variation) */",
@@ -214,6 +223,9 @@ def anim_record(inv, ent):
         for etype, s, e, p in sorted(events, key=lambda e: e[1]):
             if etype == 0 and 0 < p[0] < 128:  # every ChrActionFlag window (the ESD request model reads ~40 ids)
                 wins.append((p[0], s, e))
+                if p[0] == 3:
+                    assert 0 <= p[2] < 1000, p
+                    wins.append((GUARD_J - p[2], s, e))
             elif etype == 1:  # AttackBehavior: AttackType, AttackIndex, BehaviorJudgeID
                 # its stamina is the BehaviorParam_PC row of the judge and the variation of the weapon the anim plays
                 # for (run time: src/player_weapon.c anim_stamina; Longsword R1 102300000 = 20)
@@ -266,6 +278,9 @@ def anim_record(inv, ent):
                     wins.append((ATK_J - p[2], s, e))
             elif etype == 304 and len(p) >= 2 and p[1] < JUDGE_MAX:  # ThrowAttackBehavior (Index, BehaviorJudgeID)
                 wins.append((THROW_J - p[1], s, e))
+            elif etype == 226 and s < KNOCK_START:
+                assert 0 <= p[0] <= 100, (aid, p)
+                wins.append((KNOCK_PCT - p[0], s, e))
             elif etype == 225:  # SetSPRegenRatePercent
                 wins.append((-2 - (p[0] & 0xFF), s, e))
             elif etype == 231:  # EzState message to the event Lua (OnCheckEzStateMessage: bonfire 10 / 20 / 30)

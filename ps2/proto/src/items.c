@@ -89,7 +89,7 @@ int items_init(void)
         reip = chunk_get(&f, CHUNK_ID('R', 'E', 'I', 'P'), 1, &n7);
         forge = chunk_get(&f, CHUNK_ID('F', 'O', 'R', 'G'), 1, &n8);
         forge_kind = chunk_get(&f, CHUNK_ID('F', 'K', 'N', 'D'), 1, &n9);
-        wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 4, &n4);
+        wepn = chunk_get(&f, CHUNK_ID('W', 'E', 'P', 'N'), 5, &n4);
     }
     if (!core || !goods || !inva || !ammo || !idx || !rein || !reip || !forge || !wepn || n9 < n3 / sizeof(Idx)) {
         printf("items: items.bin missing or bad\n");
