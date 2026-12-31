@@ -194,8 +194,8 @@ void pickup_anim(Player *p, int chest)
     prompt_wait = PROMPT_T;
     if (player_event_anim(p, id) <= 0)
         printf("pickup: anim %d not in this build\n", id);
-    else if (model_anim(id) < 0)  /* in player.gd but not loaded (model.c MAX_ANIMS): bind pose */
-        printf("pickup: anim %d has no model clip (model.c drops anims past MAX_ANIMS)\n", id);
+    else if (model_anim(id) < 0)  /* in player.gd but not in the model: bind pose */
+        printf("pickup: anim %d has no model clip\n", id);
 }
 
 /* ---- item get dialog (menu.drb F25: rows F25_item0 at the bottom, then up; each row's F25_text_line_02 holds

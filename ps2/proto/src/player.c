@@ -159,6 +159,15 @@ static void throw_damage(Player *p, int judge)
     combat_apply((CombatChr *)p->throw_cc, &atk);
 }
 
+/* From where the ESD takes a throw (f280 == 1 -> 225): group 1's free state, whatever reaction group 0 plays (out of a
+ * flinch or lying on the ground, live DSR 2026-12-31), and the parry's, which R1 cuts short; so not from a swing, a
+ * backstep, a broken guard or a guard raised or on its way down */
+static int throw_from(const Player *p)
+{
+    const int g1 = player_esd_state(1);
+    return !p->throw_cc && !player_event_anim_playing(p) && (g1 <= 0 || g1 == ESD_PARRY);
+}
+
 static short fx_next[ITEM_FX_N - 1];  /* a use's effects still to come (items.h GST_FX) */
 static float fx_t;
 static int fx_k;
@@ -813,10 +822,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     }
     bow_aim_frame(p, p->pad_held[REQ_L1] && !p->pad_prev[REQ_L1]);  /* the bow's aim mode (player_bow.c) */
     /* R1 next to an enemy's back (or a parried enemy's front) throws instead of attacking: the engine starts the
-     * ThrowParam pair, outside the ESD (c0000.esd has no state for a23 3400 / 3201). From where the ESD would take it
-     * (f280 == 1 -> 225): its free state and the parry's (86), which R1 cuts short; not from a swing or a backstep
-     * (live DSR, 2026-12-31) */
-    if (p->trig[REQ_R1] && combat_throw_hook && (!esd_action(p) || player_esd_state(1) == ESD_PARRY) && p->state != ST_FALL && p->state != ST_DEAD &&
+     * ThrowParam pair, outside the ESD (c0000.esd has no state for a23 3400 / 3201) */
+    if (p->trig[REQ_R1] && combat_throw_hook && throw_from(p) && p->state != ST_FALL && p->state != ST_DEAD &&
         !p->airborne) {
         ThrowStart ts;
         float pos[3] = {p->pos.x, p->pos.y, p->pos.z};

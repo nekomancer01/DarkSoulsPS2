@@ -98,7 +98,33 @@ hit 50 5000
 wait 0.2
 check anim 160
 shot broken
+# L1 still held: the next blow is an open one, x1.4, and it flinches
+wait 0.5
+hitlv 250 0 1
+wait 0.2
+check anim 2002
 wait 3
+l1 0
+wait 1
+# out of that flinch R1 still takes the hollow's back
+front 1.3
+wait 0.3
+hitlv 250 0 1
+wait 0.2
+check anim 2002
+behind 1.0
+r1
+wait 0.3
+check anim 3400
+wait 5
+# with the shield up it is a swing
+l1 1
+wait 1
+behind 1.0
+r1
+wait 0.3
+check anim 3000
+wait 2
 l1 0
 wait 1
 # a sword it has no skill for has no force: it bounces off any body

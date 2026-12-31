@@ -1136,10 +1136,11 @@ static void player_effects(Player *p)
 }
 
 /* the guard an animation of the player holds now: its ChrActionFlag 3's BehaviorJudgeID (430 a raised shield, 600 a
- * parry's), -1 none */
+ * parry's), -1 none. A reaction or another action takes the arms too: with L1 still held a blow on a broken
+ * guard is an open one, x1.4 (live DSR) */
 static int guard_judge(const Player *p)
 {
-    const TaeTrack *k[2] = {playing_anim(p) ? &p->ev : 0, p->ovl_anim >= 0 ? &p->ovl_ev : 0};
+    const TaeTrack *k[2] = {playing_anim(p) ? &p->ev : 0, p->ovl_anim >= 0 && !esd_action(p) ? &p->ovl_ev : 0};
     for (int i = 0; i < 2; i++)
         for (int n = 0; k[i] && n < k[i]->n; n++)
             if (k[i]->live[n].on && k[i]->live[n].type <= GUARD_J && k[i]->live[n].type > GUARD_J - 1000)
