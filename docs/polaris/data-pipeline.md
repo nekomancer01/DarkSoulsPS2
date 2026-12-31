@@ -74,10 +74,11 @@ them into a game-data record (`.gd`) or into the file of the system that uses th
 variant's `NpcParam` values, `enemies.bin` the drops). Code cites the param field it reads (for example
 `NpcParam.turnVellocity`).
 
-**SpEffects.** Read through the param that points at them. `export_chr.py` follows each enemy attack's
-`AtkParam.spEffectId0-4` to the first status `SpEffectParam` row and writes its buildup and effect into that attack
-window in `chr.bin`; `status.c` applies it. `export_items.py` follows an item's `refId` to the SpEffect for souls given
-and humanity lost on use. A general SpEffect table at runtime (rings, buffs, every effect type) is step 5.8.
+**SpEffects.** `export_speffect.py` writes the `SpEffectParam` rows the game can put on a character into `speffect.gd`,
+each as the fields that differ from their neutral value; `speffect.c` runs them. Everything else carries row ids only:
+attack windows (`AtkParam.spEffectId0-4`), weapons (`spEffectBehaviorId`, `residentSpEffectId`), rings and armour, items
+(with the bullets an item launches at its user), `NpcParam.spEffectID0-7`, ground materials (`HitMtrlParam`). A new item
+or enemy with an effect needs no code.
 
 **TAE.** The exporters read each animation's TAE events and keep the ones the runtime runs: action flags (event 0:
 cancels, invincibility, turning), attack windows with their `AtkParam` rows and dummy polys, the stamina regen rate

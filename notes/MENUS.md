@@ -455,13 +455,11 @@ With a full screen open some map textures are drawn a level softer; the screen c
 
 | DSR | Port | Debt |
 |---|---|---|
-| An item's use does something | Only Humanity, soul items and Estus have their effect; the others play their motion and are used up | inv-3 |
-| Rule 8 of section 2 (one resin at a time ...) | Comes with those items' effects | inv-3 |
 | Rule 7 of section 2 (Black Separation Crystal in another world) | Never usable: there are no other worlds yet | menu-10 |
 | At 4:3 the menus cover the top three quarters of the screen | Stretched over the whole height, for legible text | menu-3 |
 | The second status page shows the looks chosen for the character | Always the Warrior's of the prototype, no name | menu-5 |
 | Some gestures are taught by people one meets | Nobody teaches one yet; a new game knows the seven on the bar | menu-9 |
-| Rings change attack, stealth, regeneration, item discovery ... | Only what section 7 lists | items-2 |
+| Every ring changes something | Not those for spells, covenants and looks | effects-1 |
 | Attune Magic at the bonfire | Listed with its key item, does nothing | menu-11 |
 | A warp can go to any of the 21 bonfires | Those whose map is in the build | menu-11 |
 | An area's name shows on entering it, after a warp too | Missing | hud-9 |
