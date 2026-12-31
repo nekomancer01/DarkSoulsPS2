@@ -1,0 +1,26 @@
+# A death while someone talks (src/talk.c): their line and script end, nothing is read while the character is dead, and
+# they start anew when the character comes back. Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_death.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+
+wait 3
+spawn -28.66 -53.0 89.35 2.88
+talk meet 102608  # Petrus
+wait 1
+ev action
+wait 0.5
+shot says
+talk reads 3
+ev hurt 9999
+wait 2
+talk says -
+shot dead
+talk reads 4  # (the fourth: someone near the bonfire)
+wait 12
+rest at closed
+spawn -28.66 -53.0 89.35 2.88
+talk meet 102608
+wait 1
+pickup expect act 6
+shot again
+end

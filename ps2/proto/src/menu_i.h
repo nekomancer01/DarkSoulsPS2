@@ -12,6 +12,9 @@
 u16 menu_repeat(u16 pressed, u16 held, u16 also, float dt);
 int menu_move(int sel, int n, int d);  /* one on, round the end; a repeat stops there */
 int menu_again(void);  /* this frame's moves are repeats */
+void menu_list_fit(int *sel, int *top, int n, int rows);  /* after rows went: the next one is in the gone one's place and the
+                                                           * window stays while it is full (live DSR) */
+void menu_list_want(const u16 *list, int n, int top, int rows);  /* the cards of what a few presses can bring up */
 void menu_list_move(int *sel, int *top, int n, int rows, u16 hit);  /* an item list's cursor and first row: L2 / R2 move
                                                                       * the window four rows, no further than the ends */
 void menu_row_move(int *sel, int *top, int n, int rows, u16 hit);   /* the other lists': L2 / R2 move the cursor one row */
@@ -21,7 +24,11 @@ typedef struct { int dir, still; } MenuScroll;  /* where an item list last went 
 extern MenuScroll menu_scroll;
 
 /* ---- items ---- */
-/* A list's entries are u16: i < INV_MAX prog.inv[i], else prog.box[i - INV_MAX] (the Bottomless Box) */
+/* A list's entries are u16: i < INV_MAX prog.inv[i], then prog.box (the Bottomless Box), then menu_shelf (a shop's wares, in
+ * their own order) */
+#define SHELF_MAX 64
+#define SHELF (INV_MAX + BOX_MAX)
+extern InvItem menu_shelf[SHELF_MAX];
 const InvItem *menu_entry(int i);
 u32 menu_shown(u32 id);  /* the item a row shows: the filled flask while it holds Estus */
 int menu_by_order(const void *a, const void *b);  /* qsort of such entries: DSR's list order */
@@ -55,11 +62,13 @@ enum { BTN_COUNT = 1, BTN_SEAL = 2 };  /* how many, the red seal of what is worn
 void menu_item_button(int b, int i, int with);
 void menu_page_item(int i, int pg, void (*compare)(void));  /* itempage.h's item is entry i, on that page */
 void menu_weapon_icons(int panel, int set, const char *thunder);
+void menu_page_draw(int panel, int i, int pg, void (*compare)(void));  /* that page, of the ones in the panel */
 int menu_pages(int tab);                        /* how many a tab's items have, the rows' among them */
 int menu_page_of(int tab, int n);               /* the n-th: PAGE_* */
 void menu_pages_hide(int lst);                  /* none of them, before the list's drb_draw */
-/* The tab row of an item list's panel (I02-02): tabs its name there, the other sets hidden; dark: all dimmed */
-void menu_tabs_draw(int panel, const char *tabs, int n, int at, int dark);
+/* The tab row of an item list's panel (I02-02): tabs its name there, the other sets hidden; dark: the
+ * dimmed ones as bits */
+void menu_tabs_draw(int panel, const char *tabs, int n, int at, unsigned dark);
 /* An item list, or the page of the item under its cursor in its place, with the screen it stands in */
 typedef struct {
     int root, panel;            /* what is drawn first; the I02-02 in it that has the rows */
@@ -74,6 +83,7 @@ typedef struct {
 } MenuList;
 void menu_list_draw(const MenuList *l);
 void menu_slot_rings(int col, int n);           /* the attunement slots column: a ring for each of n */
+void menu_slot_spells(int col);                 /* and, once it is drawn, what is attuned */
 /* DrbTextFn: a tag's text, or an item text by its element's name (itempage.h) */
 const char *menu_tag_text(int node, const char *tag, void *ctx);
 

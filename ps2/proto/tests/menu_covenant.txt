@@ -1,0 +1,58 @@
+# The bonfire's Covenant against what DSR does (notes/MENUS.md section 8). Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_covenant.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+
+wait 3
+covenant 3
+covenant 1
+flag 69696969 1
+spawn -51.8 -60.6 54.2 0
+wait 2
+ev action
+wait 1
+ev bf pick 6
+pad cross
+wait 0.5
+rest at warp 0
+shot joined
+pad cross  # the one the character is in
+wait 0.3
+rest box Already belong to this Covenant
+pad cross
+wait 0.3
+pad down
+wait 0.2
+pad cross
+wait 0.3
+rest box Join Covenant? (abandons former Covenant)
+rest ask 0
+shot join_ask
+pad circle
+wait 0.3
+rest at warp 1
+pad cross
+wait 0.3
+pad cross
+wait 2
+rest box -
+wait 2.6
+rest box Covenant established
+shot established
+pad cross
+wait 0.6
+rest at list 0
+ev bf pick 6
+pad cross
+wait 0.5
+pad cross  # the other way round now
+wait 0.3
+rest box Join Covenant? (abandons former Covenant)
+rest ask 1
+pad circle
+wait 0.3
+pad circle
+wait 0.5
+rest at list 0
+pad circle
+end

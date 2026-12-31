@@ -22,6 +22,7 @@
 #include "enemy.h"
 #include "save.h"
 #include "event.h"
+#include "talk.h"
 #include "menu.h"
 #include "gesture.h"
 #include "restmenu.h"
@@ -38,7 +39,7 @@ volatile TestMailbox test_mb __attribute__((aligned(64))) = {.magic = 0x4D545354
 int test_god;
 
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_BEHIND, C_FRONT, C_LOCK, C_STATUS, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
-       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_PADHOLD, C_LOADSCR, C_PARK, C_PICKUP, C_MENU, C_REST, C_GESTURE, C_SND, C_TAPE, C_AI,
+       C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_PADHOLD, C_LOADSCR, C_PARK, C_PICKUP, C_MENU, C_REST, C_TALK, C_GESTURE, C_SND, C_TAPE, C_AI,
        C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY };
 
 /* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
@@ -139,7 +140,7 @@ static int parse(Prog *p, char *text)
         {"padhold", C_PADHOLD, 0},
         {"pad", C_PAD, 0},  /* one press of the named buttons (menus, bonfire): test_pad() */  /* player HP below 0, as EMEVD's kill of the player (event.c OP_KILL): ESD death, respawn */
         /* game state (save.c save_test_cmd): event flags, souls, items, stats, equipment, checks, save / load */
-        {"flag", C_GAME, 0}, {"flags", C_GAME, 0}, {"souls", C_GAME, 0}, {"humanity", C_GAME, 0}, {"item", C_GAME, 0}, {"check", C_GAME, 0},
+        {"flag", C_GAME, 0}, {"flags", C_GAME, 0}, {"souls", C_GAME, 0}, {"humanity", C_GAME, 0}, {"covenant", C_GAME, 0}, {"item", C_GAME, 0}, {"check", C_GAME, 0},
         {"save", C_GAME, 0}, {"load", C_GAME, 0}, {"wipe", C_GAME, 0}, {"stat", C_GAME, 0}, {"equip", C_GAME, 0},
         {"dur", C_GAME, 0},  /* dur ID n: the held weapon id at durability n (save.c) */
         /* EMEVD runtime (event.c event_test_cmd): action, expect flag / obj / hit / treasure / x / y / z, warp, trace */
@@ -148,6 +149,7 @@ static int parse(Prog *p, char *text)
         {"pickup", C_PICKUP, 0},
         /* menus (menu.c menu_test_cmd): go ITEM, at MODE ITEM ROW, qty N, ask N, ok N, row N, can OPTION N */
         {"menu", C_MENU, 0},
+        {"talk", C_TALK, 0},  /* people (talk.c talk_test_cmd) */
         {"rest", C_REST, 0},  /* the bonfire's (restmenu.c restmenu_test_cmd) */
         {"gesture", C_GESTURE, 0},  /* the gesture bar's (gesture.c gesture_test_cmd) */
         {"snd", C_SND, 0},  /* TEST snd line: sound.c counters (events started / not found / dropped), for muted runs */
@@ -218,7 +220,7 @@ static int parse(Prog *p, char *text)
                     c->a[3] = c->op == C_SPAWN ? SPAWN_KEEP_YAW : NAN;  /* spawn without yaw keeps the facing */
                     if (c->op == C_CAM && !strcmp(rest, "off"))
                         c->op = C_CAMOFF;
-                    else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP || c->op == C_MENU || c->op == C_REST || c->op == C_GESTURE || c->op == C_TAPE
+                    else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP || c->op == C_MENU || c->op == C_REST || c->op == C_TALK || c->op == C_GESTURE || c->op == C_TAPE
                              || c->op == C_CHRWARP || c->op == C_CHRDROP)
                         c->text = dupstr(rest, len);
                     else if (c->op == C_GAME)  /* the whole line: 8-digit flag ids do not fit a float */
@@ -588,6 +590,11 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
         case C_EV: event_test_cmd(c->text); break;
         case C_PICKUP: pickup_test_cmd(c->text); break;
         case C_MENU: menu_test_cmd(c->text); break;
+        case C_TALK:  /* (some wait) */
+            if (talk_test_cmd(c->text, p->t += dt, &pad_pending))
+                return 1;
+            p->t = 0;
+            break;
         case C_REST: restmenu_test_cmd(c->text); break;
         case C_GESTURE: gesture_test_cmd(c->text); break;
         case C_KILL: pl->hp = -1; break;

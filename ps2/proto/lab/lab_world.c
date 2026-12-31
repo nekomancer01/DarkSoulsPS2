@@ -13,6 +13,7 @@
 #include "render.h"
 #include "drb.h"
 #include "restmenu.h"
+#include "talk.h"
 #include <libpad.h>
 #include "mapstream.h"
 #include "ev_chr.h"
@@ -165,6 +166,11 @@ void ui_set_pos(const float *p) { (void)p; }
 static int rest_n, rest_sel, rest_ask;  /* rest_ask: 0 the list, 1 OK alone, 2 on YES, 3 on NO */
 void restmenu_list(const char *const *rows, int n) { (void)rows, rest_n = n, rest_sel = rest_ask = 0; }
 void restmenu_warps(const char *const *names, int n) { (void)names, (void)n, LAB_COUNT("restmenu_warps (Warp's list)"); }
+void restmenu_covenants(const char *const *names, int n, int at) { (void)names, (void)n, (void)at, LAB_COUNT("restmenu_covenants"); }
+/* people's talk (talk.c): nobody speaks */
+const char *talk_prompt(void) { return NULL; }
+int talk_action(void) { return 0; }
+int talk_test_cmd(const char *cmd, float t, u16 *pad) { (void)cmd, (void)t, (void)pad, lab_unsupported("talk", "people's talk (UI)"); return 0; }
 void restmenu_say(const char *text) { (void)text, rest_ask = 1; }
 void restmenu_ask(const char *text) { (void)text, rest_ask = 3; }
 void restmenu_go(int what) { (void)what, LAB_COUNT("restmenu_go (a bonfire screen: back on the list)"); }

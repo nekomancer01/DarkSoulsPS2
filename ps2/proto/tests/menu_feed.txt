@@ -1,0 +1,57 @@
+# What Frampt eats against what DSR does (notes/MENUS.md section 13). Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_feed.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+
+wait 3
+humanity 0
+souls 0
+item 0x40000124 7
+item 0x4000017D 2
+flag 11010700 1  # both bells: he wakes
+flag 11400200 1
+flag 71800026 1  # and has said who he is
+flag 71800028 1
+spawn -38.4 -54.6 85.4 0
+talk meet 102633
+wait 1
+pickup expect act 6
+shot frampt
+ev action
+wait 0.5
+talk on
+wait 0.5
+rest at list 0
+shot list
+pad cross
+wait 1.2
+rest at shop 0
+shot feed
+rest says tab 0
+pad cross
+wait 0.3
+rest ask 1
+rest box Specify quantity to feed.
+shot ask
+pad left
+wait 0.2
+pad cross
+wait 0.4
+check souls 50
+pad left  # (an empty tab is not passed over)
+wait 0.2
+rest says tab 7
+pad left
+wait 0.4
+rest says tab 6
+shot worn
+pad cross
+wait 0.3
+rest box Cannot feed this item
+pad cross
+wait 0.3
+pad circle
+wait 1
+rest at list 0
+shot after
+end

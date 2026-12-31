@@ -1,0 +1,69 @@
+# A shop against what DSR does (notes/MENUS.md section 13): the Undead Burg's merchant, his talk, list and wares. Prices,
+# names and texts are live DSR's. Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_shop.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+
+wait 3
+humanity 0
+souls 0
+item 0x40000124 7
+spawn -37.25 -19.5 -65.4 -2.531
+talk meet 101623
+wait 1
+pickup expect act 6
+shot merchant
+ev action
+wait 0.5
+talk says Well, now...
+shot says
+talk on
+talk menu 1
+rest at list 0
+shot list
+pad cross
+wait 1
+rest at shop 0
+shot shop
+pad down
+wait 0.2
+rest at shop 1
+rest find 0x40000124
+pad cross
+wait 0.2
+rest box Insufficient souls
+rest ask -1
+shot poor
+pad cross
+wait 0.2
+souls 1000
+pad right
+wait 0.3
+rest says tab 2
+pad left
+wait 0.2
+rest says tab 0
+pad cross
+wait 0.2
+rest ask 1
+rest box Purchase for 10 souls?
+pad up
+wait 0.2
+rest box Purchase for 20 souls?
+shot howmany
+pad left
+wait 0.2
+pad cross
+wait 0.3
+check souls 980
+pad square
+wait 0.5
+shot page
+pad circle
+wait 1
+rest at list 0
+pad circle
+wait 1
+talk menu 0
+shot left
+end

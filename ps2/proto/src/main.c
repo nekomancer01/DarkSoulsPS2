@@ -42,6 +42,7 @@
 #include "hitch.h"  /* per-frame worst case, hitches, churn, RAM over time ("hitch:" EE log lines) */
 #include "testscript.h"
 #include "pickup.h"
+#include "talk.h"
 #include "debug_hud.h"  /* Select overlay, debug world drawing */
 #include "world.h"
 #include "save.h"  /* A3: progression + event flags, loaded at boot, saved on request / autosave */
@@ -365,6 +366,7 @@ int main(int argc, char **argv)
             SleepThread();
     }
     items_init();  /* menu.pak items.bin: stack sizes for the inventory rules (src/items.c), before the save loads */
+    talk_init();
     /* DSR's loading screen over the boot load (src/loading.c): drawn from inside the loads below, closed after the first
      * frame's world update (the boot position's blocks settle under it) */
     loading_init(gs, flip, disp_buf);

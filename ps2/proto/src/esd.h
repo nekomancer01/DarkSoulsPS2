@@ -19,7 +19,7 @@ struct Input;
 #define ESD_MAX_ARGS 8
 #define ESD_MAX_GROUPS 8
 
-enum { ESD_PLAYER, ESD_ENEMY };
+enum { ESD_PLAYER, ESD_ENEMY, ESD_TALK };
 
 /* A loaded program: views into the packed blob (which the caller keeps allocated) */
 typedef struct EsdProgram {
@@ -40,7 +40,7 @@ typedef int (*EsdCmdFn)(struct EsdCtx *c, int bank, int id, const float *args, i
 
 typedef struct EsdCtx {
     const EsdProgram *prog;
-    int kind;                  /* ESD_PLAYER / ESD_ENEMY */
+    int kind;                  /* ESD_* */
     struct Player *p;          /* the player when kind == ESD_PLAYER, else NULL */
     void *chr;                 /* the owning character (Player * or the enemy's own struct) */
     EsdEnvFn env;              /* character-side hooks (may be NULL) */

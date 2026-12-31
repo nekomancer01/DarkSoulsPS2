@@ -7,6 +7,7 @@
 #include "combat_data.h"
 #include "hud.h"
 #include "itempage.h"
+#include "items.h"
 #include "player.h"
 #include "progress.h"
 
@@ -105,6 +106,16 @@ static const char *show(int what, int k, const Player *p)
 
 const char *menu_value(const char *tag, const char *label, const Player *p)
 {
+    int slot;
+    if (tag && sscanf(tag, "equipMagicInfo%d", &slot) == 1) {  /* uses left / in all (none are spent: no casting) */
+        static char out[16];
+        const u32 id = slot >= 1 && slot <= ATTUNE_MAX ? prog.attuned[slot - 1] : 0;
+        const ItemRow *r = id ? item_row(id) : 0;
+        if (!r)
+            return NULL;
+        snprintf(out, sizeof out, "%d/%d", r->st[GST_USES], r->st[GST_USES]);
+        return out;
+    }
     for (unsigned i = 0; i < sizeof VALUES / sizeof VALUES[0]; i++) {
         int is = tag && VALUES[i].tag && !strcmp(tag, VALUES[i].tag);
         for (int j = 0; label && !is && j < 3 && VALUES[i].label[j]; j++)

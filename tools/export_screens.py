@@ -72,9 +72,12 @@ GROUPS = [
     ("artb", {                                                 # the bonfire (src/restmenu.c)
         "F04": ["F04-01", "R03-01", "R03-02", "R03-21", "R03-22"],  # its lists (Warp's looks the same: F09-06), the boxes
         "C01": ["C01", "R03-02"],                              # Level Up
-        "S02": ["S02", "R03-01", "R03-02"],                    # Reinforce Weapon / Armor
+        "S02": ["S02", "R03-01", "R03-02", "Icon:EquIcon_8"],  # Reinforce Weapon / Armor, a blacksmith's Modify Equipment
         "S01": ["S01", "R03-01", "R03-02"],                    # Repair
-        "C07": ["C07"]}),                                      # the Bottomless Box
+        "C07": ["C07"],                                        # the Bottomless Box
+        "S00": ["S00", "R03-01", "R03-02", "R03-03"],          # people's: a shop (src/shopmenu.c),
+        "S06": ["S06", "R03-01", "R03-02", "R03-03"],          # what Frampt eats
+        "C05": ["C05", "R03-01"]}),                            # Attune Magic
     (None, {"F25": ["F25", "R03-21", "R03-22"]}),                        # item get dialog (src/pickup.c; FrpgMenuDlgItemGet), an
                                                                # item's YES / NO (src/itemuse.c)
     (None, {"F15": ["F15"]}),                                  # the gesture bar (src/gesture.c)
@@ -201,10 +204,12 @@ def flatten(dlgs, sizes, names, roots):
     """-> nodes [(name, type, raw, x0, y0, x1, y1, hidden)], root indices; DFS, end filled in"""
     nodes, root_idx = [], []
 
-    def walk(dname, ox, oy, hidden, depth, kx=1.0, ky=1.0):
+    def walk(dname, ox, oy, hidden, depth, kx=1.0, ky=1.0, only=""):
         if depth > 12:
             return
         for el, (t, raw) in dlgs[dname].items():
+            if not el.startswith(only):
+                continue
             l, tp, r, bt = struct.unpack_from("<4h", raw)
             if t == "Dialog" and names[struct.unpack_from("<H", raw, 16)[0]:][:1] == ["R03_note_line"]:
                 t, raw = "Sprite", rules_sprite(dlgs, raw)
@@ -226,8 +231,9 @@ def flatten(dlgs, sizes, names, roots):
     for r in roots:
         k = len(nodes)
         root_idx.append(k)
-        nodes.append([r, "Dialog", b"\0" * 48, 0, 0, 1280, 720, False, k + 1])
-        walk(r, 0, 0, False, 0)
+        r, _, only = r.partition(":")  # ("Icon:EquIcon_8": those pictures of the Icon sheet, templates the code places)
+        nodes.append([r, "Dialog", b"\0" * 48, 0, 0, 1280, 720, bool(only), k + 1])
+        walk(r, 0, 0, bool(only), 0, only=only)
         nodes[k][8] = len(nodes)
     return nodes, root_idx
 

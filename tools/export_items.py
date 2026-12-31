@@ -32,6 +32,9 @@ into menu.pak:
               a blacksmith's ascension); u8 how many of it x 16}: notes/MENUS.md section 8
       FKND v1 u8 per IDX row: 0 cannot be reinforced, else the number of its FORG entry + 1; + 128 disableRepair (the
               crystal weapons)
+      ASCD v1 {u16 from, to (a weapon's row modulo 1000), material (goods id), how many} x 14: a blacksmith's ascensions in
+              the order of their event flags, 331 .. 344. They hold for every weapon that is reinforced past +6 and has
+              the row it would become (notes/MENUS.md section 13)
       WEPN v3 {u32 base weapon row; u8 wepmotionCategory, OneHandId, BothHandId, spAtkcategory; u16
               behaviorVariationId; u8 weaponCategory, flags (1 isDragonSlayer, 2 arrowSlotEquipable, 4
               boltSlotEquipable, 8 enableGuard, 16 enableParry, 32 any of enableMagic / Sorcery / Miracle /
@@ -193,6 +196,38 @@ def ways(P):
     return out, of
 
 
+# A blacksmith's ascensions by the event flag of its tab (talk scripts, command 49): from and to, as the last three digits
+# of the weapon's row (hundreds: the kind, the rest: the level)
+ASCENSIONS = {331: (5, 6), 332: (10, 11), 333: (10, 100), 334: (10, 200), 335: (5, 300), 336: (5, 400), 337: (405, 406),
+              338: (405, 500), 339: (5, 600), 340: (605, 606), 341: (605, 700), 342: (5, 800), 343: (805, 806),
+              344: (805, 900)}
+
+
+def ascensions(P):
+    """-> {(from, to): (material goods id, count)} for ASCENSIONS, [(from item, to item, material)] for the weapons made
+    of another one with a boss's soul: every step where originEquipWep<level> changes"""
+    out, souls_ = {}, []
+    W = P["EquipParamWeapon"]
+    for i, (_, f) in sorted(W.items()):
+        was = i
+        for k in range(16):
+            now = f[f"originEquipWep{k or ''}"]
+            if now in (was, -1):
+                was = now if now != -1 else was
+                continue
+            was = now
+            r = P["ReinforceParamWeapon"][f["reinforceTypeId"] + k][1]
+            m = P["EquipMtrlSetParam"].get(f["materialSetId"] + r["materialSetId"])
+            if not m or m[1]["materialId01"] <= 0:
+                continue
+            step, mat = (now % 1000, i % 1000 + k), (m[1]["materialId01"], m[1]["itemNum01"])
+            if now // 1000 != i // 1000:
+                souls_.append((now, i + k, mat[0]))
+            elif step not in ASCENSIONS.values() or out.setdefault(step, mat) != mat:
+                raise ValueError(f"weapon {now} -> {i + k}: not one of ASCENSIONS")
+    return out, souls_
+
+
 def invasions(game):
     """the maps' NPC invasion events (MSB type 12): the item works inside the event's region, a sphere in both"""
     out = []
@@ -280,6 +315,8 @@ def build(game):
             st = (st + [0] * 16)[:16]
             st[11] = sp[1]["heroPointDamage"]
         name, hlp, desc = text("Item", i)
+        if f["goodsType"] == 5 and msg["Magic_name_.fmg"].get(f["magicId"]):
+            name, hlp, desc = text("Magic", f["magicId"])  # (the lists say "Force", not "Miracle: Force": live DSR)
         rows.append((CAT_GOODS | i, f["sortId"], name, hlp, desc, f["iconId"], goods_tab(f), f["goodsType"],
                      f["weight"], 0, 0, goods_flags(f), st, 0, 0, 0))
     rows.sort(key=lambda r: r[0])
@@ -321,6 +358,7 @@ def build(game):
         "resistPoisonRate", "resistDiseaseRate", "resistBloodRate", "resistCurseRate")))
         for i, (_, f) in sorted(P["ReinforceParamProtector"].items())]
     forge, forge_of = ways(P)
+    steps, _ = ascensions(P)
     no_repair = {CAT_WEAPON | i for i, (_, f) in P["EquipParamWeapon"].items() if f["disableRepair"]}
     order = sorted(rows, key=lambda r: (r[6], r[1] & 0xFFFFFFFF, r[0]))
     place_of = {r[0]: k for k, r in enumerate(order)}
@@ -342,6 +380,7 @@ def build(game):
         (b"REIP", 1, b"".join(armour)),
         (b"FORG", 1, b"".join(struct.pack("<16H16B", *[g for g, _ in w], *[n for _, n in w]) for w in forge)),
         (b"FKND", 1, bytes(forge_of.get(r[0], 0) | (128 if r[0] in no_repair else 0) for r in rows)),
+        (b"ASCD", 1, b"".join(struct.pack("<4H", *step, *steps[step]) for step in ASCENSIONS.values())),
         (b"WEPN", 3, b"".join(wepn))])
 
     # cards.bin + desc.bin

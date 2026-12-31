@@ -82,7 +82,9 @@ enum { BF_IDLE, BF_LIGHT, BF_SIT, BF_LOOP, BF_KINDLE, BF_STAND, BF_WARP };
 #define REGAIN_IN 0.8f
 #define REGAIN_HOLD 1.9f
 #define REGAIN_OUT 0.5f
+#define JOIN_T 4.0f         /* live DSR 2026-12-30: a light around the character first, 0.5 to 3 s (not drawn: menu-11) */
 #define FLAG_WARP 706
+#define FLAG_VOW 69696969  /* no flag of the game's: DSR has the row once a covenant was ever joined (live) */
 #define FLAG_RITE 257      /* the talk ESD's Kindle gate past stage 2 (Rite of Kindling) */
 
 static int bf_state;
@@ -94,6 +96,7 @@ static int bf_next;         /* chosen while still sitting down, done once sat: B
 static int bf_reverse;      /* BF_KINDLE: Reverse Hollowing's offer */
 static s32 warp_to;         /* BF_WARP: the bonfire */
 static float yes_t;         /* > 0: YES chosen, the motion to come */
+static float join_t;        /* > 0: a covenant joined, its message to come */
 static float list_t;        /* > 0: seated again after Kindle, the list to come */
 static int warp_due;        /* its loading screen comes next frame */
 static float respawn_t;     /* > 0: world respawn pending */
@@ -107,7 +110,7 @@ static unsigned short test_pressed;  /* "ev bf pad ..." */
 static const struct { int index, str; s32 flag; } MENU[] = {
     {9, STR_BF_LEAVE, -1}, {1, STR_BF_LEVEL_UP, 11810000}, {2, STR_BF_REINFORCE_WEP, 250}, {3, STR_BF_REINFORCE_ARMOR, 251},
     {4, STR_BF_REPAIR, 252}, {5, STR_BF_ATTUNE, 719}, {10, STR_BF_BOX, 258}, {7, STR_BF_WARP, 710},
-    {12, STR_BF_WARP, 717}, {6, STR_BF_COVENANT, 69696969}, {8, STR_BF_KINDLE, 11810000},
+    {12, STR_BF_WARP, 717}, {6, STR_BF_COVENANT, FLAG_VOW}, {8, STR_BF_KINDLE, 11810000},
     {11, STR_BF_REVERSE_HOLLOWING, 11810000}};
 #define MENU_N ((int)(sizeof MENU / sizeof MENU[0]))
 static int menu_rows[MENU_N], menu_n;
@@ -115,6 +118,19 @@ static const char *menu_text[MENU_N];
 
 static const char *warp_names[32];
 static s32 warp_ids[32];
+
+/* The covenants joined so far, the player's among them (the list when the player has left them all: ASSUMED without one) */
+static void covenant_list(void)
+{
+    int n = 0, at = COVENANT_N;
+    for (int k = 1; k < COVENANT_N; k++)
+        if (prog.covenants >> k & 1) {
+            if ((int)prog.covenant == k)
+                at = n;
+            warp_ids[n] = k, warp_names[n++] = progress_covenant_name(k);
+        }
+    restmenu_covenants(warp_names, n, at);
+}
 
 /* The bonfires a warp goes to: rested at, in this build, not the one the player sits at; the exe's order */
 static void warp_list(void)
@@ -212,7 +228,7 @@ int bonfire_spawn(V3 *pos, float *yaw)
 
 static void talk_end(void)
 {
-    bf_state = BF_IDLE, bf_next = 0, yes_t = list_t = 0;
+    bf_state = BF_IDLE, bf_next = 0, yes_t = list_t = join_t = 0;
     restmenu_close();
 }
 
@@ -277,7 +293,7 @@ static void menu_build(void)
     int warp = 0;
     menu_n = 0;
     for (int i = 0; i < MENU_N; i++) {
-        if (MENU[i].flag >= 0 && !flag_get(MENU[i].flag))
+        if (MENU[i].flag >= 0 && !(MENU[i].flag == FLAG_VOW ? prog.covenants != 0 : flag_get(MENU[i].flag)))
             continue;
         if (MENU[i].str == STR_BF_WARP && warp++)  /* entries 7 / 12 share the text: one Warp */
             continue;
@@ -317,7 +333,7 @@ static void begin(int state)
         bf_next = state;
         return;
     }
-    bf_state = state, bf_next = 0, list_t = 0;
+    bf_state = state, bf_next = 0, list_t = join_t = 0;
     if (state == BF_WARP)
         face_bonfire(bf_entity);
     play(state == BF_KINDLE ? kindle_anim() : state == BF_WARP ? ANIM_WARP : anim_sit(2));
@@ -373,8 +389,8 @@ static void menu_pick(int index)
             break;
         }  /* fall through */
     case 12: warp_list(); break;
-    default:  /* Attune Magic, Covenant: nothing yet (TECH_DEBT menu-11) */
-        printf("bonfire: menu %d not in this build\n", index);
+    case 5: restmenu_go(REST_ATTUNE); break;
+    case 6: covenant_list(); break;
     }
 }
 
@@ -394,6 +410,7 @@ int bonfire_input(unsigned short pressed, unsigned short held, float dt)
     case REST_PICK: menu_pick(MENU[menu_rows[restmenu_row()]].index); break;
     case REST_BACK: begin(BF_STAND); break;
     case REST_YES: yes_t = YES_T; break;
+    case REST_JOIN: progress_covenant(warp_ids[restmenu_row()]); save_request(), join_t = JOIN_T; break;
     case REST_WARP: warp_to = warp_ids[restmenu_row()]; begin(BF_WARP); break;
     }
     return 1;
@@ -487,6 +504,8 @@ static void use_update(float dt)
             talk_end();
         else if (list_t > 0 && (list_t -= dt) <= 0)
             menu_build();
+        else if (join_t > 0 && (join_t -= dt) <= 0)
+            restmenu_say("Covenant established");  /* Dialogue_ 12052 */
         break;
     case BF_STAND:
         if (id != anim_sit(2))

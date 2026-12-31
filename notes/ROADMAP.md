@@ -40,7 +40,7 @@ item is still missing (named in the Left column).
 | 19 | Map objects | Partial | Breakables (physics-3), doors and levers (ObjAct, event-11) in; elevators stay static, ladders not usable |
 | 20 | Lighting & atmosphere | Done | Baked DSR light, fog, scattering, sky (tools/dsr_light.py): map-15..17, map-22, map-26..28; map specular / AO still missing: map-23 (H) |
 | 21 | Effects | Partial | FFX billboards on VU1; models, tracers, distortion skipped: fx-7 |
-| 22 | NPCs & dialogue | Partial | Human NPCs are stand-ins with the player's model; only the bonfire's talk ESD runs: enemy-14 |
+| 22 | NPCs & dialogue | Partial | Human NPCs are stand-ins with the player's model; they talk, sell and ascend by their own scripts, without voices or motions: enemy-14, talk-1, talk-2 |
 | 23 | Cutscenes & movies | Open | Cutscenes are skipped and their warps run: event-13 |
 | 24 | Disc build | Done | ISO from tools/ps2-iso.sh / tools/iso9660.py, packs read from cdrom0: by the disc server: world-6, world-8 |
 | 25 | Perspective-correct texturing | Done | Every VU1 program draws with STQ (src/vu1.c PRIM setup) |

@@ -16,7 +16,7 @@ pickup expect act 5
 shot rest_first
 triangle
 wait 0.2
-pickup expect act 6
+pickup expect act 7
 ev action
 wait 0.2
 check item 0x40000124 1
@@ -26,7 +26,7 @@ pickup expect act 5
 pickup expect dialog 1
 triangle
 wait 0.2
-pickup expect act 7
+pickup expect act 8
 ev action
 wait 0.3
 pickup expect dialog 0
@@ -40,7 +40,7 @@ pickup expect act 3
 shot corpse_first
 triangle
 wait 0.2
-pickup expect act 6
+pickup expect act 7
 triangle
 wait 0.2
 pickup expect act 3
@@ -48,7 +48,7 @@ ev action
 wait 2.5
 check item 0x40000124 1
 pickup expect dialog 1
-pickup expect act 6
+pickup expect act 7
 ev action
 wait 2.5
 check item 0x40000124 2
@@ -73,7 +73,7 @@ wait 0.5
 pickup item 0x40000126 1
 wait 1
 pickup expect drops 2
-pickup expect act 6
+pickup expect act 7
 # the shield up: nothing is offered and Cross does nothing; back once it is down
 l1 1
 wait 0.5
@@ -83,7 +83,7 @@ wait 0.3
 pickup expect drops 2
 l1 0
 wait 1
-pickup expect act 6
+pickup expect act 7
 ev action
 wait 2.5
 check item 0x40000125 1

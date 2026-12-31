@@ -69,6 +69,21 @@ void progress_gesture_learn(int g)
     changes++;
 }
 
+const char *progress_covenant_name(int k)  /* Menu_general_text 105100 + k */
+{
+    static const char *const name[COVENANT_N] = {"None", "Way of White", "Princess's Guard", "Warrior of Sunlight", "Darkwraith",
+        "Path of the Dragon", "Gravelord Servant", "Forest Hunter", "Darkmoon Blade", "Chaos Servant"};
+    return name[k >= 0 && k < COVENANT_N ? k : 0];
+}
+
+void progress_covenant(int k)
+{
+    prog.covenant = k;
+    if (k > 0 && k < COVENANT_N)
+        prog.covenants |= 1u << k;
+    changes++;
+}
+
 void progress_add_souls(int n)
 {
     long long s = (long long)prog.souls + n;
@@ -371,17 +386,17 @@ void equip_check(void)
 
 void inv_repair(int i) { prog.inv[i].wear = 0, changes++; }
 
-void inv_reinforce(int i)
+void inv_become(int i, u32 id)
 {
     int e[EQ_SLOTS];
     for (int k = 0; k < EQ_SLOTS; k++)
         e[k] = equip_entry(k);
-    prog.inv[i].id++;  /* (it keeps its place in the lists: live DSR) */
+    prog.inv[i].id = id;  /* (it keeps its place in the lists: live DSR) */
     inv_repair(i);
     for (int k = 0; k < EQ_SLOTS; k++) {  /* the others of its kind stay where they were */
         prog.equip_inv[k] = e[k] + 1;
         if (e[k] == i)
-            prog.equip[k]++;
+            prog.equip[k] = ITEM_ROW(id);
     }
 }
 

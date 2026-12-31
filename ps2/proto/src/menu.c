@@ -278,14 +278,16 @@ const char *menu_tag_text(int node, const char *tag, void *ctx)
     }
     /* what character creation chose: none here yet, so what DSR's Warrior starts with (TECH_DEBT menu-5) */
     static const struct { const char *tag, *text; } made[] = {
-        {"pcName", ""}, {"pcOath", "None"}, {"pcGender", "Male"}, {"pcFeature", "Warrior"}, {"pcGift", "None"}, {"pcAppearance", "Average"},
+        {"pcName", ""}, {"pcGender", "Male"}, {"pcFeature", "Warrior"}, {"pcGift", "None"}, {"pcAppearance", "Average"},
         {"pcFaceType", "Commoner"}, {"pcHairType", "Receding"}, {"pcHairEyeColor", "Light Brown"}};
     for (unsigned k = 0; k < sizeof made / sizeof made[0]; k++)
         if (!strcmp(tag, made[k].tag))
             return made[k].text;
+    if (!strcmp(tag, "pcOath"))
+        return progress_covenant_name(prog.covenant);
     if (!strcmp(tag, "wpAtkType"))
         return itempage_attack_type();
-    return menu_value(tag, NULL, player);  /* (NULL: equipMagicInfo* ... come with attunement) */
+    return menu_value(tag, NULL, player);
 }
 
 /* ---- input ---- */
@@ -688,6 +690,11 @@ static void status_pages(int root)
     for (int k = 0; k < 3; k++)
         menu_show(root, pg[k], k == status_page);
 }
+static void status_spells(int root)  /* once they are drawn */
+{
+    if (status_page == 2)
+        menu_slot_spells(drb_child(root, "R02-00"));
+}
 
 /* what the pick list's items are compared with: the slot's, bare hands' Fists, nothing for bare skin; an empty
  * ammunition slot compares nothing (live DSR) */
@@ -720,6 +727,7 @@ static void draw_equip(void)
     drb_place(drb_child(grid, "cursor"), drb_child(grid, EQ_CELLS[eq_sel].cell));
     itempage_item(0, 0, 0);
     drb_draw(root, 0, 0, 0x80, menu_tag_text, 0);
+    status_spells(root);
     if (on_grid) {
         for (int i = 0; i < EQ_N; i++)
             menu_item_button(drb_child(grid, EQ_CELLS[i].button), equip_entry(EQ_CELLS[i].slot), BTN_COUNT);
@@ -765,10 +773,11 @@ static void draw_inventory(void)
     }
     menu_show(root, "I01-01", 0);
     const int moving = mode == M_MOVE || mode == M_PLACE;  /* Change Order: the tabs are out of reach, dimmed */
-    menu_tabs_draw(lst, "tab_select", TAB_COUNT, inv_tab, moving);
+    menu_tabs_draw(lst, "tab_select", TAB_COUNT, inv_tab, moving ? ~0u : 0);
     menu_list_draw(&(MenuList){.root = root, .panel = lst, .items = inv_list, .n = inv_n, .sel = inv_sel, .top = inv_top,
                                .rows = INV_ROWS, .page = menu_page_of(inv_tab, page), .with = BTN_COUNT | BTN_SEAL,
                                .text = menu_tag_text, .row = mode == M_PLACE ? move_grey : NULL});
+    status_spells(root);
     const int hk = drb_find(node_of("C07"), "C07-00");  /* I01 has no help line or key guide of its own */
     drb_text(drb_child(hk, "text_help"), 0, 0, menu_tag_text(-1, "lineHelp", 0), 0x80);
     drb_text(drb_child(hk, "text_key-guide"), 0, 0, menu_tag_text(-1, "keyGuide", 0), 0x80);
@@ -813,6 +822,8 @@ static void draw_status(void)
         drb_show(drb_child(list, EQ_CELLS[i].button), 0);  /* (menu_item_button) */
     itempage_item(0, 0, 0);
     drb_draw(root, 0, 0, 0x80, menu_tag_text, 0);
+    if (!looks)
+        menu_slot_spells(drb_child(root, "R02-00"));
     for (int i = 0; i < EQ_N && looks; i++)
         menu_item_button(drb_child(list, EQ_CELLS[i].button), equip_entry(EQ_CELLS[i].slot), 0);
     const DrbNode *plate = looks ? drb_node(drb_child(root, "model_plate")) : NULL;

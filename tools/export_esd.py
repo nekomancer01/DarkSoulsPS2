@@ -20,19 +20,37 @@ import souls
 from esd import ESD
 
 
-def main():
-    game, out = sys.argv[1], sys.argv[2]
-    chr_id = sys.argv[3] if len(sys.argv) > 3 else "c0000"
-    e = ESD(souls.read(os.path.join(game, "chr", f"{chr_id}.esd.dcx")))
+def pack(e, big=None):
+    """ESD e -> (the packed blob, its counts). big: a list the integers the runtime's floats cannot hold (over 2^24) are
+    moved to; -1000000 - k stands for the k-th in the code (export_talk.py)"""
     b, ds = e.b, e.ds
     code = bytearray()
     code_at = {}
+
+    def small(x):
+        x, i = bytearray(x), 0
+        while big is not None and i < len(x):
+            o = x[i]
+            if o == 0xA5:  # a string: UTF-16, NUL ended
+                i += 1
+                while x[i] or x[i + 1]:
+                    i += 2
+                i += 2
+                continue
+            if o == 0x82:
+                v, = struct.unpack_from("<i", x, i + 1)
+                if abs(v) > 1 << 24:
+                    if v not in big:
+                        big.append(v)
+                    struct.pack_into("<i", x, i + 1, -1000000 - big.index(v))
+            i += {0x80: 5, 0x81: 9, 0x82: 5}.get(o, 1)
+        return x
 
     def add_code(off, n):
         key = (off, n)
         if key not in code_at:
             code_at[key] = len(code)
-            code.extend(b[ds + off:ds + off + n])
+            code.extend(small(b[ds + off:ds + off + n]))
         return code_at[key], n
 
     groups, states, conds, cmds, args, idx = [], [], [], [], [], []
@@ -99,10 +117,19 @@ def main():
             blob.extend(p)
     hdr = struct.pack("<4s7I7I", b"ESD1", len(groups), len(states), len(conds), len(cmds), len(args), len(idx),
                       len(code), *offs)
+    counts = (f"{len(groups)} groups, {len(states)} states, {len(conds)} conds, {len(cmds)} cmds, {len(args)} args, "
+              f"{len(code)} B code -> {len(hdr) + len(blob)} B")
+    return bytes(hdr + blob), counts
+
+
+def main():
+    game, out = sys.argv[1], sys.argv[2]
+    chr_id = sys.argv[3] if len(sys.argv) > 3 else "c0000"
+    blob, counts = pack(ESD(souls.read(os.path.join(game, "chr", f"{chr_id}.esd.dcx"))))
     with open(out, "wb") as f:
-        f.write(hdr + blob)
-    print(f"{len(groups)} groups, {len(states)} states, {len(conds)} conds, {len(cmds)} cmds, {len(args)} args, "
-          f"{len(code)} B code -> {len(hdr) + len(blob)} B")
+        f.write(blob)
+    print(counts)
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -134,7 +134,7 @@ WORLD_BUDGET_ARGS = "--strict"
 DEFAULT_MAP = "m10_02_00_00"
 # Menu screens (src/drb.c): DSR's menu.drb dialog trees (tools/export_screens.py GROUPS), and the art each group shares;
 # in the order the menus read them
-SCREEN_NAMES = "R00 art I01 I02 R02 I06 F25 F15 F04 artb C01 S02 S01 C07"
+SCREEN_NAMES = "R00 art I01 I02 R02 I06 F25 F15 F04 artb C01 S02 S01 C07 S00 S06 C05"
 
 # Map export tuning (tools/export_map.py): BUDGET (triangles after quadric simplification, foliage not counted),
 # SPAWN_K (detail falloff with distance from the spawn), GRASS_KEEP (1 foliage tuft in N kept, ivy 1 in N / 2),
@@ -325,6 +325,17 @@ out = ["{G}/items/items.bin", "{G}/items/cards.bin", "{G}/items/desc.bin"]
 tools = ["chunkfile.py", "export_items.py", "export_menu.py", "octree.py", "resample.py", "souls.py"]
 make = { target = "{G}/items/.stamp", outs = "stamp", post = ["@touch $@"] }
 
+# People's talk scripts (src/talk.c) with their lines, texts and wares; a part is read when the player comes near
+[[step]]
+name = "talk"
+scope = "shared"
+tool = "export_talk.py"
+queue = 12
+args = ["{GAME}", "{G}/items/items.bin", "{G}/talk.bin"]
+inputs = ["{G}/items/items.bin"]
+out = ["{G}/talk.bin"]
+tools = ["chunkfile.py", "esd.py", "export_esd.py", "export_items.py", "export_menu.py", "export_talk.py", "fsb4.py", "octree.py", "resample.py", "souls.py"]
+
 # Menu screens (src/drb.c): DSR's menu.drb dialog trees at their own layout and their art
 [[step]]
 name = "menu screens"
@@ -412,7 +423,7 @@ goal = true
 args = ["{D}/menu.pak"]
 out = ["{D}/menu.pak"]
 entries = ["menu.bin={G}/menu.bin", "items.bin={G}/items/items.bin",
-           "cards.bin=raw:{G}/items/cards.bin", "desc.bin=raw:{G}/items/desc.bin",
+           "cards.bin=raw:{G}/items/cards.bin", "desc.bin=raw:{G}/items/desc.bin", "talk.bin=raw:{G}/talk.bin",
            { foreach = "SCREEN_NAMES", as = "n", do = "scr_{n}.bin={G}/screens/scr_{n}.bin" },
            "loading.bin={G}/loading.bin", "shine.bin={G}/shine.bin", "help.bin={G}/help.bin"]
 tools = ["pack.py", "native/lz4pack.c"]

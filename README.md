@@ -20,11 +20,11 @@ You build it from your own copy of the game and play it in PCSX2. Real PS2 hardw
 | Firelink Shrine, Undead Burg and the Undead Asylum as one world, with no loading screens between them. Scenery streams from the disc, nearest first. Each block's enemies, navmeshes, effects, objects and AI scripts load with it and unload when you leave | Every other area. Some scenery still pops in late |
 | The Warrior: walking, running, rolling, dashing, light and strong attacks, two-handing, blocking, parries, lock-on, falling | Magic |
 | Enemies with their own AI scripts and navmesh routes, damage both ways, ragdoll deaths | Line of sight, most enemy types |
-| Chests, item pickups and drops, fog walls, doors, levers, gates, event warps (the crow to Firelink), boss fog walls and health bar | Boss fights as in DSR, NPC dialogue, shops, cutscenes |
-| Bonfires: lighting, resting, kindling, Reverse Hollowing, levelling, reinforcing, repairs, the Bottomless Box, warping | Attuning magic |
+| Chests, item pickups and drops, fog walls, doors, levers, gates, event warps (the crow to Firelink), boss fog walls and health bar | Boss fights as in DSR, cutscenes |
+| Bonfires: lighting, resting, kindling, Reverse Hollowing, levelling, reinforcing, repairs, the Bottomless Box, warping, covenants, attuning magic | Casting it, what a covenant does |
 | Death: YOU DIED, Hollowing, respawn at the bonfire, bloodstains | The Hollow look, a full area reload on death |
 | Souls and humanity from kills, humanity items, the HUD counter | Most rings and other SpEffects |
-| DSR's Start menu: Equipment, Inventory, Status, System. DSR's loading screen | Title screen, shops |
+| DSR's Start menu: Equipment, Inventory, Status, System. DSR's loading screen. People's talk with subtitles, shops, blacksmiths | Title screen, voices |
 | Saving and loading on the memory card | Saving in the background |
 | Sound effects, footsteps by floor, music, boss music, ambience | Higher sample rate (8 kHz now), reverb, voices |
 | HUD, 30 fps in PCSX2. Tests fail if any spot gets slower than its recorded frame times | Testing on a real PS2 |

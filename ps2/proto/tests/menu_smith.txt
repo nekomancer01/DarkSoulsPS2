@@ -1,0 +1,76 @@
+# Andre's Modify Equipment against what DSR does (notes/MENUS.md section 13). Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/menu_smith.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option godmode
+
+wait 3
+humanity 0
+flag 350 1
+flag 351 1
+flag 358 1
+flag 359 1
+flag 360 1
+souls 5000
+item 201005 1
+item 200010 1
+item 0x400003F2 9
+item 0x40000406 9
+item 0x400003FC 9
+spawn 85.82 5.6 109.18 2.443
+talk meet 101619
+wait 1
+pickup expect act 6
+shot andre
+ev action
+wait 0.4
+talk on
+rest at list 0
+shot andre_list
+pad cross
+wait 1
+rest at forge 0
+rest says title Modify Equipment
+rest tabs 7
+shot modify
+pad square
+wait 0.5
+shot modify_page
+pad square
+wait 0.2
+pad right
+wait 0.4
+shot modify_2
+pad right
+wait 0.4
+shot modify_3
+pad cross
+wait 0.3
+rest ask 1
+shot modify_ask
+pad left
+wait 0.1
+pad cross
+wait 0.4
+rest ask -1
+shot modify_done
+pad cross
+wait 0.3
+pad left
+wait 0.2
+pad left
+wait 0.2
+pad left
+wait 0.4
+shot undo
+pad circle
+wait 1
+rest at list 0
+pad cross  # again, with the same tabs as before
+wait 1
+rest at forge 0
+rest tabs 7
+shot modify_again
+pad circle
+wait 1
+rest at list 0
+end

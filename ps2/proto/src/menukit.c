@@ -59,6 +59,23 @@ int menu_move(int sel, int n, int d)
 
 MenuScroll menu_scroll = {1, 0};
 
+void menu_list_fit(int *sel, int *top, int n, int rows)
+{
+    if (*sel >= n)
+        *sel = n ? n - 1 : 0;
+    if (*top > n - rows)
+        *top = n > rows ? n - rows : 0;
+}
+
+void menu_list_want(const u16 *list, int n, int top, int rows)
+{
+    for (int d = 0; d < 2 * rows; d++)
+        if (top + d < n)
+            item_want(menu_entry(list[top + d])->id);
+    for (int d = 1; d <= rows && top - d >= 0; d++)
+        item_want(menu_entry(list[top - d])->id);
+}
+
 void menu_list_move(int *sel, int *top, int n, int rows, u16 hit)
 {
     const int was = *sel;
@@ -124,8 +141,12 @@ void menu_filter_input(Input *in, int seated, int menu)
 /* the item a slot or row shows: the filled flask while it holds Estus (its own name and icon) */
 u32 menu_shown(u32 id) { return id == (ITEM_GOODS | ESTUS_ID) && prog.estus > 0 ? id + 1 : id; }
 
-const InvItem *menu_entry(int i) { return i < INV_MAX ? &prog.inv[i] : &prog.box[i - INV_MAX]; }
-static u32 order_of(int i) { return i < INV_MAX ? prog.inv_order[i] : prog.box_order[i - INV_MAX]; }
+InvItem menu_shelf[SHELF_MAX];
+const InvItem *menu_entry(int i)
+{
+    return i < INV_MAX ? &prog.inv[i] : i < SHELF ? &prog.box[i - INV_MAX] : &menu_shelf[i - SHELF];
+}
+static u32 order_of(int i) { return i < INV_MAX ? prog.inv_order[i] : i < SHELF ? prog.box_order[i - INV_MAX] : (u32)i; }
 
 int menu_by_order(const void *a, const void *b)
 {
@@ -252,8 +273,20 @@ void menu_slot_rings(int col, int n)
         snprintf(nm, sizeof nm, "icon_frame0_%d", k);
         drb_show(drb_child(col, nm), k < n);
         snprintf(nm, sizeof nm, "icon_plate_0_%d", k);
-        drb_show(drb_child(col, nm), 0);  /* (a plate comes with a spell: none can be attuned yet) */
+        drb_show(drb_child(col, nm), prog.attuned[k] != 0);
+        if (prog.attuned[k])
+            item_want(prog.attuned[k]);
     }
+}
+
+void menu_slot_spells(int col)
+{
+    char nm[20];
+    for (int k = 0; k < 12; k++)
+        if (prog.attuned[k]) {
+            snprintf(nm, sizeof nm, "icon_frame0_%d", k);
+            menu_icon_at(prog.attuned[k], drb_child(col, nm));
+        }
 }
 
 /* A slot's or row's picture: plate, icon, count and its line, the red seal of what is worn */
@@ -301,7 +334,7 @@ void menu_weapon_icons(int panel, int set, const char *thunder)
     menu_show(panel, "iconset_Bow", set == SET_BOW), menu_show(panel, "iconset_catalyst", set == SET_CAST);
 }
 
-static void item_page(int lst, int i, int pg, void (*compare)(void))
+void menu_page_draw(int lst, int i, int pg, void (*compare)(void))
 {
     const u32 id = menu_shown(menu_entry(i)->id);
     const int tab = item_tab(id), set = itempage_set(id);
@@ -342,7 +375,7 @@ static void list_row(int list, int i, int out)  /* out: greyed out */
     drb_draw(list, 0, 0, 0x80, menu_tag_text, 0);
 }
 
-void menu_tabs_draw(int panel, const char *tabs, int n, int at, int dark)
+void menu_tabs_draw(int panel, const char *tabs, int n, int at, unsigned dark)
 {
     static const char *const sets[] = {"tab_select", "repository_tab_select", "repair_tab_select"};
     const int bar = drb_child(panel, tabs);
@@ -355,7 +388,7 @@ void menu_tabs_draw(int panel, const char *tabs, int n, int at, int dark)
         snprintf(nm, sizeof nm, "tab_changeover_%d", t);
         menu_show(bar, nm, t == at);
         snprintf(nm, sizeof nm, "blackout0_%d", t);
-        menu_show(bar, nm, dark);
+        menu_show(bar, nm, dark >> t & 1);
     }
     snprintf(nm, sizeof nm, "tab_cursor0_%d", at);
     drb_place(drb_child(bar, "tab_cursor"), drb_child(bar, nm));
@@ -391,5 +424,5 @@ void menu_list_draw(const MenuList *l)
             list_row(drb_child(list, nm), l->items[k], grey);
     }
     if (pg)
-        item_page(l->panel, l->items[l->sel], pg, l->compare);
+        menu_page_draw(l->panel, l->items[l->sel], pg, l->compare);
 }
