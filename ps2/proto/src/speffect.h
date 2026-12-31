@@ -81,8 +81,9 @@ void sp_defence(const struct CombatChr *c, float rate[4], float add[4]);
  * part of it that is the counter-hit's (state 110) */
 float sp_cut(const struct CombatChr *c, int e, int attribute, int guarding, float *counter);
 
-/* a x b as DSR's processor rounds it: the EE's FPU cuts instead, which leaves 19 enemies' HP a point short */
-static inline float sp_product(float a, float b) { return (float)((double)a * b); }
+/* a x b and a + b as DSR's processor rounds them: the EE's FPU cuts instead, which leaves 19 enemies' HP a point short */
+float sp_product(float a, float b);
+float sp_plus(float a, float b);
 
 const SpRow *sp_row(int id);                 /* NULL: no such row */
 float sp_value(const SpRow *r, int field);   /* a row's value of a field */

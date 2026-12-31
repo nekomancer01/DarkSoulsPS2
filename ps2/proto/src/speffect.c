@@ -29,6 +29,61 @@ typedef struct {
 
 static SpOn pool[SP_POOL];
 
+/* Whole-number arithmetic on a float's bits, since the EE has no unit that rounds (nor one for doubles) */
+typedef unsigned long long U64;
+typedef union { float f; unsigned u; } Bits;
+#define MANT(b) (((b).u & 0x7FFFFF) | 0x800000)
+#define EXPO(b) ((int)((b).u >> 23 & 255))
+
+/* the float nearest to m x 2^(e - 150), a tie to the even one; m below 2^63; too small for a float: 0 */
+static float nearest(unsigned sign, U64 m, int e)
+{
+    Bits r = {.u = sign};
+    if (!m)
+        return r.f;
+    int up = 0;  /* m's length past a float's 24 bits */
+    while (m >> up >= 1u << 24)
+        up++;
+    for (; m < 1u << 23; m <<= 1)
+        e--;
+    if (up) {
+        const U64 half = 1ull << (up - 1), rest = m & (half * 2 - 1);
+        m >>= up, e += up;
+        if (rest > half || (rest == half && (m & 1)))
+            m++;
+        if (m >> 24)
+            m >>= 1, e++;
+    }
+    if (e > 0)
+        r.u |= (unsigned)e << 23 | ((unsigned)m & 0x7FFFFF);
+    return r.f;
+}
+
+float sp_product(float a, float b)
+{
+    const Bits x = {.f = a}, y = {.f = b};
+    const unsigned sign = (x.u ^ y.u) & 0x80000000u;
+    return !EXPO(x) || !EXPO(y) ? nearest(sign, 0, 0) : nearest(sign, (U64)MANT(x) * MANT(y), EXPO(x) + EXPO(y) - 150);
+}
+
+float sp_plus(float a, float b)
+{
+    Bits x = {.f = a}, y = {.f = b};
+    if ((x.u & 0x7FFFFFFF) < (y.u & 0x7FFFFFFF)) {
+        const Bits z = x;
+        x = y, y = z;
+    }
+    if (!EXPO(y))
+        return x.f;
+    const int apart = EXPO(x) - EXPO(y);
+    const U64 big = (U64)MANT(x) << 30, small = (U64)MANT(y) << 30;
+    U64 s = apart < 60 ? small >> apart : 0;
+    if (apart >= 60 || s << apart != small)
+        s |= 1;  /* (what was shifted out still counts against a tie) */
+    const U64 m = (x.u ^ y.u) >> 31 ? big - s : big + s;
+    return nearest(m ? x.u & 0x80000000u : 0, m, EXPO(x) - 30);
+}
+
 #define NOT_WORKING (SP_NEW | SP_COND | SP_HELD)
 #define EACH(c, s) for (SpOn *s = (c)->fx.head ? &pool[(c)->fx.head - 1] : 0; s; s = s->next ? &pool[s->next - 1] : 0)
 #define EACH_WORKING(c, s) EACH(c, s) if (!(s->flags & NOT_WORKING))
@@ -506,7 +561,7 @@ static void ticks_hp(CombatChr *c)
     }
     if (!any_tick || c->dead || c->hp <= 0)
         return;
-    c->hp += (int)(float)(-(double)sp_product(sp_product(c->hp_max, rate), 0.01f) - points);
+    c->hp += (int)-sp_plus(sp_product(sp_product(c->hp_max, rate), 0.01f), points);
     if (c->hp > c->hp_max)
         c->hp = c->hp_max;
     if (c->hp <= 0)
@@ -588,7 +643,7 @@ static int cures(int cure, int st)
 static int is_cured(const SpOn *s, int cure) { return !(s->flags & NOT_WORKING) && cures(cure, s->r->state); }
 
 /* a clock one step on, rounded as DSR's (sp_product) */
-static float later(float t) { return (float)((double)t - SP_DT); }
+static float later(float t) { return sp_plus(t, -SP_DT); }
 
 /* One step of the game. The order is the recordings': the last step's ticks reach HP; who waits for whom; what ended
  * goes, its follow-up comes; the clocks; then the cures and the effects this step's ticks bring */
