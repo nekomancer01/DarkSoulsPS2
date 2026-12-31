@@ -369,7 +369,7 @@ def msb1(b):
             p["vagrant_entity_ids"] = struct.unpack_from("<3i", b, t + 24)
             p["map_name_id"], dis, p["unk_t27"], p["disable_bonfire_entity_id"] = struct.unpack_from("<hBBi", b, t + 36)
             p["disable_start"] = bool(dis)
-            # play_region_id < -10: -(stable footing flag) per soulstruct; map_name_id < 0 forces the banner
+            # play_region_id < -10: -(stable footing flag) per soulstruct; map_name_id: drawgroups.py place_name
             p["play_region_id"], c1, c2 = struct.unpack_from("<ihh", b, t + 56)
             p["lock_cam_ids"] = (c1, c2)
         elif ptype == 11:

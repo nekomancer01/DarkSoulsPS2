@@ -72,7 +72,8 @@ static int ready(const Name *n)
             hud_name_send(pix, want->w, want->h), have = want;
         else {
             printf("TEST error: placename: name %d not read (%d)\n", (int)want->id, got);
-            return -1;
+            if (want == n)
+                return -1;  /* (else it was the last place's: this one's is still to come) */
         }
     }
     if (have == n)
