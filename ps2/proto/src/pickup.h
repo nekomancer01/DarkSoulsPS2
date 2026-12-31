@@ -42,6 +42,7 @@ int pickup_action(Player *p);
 /* What Cross does, as the prompt says (0 nothing) */
 enum { ACT_STAIN = 1, ACT_OBJECT, ACT_TREASURE, ACT_EVENT, ACT_BONFIRE, ACT_DROP, ACT_OK };
 int pickup_choice(void);
+int pickup_can_act(const Player *p);  /* alive and free, or picking something up: when a prompt may show and be answered */
 void pickup_ok(void);  /* the item get dialog's OK: it closes */
 /* Triangle with more than one of these to choose from: the next one; 1 if it was that */
 int pickup_toggle(void);

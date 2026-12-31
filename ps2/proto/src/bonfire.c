@@ -21,6 +21,8 @@
 #include "map.h"
 #include "menu.h"
 #include "bullet.h"
+#include "npc.h"
+#include "objects.h"
 #include "world.h"
 #include "restmenu.h"
 #include "save.h"
@@ -216,32 +218,38 @@ static void talk_end(void)
     restmenu_close();
 }
 
-static void revive(Player *p)
+/* DSR loads every map again behind its loading screen when the player dies, uses a Homeward Bone or a Darksign, or warps
+ * at a bonfire: one reset for all of them (live, 2026-12-31: the same flags cleared, breakables whole, the effects a save
+ * keeps left on). What each of them costs or heals is its caller's. The player is at the new place already, whose blocks
+ * load this frame if they are not on (world.c settle); here the areas in memory go back to how they load, from their
+ * data in memory. A rest is less: rest_world */
+static void map_reload(Player *p)
 {
-    /* a respawn at a lit bonfire refills Estus to its count (exe FUN_1404de720); else the last maximum */
-    prog.estus = prog.bonfire && ev_bonfire_points(prog.bonfire) ? ev_bonfire_estus(prog.bonfire) : prog.estus_max;
-    progress_touch();
+    loading_hold();
+    menu_loaded();   /* nothing lies on the ground any more */
+    bullet_clear();  /* no bullet flies on */
+    player_stand(p);
+    event_reload();  /* first: the characters and objects below come without what events did to them */
+    objects_reset();
     enemy_respawn();
-    event_rest();  /* temporary flags, Restart / End on rest (a death reloads the map in DSR: TECH_DEBT a4-4) */
+    npc_respawn();
     ground = p->pos, ground_ok = 1;
     talk_end();
     respawn_t = 0;
     player_event_anim(p, STAND_UP_ID);
+    save_request();
 }
 
 void bonfire_return(Player *p)
 {
     menu_shut();
-    menu_loaded();   /* nothing lies on the ground any more */
-    loading_hold();  /* DSR reloads the map behind its loading screen (src/loading.c); a far respawn point's blocks
-                      * load under it this frame (world.c settle) */
-    bullet_clear();  /* no bullet flies on */
     if (!bonfire_spawn(&p->pos, &p->yaw))
         map_spawn(&p->pos, &p->yaw);
+    /* a respawn at a lit bonfire refills Estus to its count (exe FUN_1404de720); else the last maximum */
+    prog.estus = prog.bonfire && ev_bonfire_points(prog.bonfire) ? ev_bonfire_estus(prog.bonfire) : prog.estus_max;
+    progress_touch();
     combat_player_respawn(p);
-    player_stand(p);
-    revive(p);
-    save_request();
+    map_reload(p);
 }
 
 void bonfire_homeward(void) { homeward = 1; }
@@ -272,20 +280,12 @@ static void warp(void)
         return;
     }
     printf("bonfire %d: warp to %d at %.1f %.1f %.1f\n", (int)bf_entity, (int)warp_to, p[0], p[1], p[2]);
-    loading_hold();  /* (world_update loads the blocks there under it, this frame) */
-    bullet_clear();
-    menu_loaded();
-    pl->pos = v3(p[0], p[1], p[2]), pl->yaw = yaw;
-    player_stand(pl);
     if (respawn_t > 0)  /* (chosen before the rest was through) */
-        rest_world(bf_entity), respawn_t = 0;
-    enemy_respawn();
-    event_rest();
-    ground = pl->pos, ground_ok = 1;
+        rest_world(bf_entity);
+    pl->pos = v3(p[0], p[1], p[2]), pl->yaw = yaw;
     fx_smoke(0);
-    talk_end();
-    player_event_anim(pl, STAND_UP_ID);
-    save_request();
+    combat_player_load();  /* (HP stays: no rest) */
+    map_reload(pl);
 }
 
 static int anim_sit(int k) { return ANIM_SIT + 10 * bf_variant + k; }

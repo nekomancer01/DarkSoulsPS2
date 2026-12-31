@@ -48,6 +48,7 @@ int col_block_tris(int block);
 /* EMEVD "Activate Hit" (src/event.c): switch triangles [first, first + count) of a block off (0) or on again; queries
  * skip switched-off triangles (a bitmap of ntris / 8 bytes, allocated on the first switch-off). 0 = bad range. */
 int col_tris_enable(int block, unsigned first, unsigned count, int on);
+void col_tris_reset(void);  /* every triangle on again (an area load: event_reload) */
 /* Collision tiles (src/coltile.c, tools/export_collision.py COL_TILE): a paged collision.bin keeps its index resident
  * and its pages (one tile's fragment data each) come and go. col_load_index loads the index alone (every page
  * absent); col_load still takes a whole file. col_pages: pages of a loaded block (0 none), tile = the tile size;

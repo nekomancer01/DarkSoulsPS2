@@ -186,6 +186,11 @@ static int picking(const Player *p)
     return id == PICKUP_ANIM || id == CHEST_ANIM;
 }
 
+int pickup_can_act(const Player *p)
+{
+    return p->hp > 0 && (player_free(p) || picking(p));
+}
+
 void pickup_anim(Player *p, int chest)
 {
     const int id = chest ? CHEST_ANIM : PICKUP_ANIM;
@@ -232,7 +237,7 @@ static int kinds(int k[ACT_OK])
     int n = 0;
     if (prompt_wait > 0)
         return 0;
-    if (p && p->hp > 0 && (player_free(p) || picking(p))) {
+    if (p && pickup_can_act(p)) {
         if (bonfire_stain_near())
             k[n++] = ACT_STAIN;
         if (hud_help(event_objact_prompt()))

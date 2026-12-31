@@ -66,6 +66,8 @@ int ev_chr_part_hp(int entity, int part, int *hp);
 /* Hooks: a character took a hit from the player (enemy.c / npc.c), the player took one from `attacker` */
 void ev_chr_hit(int entity);
 void ev_chr_player_hit(int attacker);
+/* An area load (event_reload): no event has touched any character */
+void ev_chr_reset(void);
 /* Once a frame (event_update): ages the damaged-by windows */
 void ev_chr_update(float dt);
 /* Test scripts ("ev chr ..." / "ev expect chr ..."): see event_test_cmd */

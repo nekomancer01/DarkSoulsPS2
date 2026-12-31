@@ -30,6 +30,11 @@ void event_block_on_split(int block, const void *blob, const void *hdr, const vo
 void event_block_off(int block);
 /* After a warp's synchronous load (world.c settle): run every instance that can run until it waits (event-14) */
 void event_flush(void);
+/* DSR's area load without the disc (bonfire.c map_reload): event_reload forgets everything events did, in every area,
+ * but the flags that last; event_reload_end, after that frame's world_update, runs the constructors of the maps that are
+ * on (nothing when a settle's event_flush did) */
+void event_reload(void);
+void event_reload_end(void);
 /* Once a frame after the player / enemies / objects moved: action-button uses (ObjAct, treasure), then every running
  * instance until it waits. */
 void event_update(Player *pl, float dt);

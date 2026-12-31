@@ -1,0 +1,161 @@
+# What a load resets and a rest does not, as DSR live (2026-12-31): a death, a Homeward Bone and a bonfire warp clear the flags
+# 4000-5999 and 5000-6999 of every map, make every breakable whole and start every event from its constructor; flags 1xxx4xxx
+# and up from 5 last. A rest clears 5000-5999 and the maps' 5000-6999 and leaves what is broken broken. Also with the place left
+# behind: Firelink's map let go, a Burg block off, the respawn point near and far.
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/map_reset.txt <out> --iso build/proto.iso --timeout 600
+option hud
+option nodemo
+wait 3
+wipe
+wait 1
+# a rest at Firelink: the respawn point
+spawn -51.8 -60.6 54.4 0
+wait 1
+ev flag 11020992 1
+ev action
+wait 4
+ev bf pad circle
+wait 3
+ev expect lastbonfire 1021960
+# 1: a rest, the five kinds of change made
+spawn -26.5 -53.2 94.5 0
+wait 1
+ev smash 6
+wait 1
+ev expect broken 12
+flags 4987 4987 1
+flags 5987 5987 1
+flags 11024987 11024987 1
+flags 11026987 11026987 1
+flags 51025987 51025987 1
+ev chr 1020160 damage 99999
+wait 0.5
+spawn -51.8 -60.6 54.4 0
+wait 1
+ev action
+wait 4
+ev bf pad circle
+wait 3
+ev expect broken 12
+ev expect flag 4987 1
+ev expect flag 5987 0
+ev expect flag 11024987 1
+ev expect flag 11026987 0
+ev expect flag 51025987 1
+ev expect chr 1020160 dead 0
+# 2: a death nearby
+flags 5987 5987 1
+flags 11026987 11026987 1
+ev chr 1020160 damage 99999
+ev entity 1021960 0
+wait 0.5
+ev expect obj 1021960 0
+spawn -39.5 -58.5 50.9 2.4
+wait 0.5
+kill
+wait 12
+ev expect settled
+ev expect x > -48.0
+ev expect x < -46.8
+ev expect broken 0
+ev expect flag 4987 0
+ev expect flag 5987 0
+ev expect flag 11024987 1
+ev expect flag 11026987 0
+ev expect flag 51025987 1
+ev expect obj 1021960 1
+ev expect chr 1020160 dead 0
+ev expect bfstate 0
+# 3: Firelink changed, then a death in the Burg with Firelink's map let go; the Burg's altar block is changed too and
+# turns off on the way back
+spawn -26.5 -53.2 94.5 0
+wait 1
+ev smash 6
+flags 4987 4987 1
+ev chr 1020160 damage 99999
+wait 1
+ev expect broken 12
+spawn 23.1 9.6 -24.4 -2.6
+wait 3
+ev entity 1011961 0
+wait 0.5
+ev expect obj 1011961 0
+kill
+wait 12
+ev expect settled
+ev expect x > -48.0
+ev expect x < -46.8
+ev expect z > 52.7
+ev expect z < 53.9
+ev expect broken 0
+ev expect flag 4987 0
+ev expect chr 1020160 dead 0
+shot far_death
+# the altar's block comes back as it was made
+spawn 23.1 9.6 -24.4 -2.6
+wait 3
+ev expect obj 1011961 1
+# 4: a Homeward Bone (its effect) from there
+ev smash 12
+flags 4987 4987 1
+ev entity 1011961 0
+wait 0.5
+fx 0 3220
+wait 8
+ev expect settled
+ev expect x > -48.0
+ev expect x < -46.8
+ev expect flag 4987 0
+spawn 23.1 9.6 -24.4 -2.6
+wait 3
+ev expect broken 0
+ev expect obj 1011961 1
+# 5: the bonfire warp from Firelink to the altar and what was changed at Firelink
+spawn -26.5 -53.2 94.5 0
+wait 2
+ev smash 6
+flags 4987 4987 1
+wait 1
+ev expect broken 12
+flag 710 1
+flag 706 1
+flag 205 1
+spawn -51.8 -60.6 54.4 0
+wait 2
+ev action
+wait 4
+fx 0 3040
+fx 0 5211
+# (HP stays, also the part a worn ring adds to its maximum: Favor and Protection)
+item 0x2000008F 1
+equip 12 143
+wait 0.5
+ev hurt -200
+ev hurt 50
+wait 0.5
+check hp 662 712
+ev bf pick 7
+pad cross
+wait 0.5
+pad cross
+wait 0.5
+pad cross
+wait 16
+ev expect settled
+ev expect x > 20
+ev expect broken 0
+ev expect flag 4987 0
+check fx 3040 0
+check fx 5211 1
+check hp 662 712
+# 6: a death there: a warp does not make its bonfire the respawn point, so back to Firelink
+kill
+wait 12
+ev expect settled
+ev expect x < -46.8
+spawn -26.5 -53.2 94.5 0
+wait 1
+ev expect broken 0
+ev summary
+end

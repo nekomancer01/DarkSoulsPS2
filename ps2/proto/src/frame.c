@@ -384,6 +384,7 @@ static void phase_world(Frame *f)
     MEM_LEGACY(WORLD) {
         frame_sim_check(FE_WORLD_UPDATE);
         world_update(&f->pl->pos.x, dt);  /* background block reads; turns blocks on / off (src/world.c) */
+        event_reload_end();
         loading_frame();
     }  /* the boot's / a death's loading screen closes once this frame's loads settled */
     HITCH_END(world, HS_WORLD);

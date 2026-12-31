@@ -149,6 +149,7 @@ int fx_shine_count(void) { return shines; }  /* (the live count: pickup.c adds /
 void fx_shine_del(int h) { (void)h, shines -= shines > 0; }
 int fx_shine_init(GSGLOBAL *gs, const void *blob, unsigned size) { (void)gs, (void)blob, (void)size; return 1; }
 int snd_entity(int entity, int on) { (void)entity, (void)on, LAB_COUNT("snd_entity"); return 0; }
+void snd_entities_reset(void) {}
 int snd_play(int type, int id, const float pos[3], unsigned owner) { (void)type, (void)id, (void)pos, (void)owner, LAB_COUNT("snd_play"); return 0; }
 
 /* ---- UI: no menu, dialog screen or HUD in the Lab ---- */
@@ -157,6 +158,7 @@ void *ui_alloc(unsigned n) { return malloc(n); }
 void ui_free(void *p, unsigned n) { (void)n, free(p); }
 int menu_open(void) { return 0; }
 void menu_loaded(void) {}
+void menu_shut(void) {}
 void menu_test_cmd(const char *cmd) { (void)cmd; }
 void gesture_test_cmd(const char *cmd) { (void)cmd, lab_unsupported("gesture", "the gesture bar (UI)"); }
 void placename_test_cmd(const char *cmd) { (void)cmd, lab_unsupported("place", "the place names (UI)"); }

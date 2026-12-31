@@ -6,7 +6,7 @@
  * walking pushes the player out of its cylinder (collision-1 for breakables).
  * After a break the pieces fly off (ASSUMED speeds: no DSR source found), settle (physics.c), lie for PIECE_LIFE s
  * and sink into the ground over SINK_TIME s (stand-in for DSR's fade; VU1 skinning has no alpha). Broken objects stay
- * broken until the area reloads (DSR keeps them in map:/breakobj/<map>.breakobj; not modelled). */
+ * broken until the area reloads (a death or a warp: objects_reset; its block unloading), as in DSR. */
 #include <malloc.h>
 #include <math.h>
 #include <stdio.h>
@@ -1228,6 +1228,47 @@ int objects_entity_enable(int entity, int on)
     for (int i = 0; i < nainst; i++)
         if (ainst[i].block >= 0 && ainst[i].entity == entity && entity != -1)
             ainst[i].off = !on, n++;
+    return n;
+}
+
+/* An area load (live DSR: pots are whole after a death, a Homeward Bone and a warp, and stay broken over a rest): every
+ * object of the blocks that are on as it was placed. Doors and chests take their state from their flags (event.c) */
+void objects_reset(void)
+{
+    for (int i = 0; i < ninst; i++)
+        if (inst[i].block >= 0) {
+            retire(&inst[i]);
+            inst[i].broken = inst[i].off = 0, inst[i].t = 0;
+        }
+    objects_stats.broken = 0;
+    for (int b = 0; b < OBJ_BLOCKS; b++) {
+        int on = 0;
+        for (int i = 0; i < nainst; i++)
+            if (ainst[i].block == b)
+                ainst[i].block = -1, on = 1;
+        for (int j = 0; j < MAX_ASTATIC; j++)
+            on |= astatic[j].entity && astatic[j].block == b;
+        if (on)
+            anim_add(b);
+    }
+}
+
+int objects_broken(void)
+{
+    int n = 0;
+    for (int i = 0; i < ninst; i++)
+        n += inst[i].block >= 0 && inst[i].broken;
+    return n;
+}
+
+int objects_smash(const float p[3], float r)
+{
+    int n = 0;
+    for (int i = 0; i < ninst; i++) {
+        const float dx = inst[i].pos[0] - p[0], dy = inst[i].pos[1] - p[1], dz = inst[i].pos[2] - p[2];
+        if (inst[i].block >= 0 && !inst[i].broken && !inst[i].off && dx * dx + dy * dy + dz * dz < r * r)
+            objects_break(i, NULL), n++;
+    }
     return n;
 }
 

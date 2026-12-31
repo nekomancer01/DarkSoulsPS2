@@ -1119,6 +1119,16 @@ void combat_player_respawn(struct Player *p)
     p->hp = synced = c->hp, p->hp_max = c->hp_max;
 }
 
+void combat_player_load(void)
+{
+    CombatChr *c = &player_chr;
+    const int hp = c->hp;
+    sp_off_unsaved(c);
+    chrstat_effects(c);  /* (what is worn stays on) */
+    sp_born(c);          /* its maximum HP counts at once: HP is not cut to the one without it */
+    c->hp = hp < c->hp_max ? hp : c->hp_max;
+}
+
 static int began;  /* the loaded save's effects are on */
 
 void combat_player_loaded(void)

@@ -292,6 +292,14 @@ int col_init(const void *blob)
     return col_load(0, blob);  /* collision.bin from the area pack (main.c): block 0 */
 }
 
+void col_tris_reset(void)
+{
+    col_cache_drop();
+    for (int b = 0; b < COL_BLOCKS; b++)
+        if (blk[b].hdr && blk[b].off)
+            memset(blk[b].off, 0, (blk[b].ntris + 7) >> 3);
+}
+
 int col_tris_enable(int b, unsigned first, unsigned count, int on)
 {
     col_cache_drop();
