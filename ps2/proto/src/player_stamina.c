@@ -42,8 +42,7 @@
 static const float LOAD_REGEN[MOVE_CLASSES] = {1, 1, 1, 0.8f, 0.7f};
 
 /* SetSPRegenRatePercent (TAE 225, written to ctx+0x9C by FUN_14033fd90) windows are exported as type -2 - percent;
- * 100% when none is active (ASSUMED, TECH_DEBT gameplay-12: the per-frame reset was not located) or for anim -1 (idle,
- * not exported) */
+ * 100% when none is active (live DSR) or for anim -1 (idle, not exported) */
 static float regen_rate(int anim, float t)
 {
     if (anim < 0)

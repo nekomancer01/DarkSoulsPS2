@@ -79,6 +79,7 @@ void player_stand(Player *p)
     p->nlb = 0, p->lb_act = -1, p->yaw_lag = 0, p->lag_fast = 0, p->quick_turn = 0, p->turning = 0;
     p->loco_pending = 0, p->loco_cut = 0, p->cam_prev_ok = 0, p->dash_t = 0, p->gait = p->gait_prev = -1;
     /* no guard raised, hit stop, lock-on, throw or knockback carried to the new spot */
+    p->switch_want[HAND_R] = p->switch_want[HAND_L] = 0;
     p->ovl_anim = p->motion_mode = -1, p->guarding = 0, p->hitstop = 0, p->speed = 0, p->throw_cc = 0;
     p->lock = p->lock_keep = 0, p->lock_rel = 0;
     p->strafe_cls = -1, p->strafe_a = 0, p->twist = p->twist_to = 0, p->twist_on = 0, p->lock_ref_on = 0;

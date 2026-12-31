@@ -2,8 +2,8 @@
  * tracker per playing animation (the player's body, its upper body, each enemy) works out once a frame which of them began
  * and which are on; whoever acts on an event asks it, and needs no timing of its own.
  *
- * DSR's rule (FUN_140444780, live DSR: the rolls' i-frames, the attack windows; TECH_DEBT esd-18): an event is on in a
- * frame when start <= the time now and the time before it < end. The whole stretch the frame covers counts, so a long frame
+ * DSR's rule (FUN_140444780, live DSR: the rolls' i-frames, the attack windows): an event is on in a frame
+ * when start <= the time now and the time before it < end. The whole stretch the frame covers counts, so a long frame
  * steps over nothing, and an event is still on in the frame its end falls in.
  *
  * The time is DSR's clock, a running float sum of 1/60: a hair under the frame's own time from 44/60 to 253/60 s and from

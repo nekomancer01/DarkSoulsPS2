@@ -139,19 +139,25 @@ static void swap_ammo(Player *p, int slot)
         printf("player: ammo swap %s to slot %d\n", h == HAND_L ? "left" : "right", next);
 }
 
-/* The ammo swap (TAE 33) and hold style (TAE 32) events */
+/* The weapon switch (TAE 33 slot 0 the left hand, 1 the right one) and ammo swap (2 / 3), and the hold style (TAE 32) */
 void bow_event(Player *p, int type)
 {
-    if (type <= SWITCH_WEAPON && type > SWITCH_WEAPON - 4)
-        swap_ammo(p, SWITCH_WEAPON - type);
+    const int slot = SWITCH_WEAPON - type, h = slot == 1 ? HAND_R : HAND_L;
+    if (slot == 0 || slot == 1) {
+        if (p->switch_want[h])
+            chrstat_switch_hand(h);
+        p->switch_want[h] = 0;
+    } else if (slot == 2 || slot == 3)
+        swap_ammo(p, slot);
     else if (type <= HOLD_STYLE - 1 && type >= HOLD_STYLE - 3)
         player_set_hold(p, HOLD_STYLE - type);
 }
 
-/* ... of the upper body (c1_4 on layer 4: the ammo swaps a00 95 / 96, the hold changes); the body's: player.c late_events */
+/* ... of the upper body (c1_4 on layer 4: the switches a00 60-63 / 80-83, the ammo swaps 95 / 96, the hold changes); the
+ * body's: player.c late_events. Live DSR: the slot changes on the 60 Hz frame after the event's first one */
 void bow_events(Player *p)
 {
-    for (int i = 0; p->ovl_anim >= 0 && i < p->ovl_ev.n; i++)
-        if (p->ovl_ev.live[i].began)
-            bow_event(p, p->ovl_ev.live[i].type);
+    for (int i = 0; p->ovl_anim >= 0 && i < p->ovl_ev.list.n; i++)
+        if (tae_began_late(&p->ovl_ev, i))
+            bow_event(p, tae_type(&p->ovl_ev.list, i));
 }

@@ -758,9 +758,9 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     for (int i = 0; i < REQ_SLOTS; i++)
         p->hold_time[i] = p->pad_held[i] ? (p->pad_prev[i] ? p->hold_time[i] + dt : 0) : -1;
     /* d-pad (DSR): down cycles the quick items (the HUD slot keeps its fixed icon, hud-3), up the attuned spells
-     * (none here: no magic yet), left / right switch the hand's weapon slot: the switch motion (f109 1 right /
-     * 2 left -> group 1 states 217 / 218, a00 81 / 80 on the upper-body layer) and the stats of the other slot */
-    p->switch_req = 0;
+     * (none here: no magic yet), left / right ask for the hand's other weapon slot. The request stands until the
+     * switch motion's own event changes the slot (player_bow.c), so one made in an attack or a roll waits for the end
+     * of it; one more press before that changes nothing (live DSR) */
     /* Triangle: two-hand toggle (manipulator +0x1C8 hold style; f104 answers it while it differs from f207) */
     if (in->triangle)
         p->hold_req = p->hold_style == 3 ? 1 : 3;
@@ -773,11 +773,10 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
         p->hold_req = 0;
     if ((in->dpad & 2) && !p->aim)  /* (aiming, up / down zoom the bow's camera: cam_input.c. ASSUMED: no item cycle) */
         chrstat_cycle_quick();
-    if (in->dpad & 12) {
-        int h = in->dpad & 8 ? HAND_R : HAND_L;
-        if (chrstat_switch_hand(h))
-            p->switch_req = h == HAND_R ? 1 : 2;
-    }
+    if (in->dpad & 8)
+        p->switch_want[HAND_R] = 1;
+    if (in->dpad & 4)
+        p->switch_want[HAND_L] = 1;
     /* Square: item use, request slot 14 (group 1 state 0 tests f100(14) && f233() and branches on f231; TAE flag 30
      * "Item Key Input" opens slot 14). Slots 2 / 3 are the spell slots (flag 10 "Magic Key Input", f227 / f232). */
     if (itemuse_request(p, in->square && !p->aim, dt) && p->state != ST_FALL && p->state != ST_DEAD && !p->airborne)

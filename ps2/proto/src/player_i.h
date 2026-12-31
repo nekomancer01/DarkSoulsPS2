@@ -131,6 +131,7 @@ void weapon_wear(const Player *p, int h, int n);   /* spend n of it (floored at 
 float weapon_dur_factor(const Player *p, int h);   /* its attack factor: 1, 0.7 at <= 30 %, 0.5 broken */
 int weapon_too_heavy(const Player *p);     /* STR below the checked weapon's properStrength (vt+0x550) */
 int esd_anim_for(const Player *p, int sel, int id);  /* anim_for with the c1_134 override (FUN_140325f70) */  /* anim_hand + the weapon's variation / model as the anim starts */         /* the right weapon can backstab / riposte (its rows have the throw's) */
+int switch_request(const Player *p);      /* ESD f109: which weapon switch is asked for */
 int hand_motion(int h);                    /* wepmotionCategory of a hand's weapon */
 int hand_guard_motion(int h);              /* guardmotionCategory (f278) */
 int two_hand_guard_motion(const Player *p);  /* f278(-1) */
@@ -141,7 +142,7 @@ int two_hand_guard_motion(const Player *p);  /* f278(-1) */
 /* player_bow.c: bows and crossbows (the ammo, the shot) */
 int bow_no_ammo(const Player *p, int sel);  /* ESD f245(sel): the hand's bow / crossbow has no usable ammo */
 int bow_turning(const Player *p);           /* ESD f259 / f260: a turn in place (TurnAnim) playing */
-void bow_events(Player *p);                 /* the upper body's TAE ammo swap and hold style events */
+void bow_events(Player *p);                 /* the upper body's TAE weapon / ammo switch and hold style events */
 void bow_event(Player *p, int type);        /* one of them */
 void player_set_hold(Player *p, int style); /* the hold style (c1_104, TAE 32: player_esd.c) */
 int bow_hand(int h);                        /* the hand holds a bow / crossbow */

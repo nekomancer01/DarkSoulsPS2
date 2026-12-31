@@ -333,6 +333,20 @@ int hand_motion(int h)
     return w ? w->motion : 0;
 }
 
+/* ESD f109 (PlayerIns vt+0x438, FUN_14035bab0): a hand whose wanted slot is not the one it holds, the right one first:
+ * its motion + 3 for the right hand. The motion (FUN_140533180) goes by the weapon being put away, by its
+ * wepmotionCategory: 3 the heavy ones and the polearms, 2 the bows, catalysts and shields, 1 the rest. Group 1 plays
+ * a00 81 / 80 / 82 (83 for 36-40) and then 86 / 85 / 87 / 88, the right hand's 61 / 60 / 62 (63) and 66 / 65 / 67 / 68.
+ * Live DSR: the same for eight kinds of weapon in the right hand and four in the left, bare hands included */
+int switch_request(const Player *p)
+{
+    const int h = p->switch_want[HAND_R] ? HAND_R : HAND_L, m = hand_motion(h);
+    if (!p->switch_want[h])
+        return 0;
+    const int heavy = m == 25 || m == 26 || m == 32 || (m >= 35 && m <= 40), light = m >= 44 && m <= 48;
+    return (h == HAND_R ? 3 : 0) + (heavy ? 3 : light ? 2 : 1);
+}
+
 /* GetGuardMotionCategory (f278) of a hand */
 int hand_guard_motion(int h)
 {

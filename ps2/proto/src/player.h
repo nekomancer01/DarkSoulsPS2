@@ -115,7 +115,7 @@ typedef struct Player {
     float lock_dead_t;     /* the locked target's time since it died or fell past 0.5 m (DSR keeps it 0.8 s) */
     int hold_style, hold_req;  /* ESD f207 (1 one-handed, 3 the right weapon two-handed) / f104 request (0 none) */
     int anim_hand;      /* the hand the playing anim is for (HAND_R / HAND_L: its weapon's behaviour rows, hits) */
-    int switch_req;        /* ESD f109 this frame: 1 right weapon switch, 2 left (states 217 / 218) */
+    unsigned char switch_want[2];  /* the hand's (HAND_R / HAND_L) other weapon slot is asked for (ESD f109) */
     float hitstop;         /* s the playing action anim stays frozen (AtkParam hitStopTime of a hit that landed) */
     int item_used;         /* the playing action's TAE 65 came: its item took effect */
     unsigned char ammo_idx[2][2];  /* the active ammo slot (0 / 1) per hand (HAND_R / HAND_L) and kind (0 arrows,
