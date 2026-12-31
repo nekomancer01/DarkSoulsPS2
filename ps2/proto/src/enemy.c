@@ -52,6 +52,7 @@
 #include "testscript.h"
 #include "ticks.h"
 #include "omit.h"
+#include "tae.h"
 #include "governor.h"
 
 /* the boot area's + every world block's (enemy_block_types, at boot). 20 ran full at block 2 of the 14-block world: the
@@ -247,8 +248,7 @@ typedef struct {
     /* action anim (attacks, steps, damage, death) started by the ESD; -1 = none (locomotion / idle) */
     int act, act_slot, act_layer, act_info;
     float act_t, act_prev_t;
-    float fx_t;          /* the action's time anim_effects saw last, ... */
-    unsigned fx_serial;  /* ... and its act_serial */
+    TaeTrack act_ev;      /* its events in this frame */
     int act_loop;
     unsigned act_serial;
     unsigned test_act;  /* test scripts (chract): act_serial + 1 of the action a script started (it faces the player) */
@@ -548,7 +548,8 @@ static void unload_model(ChrType *t)
     chr_attach(t, NULL);
     for (int i = 0; i < nenemies; i++)  /* their anim indices point into what went: type_streamed_in finds them again */
         if (enemies[i].ct == t)
-            enemies[i].act_slot = -1, enemies[i].act_info = 0, enemies[i].posed = 0, pose_put(&enemies[i]);
+            enemies[i].act_slot = -1, enemies[i].act_info = 0, enemies[i].posed = 0, pose_put(&enemies[i]),
+                tae_swap(&enemies[i].act_ev, (TaeList){0});
 }
 
 
@@ -822,54 +823,36 @@ static ChrType *load_type(GSGLOBAL *gs, const char *name, const char *dir)
 
 /* ---- ESD hooks (enemyCommon.esd; ids from tools/esd.py dumps, meanings from how the ESD uses them) ---- */
 
-/* a TAE flag window over the action's last step (act_prev_t, act_t], DSR's event test (FUN_140444780: start <= t_now
- * and t_prev < end), as the player's (player.c in_window_range, TECH_DEBT esd-18): on through the step its end falls
- * in. 1e-4 s on both sides: the float clock's sum lands a hair off a window edge on the frame grid. (The attack sweeps
- * have their own: DSR's hit record is not a flag, see hit_live) */
-static int in_window(const Enemy *e, int type)
+/* Its action's events as tae.h asks for them */
+static TaeList act_events(const Enemy *e)
 {
-    if (e->act < 0 || !e->act_info)
-        return 0;
-    const ChrAnim *a = &e->ct->anims[e->act_info - 1];
-    const float t0 = e->act_prev_t <= e->act_t ? e->act_prev_t : e->act_t;
-    for (unsigned i = 0; i < a->nwin; i++) {
-        const ChrWin *w = &e->ct->wins[a->first_win + i];
-        if (w->type == type && w->start <= e->act_t + 1e-4f && t0 + 1e-4f < w->end)
-            return 1;
-    }
-    return 0;
+    const ChrAnim *a = e->act_info ? &e->ct->anims[e->act_info - 1] : 0;
+    return (TaeList){a ? e->ct->wins + a->first_win : 0, a ? (int)a->nwin : 0, sizeof(ChrWin), offsetof(ChrWin, start)};
 }
 
-/* ... at one 60 Hz frame of the action's time, ts (DSR's TAE event rule: start <= ts, the frame before < end) */
-static int in_window_at(const Enemy *e, int type, float ts, float step)
+/* the action's n-th event of this frame, NULL past the last */
+static const ChrWin *act_event(const Enemy *e, int n)
 {
-    if (e->act < 0 || !e->act_info)
-        return 0;
-    const ChrAnim *a = &e->ct->anims[e->act_info - 1];
-    for (unsigned i = 0; i < a->nwin; i++) {
-        const ChrWin *w = &e->ct->wins[a->first_win + i];
-        if (w->type == type && w->start <= ts + 1e-4f && ts - step + 1e-4f < w->end)
-            return 1;
-    }
-    return 0;
+    return e->act >= 0 && n < e->act_ev.n ? &((const ChrWin *)e->act_ev.list.at)[e->act_ev.live[n].ev] : 0;
 }
+
+/* a flag of the action, on in this frame. (The attack sweeps have their own rule: DSR's hit record is not a flag, see
+ * hit_live) */
+static int in_window(const Enemy *e, int type) { return e->act >= 0 && tae_on(&e->act_ev, type); }
+
+/* ... in the 60 Hz frame that ends at the action's time ts */
+static int in_window_at(const Enemy *e, int type, float ts) { return e->act >= 0 && tae_on_at(&e->act_ev, type, ts); }
 
 static float player_seen, player_heard;  /* how far its effects let it be seen, heard (sp_shown), each frame */
 
 /* The effects its animation holds on it (TAE 66, 67: a thrust in its attack hurts more, ...) or puts on once (302, 401) */
 static void anim_effects(Enemy *e)
 {
-    if (e->act < 0 || !e->act_info)
-        return;
-    const ChrAnim *a = &e->ct->anims[e->act_info - 1];
-    const float t0 = e->act_prev_t <= e->act_t ? e->act_prev_t : e->act_t;  /* (as in_window) */
-    const float from = e->fx_serial == e->act_serial && e->fx_t <= e->act_t ? e->fx_t : -1;  /* the last look at it */
-    e->fx_serial = e->act_serial, e->fx_t = e->act_t;
-    for (unsigned i = 0; i < a->nwin; i++) {
-        const ChrWin *w = &e->ct->wins[a->first_win + i];
-        if (w->type == W_EFFECT && w->start <= e->act_t + 1e-4f && t0 + 1e-4f < w->end)
+    const ChrWin *w;
+    for (int i = 0; (w = act_event(e, i)); i++) {
+        if (w->type == W_EFFECT && e->act_ev.live[i].on)
             sp_keep(&e->cc, w->atk_param);
-        else if (w->type == W_EFFECT_ONCE && w->start <= e->act_t + 1e-4f && w->start > from + 1e-4f)
+        else if (w->type == W_EFFECT_ONCE && e->act_ev.live[i].began)
             sp_put(&e->cc, w->atk_param, &e->cc);
     }
 }
@@ -953,6 +936,7 @@ static void type_streamed_in(ChrType *t)
         e->act_slot = anim_slot(e, e->act, &full);
         const ChrAnim *ai = anim_info(t, full);
         e->act_info = ai ? (int)(ai - t->anims) + 1 : 0;
+        tae_swap(&e->act_ev, act_events(e));
     }
 }
 
@@ -967,6 +951,7 @@ static void start_action(Enemy *e, int anim, int layer, float blend, int loop)
     const ChrAnim *ai = anim_info(e->ct, full);
     e->act_info = ai ? (int)(ai - e->ct->anims) + 1 : 0;
     e->act_t = e->act_prev_t = 0;
+    tae_play(&e->act_ev, act_events(e), 0);
     e->act_serial++;
     e->turn_id = -1;  /* (an action replaces the turn anim) */
 }
@@ -2198,7 +2183,7 @@ static int nav_route(Enemy *e, V3 dest, V3 *wp)
 #define HIT_DT (1 / 60.0f)
 static int hit_live(const ChrWin *w, float ts)
 {
-    return w->start <= ts - HIT_DT + 1e-4f && ts - 2 * HIT_DT < w->end - 1e-4f;
+    return tae_in(w->start, w->end, ts - TAE_DT);
 }
 
 #define HIT_REC 64  /* open hit records, every enemy together (a crowd's windows at once: 16 cycled each other out) */
@@ -2252,7 +2237,7 @@ static void attack_sweeps(Enemy *e)
                             /* live DSR (TECH_DEBT enemy-28): the hollows' 13000-13004 (animIdOffset 10000), flag 42
                              * over each AttackBehavior, hit the player x1.125 against the port's damage; the 3000s,
                              * without it, x1. The player has no damage parts: the part rate never replaces it */
-                            .core = in_window_at(e, F_CORE, e->act_t, 1 / 60.0f), .core_rate = 1.125f,  /* (the hit's 60 Hz frame) */
+                            .core = in_window_at(e, F_CORE, e->act_t), .core_rate = 1.125f,  /* (the hit's 60 Hz frame) */
                             .fx = {w->fx[0], w->fx[1], w->fx[2], w->fx[3], w->fx[4]},
                             .knock = w->knock};
         memcpy(atk.src_pos, &e->pos, 12);
@@ -2263,7 +2248,7 @@ static void attack_sweeps(Enemy *e)
                 have = 0;
                 continue;
             }
-            atk.core = in_window_at(e, F_CORE, ts, 1 / 60.0f);  /* (each 60 Hz test's own frame) */
+            atk.core = in_window_at(e, F_CORE, ts);  /* (each 60 Hz test's own frame) */
             float wa[12], wb[12];
             if (s + 1 < nsub) {  /* half way: the clip at ts, placed half way */
                 BoneLocal pose[mdl_bones(m)];
@@ -2633,21 +2618,18 @@ static void update_one(Enemy *e, Player *pl, float dt)
     if (e->act >= 0) {
         e->act_prev_t = e->act_t;
         e->act_t += dt;
-        if (e->act_info) {  /* TAE event messages the step passed (windows of one or two frames) */
-            const ChrAnim *a = &e->ct->anims[e->act_info - 1];
-            for (unsigned i = 0; i < a->nwin; i++) {
-                const ChrWin *w = &e->ct->wins[a->first_win + i];
-                if (w->type >= W_EVENT_MSG && w->start < e->act_t && w->end > e->act_prev_t) {
-                    if (test_active() && (e->ev_msg != w->type - W_EVENT_MSG || e->ev_msg_t <= 0))
-                        printf("enemy: event message %d %s entity %d anim %d msg %d\n", e->index, e->ct->name,
-                               e->entity, e->act, w->type - W_EVENT_MSG);
-                    e->ev_msg = w->type - W_EVENT_MSG, e->ev_msg_t = EV_MSG_HOLD;
-                }
-            }
-        }
+        tae_step(&e->act_ev, act_events(e), e->act_ev.fresh ? -1 : e->act_prev_t, e->act_t);  /* (started before this in the frame) */
         float len = act_length(e);
         if (e->act_loop && len > 0 && e->act_t >= len)
-            e->act_t -= len, e->act_prev_t -= len;
+            e->act_t -= len, e->act_prev_t -= len, tae_wrap(&e->act_ev, len);
+        const ChrWin *w;
+        for (int i = 0; (w = act_event(e, i)); i++)
+            if (w->type >= W_EVENT_MSG) {
+                if (test_active() && (e->ev_msg != w->type - W_EVENT_MSG || e->ev_msg_t <= 0))
+                    printf("enemy: event message %d %s entity %d anim %d msg %d\n", e->index, e->ct->name, e->entity, e->act,
+                           w->type - W_EVENT_MSG);
+                e->ev_msg = w->type - W_EVENT_MSG, e->ev_msg_t = EV_MSG_HOLD;
+            }
         if (e->act_info && !e->cc.dead) {
             LG_BEGIN(root);
             float r0[3], r1[3];
@@ -2761,7 +2743,7 @@ static void update_one(Enemy *e, Player *pl, float dt)
                 const float ad = fabsf(d), h = dt * 0.5f * (PI / 180);
                 e->turn_mode = ad > 75 * h ? (d > 0 ? 4 : 3) : ad > 30 * h ? (d > 0 ? 2 : 1) : 0;
             }
-            if (in_window_at(e, F_NO_TURN, ts, dt * 0.5f))
+            if (in_window_at(e, F_NO_TURN, ts))
                 continue;
             /* the plain turn (state 2): a full step at the turn speed, a remainder under it x the mode's factor
              * (LIVE, the rat's capture: 0.0216 -> 0.0378 in mode 4, -0.0167 -> -0.0208 in mode 1) */
