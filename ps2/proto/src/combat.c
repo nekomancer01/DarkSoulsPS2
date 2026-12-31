@@ -975,28 +975,13 @@ static void bones_world(const Player *p, int anim_id, float t, int last)
 }
 
 float combat_hit_a[3], combat_hit_b[3];  /* last blade capsule (debug drawing) */
-/* Does the 60 Hz frame at anim time ts fall in the window, by DSR's TAE event rule (player_esd.c flag_on): the frame its
- * end falls in still does. An attack's hit shapes are tested on it (live DSR, trapc.py's hit tests: the Longsword's,
- * the Scimitar's, the Hand Axe's and the Club's R1, 8 frames long, at frames 0 to 8; the Whip's R1 reaches its
- * furthest there, 4.5 m to a hollow, 4.1 m without it) */
-static int frame_in(const Window *w, float ts)
-{
-    return w->start <= ts + 1e-4f && ts - 1 / 60.0f + 1e-4f < w->end;
-}
-
 /* The attack's core: its ChrActionFlag 42 window (the whiff window, WHIFF_FLAG) open at the 60 Hz hit test at anim time
- * ts, by DSR's TAE event rule (player_esd.c flag_on: start <= t and t_prev < end, t_prev a 60 Hz frame back). DSR sets
+ * ts. DSR sets
  * the hit object's byte +0x1B4 over it, FUN_1403c7520 copies it into the hit's record and FUN_1402d9660 takes it as p10:
  * x1.125 (live DSR, trapc.py: the Crescent Axe R1's a30 3000 window 40-42 / 60 s set the byte on its window frames
  * 2-4 and its hit on frame 2 took x1.125; the Battle Axe R2's hit one frame before its byte rose took none; the
  * Club R1 / Battle Axe 2H R2 hits inside theirs x1.125 whatever part or hit shape (hilt) met the hollow) */
-static int core_on(const AnimData *an, float ts)
-{
-    for (int w = 0; an && w < an->nwin; w++)
-        if (an->win[w].type == WHIFF_FLAG && frame_in(&an->win[w], ts))
-            return 1;
-    return 0;
-}
+static int core_on(const Player *p, float ts) { return tae_on_at(&p->ev, WHIFF_FLAG, ts); }
 
 int combat_hit_active;
 
@@ -1074,28 +1059,19 @@ void combat_player_loaded(void)
 }
 
 /* The effects an animation holds on the player while it plays (TAE 66, 67: FX_ON - row windows) or puts on once (TAE
- * 302, 401: FX_ONCE - row), and its killing. layer: 0 the body's animation, 1 the upper body's */
-static void anim_effects(int layer, int anim, float t)
+ * 302, 401: FX_ONCE - row), and its killing */
+static void anim_effects(const TaeTrack *k)
 {
-    static int last[2] = { -1, -1 };
-    static float last_t[2];
-    const int goes_on = anim == last[layer] && t >= last_t[layer];
-    const float from = goes_on ? last_t[layer] : -1;
-    const AnimData *an = anim >= 0 && anim < anim_count ? &anims[anim] : 0;
-    last[layer] = anim, last_t[layer] = t;
-    for (int w = 0; an && w < an->nwin; w++) {
-        const Window *win = &an->win[w];
-        if (win->type < FX_ONCE && win->type > FX_ONCE - FX_ONCE_MAX) {
-            if (from < win->start && t >= win->start)
-                sp_put(&player_chr, FX_ONCE - win->type, &player_chr);
+    for (int i = 0; i < k->n; i++) {
+        const int type = k->live[i].type;
+        if (type < FX_ONCE && type > FX_ONCE - FX_ONCE_MAX) {
+            if (k->live[i].began)
+                sp_put(&player_chr, FX_ONCE - type, &player_chr);
+        } else if (!k->live[i].on)
             continue;
-        }
-        /* (over the frame's time, DSR's event test: a long frame steps over no window. TECH_DEBT esd-18) */
-        if (win->start > t + 1e-4f || (goes_on ? from : t) + 1e-4f >= win->end)
-            continue;
-        if (win->type <= FX_ON)
-            sp_keep(&player_chr, FX_ON - win->type);
-        else if (win->type == FLAG_DIES && !death.over) {
+        else if (type <= FX_ON)
+            sp_keep(&player_chr, FX_ON - type);
+        else if (type == FLAG_DIES && !death.over) {
             if (player_chr.hp > 0)
                 player_chr.hp = -1, player_chr.dead = 1;
             combat_player_death();
@@ -1115,8 +1091,11 @@ static void player_effects(Player *p)
         if (hp > 0 && hp < player_chr.hp && prog.hp > 0)  /* (loaded: as saved) */
             player_chr.hp = hp;
     }
-    anim_effects(0, playing_anim(p) ? p->anim : -1, p->t);  /* (p->anim stays after an action that was cut) */
-    anim_effects(1, p->ovl_anim, p->ovl_t);
+    if (playing_anim(p))  /* (p->anim stays after an action that was cut) */
+        anim_effects(&p->ev);
+    if (p->ovl_anim >= 0)
+        anim_effects(&p->ovl_ev);
+    tae_seen(&p->ev), tae_seen(&p->ovl_ev);
 }
 
 int combat_player_frame(Player *p, int anim, float t, float dt)
@@ -1184,18 +1163,11 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
 
     int hits = 0;
     combat_hit_active = 0;
-    static unsigned long long fired;  /* the playing anim's BulletBehavior windows launched (bit = window index) */
     const float prev_t = anim == last_anim ? last_t : -1;
-    /* a new play of an anim (start_anim's count; a whiff's swap to the +40 entry is the same play, its bullets launched
-     * and windows spent): its windows hit and launch again */
-    if (p->anim_serial != last_serial || t < last_t) {
-        play++, fired = 0;
-    } else if (anim != last_anim && anim >= 0 && anim < anim_count) {
-        fired = 0;  /* (the whiff's swap: the +40 entry's bullet events before now were the attack's, launched) */
-        for (int w = 0; w < anim_tab[anim].nwin && w < 64; w++)
-            if (anim_tab[anim].win[w].start <= last_t)
-                fired |= 1ull << w;
-    }
+    /* a new play of an anim (start_anim's count; a whiff's swap to the +40 entry is the same play, its windows spent): its
+     * windows hit again */
+    if (p->anim_serial != last_serial || t < last_t)
+        play++;
     last_anim = anim, last_t = t, last_serial = p->anim_serial;
     /* the weapon the attack is made with: the playing anim's hand (its weaponSel) and the weapon it held as the anim
      * started (anim_set_hand), its model's dummies at that hand's attach point, the hand's attack rating and poise
@@ -1207,7 +1179,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
      * the judge's AtkParam_Pc row for that weapon's variation */
     const AnimData *an = anim >= 0 && anim < anim_count ? &anim_tab[anim] : 0;
     const int clip = an ? an->id : -1;
-    player_torso_frame(p, an, t, prev_t, dt);
+    player_torso_frame(p, an, dt);
     /* the hits from the drawn body (bones_world): its foot placement offset is player_draw_drop, last frame's (the drawn
      * pose runs after the simulation). Live DSR (2026-12-13, trapc.py, the Burg's upper street): the Crescent Axe R1's
      * shapes 6.4 cm under the capsule's, its drawn body on the h* ground (9.42, l* 9.484); with the feet on h* (the
@@ -1215,14 +1187,14 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
      * standing spots of the Burg its drop is 3.0 cm from h*'s on average, the capsule's 8.1 cm */
     for (int w = 0; an && w < an->nwin; w++) {
         const Window *aw = &an->win[w];
-        /* (1e-4 s: the anim clock's float sum lands a hair under a start on the frame grid - the Scimitar R1's 28 / 60
-         * s - and DSR's event test opened that frame; player_esd.c FLAG_EPS) */
         if (aw->type > ATK_J || aw->type <= ATK_J - JUDGE_MAX)
             continue;
+        /* (live DSR's hit tests: the Longsword's, the Scimitar's, the Hand Axe's and the Club's R1, 8 frames long, at frames
+         * 0 to 8; the Whip's reaches its furthest on the last) */
         /* (a 30 Hz frame's first 60 Hz frame, half way, is tested too when it falls in the window, the window ended by
          * now or not: a two-frame window 40-42 / 60 has its 41 / 60 test) */
         const float tm = prev_t >= 0 && t - prev_t > 1.5f / 60 ? (prev_t + t) * 0.5f : -1;
-        const int now_in = frame_in(aw, t), mid_in = tm >= 0 && frame_in(aw, tm);
+        const int now_in = tae_in(aw->start, aw->end, t), mid_in = tm >= 0 && tae_in(aw->start, aw->end, tm);
         if (!now_in && !mid_in)
             continue;
         const AtkRow *ar = variation_atk(p->anim_var, ATK_J - aw->type);
@@ -1291,7 +1263,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
                     continue;
                 atk.hit_type = ar->hit[h].type;
                 atk.wframe = k, atk.cast = have[0] >> h & 1;
-                atk.core = core_on(an, ts);
+                atk.core = core_on(p, ts);
                 if (h == 0)
                     memcpy(combat_hit_a, ends[1][h][0], 12), memcpy(combat_hit_b, ends[1][h][1], 12), combat_hit_active = 1;
                 int n = combat_cast(ends[0][h][0], ends[0][h][1], have[0] >> h & 1, ends[1][h][0], ends[1][h][1],
@@ -1306,36 +1278,15 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
             have[0] = have[1];
         }
     }
-    /* the whiff: an attack whose ChrActionFlag 42 window closes with nothing hit goes on as its entry + 40 from the same
-     * time, a longer recovery (live DSR, skel/hammerhit.py: the Club's R1 a33 3000 -> 3040 at 0.80 s on every swing
-     * that met nothing, 3000 kept on every hit of a hollow and ended at 2.20 s against 3040's 2.70 s; the axe's R2,
-     * the halberd's R1 / R2 the same). DSR swaps 0-2 frames after the window's end (7 takes): WHIFF_LAG, ASSUMED. Its
-     * pose goes on unbroken (the two clips agree there: the drawn skeleton within 0.2 cm across the swap) */
-    static unsigned act_serial;
-    static int act_hit;
-    if (p->anim_serial != act_serial)
-        act_serial = p->anim_serial, act_hit = 0;
-    if (hits)
-        act_hit = 1;
-    for (int w = 0; an && !act_hit && anim == p->anim && prev_t >= 0 && w < an->nwin; w++) {
-        const float at = an->win[w].end + WHIFF_LAG;
-        if (an->win[w].type != WHIFF_FLAG || prev_t >= at || t < at)
-            continue;
-        const int x = anim_key(an->key + WHIFF);
-        if (x >= 0 && anim_tab[x].id >= 0 && model_anim(anim_tab[x].id) >= 0)
-            player_whiff(p, x);
-        break;
-    }
     /* the BulletBehaviors (export_player.py BULLET_J - judge, BULLET_D - its dummy poly at the same start): once, at the
      * window's start, the judge's BehaviorParam_PC row (refType 1) names the Bullet row it launches from that dummy
      * of the body (c0000's), along the facing. A row with mp spends that much of the weapon's durability and launches
      * nothing at 0 (live DSR, the Drake Sword: 360 -> 330 at a58 4300's 1.233 s event, 31 -> 1, 30 -> 0, 1 -> 0 each
      * with the shockwave; the event handler FUN_140341670 skips the spawn when vt+0x3D0 < 1) */
-    for (int w = 0; an && w < an->nwin && w < 64; w++) {
-        const Window *bw = &an->win[w];
-        if (bw->type > BULLET_J || bw->type <= BULLET_J - JUDGE_MAX || t < bw->start || (fired >> w & 1))
+    for (int i = 0; an && i < p->ev.n; i++) {
+        const Window *bw = &an->win[p->ev.live[i].ev];
+        if (!p->ev.live[i].began || bw->type > BULLET_J || bw->type <= BULLET_J - JUDGE_MAX)
             continue;
-        fired |= 1ull << w;
         const int judge = BULLET_J - bw->type;
         /* a bow / crossbow shoots by its usable ammo's variation (FUN_140341670 / FUN_1403597C0: the ammo's
          * behaviorVariationId + the judge, 300 right / two-handed, 400 left), none without (f245 keeps the shot from
@@ -1404,7 +1355,7 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     trail_tick(dt);  /* the weapon trail (trail.c): base and tip each frame of a SpawnFFX_Blade window */
     for (int w = 0; an && w < an->nwin; w++) {  /* (TRAIL_B - base and TRAIL_T - tip: two windows, the same time) */
         const Window *tb = &an->win[w];
-        if (tb->type > TRAIL_B || tb->type <= TRAIL_B - DUMMY_MAX || t < tb->start || t >= tb->end)
+        if (tb->type > TRAIL_B || tb->type <= TRAIL_B - DUMMY_MAX || !tae_in(tb->start, tb->end, t))
             continue;
         const Window *tt = 0;
         for (int k = 0; k < an->nwin && !tt; k++)
@@ -1416,6 +1367,26 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         if (!tt || !weapon_point(model, TRAIL_B - tb->type, a) || !weapon_point(model, TRAIL_T - tt->type, c))
             continue;
         trail_sample(a, c);
+        break;
+    }
+    /* the whiff: an attack whose ChrActionFlag 42 window closes with nothing hit goes on as its entry + 40 from the same
+     * time, a longer recovery (live DSR, skel/hammerhit.py: the Club's R1 a33 3000 -> 3040 at 0.80 s on every swing
+     * that met nothing, 3000 kept on every hit of a hollow and ended at 2.20 s against 3040's 2.70 s; the axe's R2,
+     * the halberd's R1 / R2 the same). DSR swaps 0-2 frames after the window's end (7 takes): WHIFF_LAG, ASSUMED. Its
+     * pose goes on unbroken (the two clips agree there: the drawn skeleton within 0.2 cm across the swap) */
+    static unsigned act_serial;
+    static int act_hit;
+    if (p->anim_serial != act_serial)
+        act_serial = p->anim_serial, act_hit = 0;
+    if (hits)
+        act_hit = 1;
+    for (int w = 0; an && !act_hit && anim == p->anim && prev_t >= 0 && w < an->nwin; w++) {
+        const float at = an->win[w].end + WHIFF_LAG;
+        if (an->win[w].type != WHIFF_FLAG || prev_t >= at || t < at)
+            continue;
+        const int x = anim_key(an->key + WHIFF);
+        if (x >= 0 && anim_tab[x].id >= 0 && model_anim(anim_tab[x].id) >= 0)
+            player_whiff(p, x);
         break;
     }
     p->hp = synced = player_chr.hp, p->hp_max = player_chr.hp_max;

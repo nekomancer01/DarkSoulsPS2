@@ -42,17 +42,14 @@
 static const float LOAD_REGEN[MOVE_CLASSES] = {1, 1, 1, 0.8f, 0.7f};
 
 /* SetSPRegenRatePercent (TAE 225, written to ctx+0x9C by FUN_14033fd90) windows are exported as type -2 - percent;
- * 100% when none is active (ASSUMED, TECH_DEBT gameplay-12: the per-frame reset was not located) or for anim -1 (idle,
- * not exported). The window's end counts as inside (live DSR: the register stays 0 for the window's 60 Hz frames + 1,
- * regen_step) */
+ * 100% when none is active (live DSR) or for anim -1 (idle, not exported) */
 static float regen_rate(int anim, float t)
 {
     if (anim < 0)
         return 1.0f;
     const AnimData *a = &anims[anim];
     for (int i = 0; i < a->nwin; i++)
-        if (a->win[i].type <= -2 && a->win[i].type > EZ_MESSAGE && t >= a->win[i].start &&
-            t <= a->win[i].end + 1e-4f)
+        if (a->win[i].type <= -2 && a->win[i].type > EZ_MESSAGE && tae_in(a->win[i].start, a->win[i].end, t))
             return (-2 - a->win[i].type) / 100.0f;
     return 1.0f;
 }
@@ -75,28 +72,26 @@ void stamina_due_tick(Player *p)
 {
     if (!p->stamina_due || p->anim < 0)
         return;
-    const AnimData *an = &anims[p->anim];
-    for (int w = 0; w < an->nwin && w < 64; w++) {
-        const int t = an->win[w].type, common = t <= BEH_C && t > BEH_C - JUDGE_MAX;
-        if ((!common && !(t <= BEH_J && t > BEH_J - JUDGE_MAX)) || p->t < an->win[w].start || (p->stamina_paid >> w & 1))
+    for (int i = 0; i < p->ev.n; i++) {
+        const int t = p->ev.live[i].type, common = t <= BEH_C && t > BEH_C - JUDGE_MAX;
+        if (!p->ev.live[i].began || (!common && !(t <= BEH_J && t > BEH_J - JUDGE_MAX)))
             continue;
-        p->stamina_paid |= 1ull << w;
         set_stamina(p, p->stamina - combat_behavior_stamina(common ? -1 : p->anim_var, (common ? BEH_C : BEH_J) - t));
     }
 }
 
 /* The TAE 225 regen register (ctx+0x9C), as live DSR keeps it (2026-12-04, frame-exact 60 Hz runs: 680 / 690 / 700 /
- * 710 / a23 3000-3002, every recording): each 60 Hz frame it is written from the playing anim's TAE at the anim time
- * one frame back (an action's first frame keeps the value before it: the register goes to 0 one frame after the action
- * starts), and the stamina update reads the register as the frame before left it. Kept as the percent cut
+ * 710 / a23 3000-3002, every recording; 2026-12-31): each 60 Hz frame it is written from the playing anim's TAE by the
+ * event rule (tae.h; at an action's time 0 nothing has been yet: the value before it stays), and the stamina update
+ * reads the register as the frame before left it. Kept as the percent cut
  * (p->regen_off, 0 = full) so a zeroed Player regenerates. t: the anim's time at the end of this frame */
 static float regen_step(Player *p, int anim, float t, float sub)
 {
     const float rate = 1 - p->regen_off;  /* the register as the frame before left it */
     if (anim < 0)
         p->regen_off = 0;
-    else if (t - DSR_FRAME > -1e-4f)
-        p->regen_off = 1 - regen_rate(anim, t - DSR_FRAME);
+    else if (t > 1e-4f)
+        p->regen_off = 1 - regen_rate(anim, t);
     return rate * sub;
 }
 

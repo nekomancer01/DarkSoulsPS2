@@ -25,6 +25,7 @@
 #include "pack.h"
 #include "render.h"
 #include "collision.h"
+#include "tae.h"
 
 extern unsigned char dsrsnd_irx[], libsd_irx[];
 extern unsigned int size_dsrsnd_irx, size_libsd_irx;
@@ -1039,7 +1040,7 @@ void snd_anim(unsigned owner, int model, int anim, float t1, const float pos[3])
     /* slot sounds of this owner: their window ended, or another anim plays */
     for (int v = 0; v < SND_VOICES; v++)
         if (voices[v].on && voices[v].owner == owner && voices[v].slot >= 0 &&
-            (voices[v].slot_anim != anim || t1 >= voices[v].slot_end || t1 < t0))
+            (voices[v].slot_anim != anim || t0 + TAE_EPS >= tae_due(voices[v].slot_end) || t1 < t0))
             voice_off(v);
     if (anim < 0)
         return;
@@ -1055,7 +1056,7 @@ void snd_anim(unsigned owner, int model, int anim, float t1, const float pos[3])
         return;
     for (int i = 0; i < a->n; i++) {
         const SCue *c = &cb->cue[a->first + i];
-        float s = c->t0;
+        const float s = tae_due(c->t0) - TAE_EPS;  /* (as every event of an animation: tae.h) */
         int hit = t1 >= t0 ? (s > t0 && s <= t1) : (s > t0 || s <= t1);  /* t1 < t0: the loop wrapped */
         if (hit)
             cue_fire(cb, c, owner, anim, pos);

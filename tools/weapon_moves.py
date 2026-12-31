@@ -147,8 +147,15 @@ MOVES = [
     ("ITEM_7550", 3, 7550, False, "CC"), ("ITEM_7560", 3, 7560, False, "CC"), ("ITEM_7561", 3, 7561, True, "CC"),
     ("ITEM_7562", 3, 7562, False, "CC"), ("ITEM_7570", 3, 7570, False, "CC"), ("ITEM_7571", 3, 7571, False, "CC"),
     ("ITEM_7580", 3, 7580, False, "CC"), ("ITEM_6212", 3, 6212, False, "CC"), ("ITEM_6412", 3, 6412, False, "CC"),
-    # Weapon switch (d-pad left / right: group 1 states 218 / 217, c1_4(2, 80 / 81) on layer 4)
-    ("SWITCH_L", 2, 80, False, "FF"), ("SWITCH_R", 2, 81, False, "FF"), ("SWITCH_END", 2, 86, False, "FF"),  # 221
+    # Weapon switch (d-pad left / right, f109 1-3 / 4-6: src/player_weapon.c switch_request), c1_4(2, ..) on layer 4:
+    # group 1 states 217-220 (81 / 80 / 82 / 83, the left weapon put away) then 221-224 (86 / 85 / 87 / 88, the other
+    # one out; 85 / 87 / 88 are below, with the hold changes), the right hand's 209-212 (61 / 60 / 62 / 63) then
+    # 213-216 (66 / 65 / 67 / 68)
+    ("SWITCH_L", 2, 80, False, "FF"), ("SWITCH_L_81", 2, 81, False, "FF"), ("SWITCH_L_82", 2, 82, False, "FF"),
+    ("SWITCH_L_83", 2, 83, False, "FF"), ("SWITCH_END", 2, 86, False, "FF"),
+    ("SWITCH_R", 2, 60, False, "FF"), ("SWITCH_R_61", 2, 61, False, "FF"), ("SWITCH_R_62", 2, 62, False, "FF"),
+    ("SWITCH_R_63", 2, 63, False, "FF"), ("SWITCH_R_65", 2, 65, False, "FF"), ("SWITCH_R_66", 2, 66, False, "FF"),
+    ("SWITCH_R_67", 2, 67, False, "FF"), ("SWITCH_R_68", 2, 68, False, "FF"),
     # Two-handing (Triangle -> f104 3 / 1): the hold changes, c1_4(2, ..) on layer 4 by the left weapon's
     # wepmotionCategory f225(0). Into two hands, group 1 states 199-202 (91 a left weapon of 20-24 / 27-31 / 33 / 34 /
     # 41-43, 90 a shield 47 / 48, 93 36-40, 92 25 / 26 / 32 / 35 / 44-46: one-handed locomotion sets a00 / a02 / a03,

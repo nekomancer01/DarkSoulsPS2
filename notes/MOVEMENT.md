@@ -381,7 +381,6 @@ the animation; the proxy carries the take-off velocity under a reduced gravity.
 | gameplay-23 | The frame after the quick turn 640 ends: DSR still moves 1.26 m/s, the port 0.62 |
 | esd-14 | The Anim Cancel lead of attacks with ChrActionFlag 72: EMPIRICAL, its code not found |
 | combat-1 | Fall damage scaled by max HP: ASSUMED |
-| gameplay-12 | Regen at 100 % between TAE 225 windows: ASSUMED (the register's reset was not found) |
 | char-23 | The feet's rays read l\* (DSR's h\*); the feet pitch, not roll |
 | char-24 | The neck turn is not modelled |
 | char-25 | The drawn model wears the class's starting armour, not the save's |

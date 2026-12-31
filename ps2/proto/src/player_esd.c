@@ -139,15 +139,14 @@ static void apply_flag(Player *p, int f)
  * the frame whose time reaches its start and holds through the frame its end falls in. Live DSR: a00 700's R1 Anim
  * Cancel (flag 4) from 0.800 and 680's from 0.600, the rolling / backstep attacks start on the frames the roll and the
  * backstep reach those times (48 and 36 DSR frames in); a 1/60 s slack on the start here began them a frame early at
- * 60 Hz, every bone a frame ahead through the attack (the hands 25-48 cm at the swing). FLAG_EPS: TAE times on the
- * 30 fps grid against float sums of the frame steps. (Anim Cancel flags also open early through TAE 300 ramps:
- * cancel_ramps.) */
-#define FLAG_EPS 1e-4f
+ * 60 Hz, every bone a frame ahead through the attack (the hands 25-48 cm at the swing). (Anim Cancel flags also open
+ * early through TAE 300 ramps: cancel_ramps.) By tae.h's rule, but on the time the frame will reach: the flags are read
+ * before the clocks move, so the trackers are a frame behind here */
 static int flag_on(const Window *w, float t0, float t1)
 {
     if (t1 < t0)  /* (a loop wrapped this frame: (t0, length] and [0, t1]) */
-        return t0 < w->end || w->start <= t1 + FLAG_EPS;
-    return w->start <= t1 + FLAG_EPS && t0 < w->end;
+        return t0 + TAE_EPS < tae_due(w->end) || tae_due(w->start) <= t1 + TAE_EPS;
+    return tae_over(w->start, w->end, t0, t1);
 }
 
 /* TAE 300 ChrActionGradient on an Anim Cancel flag (FUN_1403410f0): over its window (flag_on's rule) the ramp's value
@@ -327,7 +326,6 @@ void run_up_end(Player *p)
     const int a = p->chain_next - 1, h = p->chain_hand;
     start_anim(p, p->state, a, anim_stamina(a, h));
     anim_set_hand(p, h);
-    stamina_due_tick(p);
     p->anim_src = 1;
     p->pose_blend = anims[a].blend >= 0 ? anims[a].blend : 0;
 }
@@ -401,7 +399,7 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
     case 104: v = p->hold_req != p->hold_style ? p->hold_req : 0; break;  /* FUN_140386d50: requested hold style */
     case 105: v = 0; break;      /* ctx+0x42C[i]: event requests (none; gestures come in through f100) */
     case 108: v = slot && is_step(s) && requested(p, s); break;                 /* IsStepRequested */
-    case 109: v = p->switch_req; break;  /* PlayerIns vt+0x438: weapon switch request (1 right, 2 left; ASSUMED) */
+    case 109: v = switch_request(p); break;
     case 110: v = s >= 0 && s < 6 ? move_escape[move_set() * 6 + s] : -1; break;  /* GetRollAnimId */
     case 111:   /* FUN_140386bb0: FUN_140323c60(chr, ctx+0x49E any slot enabled) && manipulator +0x1C4 (some request
                  * made this frame) */
@@ -506,6 +504,18 @@ void player_set_hold(Player *p, int style)
     printf("player: hold style %d\n", style);
 }
 
+/* The upper-body layer plays anim from t, or none (-1); again: a stop and a start in one ESD step, which play on */
+static void ovl_play(Player *p, int anim, float t, int again)
+{
+    if (anim < 0 || again)
+        tae_swap(&p->ovl_ev, anim_events(anim));
+    else if (anim != p->ovl_anim)
+        tae_play(&p->ovl_ev, anim_events(anim), t);
+    if (anim != p->ovl_anim || anim < 0)
+        p->ovl_t = t;
+    p->ovl_anim = anim;
+}
+
 int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
 {
     Player *p = c->p;
@@ -521,9 +531,8 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
                  * layer 5 (drawn on the upper-body layer, as layer 4; ASSUMED) */
         if (n >= 2) {
             int oa = (int)a[0] < 0 ? -1 : esd_anim_for(p, 3, (int)a[0]);  /* (a00's id as given) */
-            if (oa != p->ovl_anim || (int)a[0] < 0)
-                p->ovl_t = 0;
-            p->ovl_anim = oa, p->ovl_cmd = 4, p->ovl_loop = n > 3 && a[3] != 0, p->ovl_missing = oa < 0 && (int)a[0] >= 0;
+            ovl_play(p, oa, 0, 0);
+            p->ovl_cmd = 4, p->ovl_loop = n > 3 && a[3] != 0, p->ovl_missing = oa < 0 && (int)a[0] >= 0;
             if (oa >= 0)
                 p->ovl_blend = anims[oa].blend >= 0 ? anims[oa].blend : n > 2 && a[2] >= 0 ? a[2] : 0;
         }
@@ -554,9 +563,7 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
             if (oa < 0 && p->ovl_anim >= 0)
                 cut_anim = p->ovl_anim, cut_t = p->ovl_t, cut_step = esd_steps;
             if (oa >= 0 && p->ovl_anim < 0 && oa == cut_anim && cut_step == esd_steps)
-                p->ovl_anim = oa, p->ovl_t = cut_t;
-            if (oa != p->ovl_anim || (int)a[1] < 0)
-                p->ovl_t = 0;
+                ovl_play(p, oa, cut_t, 1);
             /* lowering the guard while the locomotion's clips play: DSR plays the lowering in two pool slots and the
              * one not excluded from root motion counts in the blend's total weight with no motion of its own, from
              * full weight fading over the standing clip's time - a stop under the guard slides out at about half the
@@ -566,7 +573,8 @@ int player_esd_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
                 p->nlb < LB_MAX && !esd_moving)  /* (with the stick let go: lowered on the run, the run goes on) */
                 p->lb[p->nlb++] = (struct LocoClip){.kind = 3, .anim = (short)oa, .out = 1, .fresh = 1,
                                                     .blend = IDLE_BLEND, .w0 = 1, .w = 1};
-            p->ovl_anim = oa, p->ovl_cmd = id == 3 ? 3 : 4, p->ovl_missing = oa < 0 && (int)a[1] >= 0;
+            ovl_play(p, oa, 0, 0);
+            p->ovl_cmd = id == 3 ? 3 : 4, p->ovl_missing = oa < 0 && (int)a[1] >= 0;
             if (oa >= 0)  /* (TAE 16 wins over the argument, as on the main layer: live pool, 90 / 30 0.2 for 0.05) */
                 p->ovl_blend = anims[oa].blend >= 0 ? anims[oa].blend : n > 3 && a[3] >= 0 ? a[3] : 0;
             p->ovl_loop = id == 13 ? (n > 4 && a[4] != 0) : (n > 4 && a[4] != 0) || (oa >= 0 && anims[oa].loop);

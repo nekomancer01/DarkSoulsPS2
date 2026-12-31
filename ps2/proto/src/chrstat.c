@@ -87,10 +87,11 @@ int chrstat_use_item(unsigned id, int n)
     return here;
 }
 
-/* DS1: a hand's weapon button switches to its other slot; an empty slot is the bare hand (ASSUMED) */
+/* The switch motion's event (player_bow.c): the hand's other slot, an empty one the bare hand (live DSR: the motion and
+ * the slot change with both empty too) */
 int chrstat_switch_hand(int h)
 {
-    if (!chr_stats.valid || (!chr_stats.wep[h][0].id && !chr_stats.wep[h][1].id))
+    if (!chr_stats.valid)
         return 0;
     chr_hand_slot[h] ^= 1;
     chrstat_select();

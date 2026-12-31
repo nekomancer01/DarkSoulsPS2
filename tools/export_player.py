@@ -69,8 +69,8 @@ FX_ON = -25000
 # Window type of TAE 302 / 401: FX_ONCE - the SpEffectParam row put on the player once, at the event's first frame
 # (FUN_140343710): 39 as a landing starts, 1520 / 1530 the dragon stones, 55 the kindling
 FX_ONCE, FX_ONCE_MAX = -5000, 5000
-# Window type of TAE 33 SwitchWeapon slot 2 / 3 (a00 96 / 95): the left / right hand's ammo swap (FUN_140341980):
-# SWITCH_WEAPON - slot (src/player_bow.c). Slots 0 / 1, the weapon switch, the port makes at the d-pad press
+# Window type of TAE 33 SwitchWeapon (FUN_140341980): SWITCH_WEAPON - slot (src/player_bow.c), 0 / 1 the left / right
+# hand's other weapon (a00 80-83 / 60-63), 2 / 3 its other ammo (a00 96 / 95)
 SWITCH_WEAPON = -11000
 # Window type of TAE 32 (the hold style: FUN_1403418f0, the TAE dispatcher FUN_14033fd90's case 0x20, writes its value
 # to the hold style, chr+0x198[0]): HOLD_STYLE - style, 1 / 3 (the hold changes a00 90-93 put the left weapon away and
@@ -152,8 +152,8 @@ def HEADER():
                f"#define FX_ON ({FX_ON})  /* FX_ON - row and below: a SpEffect on the player while it lasts (TAE 66 / 67) */",
                f"#define FX_ONCE ({FX_ONCE})  /* FX_ONCE - row: a SpEffect put on once, at the start (TAE 302 / 401) */",
                f"#define FX_ONCE_MAX {FX_ONCE_MAX}",
-               f"#define SWITCH_WEAPON ({SWITCH_WEAPON})  /* TAE 33 SwitchWeapon slot 2 / 3 (the ammo swap): "
-               "SWITCH_WEAPON - slot */",
+               f"#define SWITCH_WEAPON ({SWITCH_WEAPON})  /* TAE 33: SWITCH_WEAPON - slot, 0 / 1 the weapon switch, "
+               "2 / 3 the ammo swap */",
                f"#define HOLD_STYLE ({HOLD_STYLE})  /* TAE 32: HOLD_STYLE - the hold style it sets (1 / 3) */",
                f"#define CANCEL_RAMP {CANCEL_RAMP:#x}  /* Window type CANCEL_RAMP | input << 8 | flag bits: TAE 300 ramps "
                "(0 -> 1) setting Anim Cancel flags early (input 1 the load class position, 2 the weapon's weight rate) */",
@@ -234,7 +234,7 @@ def anim_record(inv, ent):
                 wins.append((FX_ON - p[0], s, e))
             elif etype in (302, 401) and p and 0 < p[0] < FX_ONCE_MAX:
                 wins.append((FX_ONCE - p[0], s, e))
-            elif etype == 33 and p and p[0] in (2, 3):  # SwitchWeapon slot 2 / 3: the ammo swap (a00 95 / 96)
+            elif etype == 33 and p and p[0] in (0, 1, 2, 3):  # SwitchWeapon
                 wins.append((SWITCH_WEAPON - p[0], s, e))
             elif etype == 32 and p and p[0] in (1, 2, 3):  # the hold style (the hold changes' TAE 32)
                 wins.append((HOLD_STYLE - p[0], s, e))
@@ -284,8 +284,9 @@ def anim_record(inv, ent):
             elif etype == 236 and p[2] & 0xFF == 0:  # f32 at start, f32 at end, u8 type 0 (scaled by mobility)
                 grads.append((GRAD_ROOT_REDUCTION, s, e, f32(p[0]), f32(p[1])))
         wins += [(CANCEL_RAMP | inp << 8 | mask, s, e) for (inp, s, e), mask in sorted(ramps.items())]
-        # (the run time keeps an anim's paid / done windows in 64-bit masks by window index: player.h stamina_paid)
-        assert len(wins) <= 64, (cname, ent["set"], aid, len(wins))
+        # (src/tae.h TAE_LIVE_MAX: the events one frame can hold, a slow one of 4 / 60 s)
+        live = max((sum(s <= t + 5 / 60 and e >= t for _, s, e in wins) for _, t, _ in wins), default=0)
+        assert live <= 32, (cname, ent["set"], aid, live)
         x0, _, z0, w0 = root[0] if root else (0, 0, 0, 0)
         dist = math.hypot(root[-1][0] - x0, root[-1][2] - z0) if root else 0
         speed = dist / ((len(root) - 1) / 30) if loop and len(root) > 1 else 0

@@ -2,6 +2,7 @@
 #define PLAYER_H
 
 #include "render.h"
+#include "tae.h"
 
 /* One frame of controller input, already mapped from the pad (or the demo script) */
 typedef struct Input {
@@ -54,13 +55,13 @@ typedef struct Player {
     PlayerState state;
     int anim;           /* ANIM_* playing in ST_ATTACK / ST_ROLL */
     float t;            /* time in that animation */
+    TaeTrack ev, ovl_ev; /* its events in this frame, and the upper-body layer's (ovl_anim) */
     float speed;        /* current locomotion speed, m/s */
     int loco;           /* the locomotion loop while moving (player_loco.c loco_anim as loco_clip plays it, or a strafe) */
     float loco_t;       /* time in the looping walk/run/dash animation, advanced by speed */
     float idle_t;
     int stamina, stamina_max;  /* int, as chr+0x3F8 / +0x3FC in the game */
     int stamina_due;    /* the playing action pays stamina at its behaviour events (TECH_DEBT esd-3) */
-    unsigned long long stamina_paid;  /* ... the event windows it has paid (bit = window index: nwin <= 64) */
     float regen_acc;    /* fractional regen carried between frames (chr+0x1E0) */
     float regen_off;    /* the TAE 225 regen register as the cut (1 - ctx+0x9C / 100): player_stamina.c regen_step */
     float dash_acc;     /* dash time since the last -1 tick (chr+0x1F0) */
@@ -114,20 +115,13 @@ typedef struct Player {
     float lock_dead_t;     /* the locked target's time since it died or fell past 0.5 m (DSR keeps it 0.8 s) */
     int hold_style, hold_req;  /* ESD f207 (1 one-handed, 3 the right weapon two-handed) / f104 request (0 none) */
     int anim_hand;      /* the hand the playing anim is for (HAND_R / HAND_L: its weapon's behaviour rows, hits) */
-    int switch_req;        /* ESD f109 this frame: 1 right weapon switch, 2 left (states 217 / 218) */
+    unsigned char switch_want[2];  /* the hand's (HAND_R / HAND_L) other weapon slot is asked for (ESD f109) */
     float hitstop;         /* s the playing action anim stays frozen (AtkParam hitStopTime of a hit that landed) */
-    int item_used;         /* ANIM_* + 1 of the item anim whose TAE 65 effect was applied, 0 none */
-    float item_t;          /* its anim time then (a restart of the same anim re-arms it) */
-    float item_prev;    /* p->t at the last frame's look for it */
+    int item_used;         /* the playing action's TAE 65 came: its item took effect */
     unsigned char ammo_idx[2][2];  /* the active ammo slot (0 / 1) per hand (HAND_R / HAND_L) and kind (0 arrows,
                                     * 1 bolts): DSR's equip +0x18 / +0x14 / +0x20 / +0x1C (player_bow.c) */
-    unsigned ev_serial, ev_done;   /* player_bow.c: the anim play (anim_serial) whose events in ev_done (window bits)
-                                    * have fired */
     int aim;                       /* the bow's aim mode (PlayerIns+0x2A6 bit 4, player_bow.c bow_aim_frame) */
     float aim_yaw;                 /* the aim camera's yaw while aiming (cam_input.c), the facing it keeps */
-    int ovl_ev_anim;               /* ... and the upper-body layer's: its anim and time last frame, events fired */
-    float ovl_ev_t;
-    unsigned ovl_ev_done;
     int strafe;            /* locked locomotion direction: 0 forward, 1 back, 2 left, 3 right */
     int strafe_cls;        /* last frame's locked direction class (WalkAnim +0x13C), -1 none (standing, not locked) */
     float strafe_a;        /* the move's angle from its class's clip direction (WalkAnim_Twist's A, rad): turns the
@@ -143,9 +137,8 @@ typedef struct Player {
     int twist_done;        /* stepped this frame (player_update clears it: one step a frame) */
     float lock_ref;        /* locked on, standing: the facing the standing turn is measured from (TurnAnim +0x70) */
     int lock_ref_on;       /* lock_ref set (TurnAnim +0x38) */
-    void *throw_cc;        /* a backstab / riposte in progress: its target, anim, the damage windows already applied */
+    void *throw_cc;        /* a backstab / riposte in progress: its target, anim */
     int throw_anim;
-    unsigned long long throw_done;  /* (bit = window index) */
     int anim_var, anim_model;
     int anim_override;     /* c1_134 SetAnimOverride (ctx+0x440): played instead while the weapon is too heavy */  /* the variation and model of the weapon the playing anim started with (its hits) */
     unsigned ctx_a0, ctx_a4;              /* ChrActionFlag bit sets (ctx+0xA0 / +0xA4) */
