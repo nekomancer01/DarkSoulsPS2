@@ -250,7 +250,7 @@ args = ["{GAME}", "{G}/esd.bin"]
 out = ["{G}/esd.bin"]
 tools = ["export_esd.py", "esd.py", "souls.py"]
 
-# player.gd / combat.gd / progress.gd: the game values the engine loads at boot (src/gamedata.c, tools/gamedata.py);
+# player.gd / combat.gd / progress.gd / speffect.gd: the game values the engine loads at boot (src/gamedata.c, tools/gamedata.py);
 # their layouts are the committed src/*_data.h (tools/gamedata.py header <name>), so the ELF needs no game
 [[step]]
 name = "player values"

@@ -41,7 +41,6 @@ int sp_put_hit(struct CombatChr *c, int id, struct CombatChr *src, const float *
 int sp_off(struct CombatChr *c, int id);     /* the first one of that row; 1 when there was one */
 void sp_off_wep(struct CombatChr *c, int wep);  /* those bound to a hand (wepParamChange 1 right, 2 left): it changed
                                                 * (FUN_140402cd0, FUN_140402d30: whatever put them on) */
-void sp_off_timed(struct CombatChr *c);      /* a death: those that run out and are not saved with the game */
 void sp_off_unsaved(struct CombatChr *c);    /* a respawn: all but those a save keeps (saveCategory), gauges full */
 /* A save keeps one row of each saveCategory (0-7) and the time it has left (-1: does not run out) */
 enum { SP_SAVED = 8 };

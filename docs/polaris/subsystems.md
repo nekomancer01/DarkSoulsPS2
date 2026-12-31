@@ -194,13 +194,13 @@ animations with their boxes pushing the player. Treasure shines, the pickup anim
 enemy drops from `ItemLotParam`. Bonfires: lighting, resting (HP, Estus and enemy reset), the rest menu, the death
 loop and bloodstains.
 
-**Game data loader** (`gamedata.c`, `gamedata.h`). Loads `player.gd`, `combat.gd` and `progress.gd` from `c0000.pak`,
+**Game data loader** (`gamedata.c`, `gamedata.h`). Loads `player.gd`, `combat.gd`, `progress.gd` and `speffect.gd` from `c0000.pak`,
 checks each layout id against the generated header and relocates its pointers. See
 [data-pipeline.md](data-pipeline.md#generated-headers-and-game-data-records).
 
 Planned (phases 5 and 6): handles instead of pointers; player and enemies as one character type in parts (model,
 animation, control, action, brain, stats, hit); one TAE runner with upper and lower body layers; full damage types,
-scaling and defences; SpEffects; bullets and magic; part-assembled NPCs with talk ESD, shops and level-up; bosses.
+scaling and defences; bullets and magic; part-assembled NPCs with talk ESD, shops and level-up; bosses.
 
 ## Front end
 

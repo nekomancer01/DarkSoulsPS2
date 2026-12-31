@@ -37,7 +37,7 @@ reads (as `src/ui_req.h` does for UI).
 | Phase | Kind | What runs |
 |---|---|---|
 | `INPUT` | simulate | pad and test-script input, UI input (bonfire, Start menu), the camera's yaw and pitch |
-| `SIM_A` | simulate | the player (update, status, hit sweeps, fog-wall push), enemy type streaming, the camera |
+| `SIM_A` | simulate | the player (update, effects, hit sweeps, fog-wall push), enemy type streaming, the camera |
 | `WORLD` | simulate | block streaming, the loading screen's close, sound, the player's floor and draw groups. Visibility is final after this phase |
 | `EMIT_MAP` | emit | the map chain: Z clear, map batches, kick. VU1 draws it while `SIM_B` runs on the EE |
 | `SIM_B` | simulate | enemies, objects, events, item pickup, bonfire |

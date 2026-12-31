@@ -110,7 +110,7 @@ int enemy_ai_all_off;
 static const float enemy_gov_pose_m[4] = {ANIM_LOD_DIST, 10.0f, 6.0f, 3.0f};
 #define TEAM_NEUTRAL 2      /* NpcParam teamType of the bonfire dummy, NPCs and Frampt */
 
-/* chr.bin v19 (tools/export_chr.py) */
+/* chr.bin v20 (tools/export_chr.py) */
 typedef struct {
     char magic[4];
     unsigned version, anims, windows, variants, anim_off, win_off, root_off, var_off, hide_bits;
@@ -174,6 +174,7 @@ _Static_assert(sizeof(ChrWin) == 116, "export_chr.py chr.bin window record");
 #define W_ATTACK -1
 #define W_TURN_SPEED -2  /* TAE 224: the turn speed (deg/s, in phys) while it lasts (export_chr.py) */
 #define W_EFFECT -3      /* the SpEffect in atk_param is on the character while it lasts */
+#define W_EFFECT_ONCE -4 /* ... is put on it as the window begins */
 #define F_PARRY 5
 #define PARRIED_TIME 2.0f  /* s a parried enemy stays open to a riposte (ASSUMED, TECH_DEBT combat-11) */
 #define F_NO_TURN 7
@@ -246,6 +247,8 @@ typedef struct {
     /* action anim (attacks, steps, damage, death) started by the ESD; -1 = none (locomotion / idle) */
     int act, act_slot, act_layer, act_info;
     float act_t, act_prev_t;
+    float fx_t;          /* the action's time anim_effects saw last, ... */
+    unsigned fx_serial;  /* ... and its act_serial */
     int act_loop;
     unsigned act_serial;
     unsigned test_act;  /* test scripts (chract): act_serial + 1 of the action a script started (it faces the player) */
@@ -738,7 +741,7 @@ static int chr_same(const ChrType *t, const void *cb, unsigned size)
 static int type_head(ChrType *t, void *cb, unsigned csize, unsigned hash)
 {
     const ChrHdr *h = cb;
-    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 19 || h->bones > MDL_MAX_BONES ||
+    if (!h || csize < sizeof *h || memcmp(h->magic, "DSRC", 4) || h->version != 20 || h->bones > MDL_MAX_BONES ||
         !h->variants || h->var_off + h->variants * sizeof(ChrVar) > csize || h->lock_n > COMBAT_LOCK_PTS ||
         h->lock_off + h->lock_n * sizeof(ChrLock) > csize) {
         printf("enemy: %.8s: bad chr.bin\n", t->name);
@@ -853,17 +856,21 @@ static int in_window_at(const Enemy *e, int type, float ts, float step)
 
 static float player_seen, player_heard;  /* how far its effects let it be seen, heard (sp_shown), each frame */
 
-/* The effects its animation holds on it (TAE 66, 67): a thrust in its attack hurts more, ... */
+/* The effects its animation holds on it (TAE 66, 67: a thrust in its attack hurts more, ...) or puts on once (302, 401) */
 static void anim_effects(Enemy *e)
 {
     if (e->act < 0 || !e->act_info)
         return;
     const ChrAnim *a = &e->ct->anims[e->act_info - 1];
     const float t0 = e->act_prev_t <= e->act_t ? e->act_prev_t : e->act_t;  /* (as in_window) */
+    const float from = e->fx_serial == e->act_serial && e->fx_t <= e->act_t ? e->fx_t : -1;  /* the last look at it */
+    e->fx_serial = e->act_serial, e->fx_t = e->act_t;
     for (unsigned i = 0; i < a->nwin; i++) {
         const ChrWin *w = &e->ct->wins[a->first_win + i];
         if (w->type == W_EFFECT && w->start <= e->act_t + 1e-4f && t0 + 1e-4f < w->end)
             sp_keep(&e->cc, w->atk_param);
+        else if (w->type == W_EFFECT_ONCE && w->start <= e->act_t + 1e-4f && w->start > from + 1e-4f)
+            sp_put(&e->cc, w->atk_param, &e->cc);
     }
 }
 
@@ -1181,7 +1188,10 @@ static void place(ChrType *t, const unsigned char *r, int i, int block, int seed
         cc->fx.resist[k] = e->var->resist[k];
     for (int k = 0; k < 8; k++)
         if (e->var->fx[k] > 0)
-            sp_put(cc, e->var->fx[k], 0);
+            sp_put(cc, e->var->fx[k], cc);  /* (its own: many rows, the immunities, may come from no one else) */
+    for (int k = 0; k < 8 && test_active(); k++)
+        if (e->var->fx[k] > 0 && !sp_on(cc, e->var->fx[k]))
+            printf("TEST error: enemy: %s: NpcParam %d's effect %d is not on\n", e->ct->name, e->var->npc, e->var->fx[k]);
     sp_born(cc);
     cc->owner = e, cc->lock_points = lock_points, cc->lock_dist = e->var->lock_dist;
     if (t->h->rag_n) {  /* + margin for poses reaching past the bind pose (ASSUMED 0.5 m / 0.3 m) */
@@ -1194,7 +1204,7 @@ static void place(ChrType *t, const unsigned char *r, int i, int block, int seed
     }
     ev_bind(e, ev_chr_get(e->entity, 0), 1);
     for (int k = 0; e->ev && k < 4; k++)
-        sp_put(cc, e->ev->speffect[k], 0);
+        sp_put(cc, e->ev->speffect[k], cc);
 }
 
 static int inited;  /* enemy_init ran (not with the test option noenemies): the VM / ESD exist */

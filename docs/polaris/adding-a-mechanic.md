@@ -39,7 +39,7 @@ Start from the game, not from how it looks.
 The runtime never reads game files directly. Extend the exporter that already reads the source:
 
 - **Values the player or combat needs** go into a game-data record. Add the field to the exporter's declaration
-  (`RECORD` in `export_player.py`, `export_combat.py` or `export_progress.py`), regenerate the header and commit it:
+  (`RECORD` in `export_player.py`, `export_combat.py`, `export_progress.py` or `export_speffect.py`), regenerate the header and commit it:
 
   ```bash
   python3 tools/gamedata.py header combat > ps2/proto/src/combat_data.h

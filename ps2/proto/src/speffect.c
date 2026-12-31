@@ -7,7 +7,7 @@
 
 int test_active(void);        /* testscript.h (which the host test of this file cannot include) */
 
-#define SP_POOL 640          /* effects on at once, every character together (DSR: 1-9 on each, 4 as a rule) */
+#define SP_POOL 1024         /* effects on at once, every character together: enemy.c MAX_ENEMIES x the 8 a row can have */
 #define SP_DT (1 / 60.0f)    /* the game's step: the clock's rounding decides whether a tick comes a frame later */
 #define DMG_LV_COMMON 190    /* categoryPriority of the 1001 rows an enemy's kind is born with (190, 200) */
 #define GAUGE_BEAT 12        /* updates per point a gauge comes back (recorded: 5 a second at any resistance) */
@@ -383,7 +383,7 @@ int sp_put_hit(CombatChr *c, int id, CombatChr *src, const float *guard)
     if (g >= 0 && power >= 0) {
         if (sp_bit(c, immune[g]) || power == 0)
             return 0;
-        if (guard && src != c)  /* ASSUMED: the shield's *GuardResist, as its damage cuts */
+        if (guard && src != c)  /* the shield's *GuardResist (live DSR: 0, 50 and 100) */
             power = (int)(power * (100 - guard[g]) / 100);
         c->fx.spent[g] += power;
         if (c->fx.spent[g] < c->fx.resist[g])
@@ -432,11 +432,9 @@ static void off_if(CombatChr *c, int (*gone)(const SpOn *s, int arg), int arg)
 }
 
 static int of_wep(const SpOn *s, int wep) { return s->r->wep == wep && !(s->flags & NOT_WORKING); }
-static int timed(const SpOn *s, int arg) { return (void)arg, s->r->time >= 0 && s->r->save < 0; }  /* FUN_14040a050 */
 static int any(const SpOn *s, int arg) { return (void)s, (void)arg, 1; }
 
 void sp_off_wep(CombatChr *c, int wep) { off_if(c, of_wep, wep); }
-void sp_off_timed(CombatChr *c) { off_if(c, timed, 0); }
 
 static int unsaved(const SpOn *s, int arg) { return (void)arg, s->r->save < 0; }
 
@@ -506,7 +504,7 @@ static void ticks_hp(CombatChr *c)
             a *= blood, b *= blood;
         rate += a, points += (int)b, any_tick = 1;
     }
-    if (!any_tick || c->dead)
+    if (!any_tick || c->dead || c->hp <= 0)
         return;
     c->hp += (int)(float)(-(double)sp_product(sp_product(c->hp_max, rate), 0.01f) - points);
     if (c->hp > c->hp_max)

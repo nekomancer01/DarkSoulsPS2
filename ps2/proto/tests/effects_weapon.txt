@@ -33,15 +33,22 @@ wait 0.6
 ev hurt -9999
 wait 0.2
 hit 100 0
-wait 1.5
+wait 0.1
+check hp 549 594
+wait 1.4
 hitel 100 0 0
-wait 1.5
+wait 0.1
+check hp 495 594
+wait 1.4
 equip 12 150
 wait 0.6
 ev hurt -9999
 wait 0.2
 hit 100 0
-wait 1.5
+wait 0.1
+check hp 549 594
+wait 1.4
 hitel 100 0 0
-wait 1.5
+wait 0.1
+check hp 440 594
 end

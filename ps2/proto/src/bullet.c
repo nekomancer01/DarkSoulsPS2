@@ -217,6 +217,7 @@ static int attack(const Bullet *b, CombatAttack *atk)
     atk->stam_dmg = ar->stam;
     atk->src = b->o.src;
     memcpy(atk->fx, b->row.sp, sizeof b->row.sp);  /* spEffectId0-4 with the damage */
+    atk->fx[5] = b->o.fx[0], atk->fx[6] = b->o.fx[1];
     memcpy(atk->dmg_rate, b->o.dmg_rate, sizeof atk->dmg_rate);
     memcpy(atk->src_pos, b->pos, 12);
     atk->window = -1;  /* (combat_sweep_list keeps the bullet's own hit list) */

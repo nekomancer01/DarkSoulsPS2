@@ -1,24 +1,39 @@
-# Status effects (PR E): the Warrior's resistances come from FUN_1402dddd0 (log line chrstat ... resist). Poison
-# buildup of 10 per hit (SpEffect 1200's poizonAttackPower) fills the meter after enough hits and starts 3 HP a tick;
-# a bleed buildup over the resistance takes 15 % of max HP at once. Boot the ISO:
+# The build-up gauges (src/speffect.c): bleed (row 6400, 30 a hit) takes 30 % of the maximum at once when the Warrior's
+# 108 are used up, then its gauge is full again; poison (row 1200, 10 a hit) comes on when his 88 are and takes HP. A
+# hit that leaves some of a gauge puts nothing on. Boot the ISO:
 #   tools/test-run.py build/proto.sym.elf ps2/proto/tests/iso_chr_status.txt <out> --iso build/proto.iso --timeout 600
 option hud
 option nodemo
 wait 3
 spawn -48.5 -21.8 -35.5 0
 wait 2
-fx 0 1200
-fx 0 1200
-fx 0 1200
-fx 0 1200
-fx 0 1200
-fx 0 1200
-fx 0 1200
-wait 5
-fx 0 0
-stats
 fx 0 6400
-wait 1
+fx 0 6400
+fx 0 6400
+wait 0.2
+check hp 594 594
+fx 0 6400
+wait 0.2
+check hp 416 594
+ev hurt -9999
+wait 0.5
+fx 0 1200
+fx 0 1200
+fx 0 1200
+fx 0 1200
+fx 0 1200
+fx 0 1200
+fx 0 1200
+wait 0.2
+check fx 1200 0
+check hp 594 594
+fx 0 1200
+fx 0 1200
+fx 0 1200
+wait 0.5
+check fx 1200 1
+stats
+wait 5
 fx 0 0
 stats
 end

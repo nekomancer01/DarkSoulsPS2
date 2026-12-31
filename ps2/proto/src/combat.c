@@ -1108,7 +1108,7 @@ static void player_effects(Player *p)
         if (hp > 0 && hp < player_chr.hp && prog.hp > 0)  /* (loaded: as saved) */
             player_chr.hp = hp;
     }
-    anim_effects(0, p->anim, p->t);
+    anim_effects(0, playing_anim(p) ? p->anim : -1, p->t);  /* (p->anim stays after an action that was cut) */
     anim_effects(1, p->ovl_anim, p->ovl_t);
 }
 
@@ -1139,6 +1139,8 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     player_chr.hp_max = p->hp_max, player_chr.fx.hp_base = p->hp_own;
     if (hp > 0)
         player_chr.dead = 0, death.over = 0;  /* respawned */
+    else if (hp < 0)
+        player_chr.dead = 1;  /* (by a fall or an event too: no effect gives a dead one HP) */
     player_chr.invincible = p->invincible;
     if (chr_stats.valid) {  /* armour + stats (chrstat.c); no absorption in DS1's armour */
         const ChrOwn *own = &chr_stats.own;
@@ -1365,6 +1367,9 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         }
         if (as >= 0 && as < 4 && chr_stats.valid)
             o.poise_dmg = chr_stats.ammo_poise[as];
+        const ItemWeapon *shaft = as >= 0 && as < 4 ? item_weapon(equip_item(EQ_ARROW + as)) : 0;
+        for (int k = 0; shaft && k < 2; k++)  /* (the Poison Arrow) */
+            o.fx[k] = shaft->hit_fx[k];
         for (int e = 0; e < 4; e++)  /* the launching weapon's durability factor (ASSUMED: on the whole shot) */
             o.ar[e] *= weapon_dur_factor(p, hand);
         CombatAttack shot = {.phys = o.ar[0], .el = {o.ar[1], o.ar[2], o.ar[3]}};

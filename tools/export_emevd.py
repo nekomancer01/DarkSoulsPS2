@@ -58,7 +58,7 @@ import collections, math, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import emevd, gamepath, souls
 
-VERSION = 5  # = event.h EV_VERSION
+VERSION = 6  # = event.h EV_VERSION
 # Ops: (name, (bank, id) or None, class). class: "real" = wired to a system of the port, "noop" = no effect in DSR
 # offline single player either (network / achievements), "stub" = accepted and logged, its system does not exist yet.
 # Index = op number; keep in the same order as enum Op in ps2/proto/src/event.c.

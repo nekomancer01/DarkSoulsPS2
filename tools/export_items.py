@@ -11,7 +11,7 @@ id - id % 100, ReinforceParamWeapon row reinforceTypeId + level. So does an armo
 Output: three chunk files (tools/chunkfile.py; src/items.c reads them in place), little-endian, that tools/pack.py puts
 into menu.pak:
   items.bin   'ITEM', resident (src/items.c, boot): what the inventory needs on a pickup
-      GOOD v2 {u32 row; u16 maxNum; u8 goodsType; u8 flags; u16 rules; u8 goodsUseAnim; u8 0; u32
+      GOOD v3 {u32 row; u16 maxNum; u8 goodsType; u8 flags; u16 rules; u8 goodsUseAnim; u8 0; u32
               yesNoDialogMessageId (0 none)} sorted by row  (flags: 1 isConsume, 2 isDrop, 4 isDeposit, 8 isOnlyOne,
               16 isEquip; rules: goods_rules, when it can be used: notes/MENUS.md section 2)
       INVA v1 {u32 goods row; f32 x, y, z, radius; s32 event flag} per NPC invasion of the
@@ -334,7 +334,7 @@ def build(game):
         raise ValueError(f"{len(order)} items: IDX holds 2048")
     slots = lambda r: r[11] & 31 if r[0] >> 28 == CAT_WEAPON else r[11] if r[0] >> 28 == CAT_PROTECTOR >> 28 else 0
     items = chunkfile.pack(b"ITEM", [
-        (b"GOOD", 2, b"".join(struct.pack("<IHBBHBxI", i, min(f["maxNum"], 0xFFFF), f["goodsType"], goods_flags(f),
+        (b"GOOD", 3, b"".join(struct.pack("<IHBBHBxI", i, min(f["maxNum"], 0xFFFF), f["goodsType"], goods_flags(f),
                                           goods_rules(f), f["goodsUseAnim"], max(0, f["yesNoDialogMessageId"]))
                               for i, f in goods)),
         (b"INVA", 1, b"".join(struct.pack("<I4fi", *v) for v in invasions(game))),

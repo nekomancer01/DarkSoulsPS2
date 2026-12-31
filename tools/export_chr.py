@@ -25,7 +25,7 @@ they leave to Common_Battle_Activate), plus the NpcParam.animIdOffset versions (
 for variants that use them.
 
 chr.bin (little-endian):
-  header  "DSRC", u32 version 19, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
+  header  "DSRC", u32 version 20, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
           u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone: it and its descendants
           are the guard pose layer; -1 none; parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
           the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks,
@@ -48,7 +48,7 @@ chr.bin (little-endian):
   anim    i32 id, f32 length s, u32 first window, u32 windows, u32 first root sample, u32 root samples,
           i32 first root height (-1 none: only anims with an IGNORE_GRAVITY window that move up or down)    (28 B)
   window  i16 type (ChrActionFlag id, -1 = attack hit, -2 = turn speed, -3 = holds the SpEffect in the AtkParam field on itself
-          (TAE 66, 67, 302), 10000 + id = TAE 231 event message), i16 bone A, i16 bone B, i16 damage level (AtkParam
+          (TAE 66, 67), -4 = puts it on once (TAE 302, 401), 10000 + id = TAE 231 event message), i16 bone A, i16 bone B, i16 damage level (AtkParam
           dmgLevel), i32 AtkParam_Npc row, f32 start, end, atkPhys, radius, poise damage (atkSuperArmor),
           f32 a[3], b[3] (capsule ends, bone-local: AtkParam hit0_DmyPoly1 / 2),
           f32 atkPhysCorrection / 100 (0 on the NPC rows read as 1), i32 atkAttribute (1 slash, 2 blow, 3 thrust),
@@ -668,8 +668,8 @@ def main():
                 spd = struct.unpack("<f", struct.pack("<I", p[0] & 0xFFFFFFFF))[0]
                 windows.append((-2, 0, 0, 0, 0, s, e, spd, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
                                 (0, 0, 0, 0, 0, 0), 0.0, 0.0))
-            elif etype in (66, 67, 302) and p and p[0] > 0:  # AddSpEffect: the thrust weakness (31), a boss's armour
-                windows.append((-3, 0, 0, 0, p[0], s, e, 0, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
+            elif etype in (66, 67, 302, 401) and p and p[0] > 0:  # AddSpEffect: held (the thrust weakness 31), or once
+                windows.append((-3 if etype < 302 else -4, 0, 0, 0, p[0], s, e, 0, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
                                 (0, 0, 0, 0, 0, 0), 0.0, 0.0))
             elif etype == 1:  # AttackBehavior: AttackType, AttackIndex, BehaviorJudgeID
                 b = beh.get(200000000 + npc0["behaviorVariationId"] * 1000 + p[2])
@@ -741,12 +741,12 @@ def main():
         print(f"{cid}: {len(locks)} lock points, the first 8 kept (enemy.c COMBAT_LOCK_PTS)")
         locks = locks[:8]
     lock_off = rag_off + len(rag_blob) + 4 * len(roots_y)
-    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 19, len(info), len(windows), len(variants), anim_off, win_off, root_off,
+    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 20, len(info), len(windows), len(variants), anim_off, win_off, root_off,
                       var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top, lock_off,
                       len(locks), *lod_m)
     assert len(hdr) == HDR
     body = var_blob + b"".join(struct.pack("<if4Ii", *i) for i in info)
-    body += b"".join(struct.pack("<4hi5f6ffi3ffi2i4f2f", t, ba, bb, lvl, arow, s, e, dmg, rad, poise, *pa, *pb, rate,
+    body += b"".join(struct.pack("<4hi5f6ffi3ffi6i2f", t, ba, bb, lvl, arow, s, e, dmg, rad, poise, *pa, *pb, rate,
                                  attr, *el, stam, noguard, *st, kb, hs)
                      for t, ba, bb, lvl, arow, s, e, dmg, rad, poise, pa, pb, rate, attr, *el, stam, noguard, st, kb, hs
                      in windows)

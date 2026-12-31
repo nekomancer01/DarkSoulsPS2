@@ -26,7 +26,7 @@ ev expect souls 500
 ev expect stain -1
 check item 0x2000007E 0
 check fx 2130 0
-shot
+shot s1_1
 wait 1
 ev action
 wait 1
@@ -35,9 +35,9 @@ equip 12 127
 wait 0.5
 fx 0 33
 wait 1
-shot
+shot s2_1
 wait 2.8
-shot
+shot s2_2
 wait 10
 check deaths 2
 ev expect souls 500

@@ -45,7 +45,7 @@ square
 wait 3
 check fx 3040 1
 check fx 3160 1
-shot
+shot s2_1
 dpad 8
 wait 2
 check fx 3160 0
@@ -57,7 +57,7 @@ fx 0 1200
 fx 0 1200
 fx 0 1200
 wait 0.5
-shot
+shot s3_1
 fx 0 1200
 fx 0 1200
 fx 0 1200
@@ -68,7 +68,7 @@ fx 0 1200
 fx 0 1200
 wait 1
 check fx 1200 1
-shot
+shot s3_2
 square
 wait 3
 check fx 1200 0
@@ -122,7 +122,7 @@ check deaths 1
 check fx 33 0
 check fx 71 1
 check hp 297 297
-shot
+shot s6_1
 square
 wait 3
 check fx 71 0

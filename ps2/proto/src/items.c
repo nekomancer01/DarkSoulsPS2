@@ -78,7 +78,7 @@ int items_init(void)
     core = pack_load_static(&mp, "items.bin", &size);  /* boot lifetime (src/mem.h) */
     ChunkFile f;  /* items.bin: chunk file 'ITEM' (tools/export_items.py), read in place */
     if (chunk_open(&f, core, size, CHUNK_ID('I', 'T', 'E', 'M'), "items.bin")) {
-        goods = chunk_get(&f, CHUNK_ID('G', 'O', 'O', 'D'), 2, &n1);
+        goods = chunk_get(&f, CHUNK_ID('G', 'O', 'O', 'D'), 3, &n1);
         inva = chunk_get(&f, CHUNK_ID('I', 'N', 'V', 'A'), 1, &n6);
         ammo = chunk_get(&f, CHUNK_ID('A', 'M', 'M', 'O'), 1, &n2);
         idx = chunk_get(&f, CHUNK_ID('I', 'D', 'X', ' '), 2, &n3);

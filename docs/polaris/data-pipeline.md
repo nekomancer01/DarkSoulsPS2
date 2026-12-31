@@ -74,11 +74,11 @@ them into a game-data record (`.gd`) or into the file of the system that uses th
 variant's `NpcParam` values, `enemies.bin` the drops). Code cites the param field it reads (for example
 `NpcParam.turnVellocity`).
 
-**SpEffects.** `export_speffect.py` writes the `SpEffectParam` rows the game can put on a character into `speffect.gd`,
-each as the fields that differ from their neutral value; `speffect.c` runs them. Everything else carries row ids only:
-attack windows (`AtkParam.spEffectId0-4`), weapons (`spEffectBehaviorId`, `residentSpEffectId`), rings and armour, items
-(with the bullets an item launches at its user), `NpcParam.spEffectID0-7`, ground materials (`HitMtrlParam`). A new item
-or enemy with an effect needs no code.
+**SpEffects.** `export_speffect.py` writes every `SpEffectParam` row into `speffect.gd`, each as the fields that differ
+from their neutral value; `speffect.c` runs them. Everything else carries row ids only: attack windows
+(`AtkParam.spEffectId0-4`), weapons (`spEffectBehaviorId`, `residentSpEffectId`), rings and armour, items (with the
+bullets an item launches at its user), `NpcParam.spEffectID0-7`, ground materials (`HitMtrlParam`). A new item or enemy
+with an effect needs no code.
 
 **TAE.** The exporters read each animation's TAE events and keep the ones the runtime runs: action flags (event 0:
 cancels, invincibility, turning), attack windows with their `AtkParam` rows and dummy polys, the stamina regen rate
@@ -157,7 +157,7 @@ uncompressed for streaming. Packs start on 32 KB boundaries in the ISO (one DVD 
 
 | Pack | Holds |
 |---|---|
-| `c0000.pak` | the player model, the player ESD, `player.gd`, `combat.gd`, `progress.gd` |
+| `c0000.pak` | the player model, the player ESD, `player.gd`, `combat.gd`, `progress.gd`, `speffect.gd` |
 | `<area>.pak` / `<block>.pak` | map, cells, relief, horizon and panorama, draw groups, PVS, collision, enemies, objects, effects, the map's AI, events |
 | `common.pak` | `enemyCommon` ESD and `aiCommon` Lua |
 | `c####.pak` | one enemy type: model and `chr.bin` |

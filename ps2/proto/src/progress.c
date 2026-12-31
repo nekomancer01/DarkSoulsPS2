@@ -250,7 +250,7 @@ static int moved(const InvItem *e, u32 at, int n, InvItem *to, u32 *order, s32 *
         return 0;
     if (k < 0) {
         k = (*count)++;
-        to[k] = (InvItem){e->id, 0, e->wear}, order[k] = at;
+        to[k] = (InvItem){.id = e->id, .wear = e->wear, .blows = e->blows}, order[k] = at;
     }
     to[k].num += n;
     changes++;

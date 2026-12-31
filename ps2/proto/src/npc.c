@@ -47,7 +47,7 @@ static void place(Npc *n)
         if (n->ev->dead)
             n->cc.dead = 1, n->cc.hp = -1;
         for (int k = 0; k < 4; k++)
-            sp_put(&n->cc, n->ev->speffect[k], 0);
+            sp_put(&n->cc, n->ev->speffect[k], &n->cc);
     }
 }
 

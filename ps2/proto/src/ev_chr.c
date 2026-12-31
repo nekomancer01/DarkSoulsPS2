@@ -174,7 +174,7 @@ int ev_chr_speffect(int entity, int id, int on)
 {
     CombatChr *chr = chr_of(entity);
     if (chr && on)
-        sp_put(chr, id, 0);
+        sp_put(chr, id, chr);
     else if (chr)
         sp_off(chr, id);
     const SpRow *r = sp_row(id);

@@ -1,5 +1,6 @@
 # What DSR 1.03.1 did with made-up effect rows, one line per frame that differs from the one before in more than its clocks.
-# row: id, seconds (-1: for good), tick interval, conditionHp, spCategory, priority, stateInfo, SPB_ bits, SPF_ field=value
+# row: id, seconds (-1: for good), tick interval, conditionHp, spCategory, priority, stateInfo, SPB_ bits, SPF_ field=value (the fields by
+# their place in export_speffect.py FIELDS: a field put in between moves them)
 # put: id, whether DSR took it. =: frame, HP, maximum, gauges left (poison, toxic, bleed, curse) | id, seconds left and to the next tick
 # (float bits), flags: n new, c waiting for its HP, h held back, t tick, e ended
 case tick 1.000 for 3.2

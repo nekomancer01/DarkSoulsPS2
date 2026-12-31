@@ -842,6 +842,8 @@ void player_update(Player *p, const Input *in, float cam_yaw, float dt)
     static int fx_k;
     if (!esd_action(p) || p->t < p->item_t)
         p->item_used = 0;
+    if (p->hp < 0 || !chr_stats.valid)
+        fx_k = ITEM_FX_N;  /* (a death takes what an item had still to give) */
     if (esd_action(p) && !player_event_anim_playing(p) && in_window_range(p->anim, ITEM_USE, p->item_prev, p->t) &&
         p->item_used != p->anim + 1 && chr_stats.valid) {
         p->item_used = p->anim + 1, p->item_t = p->t;

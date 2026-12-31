@@ -58,6 +58,7 @@ run through the job queue, `tools/q [-m GB] <command>`, which waits for free RAM
 | `export_objects.py` | Breakable objects (pots) |
 | `export_esd.py` | ESD runtime data |
 | `export_emevd.py` | Event scripts (EMEVD) as compact bytecode for `src/event.c` |
+| `export_speffect.py` | The status effects' rows (`SpEffectParam`, speffect.gd), each as the fields that differ from neutral |
 | `export_progress.py` | New-game progression state (progress.gd) from the starting class; the bonfires a warp can go to, every map's spawn points |
 | `export_loading.py` | DSR's loading screen for `src/loading.c` |
 | `export_menu.py` | HUD / menu assets |
@@ -170,4 +171,4 @@ run through the job queue, `tools/q [-m GB] <command>`, which waits for free RAM
 | `tools/octree.py` | Pillow's FASTOCTREE quantizer in numpy with a stable bucket sort: the same palettes natively and in the browser (Pillow's own depends on the platform's qsort). Used by texmap, export_map, export_effects, export_menu |
 | `tools/iso9660.py` | Bootable disc image in pure Python, same layout and pack order as `ps2-iso.sh` (no xorriso); `ISO_PAD_MB=N` pads the files out to the disc's outer edge (CAV read speed), the image a sparse file |
 | `tools/chunkfile.py` | Chunk streams (Polaris 3.3): the container the exported files the runtime reads in place are written in (`pack`/`write`), and read back (`read`, `File.get(id, version)`); `python3 tools/chunkfile.py <file>` lists a file's chunks. C side: `ps2/proto/src/chunk.[ch]` (runtime reader), `tools/native/chunkw.h` (writer for pvs_bake / libmapx) |
-| `tools/gamedata.py` | Layout of the game values the ELF loads at boot (player.gd / combat.gd / progress.gd) and the generator of `src/*_data.h` |
+| `tools/gamedata.py` | Layout of the game values the ELF loads at boot (player.gd / combat.gd / progress.gd / speffect.gd) and the generator of `src/*_data.h` |
