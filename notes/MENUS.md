@@ -14,7 +14,7 @@ question, the start of a use), `src/itempage.c` (an item's numbers and their col
 numbers mean), `src/portrait.c` (the character on the status screen), `src/gesture.c` (the gesture bar), `src/pickup.c`
 (drops, the item box, the prompt line), `src/drb.c` (layouts, their art, icons), `src/items.c` (a card per item: stats,
 name, help line, icon), `src/progress.c` (inventory), `src/restmenu.c` (the bonfire's screens), `src/bonfire.c`
-(resting, kindling), `src/frame.c` (who gets the pad).
+(resting, kindling), `src/front.c` (the title, saved games, creation), `src/frame.c` (who gets the pad).
 
 ## 1. The game keeps running
 
@@ -384,6 +384,48 @@ One texture on three layers that drift down at different speeds.
   own. They breathe in the stance the right weapon has in one hand (a Zweihander on the shoulder), also while two-handing;
   the shield is on the back then. Triangle goes back, and the first page is up again the next time.
 
+## The title (LIVE, 2026-12-30)
+
+**The title.** `menu.drb` T00, over a black screen. "PRESS ANY BUTTON" and the copyright line are there at once; the logo
+fades in over about 4.75 s, the word under it over the next 1.25 s. Any button brings the box "Game will start in offline
+mode." (offline), its OK the list:
+
+- Continue, Load Game, New Game, System, Log In, Quit Game. Without a saved game the first two are missing. The cursor
+  does not go round the ends. All rows show when they fit; otherwise three bright ones, and where more follow, a dim one and
+  an arrow.
+- Circle does nothing here. Coming back from another screen the cursor is on the first row.
+- Continue enters the game that was played last.
+- The very first New Game on a PC goes through Brightness, Options, PC and Key settings first.
+
+**Data List** (T01), behind Load Game: ten places, four at a time, the empty ones too. It opens on the game played last. A
+row has the name, the place, the level and the time played. Cross enters the game, Square deletes it after a question that
+starts on CANCEL, Triangle shows that character's second status page, Circle leaves.
+
+**Creation** (T02): the second status page's fields, in two columns, blank until chosen. Until a class is chosen the
+numbers are the Warrior's.
+
+- The cursor: Name, Sex, Class, Gift, Physique down the left, Face, Hair, Color, Customize / ACCEPT down the right. Up and
+  Down go round within a column, Left and Right to the other one (`front.c` field_move has every step).
+- A field opens its list on a scroll. What the cursor is on shows on the character at once; Circle puts back what was
+  there; Cross takes it and moves on to the next field (after Color to ACCEPT).
+- Face, Hair, Color and Customize show the head close up. The right stick turns the figure.
+- ACCEPT is dim until every field is filled. It asks "OK to start game with this character?", Circle "Cancel character
+  creation and return to title screen?"; both start on CANCEL.
+- Changing the sex after the face was edited asks first, because the edits are lost.
+
+**Customize** (T03). Opening it fills in Sex, Face, Hair and Color, if blank, with their first values. Ten rows, round the
+ends:
+
+- Face type, hairstyle and color change with Left and Right.
+- "Create random face" and "Create similar face", the second with a slider for how similar.
+- Three sliders (maturity, hormones, features), 1/50 of the track a press. For the Commoner they start at 10, 4 and 24.
+- Below them Defaults and Customize, side by side. Customize lists nine parts of the face; each part has one or more pages of up to seven
+  sliders. On a page's top row Left and Right change the page. The pages, their sliders and the words at both ends are in
+  `Menu_others_` 136000 + 100 x page + 10 x row (DATA).
+
+**What is chosen** (DATA): a class is `CharaInitParam` 3000 + n (level, stats, equipment, goods), a gift 2400 + n, with their texts in the
+menu's own files; `tools/export_progress.py` says which.
+
 ## 10. Gestures (all LIVE)
 
 **The bar (Select in the world)**
@@ -459,7 +501,10 @@ With a full screen open some map textures are drawn a level softer; the screen c
 | Rule 8 of section 2 (one resin at a time ...) | Comes with those items' effects | inv-3 |
 | Rule 7 of section 2 (Black Separation Crystal in another world) | Never usable: there are no other worlds yet | menu-10 |
 | At 4:3 the menus cover the top three quarters of the screen | Stretched over the whole height, for legible text | menu-3 |
-| The second status page shows the looks chosen for the character | Always the Warrior's of the prototype, no name | menu-5 |
+| The looks chosen for a character show on it | Kept and named on its pages; the figure is always the same person | menu-5 |
+| A name is typed on the PC's keyboard | Letters to choose from, on the lists' scroll: the port's own | menu-5 |
+| The title's System, Log In and Quit Game | Listed, do nothing | menu-12 |
+| A new game starts in the Undead Asylum | At the start of the map that is in the build | menu-12 |
 | Some gestures are taught by people one meets | Nobody teaches one yet; a new game knows the seven on the bar | menu-9 |
 | Rings change attack, stealth, regeneration, item discovery ... | Only what section 7 lists | items-2 |
 | Attune Magic at the bonfire | Listed with its key item, does nothing | menu-11 |
@@ -470,4 +515,4 @@ With a full screen open some map textures are drawn a level softer; the screen c
 
 ## Not looked at
 
-Shops, NPC dialogue, the title screen, character creation, online play.
+Shops, NPC dialogue, online play.

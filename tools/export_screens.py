@@ -56,12 +56,14 @@ MENU_COLORS = {}  # MenuColorTableParam row -> (r, g, b, a), set in main
 # glyphs are antialiased), also where the DRB says ff9cb9ca / ff8cb4d2 (965 + 467 of menu.drb's 1894 text elements,
 # beige / tan read as a, b, g, r) or ff000016 (the "Inventory" title, near black). MenuColorTableParam 1 / 3 / 7
 # "normal text" is 240, 240, 240; the code picks the colour, so every menu text is white here, its DRB alpha kept
-# (ASSUMED for texts not seen in the capture, TECH_DEBT menu-3)
+# (ASSUMED for texts not seen in the capture, TECH_DEBT menu-3). But for character creation's lists, which are dark on
+# their parchment (live DSR 2026-12-30): MenuColorTableParam 53, "normal text, black"
+DARK_TEXT = {"T02-01"}
 
 # A group's screens -> roots: the screen's own dialog first; templates after it (the code places them). The first screen
 # has the small texture, the art file the one of the others. Textures: 512 wide, their height a multiple of 64 (whole GS
 # pages)
-FIRST_H, ART_H = {"F15": 128}, 448  # (64 but for the gesture bar's)
+FIRST_H, ART_H = {"F15": 128, "T00": 256}, 448  # (64 but for the gesture bar's and the title's)
 GROUPS = [
     ("art", {                                                  # the Start menu (src/menu.c)
         "R00": ["R00", "cursor02", "cursor03"],                # its icon bar (top right, the game keeps running)
@@ -78,7 +80,19 @@ GROUPS = [
     (None, {"F25": ["F25", "R03-21", "R03-22"]}),                        # item get dialog (src/pickup.c; FrpgMenuDlgItemGet), an
                                                                # item's YES / NO (src/itemuse.c)
     (None, {"F15": ["F15"]}),                                  # the gesture bar (src/gesture.c)
+    ("artt", {                                                 # before the game (src/front.c)
+        "T00": ["T00", "R03-01"],                              # the title and its list
+        "T01": ["T01", "R03-02"],                              # the saved games
+        "T02": ["T02", "R03-01", "R03-02"],                    # a character: made, or a saved one's
+        "T03": ["T03"]}),                                      # Customize
 ]
+# Left out: what a screen has but does not show, and would need texture for. T00: the logo of other languages (Title02, the
+# Japanese one's (R)), an older one, the network test's. T01: its own copy of T02's page. T02: the menus' dark plates, off as
+# on the status screen (live DSR). T03: the tabs for a look at one's own save
+LEFT_OUT = {"T00": ("Title00", "Title02", "title_nt", "copyright", "copyright1", "copyright2"),
+            "T01": ("T02-00", "T01_pleat_face_1_0", "T01_pleat_face_1_1", "T01_pleat_face_1_2", "T01_pleat_face_1_3"),
+            "T02": ("black_plate_model", "T02_cover_body", "T02_cover_face"),
+            "T03": ("T02_cover_face", "T03-04", "T03-05", "T03-06", "T03-07", "T03-08", "R04")}
 
 
 # Select explains the numbers of a screen or page: a layout of cursor places (Null elements help_cursor<row>_<column>) and
@@ -197,14 +211,31 @@ def rule_rects(nodes, root_idx, tex_names, texs):
     return out, [at[k] for k in root_idx]
 
 
+def trim(nodes, tex_names, img, tex):
+    """tex's sprites cut to their light (the title's lines are 1920 texels wide, REMASTERED 800 of them)"""
+    for n in nodes:
+        if n[1] != "Sprite":
+            continue
+        l, t, r, b, ti = struct.unpack_from("<5h", n[2], 16)
+        if not (0 <= ti < len(tex_names)) or tex_names[ti] != tex:
+            continue
+        x0, y0, x1, y1 = img.crop((l, t, r, b)).split()[3].point(lambda a: 255 * (a > 8)).getbbox()
+        kx, ky, raw = (n[5] - n[3]) / (r - l), (n[6] - n[4]) / (b - t), bytearray(n[2])
+        struct.pack_into("<4h", raw, 16, l + x0, t + y0, l + x1, t + y1)
+        n[2:7] = [bytes(raw), n[3] + x0 * kx, n[4] + y0 * ky, n[3] + x1 * kx, n[4] + y1 * ky]
+
+
 def flatten(dlgs, sizes, names, roots):
     """-> nodes [(name, type, raw, x0, y0, x1, y1, hidden)], root indices; DFS, end filled in"""
     nodes, root_idx = [], []
+    left_out = LEFT_OUT.get(roots[0], ())
 
     def walk(dname, ox, oy, hidden, depth, kx=1.0, ky=1.0):
         if depth > 12:
             return
         for el, (t, raw) in dlgs[dname].items():
+            if el in left_out:
+                continue
             l, tp, r, bt = struct.unpack_from("<4h", raw)
             if t == "Dialog" and names[struct.unpack_from("<H", raw, 16)[0]:][:1] == ["R03_note_line"]:
                 t, raw = "Sprite", rules_sprite(dlgs, raw)
@@ -307,29 +338,29 @@ def place_in(k, c, x, y, w, h):
     img = lambda q: (q[1] - c[1], q[2] - c[2], q[3] - c[1], q[4] - c[2])
     l, t, r, b = img(k)
     cw, ch = c[3] - c[1], c[4] - c[2]
-    if c[5] & 8:  # orient_sprite's mirrors, then its quarter turns clockwise
+    for _ in range(c[5] & 3):  # orient_sprite's quarter turns clockwise, then its mirrors
+        l, t, r, b = ch - b, l, ch - t, r
+        cw, ch = ch, cw
+    if c[5] & 8:
         l, r = cw - r, cw - l
     if c[5] & 4:
         t, b = ch - b, ch - t
-    for _ in range(c[5] & 3):
-        l, t, r, b = ch - b, l, ch - t, r
-        cw, ch = ch, cw
     return [round(16 * v) for v in (x + l * w / cw, y + t * h / ch, (r - l) * w / cw, (b - t) * h / ch)]
 
 
 def orient_sprite(img, o):
-    """Sprite +26 flags >> 4: bit 3 (0x80) mirror left-right, bit 2 (0x40) top-bottom, then bits 0-1 quarter turns
-    clockwise. 0x80 alone: the Bottomless Box's lower arrow points left where the upper one, the same crop, points right
-    (live DSR 2026-12-29). The I01 / I02 status frame (R02_status_frame_r) draws its top and bottom edges from upright
-    strips with flags 0x1b0, its sides from flat ones with 0x110: that way round the corner curls point inward as DSR
-    shows them (reference capture 2026-11-03). 0x40 is ASSUMED (no exported screen has it), TECH_DEBT menu-7"""
+    """Sprite +26 flags >> 4: bits 0-1 quarter turns clockwise, then bit 3 (0x80) mirrors left-right, bit 2 (0x40)
+    top-bottom. 0x80 alone: the Bottomless Box's lower arrow points left where the upper one, the same crop, points right
+    (live DSR 2026-12-29). The status frame (R02_status_frame_r, T02_frame_chara_profil) draws its top and bottom edges
+    from upright strips with flags 0x1b0, its sides from flat ones with 0x110: turned first, the lines are the frame's
+    outer edge and the corners curl in from them, as DSR shows them (live 2026-12-30). 0x40 is ASSUMED (no exported screen has it), TECH_DEBT menu-7"""
     from PIL import Image
+    for _ in range(o & 3):
+        img = img.transpose(Image.ROTATE_270)  # PIL: 270 degrees counter-clockwise = a quarter turn clockwise
     if o & 8:
         img = img.transpose(Image.FLIP_LEFT_RIGHT)
     if o & 4:
         img = img.transpose(Image.FLIP_TOP_BOTTOM)
-    for _ in range(o & 3):
-        img = img.transpose(Image.ROTATE_270)  # PIL: 270 degrees counter-clockwise = a quarter turn clockwise
     return img
 
 
@@ -394,6 +425,7 @@ def export(name, nodes, root_idx, spr_key, places, own, fmgs, out_dir):
         return string_of[s]
 
     body, grads = bytearray(), []
+    dark = {j for k, n in enumerate(nodes) if n[1] == "Dialog" and n[0] in DARK_TEXT for j in range(k, n[8])}
     for k, (el, t, raw, x0, y0, x1, y1, h, end) in enumerate(nodes):
         typ = {"Dialog": T_DIALOG, "Sprite": T_SPRITE, "MonoRect": T_RECT, "GouraudRect": T_RECT,
                "Text": T_TEXT, "ScrollText": T_TEXT, "Rule": T_RECT}.get(t, T_NULL)
@@ -430,8 +462,8 @@ def export(name, nodes, root_idx, spr_key, places, own, fmgs, out_dir):
                 spr = len(grads)
                 grads.append(b"".join(bytes(em.ui_rgb(c[3], c[2], c[1]) + ((c[0] * 0x80 + 127) // 255,)) for c in cs))
         elif typ == T_TEXT:
-            a = raw[24]  # a, b, g, r as the shapes'; r, g, b: white (above)
-            col = (255, 255, 255, (a * 0x80 + 127) // 255)
+            a = raw[24]  # a, b, g, r as the shapes'; r, g, b: white or black (above)
+            col = (em.ui_rgb(*MENU_COLORS[53][:3]) if k in dark else (255, 255, 255)) + ((a * 0x80 + 127) // 255,)
             font, align = raw[28], raw[30]
             fid, tid = struct.unpack_from("<2I", raw, 36)
             s = fmgs.get(fid, {}).get(tid)
@@ -462,6 +494,18 @@ def export(name, nodes, root_idx, spr_key, places, own, fmgs, out_dir):
     print(f"scr_{name}: {len(nodes)} nodes, {len(sprites)} sprites, {len(grads)} gradients, {len(strings)} strings, {size} B")
 
 
+def title(game):
+    """the title's sheet (its own language's TPF): white on black, which would be drawn as a black box: the light is the
+    alpha"""
+    from PIL import Image
+    for n, d in souls.tpf(souls.read(os.path.join(game, "menu", "ENGLISH", "menu_local.tpf.dcx"))).items():
+        if n == "Title":
+            w, h, px = souls.dds_decode_rgba(d, 4096)
+            light = Image.frombytes("RGBA", (w, h), px).convert("L")
+            return {n: Image.merge("RGBA", (*[Image.new("L", (w, h), 255)] * 3, light))}
+    raise ValueError("menu_local.tpf: no Title")
+
+
 def main():
     game, out = sys.argv[1], sys.argv[2]
     preview = sys.argv[3] if len(sys.argv) > 3 else None
@@ -471,6 +515,8 @@ def main():
     names, sizes = list(dlgs), em.dlg_sizes(drb_bytes)
     scr = {name: flatten(dlgs, sizes, names, roots) for _, screens in GROUPS for name, roots in screens.items()}
     texs = em.load_textures(game, {k[0] for nodes, _ in scr.values() for k in wanted(nodes, tex_names)[0]})
+    texs.update(title(game))
+    trim(scr["T00"][0], tex_names, texs["Title"], "Title")
     for name, s in scr.items():
         nodes, root_idx = rule_rects(*s, tex_names, texs)
         scr[name] = (nodes, root_idx) + wanted(nodes, tex_names)

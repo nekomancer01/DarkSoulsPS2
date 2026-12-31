@@ -24,6 +24,10 @@ enum { ST_VIT, ST_ATT, ST_END, ST_STR, ST_DEX, ST_RES, ST_INT, ST_FAI, ST_COUNT 
 #define GESTURE_N 15
 #define GESTURE_SLOTS 7
 #define KINDLE_SAVE_MAX 48  /* bonfires with kindle state: the EMEVDs of every map register 45 bonfire objects */
+#define CHR_NAME 16  /* characters of a name, as DSR's */
+/* the lists of character creation (progress_data.h look_lists: a face's and a hair's differ by sex: look_list) */
+enum { LK_SEX, LK_CLASS, LK_GIFT, LK_PHYSIQUE, LK_FACE, LK_HAIR, LK_COLOR, LK_N };
+#define FACE_N 100
 #define CHR_HUMAN 0
 #define CHR_HOLLOW 8
 #define INV_MAX 256  /* ASSUMED (TECH_DEBT save-4): DSR's inventory holds far more entries */
@@ -73,14 +77,24 @@ typedef struct {
     /* Gestures by number (gesture.c): the known ones as bits (n - 1), and what the bar's seven places hold (0 nothing) */
     u32 gestures;
     u8 gesture_slot[8];
+    /* What character creation chose (front.c): the name, the row taken in each of its lists (LK_*), 1 + it; 0 nothing yet */
+    char name[CHR_NAME + 4];
+    u8 look[LK_N];
+    u8 pad;
+    s32 place;               /* where the game was saved: Place_name_ id, AABBn (place_name) */
+    u8 face[FACE_N];         /* Customize's sliders: like the type, age, femininity, features, then each page's (face_pages) */
 } Progress;
 
 extern Progress prog;
 
-void progress_new_game(void);
+void progress_new_game(int cls, int gift);  /* a class's CharaInitParam start values (0 the Warrior) and a gift (0 none);
+                                             * empty flags are flags.c's */
+int look_list(const u8 *look, int k);   /* the look_lists[] entry of list LK_k for what look has chosen (its sex) */
+const char *place_name(int id);         /* "Undead Burg", "" none */
+const char *look_name(const u8 *look, int k);  /* what is chosen in it, "" nothing */
 #if START_ALL_WEAPONS
 void progress_test_loadout(void);  /* switches.h START_ALL_WEAPONS: every weapon in the inventory */
-#endif           /* CharaInitParam start values, empty flags are flags.c's */
+#endif
 void progress_add_souls(int n);         /* clamps at 0 and 999999999 */
 void progress_add_humanity(int n);      /* clamps at 0 and 99 */
 /* An enemy died (enemy.c, FUN_14032f900): its placement's souls (NpcParam getSoul), humanity points and zone

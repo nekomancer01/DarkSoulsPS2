@@ -7,6 +7,8 @@
 #include <libpad.h>
 
 #include "bonfire.h"
+#include "chrstat.h"
+#include "combat.h"
 #include "drb.h"
 #include "status.h"
 #include "lpass.h" /* lpass_now */
@@ -19,6 +21,9 @@
 #include "progress.h"
 #include "progress_data.h"
 #include "loading.h"
+#include "map.h"
+#include "npc.h"
+#include "speffect.h"
 #include "menu.h"
 #include "bullet.h"
 #include "world.h"
@@ -231,6 +236,48 @@ void bonfire_revive(Player *p)
     player_event_anim(p, STAND_UP_ID);
 }
 
+/* the player to a place through a loading screen (world_update loads the blocks there under it, this frame); other: in
+ * another game */
+static void arrive(Player *p, V3 at, float yaw, int other)
+{
+    loading_hold();
+    bullet_clear();
+    menu_loaded();
+    p->pos = at, p->yaw = yaw;
+    player_stand(p);
+    if (other)
+        event_restart(p), npc_restart();
+    enemy_respawn();
+    if (!other)
+        event_rest();
+    ground = p->pos, ground_ok = 1;
+}
+
+void game_enter(Player *p, int fresh)
+{
+    V3 at = p->pos;
+    float yaw = p->yaw;
+    pl = p;
+    /* the character: HP and stamina of its own, its first weapons, one-handed, nothing at work on it */
+    chr_hand_slot[HAND_R] = chr_hand_slot[HAND_L] = chr_quick = chr_two_hand = 0;
+    sp_clear(0);
+    chrstat_boot();
+    const int on_map = p->on_map, stood = p->stand_serial;
+    player_init(p);
+    p->on_map = on_map, p->stand_serial = stood;
+    combat_player_new();  /* (a hit on the other one in the last frame it was played) */
+    if (fresh || !bonfire_spawn(&at, &yaw))
+        map_spawn(&at, &yaw);
+    talk_end();
+    arrive(p, at, yaw, 1);
+    if (!fresh)
+        save_apply_player(p);  /* (where it was saved, HP, deaths) */
+    ground = p->pos;
+    pickup_ok();  /* (what the other one had picked up) */
+    status_clear();
+    respawn_t = 0, warp_due = 0, lit_on = 0;
+}
+
 static void warp(void)
 {
     float p[3], yaw;
@@ -240,16 +287,9 @@ static void warp(void)
         return;
     }
     printf("bonfire %d: warp to %d at %.1f %.1f %.1f\n", (int)bf_entity, (int)warp_to, p[0], p[1], p[2]);
-    loading_hold();  /* (world_update loads the blocks there under it, this frame) */
-    bullet_clear();
-    menu_loaded();
-    pl->pos = v3(p[0], p[1], p[2]), pl->yaw = yaw;
-    player_stand(pl);
     if (respawn_t > 0)  /* (chosen before the rest was through) */
         rest_world(bf_entity), respawn_t = 0;
-    enemy_respawn();
-    event_rest();
-    ground = pl->pos, ground_ok = 1;
+    arrive(pl, v3(p[0], p[1], p[2]), yaw, 0);
     fx_smoke(0);
     talk_end();
     player_event_anim(pl, STAND_UP_ID);

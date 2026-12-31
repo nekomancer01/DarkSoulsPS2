@@ -36,6 +36,7 @@ int snd_play(int type, int id, const float pos[3], unsigned owner);
 void snd_stop_owner(unsigned owner);
 /* EMEVD 2010[03]: MSB sound emitter by entity id on / off; 0 if no emitter has that id */
 int snd_entity(int entity, int on);
+void snd_entity_reset(void);  /* no event has switched any (event_restart) */
 /* Once a frame after the camera is set: listener, emitters, voice volumes, streams, then one RPC to the IOP */
 void snd_update(float dt);
 

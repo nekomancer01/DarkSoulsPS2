@@ -40,6 +40,7 @@ unsigned dg_gen(void);
  * that load later. Returns 1 if a loaded instance has chunks of that id. dg_entity_drawn: 1 drawn, 0 hidden, -1 no
  * chunk of that id loaded; dg_entity_hidden: id is on the hidden list (map SFX use the same list, src/fx.c). */
 int dg_entity(int id, int on);
+void dg_entity_reset(void);  /* nothing hidden (event_restart) */
 int dg_entity_drawn(int id);
 int dg_entity_hidden(int id);
 /* Characters (src/enemy.c): the piece-mask index of instance k's enemy part at MSB position pos (enemies.bin's

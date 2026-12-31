@@ -1,0 +1,282 @@
+# Two saved games, each entered after the other has been played: neither leaves anything in the other (bonfire.c game_enter,
+# event.c event_restart). Without enemies: title_far.txt. Firelink's chest and lid as in ev_firelink.txt.
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/title_games.txt <out> --iso build/proto.iso --timeout 600
+option hud
+option noenemies
+option nodemo
+option save host titlegames
+wait 2
+wipe
+# Alva, a Warrior: hardier than it began, hurt, its sword in both hands, the chest emptied, the lid open
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title row New Game
+pad cross
+wait 1.5
+title at make 0
+title fill Alva 0
+wait 0.5
+pad cross
+wait 0.3
+title at accept
+pad left
+wait 0.3
+pad cross
+wait 5
+title at off
+title body 594 594 1
+stat vit 30
+wait 0.5
+hit 300 0
+wait 2
+triangle
+wait 2
+title body 887 1100 3
+spawn -29.0 -53.5 119.6 -1.57
+wait 1
+ev action
+wait 2.4
+ev expect treasure 1021650 1
+ev action
+wait 2.5
+ev expect treasure 1021650 3
+ev flag 11010700 1
+ev flag 11400200 1
+wait 0.5
+ev expect hit 1023500 0
+ev expect obj 1021480 0
+ev expect drawn 1021480 0
+ev expect drawn 1021481 1
+ev expect drawn 1023501 0
+shot alva
+pad start
+wait 0.7
+pad left
+wait 0.3
+pad cross
+wait 0.7
+menu at system
+pad up
+wait 0.3
+pad cross
+wait 0.3
+menu at quit
+pad left
+wait 0.3
+pad cross
+wait 1.5
+# Continue: the world as it was left
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title row Continue
+title used 0 Alva
+pad cross
+wait 2
+title at off
+title body 887 1100 3
+ev expect treasure 1021650 3
+pad start
+wait 0.7
+pad left
+wait 0.3
+pad cross
+wait 0.7
+menu at system
+pad up
+wait 0.3
+pad cross
+wait 0.3
+menu at quit
+pad left
+wait 0.3
+pad cross
+wait 1.5
+# Bors, a Knight, from the start of everything
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+pad down
+wait 0.3
+pad down
+wait 0.3
+title row New Game
+pad cross
+wait 1.5
+title at make 0
+title fill Bors 1
+wait 0.5
+pad cross
+wait 0.3
+title at accept
+pad left
+wait 0.3
+pad cross
+wait 5
+title at off
+title body 659 659 1
+ev expect flag 11020700 0
+ev expect treasure 1021650 0
+ev expect hit 1023500 1
+ev expect hit 1023510 0
+ev expect obj 1021480 1
+ev expect drawn 1021480 1
+ev expect drawn 1021481 0
+ev expect drawn 1023501 1
+check flag 51020070 0
+spawn -29.0 -53.5 119.6 -1.57
+wait 1
+shot bors
+ev action
+wait 2.4
+ev expect treasure 1021650 1
+pad start
+wait 0.7
+pad left
+wait 0.3
+pad cross
+wait 0.7
+menu at system
+pad up
+wait 0.3
+pad cross
+wait 0.3
+menu at quit
+pad left
+wait 0.3
+pad cross
+wait 1.5
+# Alva again: hurt, hardy, one-handed, the chest empty, the lid open; Bors' page was looked at on the way
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title used 0 Alva
+title used 1 Bors
+pad down
+wait 0.3
+title row Load Game
+pad cross
+wait 1
+title at data 1
+pad triangle
+wait 1.5
+title at page
+title says pcName Bors
+pad circle
+wait 0.7
+pad up
+wait 0.3
+title at data 0
+pad cross
+wait 5
+title at off
+title says pcName Alva
+title body 887 1100 1
+check flag 51020070 1
+ev expect treasure 1021650 3
+ev expect hit 1023500 0
+ev expect hit 1023510 1
+ev expect obj 1021480 0
+ev expect drawn 1021480 0
+ev expect drawn 1021481 1
+ev expect drawn 1023501 0
+shot alva_again
+pad start
+wait 0.7
+pad left
+wait 0.3
+pad cross
+wait 0.7
+menu at system
+pad up
+wait 0.3
+pad cross
+wait 0.3
+menu at quit
+pad left
+wait 0.3
+pad cross
+wait 1.5
+# a new game given up, then Continue: Alva still
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+pad down
+wait 0.3
+pad down
+wait 0.3
+title row New Game
+pad cross
+wait 1.5
+title fill Carl 4
+wait 0.3
+pad circle
+wait 0.3
+pad left
+wait 0.3
+pad cross
+wait 0.7
+title at list 0
+pad cross
+wait 2
+title at off
+title says pcName Alva
+title body 887 1100 1
+pad start
+wait 0.7
+pad left
+wait 0.3
+pad cross
+wait 0.7
+menu at system
+pad up
+wait 0.3
+pad cross
+wait 0.3
+menu at quit
+pad left
+wait 0.3
+pad cross
+wait 1.5
+# the files gone while the list is up: Bors cannot be loaded, nothing happens to Alva
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+pad down
+wait 0.3
+pad cross
+wait 1
+title at data 0
+pad down
+wait 0.3
+wipe
+pad cross
+wait 1
+title at data 1
+title used 1 -
+title used 0 -
+pad circle
+wait 0.7
+title row Continue
+pad cross
+wait 2
+title at off
+title says pcName Alva
+title body 887 1100 1
+end

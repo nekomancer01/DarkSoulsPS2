@@ -51,7 +51,7 @@ static const char *load_value(float now, float then, int less)
 /* What a <?tag?> of the columns stands for. An element without a tag is known by the label printed on its row, which
  * differs from screen to screen */
 enum { V_LEVEL, V_SOULS, V_HUMANITY, V_STAT, V_HP_NOW, V_HP_BOTH, V_HP_MAX, V_STAMINA, V_LOAD, V_LOAD_MAX, V_SLOTS, V_DISCOVERY,
-       V_POISE, V_DEF, V_DEF_TYPED, V_DEF_OWN, V_RESIST, V_WEAPON };
+       V_POISE, V_DEF, V_DEF_TYPED, V_DEF_OWN, V_RESIST, V_NAME, V_OATH, V_LOOK, V_WEAPON };
 static const struct { const char *tag, *label[3]; u8 what, k; } VALUES[] = {
     {"pcLevel", {"Level"}, V_LEVEL}, {"souls", {"Souls"}, V_SOULS}, {"pcHeroic", {"Humanity"}, V_HUMANITY},
     {"pcVitality", {"Vitality"}, V_STAT, ST_VIT}, {"pcWill", {"Attunement"}, V_STAT, ST_ATT},
@@ -74,6 +74,10 @@ static const struct { const char *tag, *label[3]; u8 what, k; } VALUES[] = {
     {"resistPoisonTotal", {"Poison Resist"}, V_RESIST, 0}, {"resistPlagueTotal", {"Venom Resist", "Toxic Resist"}, V_RESIST, 1},
     {"resistBleedingTotal", {"Bleed Resist"}, V_RESIST, 2}, {"resistCurseTotal", {"Curse Resist"}, V_RESIST, 3},
     {"atckR1", {"R Weapon 1"}, V_WEAPON, 2 * HAND_R}, {"atckR2", {"R Weapon 2"}, V_WEAPON, 2 * HAND_R + 1},
+    {"pcName", {NULL}, V_NAME}, {"pcOath", {NULL}, V_OATH}, {"pcGender", {NULL}, V_LOOK, LK_SEX},
+    {"pcFeature", {NULL}, V_LOOK, LK_CLASS}, {"pcGift", {NULL}, V_LOOK, LK_GIFT},
+    {"pcAppearance", {NULL}, V_LOOK, LK_PHYSIQUE}, {"pcFaceType", {NULL}, V_LOOK, LK_FACE},
+    {"pcHairType", {NULL}, V_LOOK, LK_HAIR}, {"pcHairEyeColor", {NULL}, V_LOOK, LK_COLOR},
     {"atckL1", {"L Weapon 1"}, V_WEAPON, 2 * HAND_L}, {"atckL2", {"L Weapon 2"}, V_WEAPON, 2 * HAND_L + 1},
 };
 
@@ -99,6 +103,9 @@ static const char *show(int what, int k, const Player *p)
     case V_DEF_TYPED: return VALUE(def_typed[k]);
     case V_DEF_OWN: return num((int)chr_stats.def_own[k]);
     case V_RESIST: return VALUE(resist[k]);
+    case V_NAME: return prog.name;
+    case V_OATH: return "None";  /* (no covenants here) */
+    case V_LOOK: return look_name(prog.look, k);
     default: return VALUE(wep[k >> 1][k & 1].shown);  /* V_WEAPON */
     }
 }

@@ -1328,6 +1328,29 @@ static void run(Inst *in)
 }
 
 /* ---- public ---- */
+/* Its treasures and ObjActs as the game's flags have them */
+static void state_from_flags(Set *s)
+{
+    const EvTreasure *t = SEC(s, S_TREASURES, EvTreasure);
+    for (int i = 0; i < NSEC(s, S_TREASURES); i++) {
+        int left = 0;
+        for (int k = 0; k < 5; k++) {
+            const EvLotItem *it;
+            const EvLot *l = t[i].lot[k] > 0 ? find_lot(t[i].lot[k], &it) : NULL;
+            left |= l && lot_left(l, it);
+        }
+        s->tr_state[i] = (t[i].start_disabled ? 0 : 1) | (left ? 0 : 2);  /* picked up before: taken */
+    }
+    const EvObjAct *oa = SEC(s, S_OBJACTS, EvObjAct);
+    for (int i = 0; i < NSEC(s, S_OBJACTS); i++) {
+        int done = oa[i].flag > 0 && flag_get(oa[i].flag);
+        /* A door (state 1) opens and closes again and again: usable, open or shut, unless its map's constructor switches it
+         * off (a locked one's does, once opened). ASSUMED (event-4): the others until their flag is on, ObjActs without an
+         * entity flag until their state flag is */
+        s->oa_state[i] = oa[i].state == 1 || !(oa[i].entity > 0 ? flag_get(oa[i].entity) : done);
+    }
+}
+
 /* blob: the events.bin; h: its header (split: the block's own copy), mid: NULL, or the block's entities .. colliders
  * read from file offset mid_off (the rest from blob, whose header gives its own offsets) */
 static int load_set(Set *s, const void *blob, int block, const EvHdr *h, const u8 *mid, u32 mid_off)
@@ -1357,25 +1380,9 @@ static int load_set(Set *s, const void *blob, int block, const EvHdr *h, const u
         memset(s, 0, sizeof *s);
         return 0;
     }
-    const EvTreasure *t = SEC(s, S_TREASURES, EvTreasure);
-    for (int i = 0; i < NSEC(s, S_TREASURES); i++) {
-        int left = 0;
-        for (int k = 0; k < 5; k++) {
-            const EvLotItem *it;
-            const EvLot *l = t[i].lot[k] > 0 ? find_lot(t[i].lot[k], &it) : NULL;
-            left |= l && lot_left(l, it);
-        }
-        s->tr_state[i] = (t[i].start_disabled ? 0 : 1) | (left ? 0 : 2);  /* picked up before: taken */
+    for (int i = 0; i < NSEC(s, S_TREASURES); i++)
         s->tr_shine[i] = -1;
-    }
-    const EvObjAct *oa = SEC(s, S_OBJACTS, EvObjAct);
-    for (int i = 0; i < NSEC(s, S_OBJACTS); i++) {
-        int done = oa[i].flag > 0 && flag_get(oa[i].flag);
-        /* A door (state 1) opens and closes again and again: usable, open or shut, unless its map's constructor switches it
-         * off (a locked one's does, once opened). ASSUMED (event-4): the others until their flag is on, ObjActs without an
-         * entity flag until their state flag is */
-        s->oa_state[i] = oa[i].state == 1 || !(oa[i].entity > 0 ? flag_get(oa[i].entity) : done);
-    }
+    state_from_flags(s);
     s->live = 1;
     return 1;
 }
@@ -1500,6 +1507,8 @@ void event_block_off(int block)
         ev_bonfire_drop(k);
     }
 }
+
+static int restarted;  /* event_restart: what it started runs to its first wait before a picture shows */
 
 /* event-14: a warp's load (world.c settle) is DSR's loading screen: the constructors of the blocks it turned on and
  * whatever they start run to their first wait now, not over the next frames' EV_BUDGET_US */
@@ -1737,6 +1746,8 @@ void event_update(Player *p, float dt)
     ev_chr_update(dt);
     ev_misc_update(dt);
     event_stats.prompt = -1;
+    if (restarted)
+        restarted = 0, event_flush();
     act_used = act_press && use_action();
     /* EV_BUDGET_US per frame: a map's constructors (300+ instances at a block load, 12-20 ms) spread over a few
      * frames, round robin from where the last frame stopped (TECH_DEBT event-14); the instances an InitializeEvent
@@ -1830,6 +1841,44 @@ void event_rest(void)
             restart(in);
         else if (rest == 2)
             free_inst(in);
+    }
+}
+
+void event_restart(Player *p)
+{
+    if (!inst)
+        return;
+    pl = p, restarted = 1;  /* (from the first title on: event_update has not run yet) */
+    for (int i = 0; i < ninst; i++)
+        if (inst[i].state != I_FREE)
+            free_inst(&inst[i]);
+    ninst = free_hint = oa_hold = 0;
+    for (int i = 0; i < nkept; i++)  /* what events switched off is on again */
+        if (!kept[i].on) {
+            set_entity(0, kept[i].id, 1, kept[i].kind);
+            if (kept[i].kind == ENT_OBJECT || !kept[i].kind)
+                ev_obj_enable(kept[i].id, 1);
+        }
+    nkept = 0;
+    dg_entity_reset();
+    snd_entity_reset();
+    hud_boss_bar(-1, -1, 0);
+    objects_restart();
+    ev_chr_restart();
+    ev_temp_flags_reset(1);
+    for (int k = 0; k < EV_SETS; k++) {
+        Set *s = &sets[k];
+        if (!s->blob)
+            continue;
+        for (int i = 0; i < NSEC(s, S_TREASURES); i++) {
+            pickup_shine_del(s->tr_shine[i]);
+            s->tr_shine[i] = -1;
+        }
+        state_from_flags(s);
+        if (s->live) {
+            ev_bonfire_drop(k);
+            start_ctor(k);
+        }
     }
 }
 

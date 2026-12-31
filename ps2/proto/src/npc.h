@@ -12,6 +12,7 @@
 /* A c0000 enemies.bin record (36 B) of world block `block` (0 = the boot area, placed at once) */
 void npc_keep(int block, const unsigned char *rec);
 void npc_block(int block, int on);
+void npc_restart(void);  /* those that are there placed anew */
 void npc_update(const Player *pl, float dt);
 void npc_draw(void);
 /* As the enemy_entity_* functions (enemy.h); -1 / 0 when no stand-in has that entity id */

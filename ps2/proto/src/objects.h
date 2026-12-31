@@ -55,6 +55,7 @@ int objects_push_capsule(float pos[3], float r, float h);
 int objects_entity(int entity, float *pos, int *broken);
 int objects_entity_break(int entity);
 int objects_entity_restore(int entity);
+void objects_restart(void);  /* those of the blocks that are on as they are placed: whole, shown, no anim played */
 int objects_entity_enable(int entity, int on);
 /* Animated objects (objects.bin v3: doors, levers, gates, chests; src/ev_obj.c drives them) by MSB entity id.
  * _play starts Havok anim `anim` (a00_NNNN id) from its first frame and returns its length in s, -1 if the entity is

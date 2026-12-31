@@ -35,6 +35,7 @@
 #include "fx.h"
 #include "hud.h"
 #include "menu.h"
+#include "front.h"
 #include "items.h"
 #include "weapres.h"
 #include "lpass.h" /* "logic: pass ms" breakdown (Burg plan B6) */
@@ -500,6 +501,8 @@ int main(int argc, char **argv)
     test_build_spawn(&pl, col_ok);  /* TEST_SPAWN / COMBAT_DUMMY check builds */
     const FrameBoot fb = {gs, &pl, test_opts, model_ok, map_ok, col_ok, enemies, breakables, vram_free, t_load, AREA,
                           pad_input, z_clear, flip, ram_free};
+    if (TITLE && (!test_active() || test_opts & TEST_TITLE) && !test_build_cam())
+        front_open(1);
     frame_run(&fb);  /* the frame loop, in phases (src/frame.c) */
     return 0;
 }

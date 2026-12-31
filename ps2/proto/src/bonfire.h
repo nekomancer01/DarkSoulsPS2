@@ -29,6 +29,8 @@ const char *bonfire_prompt(void);  /* the one-line help of a bonfire in reach ("
 void bonfire_death(const Player *p);
 /* The respawn point (prog.respawn) if its entity is loaded: feet position and yaw. 0 = use the map's spawn. */
 int bonfire_spawn(V3 *pos, float *yaw);
+/* Into the game that is in prog now, through a loading screen: where it was saved, or a new one's start (front.c) */
+void game_enter(Player *p, int fresh);
 /* After the respawn: HP / Estus refill, enemies, events, as a rest */
 void bonfire_revive(Player *p);
 /* Once a frame after the player moved: last grounded spot */

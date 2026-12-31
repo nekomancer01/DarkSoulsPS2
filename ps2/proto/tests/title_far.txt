@@ -1,0 +1,91 @@
+# Two saved games with enemies about, one left in the Burg and one in Firelink: each comes back where it was, with its own
+# enemies (bonfire.c game_enter: far away the blocks there load under the loading screen). A hit in the last frame before
+# the title stays with the one it met. Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/title_far.txt <out> --iso build/proto.iso --timeout 600
+option hud
+option nodemo
+option save host titlefar
+wait 2
+wipe
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title row New Game
+pad cross
+wait 1.5
+title at make 0
+title fill Alva 0
+wait 0.5
+pad cross
+wait 0.3
+title at accept
+pad left
+wait 0.3
+pad cross
+wait 5
+title at off
+ev expect chr 1020160 dead 0
+ev chr 1020160 damage 99999
+wait 0.5
+ev expect chr 1020160 dead 1
+spawn 24.35 9.5 -23.9 0
+wait 6
+shot alva
+save
+hit 300 0
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+pad down
+wait 0.3
+pad down
+wait 0.3
+title row New Game
+pad cross
+wait 1.5
+title at make 0
+title fill Bors 1
+wait 0.5
+pad cross
+wait 0.3
+title at accept
+pad left
+wait 0.3
+pad cross
+wait 6
+title at off
+title body 659 659 1
+ev expect chr 1020160 dead 0
+ev expect chr 1020160 hp 100
+save
+shot bors
+title open
+wait 1.5
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+pad down
+wait 0.3
+title row Load Game
+pad cross
+wait 1
+title at data 1
+pad up
+wait 0.3
+pad cross
+wait 8
+title at off
+title says pcName Alva
+check near 24.35 9.5 -23.9 2
+shot alva_again
+end

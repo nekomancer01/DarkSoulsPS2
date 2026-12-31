@@ -33,7 +33,7 @@ item is still missing (named in the Left column).
 | 12 | Enemies | Done | Lua AI on lua0 (ai.c), enemy ESD, navmesh moves: enemy-2..21 |
 | 13 | Event scripts (EMEVD) | Done | src/event.c with character / object / misc ops; remaining stubs: event-8 (H) |
 | 14 | Bonfire / Estus / death loop | Done | src/bonfire.c (rest, kindle, respawn, bloodstain): a4-2..7 |
-| 15 | HUD & menus | Done | DSR's HUD and Start menu screens from menu.drb: hud-2..7, menu-1..8; no title screen (menu-5) |
+| 15 | HUD & menus | Done | DSR's HUD and Start menu screens from menu.drb: hud-2..7, menu-1..8; the title, saved games and character creation (menu-5, menu-12) |
 | 16 | Audio | Done | SPU2 banks + disc streams through dsrsnd.irx: audio-2 (H, 8 kHz resident rate), audio-3..13 |
 | 17 | Save system | Done | Memory card saves (src/save.c): save-1..12 |
 | 18 | More areas + area streaming | Partial | Firelink, Undead Burg (three blocks), Undead Asylum stream as one world; rest of Lower Burg, the Parish church and the Depths are not blocks yet: world-1 |

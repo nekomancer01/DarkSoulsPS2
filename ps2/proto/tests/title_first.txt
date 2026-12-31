@@ -1,0 +1,37 @@
+# The first title after power-on: no frame of the world has run yet when a new game is entered, and the maps' events start as
+# they do without the title. Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/title_first.txt <out> --iso build/proto.iso --timeout 600
+#   rm -f build/save/titlefirst*.bin  # the first row is New Game only while nothing is saved
+option title
+option nodemo
+option noenemies
+option save host titlefirst
+wait 1
+title at press
+pad cross
+wait 0.3
+pad cross
+wait 0.3
+title at list 0
+title row New Game
+pad cross
+wait 1.5
+title fill Alva 0
+wait 0.5
+pad cross
+wait 0.3
+title at accept
+pad left
+wait 0.3
+pad cross
+frames 3
+title at off
+title body 594 594 1
+ev expect bonfires 1
+ev expect treasure 1021650 0
+ev expect obj 1021481 0
+ev expect drawn 1021481 0
+wait 4
+title says pcName Alva
+shot first
+end

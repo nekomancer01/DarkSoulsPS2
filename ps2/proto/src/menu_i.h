@@ -73,6 +73,9 @@ typedef struct {
     void (*compare)(void);      /* what the page's item is compared with (itempage_compare); NULL nothing */
 } MenuList;
 void menu_list_draw(const MenuList *l);
+/* A T02_equip_list (Status' second page, a character's page): what is worn, small. Before the screen's drb_draw with draw 0
+ * (its own templates hidden), after it with 1 */
+void menu_worn(int list, int draw);
 void menu_slot_rings(int col, int n);           /* the attunement slots column: a ring for each of n */
 /* DrbTextFn: a tag's text, or an item text by its element's name (itempage.h) */
 const char *menu_tag_text(int node, const char *tag, void *ctx);

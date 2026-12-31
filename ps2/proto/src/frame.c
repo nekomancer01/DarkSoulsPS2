@@ -35,6 +35,7 @@ void vu1_hash_frame(int on);  /* vu1.c: the map chain content hash of this frame
 #include "hud.h"
 #include "items.h"
 #include "menu.h"
+#include "front.h"
 #include "gesture.h"
 #include "portrait.h"
 #include "restmenu.h"
@@ -263,6 +264,8 @@ typedef struct {
     unsigned t1;
 } Frame;
 
+static int skip_map(void) { return FRAME_SKIP_MAP || front_on(); }  /* (nothing of the world shows behind the title) */
+
 static void phase_begin(Frame *f)
 {
     PROF_FRAME();
@@ -317,8 +320,11 @@ static void phase_input(Frame *f)
     int seated, menu = 0;
     MEM_LEGACY(UI) {
         items_step();
-        seated = bonfire_input(pressed, f->prev | test_pad_held(), dt);
-        if (!seated && itemuse_asking())  /* an item's YES / NO: Start does nothing meanwhile */
+        const int front = front_update(pressed, f->prev | test_pad_held(), &f->in, dt, pl);  /* the title, before a game */
+        seated = !front && bonfire_input(pressed, f->prev | test_pad_held(), dt);
+        if (front)
+            menu = 1;
+        else if (!seated && itemuse_asking())  /* an item's YES / NO: Start does nothing meanwhile */
             itemuse_input(pressed), menu = 1;
         else if (!seated)
             menu = gesture_update(pressed, f->prev | test_pad_held(), dt, pl) ||
@@ -350,7 +356,7 @@ static void phase_sim_a(Frame *f)
     frame_phase = FP_SIM_A;
     Player *pl = f->pl;
     float dt = f->dt;
-    f->frozen = test_frozen();  /* test scripts freeze the world while a shot is taken (and for render-only runs) */
+    f->frozen = test_frozen() || front_on();  /* test scripts freeze the world while a shot is taken (and for render-only runs) */
     PROF_GATE(test_mb.state, f->frozen);  /* PROFILE: whole-run percentiles over the running script's frames */
     HITCH_BEGIN(pre);
     if (!f->frozen) {
@@ -415,7 +421,7 @@ static void phase_emit_map(Frame *f)
     GSGLOBAL *gs = f->gs;
     PROF_MARK(PROF_MAP);
     HITCH_BEGIN(map);
-    if (f->b->map_ok && !FRAME_SKIP_MAP) {
+    if (f->b->map_ok && !skip_map()) {
         /* Z clear and the map in one VU1 chain (PATH2 + PATH1), then gsKit (PATH3) for the rest */
         unsigned t0 = ticks();
         {
@@ -510,7 +516,7 @@ static void phase_emit(Frame *f)
             ot_close();
         }
         ot_open(OT_BLEND, OT_BLEND);  /* the blended map over the characters and objects (render-19; same buffer) */
-        if (f->b->map_ok && !FRAME_SKIP_MAP) {
+        if (f->b->map_ok && !skip_map()) {
             frame_draw_check(FE_MAP_DRAW);
             MEM_LEGACY(WORLD) f->tris_drawn += map_draw_blend();
         }
@@ -569,6 +575,7 @@ static void phase_emit(Frame *f)
     menu_draw(pl);
     gesture_draw();
     restmenu_draw();
+    front_draw();
     loading_overlay(frame_det_dt > 0 && f->frozen ? 0 : dt);  /* the fade-in from black after a loading screen */
     mem_legacy_end(mt_ui);
     PROF_DRAW();
@@ -602,7 +609,7 @@ static void phase_present(Frame *f)
         if (portrait_on()) {
             ot_flush();  /* (the characters' chain is through: phase_present's wait) */
             ot_open(OT_PORTRAIT, OT_PORTRAIT);
-            portrait_draw(gs, pl, f->frozen ? 0 : f->dt);
+            portrait_draw(gs, pl, f->frozen && !front_on() ? 0 : f->dt);
             ot_close();
             dmaKit_wait_fast();  /* the menus' chain read: the portrait's waits for its end at the GIF */
         }
@@ -618,7 +625,8 @@ static void phase_present(Frame *f)
     HITCH_BEGIN(save);
     MEM_LEGACY(TEST) test_frame_end(pl, f->avg_dt, f->dt_real, f->t_cull, f->t_char, f->t_wait, f->tris_drawn,
                                     f->vram_free);
-    MEM_LEGACY(SAVE) save_tick(pl, f->dt);  /* requested saves + autosave */
+    if (!front_on())
+        MEM_LEGACY(SAVE) save_tick(pl, f->dt);  /* requested saves + autosave */
     static unsigned log_frames;
     if (++log_frames % 300 == 0)
         printf("DSRPROTO chain qw: map %d peak %d, chr %d peak %d, segments %d; CLUT loads %d + %d, batches %d\n",
