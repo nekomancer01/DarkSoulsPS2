@@ -20,6 +20,7 @@
 #include "player_anims.h"
 #include "player_i.h"
 #include "bullet.h"
+#include "bonfire.h"
 #include "progress.h"
 #include "speffect.h"
 #include "ragdoll.h"
@@ -1422,9 +1423,13 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
     SpList *fx = &player_chr.fx;  /* (what its ticks gave: soul items, Humanity) */
     if (fx->souls || fx->humanity)
         progress_add_souls(fx->souls), progress_add_humanity(fx->humanity), progress_touch();
+    if (fx->clears)
+        bonfire_forfeit();
+    if (fx->home)
+        bonfire_homeward();
     if (fx->acid || fx->powder || fx->miracle)
         chrstat_durability(fx->acid, fx->powder, fx->miracle);
-    fx->souls = fx->humanity = fx->acid = fx->powder = fx->miracle = 0;
+    fx->souls = fx->humanity = fx->clears = fx->home = fx->acid = fx->powder = fx->miracle = 0;
     return hits;
 }
 

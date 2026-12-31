@@ -3,8 +3,8 @@
 #   behind it (event-14): nothing is left to run one frame later.
 # 2 an event warp (ev warp = warp_to, as 2004[41] / 2002[04] use it) to a region of a block that is not loaded (Parish
 #   courtyard 1012107) loads it the same way.
-# 3 when the block running m10_01's events unloads and another m10_01 block stays, the events go on there (event-10);
-#   back at Firelink every m10_01 block unloads and its events end.
+# 3 when the block running m10_01's events unloads and another m10_01 block stays, the events go on there (event-10):
+#   back at Firelink too, where the aqueduct's block keeps its events.
 option hud
 option noenemies
 option nodemo
@@ -23,6 +23,6 @@ ev expect mapevents 10 1 -2
 shot warp_parish
 spawn -47.6 -59.9 53.9 1.6
 wait 8
-ev expect mapevents 10 1 -1
+ev expect mapevents 10 1 -2
 ev summary
 end

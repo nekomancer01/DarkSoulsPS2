@@ -486,7 +486,7 @@ With a full screen open some map textures are drawn a level softer; the screen c
 
 | DSR | Port | Debt |
 |---|---|---|
-| An item's use does something | Not the thrown ones, the Darksign and the Homeward Bone: they play their motion and are used up | effects-9, effects-3 |
+| An item's use does something | Not the thrown ones: they play their motion and are used up | effects-9 |
 | Rule 7 of section 2 (Black Separation Crystal in another world) | Never usable: there are no other worlds yet | menu-10 |
 | At 4:3 the menus cover the top three quarters of the screen | Stretched over the whole height, for legible text | menu-3 |
 | The second status page shows the looks chosen for the character | Always the Warrior's of the prototype, no name | menu-5 |

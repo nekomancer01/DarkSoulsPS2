@@ -18,6 +18,7 @@ void menu_test_cmd(const char *cmd);
 /* A new load (death, warp, Quit Game): nothing lies on the ground any more, whoever dropped it, and the warp's question
  * starts on OK again (live DSR 2026-12-29) */
 void menu_loaded(void);
+void menu_shut(void);  /* the menu goes, whatever it shows: before a loading screen, which draws from the same memory */
 /* where "Warp to selected bonfire" starts: 0 OK, 1 CANCEL once a Drop box was open since the last load (live DSR) */
 extern int menu_warp_sel;
 

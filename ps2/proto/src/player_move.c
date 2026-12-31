@@ -97,28 +97,20 @@ void respawn(Player *p)
     respawn_src = 0;
     world_source_off(WSRC_RESPAWN);  /* (the player stands there now: the player's source) */
     if (died) {
-        loading_hold();    /* DSR reloads the map behind its loading screen (src/loading.c); a far respawn point's
-                            * blocks load under it this frame (world.c settle) */
-        save_request();    /* DSR autosaves on death; the next save_tick writes the respawn spot, full HP, deaths + 1 */
         combat_player_death();
         if (!combat_death_kept())
             bonfire_death(p);  /* bloodstain with the souls / humanity held */
-        bullet_clear();    /* the map reloads: no bullet flies on */
-        menu_loaded();     /* nor does anything lie on the ground any more */
     }
     p->deaths += died;  /* HUD: deaths so far (kill-plane respawns keep HP and do not count) */
     V3 at = p->pos;
-    if (!died || !bonfire_spawn(&p->pos, &p->yaw))  /* a death: the respawn point (last bonfire) */
-        map_spawn(&p->pos, &p->yaw);
+    if (died)
+        bonfire_return(p);  /* (DSR autosaves on death: the respawn spot, full HP, deaths + 1) */
+    else
+        map_spawn(&p->pos, &p->yaw), player_stand(p);
     /* EE log (play-test reports): deaths and falls out of the world, where, and where the player comes back */
     printf("player: %s at %.1f %.1f %.1f block %d, back at %.1f %.1f %.1f; deaths %d\n",
            died ? "died" : "fell out of the world (kill plane)", at.x, at.y, at.z, world_current(), p->pos.x, p->pos.y,
            p->pos.z, (int)p->deaths);
-    if (died)
-        combat_player_respawn(p);
-    player_stand(p);
-    if (died)
-        bonfire_revive(p);  /* Estus, enemies, events as a rest */
 }
 
 /* Touchdown after a fall of fall_y0 - y metres */
