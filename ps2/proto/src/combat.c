@@ -611,7 +611,7 @@ int combat_apply(CombatChr *t, const CombatAttack *atk)
     }
     for (int k = 0; k < ATK_FX; k++)
         if (atk->fx[k] > 0)
-            sp_put_hit(t, atk->fx[k], atk->src, t->guard_hit);
+            sp_put_hit(t, atk->fx[k], atk->src, t->guard_hit, atk->gauge_rate);
     if (t->hp <= 0) {
         t->hp = -1;  /* the ESD death branches test f1000() < 0 */
         t->dead = 1;
@@ -659,6 +659,21 @@ int combat_sweep(const float a[3], const float b[3], float r, const CombatAttack
         hits++;
     }
     return hits;
+}
+
+/* What the part a hit landed on (body: its hit capsule) makes of the attack. FUN_1402d9660 p10 = the hit object's byte
+ * +0x1B4, which FUN_1403c7520 copies into the hit's record: set while the attack's ChrActionFlag 42 window is open (the
+ * player loop: core_on). p12 = the part's NpcParam rate (FUN_14034b250: with partsDamageType, or for an arrow's hit),
+ * else -1: x1.125 in the core. The rate counts whether the core is open or not (live DSR, 2026-12-31: the Club's R2,
+ * out of its core, 172 -> 344 at a rate of 2), and on the hit's gauges with it (33 -> 66) */
+static void on_part(CombatChr *c, int body, CombatAttack *a)
+{
+    const float pr = c->part_rate ? c->part_rate(c, body, a->arrow) : -1;
+    if (pr >= 0)
+        a->core = 1, a->core_rate = a->gauge_rate = pr;
+    else
+        a->core_rate = 1.125f;
+    c->hit_first = body, c->part_factor = a->core ? a->core_rate : 1;
 }
 
 int combat_cast(const float pa[3], const float pb[3], int has_prev, const float a[3], const float b[3], float r,
@@ -720,19 +735,8 @@ int combat_cast(const float pa[3], const float pb[3], int has_prev, const float 
                 continue;
         }
         hit_mark(i, atk->window);
-        c->hit_first = body;
-        /* FUN_1402d9660 p10 = the hit object's byte +0x1B4, which FUN_1403c7520 copies into the hit's record: set
-         * while the attack's ChrActionFlag 42 window is open (combat.c's player loop: core_on). p12 = the part's
-         * NpcParam rate with partsDamageType (FUN_14034b250, called only for a part), else -1: x1.125 in the core. The
-         * part's rate outside the core: by the sum's formula, not measured live (the live hits on parts were in it) */
         CombatAttack ca = *atk;
-        /* (FUN_1402d9660: x p12 when p12 >= 0, whether p10 is set or not; x1.125 by p10 only when p12 < 0) */
-        const float pr = c->part_rate ? c->part_rate(c, body) : -1;
-        if (pr >= 0)
-            ca.core = 1, ca.core_rate = pr;
-        else
-            ca.core_rate = 1.125f;
-        c->part_factor = ca.core ? ca.core_rate : 1;
+        on_part(c, body, &ca);
         combat_apply(c, &ca);
         hits++;
     }
@@ -767,8 +771,11 @@ int combat_sweep_list(const float a[3], const float b[3], float r, const CombatA
         *list |= 1u << i;
         if (slots)
             *slots |= 1u << i;
-        if (atk->team >= 0)
-            combat_apply(c, atk);
+        if (atk->team >= 0) {
+            CombatAttack ca = *atk;
+            on_part(c, atk->arrow && c->first_part ? c->first_part(c, a, a, b, b, r) : -1, &ca);
+            combat_apply(c, &ca);
+        }
         hits++;
     }
     return hits;
@@ -1358,13 +1365,12 @@ int combat_player_frame(Player *p, int anim, float t, float dt)
         BulletOwner o = {TEAM_PLAYER, {0}, chr_stats.valid ? chr_stats.poise_dmg[hand] : WEP_POISE_DMG, var,
                          &player_chr, player_chr.pos, .ammo = bow};
         const int as = bow ? bow_ammo_slot(p, hand) - EQ_ARROW : -1;
-        for (int e = 0; e < 4; e++) {
+        for (int e = 0; e < 4; e++)
             o.ar[e] = chr_stats.valid ? chr_stats.ar[hand][e] : e ? 0 : combat_player_ar();
-            /* the shot: the bow's attack rating plus the ammo's attack base (ASSUMED: the status screen's AR passes
-             * both to FUN_1402D9CB0; the per-hit formula was not read), the ammo's saWeaponDamage as poise damage */
-            if (as >= 0 && as < 4 && chr_stats.valid)
-                o.ar[e] += chr_stats.ammo_ar[as][e];
-        }
+        /* a shot: (the bow + the ammunition) x the bow's scaling, the saWeaponDamage the ammunition's (live DSR,
+         * 2026-12-31: 100 more on either did the same; five shots within a point of it; a crossbow, no scaling: the sum) */
+        if (as >= 0 && as < 4 && chr_stats.valid)
+            chrstat_fired_ar(chr_stats.wep[hand][chr_hand_slot[hand] & 1].id, equip_item(EQ_ARROW + as), o.ar);
         if (as >= 0 && as < 4 && chr_stats.valid)
             o.poise_dmg = chr_stats.ammo_poise[as];
         const ItemWeapon *shaft = as >= 0 && as < 4 ? item_weapon(equip_item(EQ_ARROW + as)) : 0;

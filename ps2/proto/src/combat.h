@@ -24,9 +24,9 @@ typedef struct CombatChr {
     int (*first_part)(struct CombatChr *c, const float pa[3], const float pb[3], const float a[3], const float b[3],
                       float r);
     int hit_first;
-    /* a hit in an attack's core (combat_cast, CombatAttack.core): the hit part's rate (>= 0: NpcParam
-     * partsDamageType) or -1 (FUN_1402d9660's x1.125); part_factor: the last hit's factor, for the log */
-    float (*part_rate)(struct CombatChr *c, int body);
+    /* the rate of the part a hit landed on (>= 0: NpcParam partsDamageType, or any hit of an arrow's) or -1 (none;
+     * FUN_1402d9660's x1.125 in an attack's core); part_factor: the last hit's factor, for the log */
+    float (*part_rate)(struct CombatChr *c, int body, int arrow);
     float part_factor;
     void *owner;
     float reach, top;      /* bounds of the finer hurtbox around pos (0: the vertical capsule's) */
@@ -112,6 +112,8 @@ typedef struct CombatAttack {
     int wframe, cast;      /* the window's 60 Hz frame of the hit test, and whether the shape was cast (not its first) */
     int core;              /* the attack's ChrActionFlag 42 window was open at the hit test (FUN_1402d9660 p10) */
     float core_rate;       /* the core's factor (combat_cast): x1.125, or the hit part's NpcParam rate */
+    int arrow;             /* AtkParam isArrowAtk */
+    float gauge_rate;      /* the hit part's rate on what its effects add to a gauge (0: no such part) */
 } CombatAttack;
 
 int combat_register(CombatChr *c);    /* returns a slot (>= 0) or -1 when full */

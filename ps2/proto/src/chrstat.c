@@ -205,10 +205,11 @@ static int two_handed_ar(unsigned id, unsigned ammo, float ar[EL_COUNT])
     return ok;
 }
 
-int chrstat_shown_ar(unsigned id, float ar[EL_COUNT])
+int chrstat_shown_ar(unsigned id, float ar[EL_COUNT]) { return chrstat_fired_ar(id, chrstat_ammo_of(id), ar); }
+
+int chrstat_fired_ar(unsigned id, unsigned ammo, float ar[EL_COUNT])
 {
     const ItemWeapon *w = item_weapon(id);
-    const unsigned ammo = chrstat_ammo_of(id);
     return chr_two_hand || (w && w->category == WC_BOW) ? two_handed_ar(id, ammo, ar) : chrstat_shot_ar(id, ammo, ar);
 }
 
@@ -512,10 +513,8 @@ static int compute(ChrStats *out)
                 w->guard_stab = (int)(r->stab * (rf ? rf->stab / 1000.0f : 1));
             }
         }
-    /* the ammo slots: each one's attack (its correctType 0: the attack base) for a bow / crossbow shot (player_bow.c) */
     for (int k = 0; k < 4; k++) {
         const u32 id = equip_item(EQ_ARROW + k);
-        chrstat_weapon_ar(id, c.ammo_ar[k]);
         const ItemRow *r = id ? item_row(id) : 0;
         c.ammo_poise[k] = r ? (r->x4 & 0xFFFF) : 0;
     }

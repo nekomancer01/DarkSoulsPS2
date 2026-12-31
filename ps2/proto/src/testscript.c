@@ -118,7 +118,8 @@ static int parse(Prog *p, char *text)
         {"square", C_SQUARE, 0},
         {"triangle", C_TRIANGLE, 0},  /* one Triangle press: two-hand toggle */
         {"dpad", C_DPAD, 1},  /* dpad <1 up, 2 down, 4 left, 8 right>: one press */  /* one Square press: use the quick item */
-        {"fx", C_FX, 2},  /* fx <0 the player, 1 the nearest enemy> <row, -row off, 0 list>: a SpEffect */  /* one R3 press: lock-on toggle */
+        /* fx <0 the player, 1 the nearest enemy> <row, -row off, 0 list>: a SpEffect; fx 3 <row, 0 none>: what a `hit` brings */
+        {"fx", C_FX, 2},
         {"behind", C_BEHIND, 1},  /* behind <m>: the player that far behind the nearest living enemy, same facing */
         {"front", C_FRONT, 1},  /* front <m>: the player that far in front of the nearest living enemy, facing it */
         {"hit", C_HIT, 2},  /* hit <physical attack> <stamina damage>: a parryable enemy hit from 1 m in front */
@@ -521,10 +522,16 @@ static void print_effect(void *user, int id, float left, float tick, int flags)
 }
 
 /* fx: a SpEffect on (row), off (-row) or the list (0) of the player (0) or the nearest live enemy (1) */
+static int hit_fx;  /* fx 3 */
+
 static void test_effect(const Player *pl, int who, int row)
 {
     CombatChr *c = combat_player();
     float best = 1e9f;
+    if (who == 3) {
+        hit_fx = row;
+        return;
+    }
     for (int i = 0; who && i < COMBAT_MAX_CHRS; i++) {
         CombatChr *o = combat_chr(i);
         const float dx = o ? o->pos[0] - pl->pos.x : 0, dz = o ? o->pos[2] - pl->pos.z : 0, d = dx * dx + dz * dz;
@@ -597,7 +604,7 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             CombatAttack atk = {.team = TEAM_ENEMY, .phys = c->a[0], .atk_phys_rate = 1,
                                 .damage_level = c->op == C_HITLV ? (int)c->a[2] : 1,
                                 .poise_dmg = c->op == C_HITLV ? 1000.0f : 0.0f,  /* (hitlv: through any poise) */
-                                .window = win++, .stam_dmg = c->a[1], .parryable = 1, .knock = 0.7f};
+                                .window = win++, .stam_dmg = c->a[1], .parryable = 1, .knock = 0.7f, .fx = {hit_fx}};
             if (c->op == C_HITEL) {
                 atk.phys = 0, atk.stam_dmg = 0;
                 for (int k = 0; k < 3; k++)

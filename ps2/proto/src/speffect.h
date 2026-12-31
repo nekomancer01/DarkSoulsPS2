@@ -37,8 +37,9 @@ void sp_keep(struct CombatChr *c, int id);
 /* As c appears: what it was born with works at once, its HP full */
 void sp_born(struct CombatChr *c);
 /* Row `id` of a hit src landed on c. It goes on c, or on src itself (effectTargetAttacker: the blows that heal or hurt who
- * strikes). A guarded hit takes less from a gauge, by the guard_res of whom the row goes on (live DSR, 2026-12-30) */
-int sp_put_hit(struct CombatChr *c, int id, struct CombatChr *src, int guarded);
+ * strikes). A guarded hit takes less from a gauge, by the guard_res of whom the row goes on (live DSR, 2026-12-30).
+ * part: the rate of the part it landed on, 0 for none: more from a gauge (live DSR, 2026-12-31: 66 for 33 at 2) */
+int sp_put_hit(struct CombatChr *c, int id, struct CombatChr *src, int guarded, float part);
 int sp_off(struct CombatChr *c, int id);     /* the first one of that row; 1 when there was one */
 void sp_off_wep(struct CombatChr *c, int wep);  /* those bound to a hand (wepParamChange 1 right, 2 left): it changed
                                                 * (FUN_140402cd0, FUN_140402d30: whatever put them on) */

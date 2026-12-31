@@ -1111,13 +1111,14 @@ static int first_part(CombatChr *c, const float pa[3], const float pb[3], const 
 
 /* a hit in the attack's core (combat_cast): FUN_1402d9660 p12 = FUN_14034b250(npc, part) -> FUN_14052e560, the hit
  * part's NpcParam rate (RagBody.part: c####.hkxpwv; 1-6 partsDamageRate1-6, 7 weakPartsDamageRate, 8 / 9
- * partsDamageRate7 / 8) when partsDamageType is set, else -1 (the sum's x1.125). Live DSR: the call is made only for a
+ * partsDamageRate7 / 8) when partsDamageType is set or the attack is an arrow's (isArrowAtk; live DSR: the Poison Arrow
+ * on the hollow's head x1.3, x1 with the flag cleared), else -1 (the sum's x1.125). Live DSR: the call is made only for a
  * hit on a part (the Club R1's on the hollow's head, part 7; none for the Crescent Axe R1's on its forearm) */
-static float part_rate(CombatChr *c, int body)
+static float part_rate(CombatChr *c, int body, int arrow)
 {
     Enemy *e = c->owner;
     const ChrType *t = e->ct;
-    if (!e->var->parts_type || body < 0 || !t->rag || body >= t->nrag || t->rag[body].part <= 0 ||
+    if ((!e->var->parts_type && !arrow) || body < 0 || !t->rag || body >= t->nrag || t->rag[body].part <= 0 ||
         t->rag[body].part > 9)
         return -1;
     return e->var->part_rate[t->rag[body].part];

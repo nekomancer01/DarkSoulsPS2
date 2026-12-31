@@ -188,4 +188,20 @@ wait 0.1
 r1
 wait 1.7
 check dur 201000 199
+# what an enemy's hit brings for one frame (rows 5233, 5236): a humanity, 18 off both hands' weapons and the armour
+dur 201000 200
+dur 1450000 200
+dur 268646456 200
+humanity 5
+fx 3 5233
+hit 5 0
+wait 0.5
+ev expect humanity 4
+fx 3 5236
+hit 5 0
+wait 0.5
+ev expect humanity 4
+check dur 201000 182
+check dur 1450000 182
+check dur 268646456 182
 end

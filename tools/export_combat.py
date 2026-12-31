@@ -46,12 +46,12 @@ HIT = Struct("AtkHit", [("r", FLOAT), ("dp1", S16), ("dp2", S16), ("type", S8), 
 ATKROW = Struct("AtkRow", [("id", INT), ("phys_corr", INT), ("sa_corr", INT), ("dmg_level", INT), ("nhit", INT),
                            ("hit", HIT, 4), ("attr", INT), ("mag_corr", INT), ("fire_corr", INT), ("thun_corr", INT),
                            ("hit_stop", FLOAT), ("knock", FLOAT), ("src", INT), ("base", INT, 4),
-                           ("stam", INT), ("sp", S16, 5), ("pad", S16)],
+                           ("stam", INT), ("sp", S16, 5), ("arrow", S16)],
                 "AtkParam_Pc row, sorted by id: atkPhysCorrection, atkSuperArmorCorrection, dmgLevel, hit shapes, "
                 "atkAttribute (1 slash, 2 blow, 3 thrust, else untyped), atkMag / Fire / ThunCorrection, "
                 "hitStopTime, knockbackDist, hitSourceType (0 the weapon's dummy polys, 1 the body's); base: atkPhys / "
                 "Mag / Fire / Thun (a bullet's own attack: the Dragonslayer Spear's lightning), stam: atkStam, sp: "
-                "spEffectId0-4 (what a hit puts on)")
+                "spEffectId0-4 (what a hit puts on), arrow: isArrowAtk (its hit takes the rate of the part it lands on)")
 ATTACH = Struct("WeaponAttach", [("id", S16), ("bone", S16), ("f", FLOAT, 12)],
                 "a point a weapon is attached to: the dummy poly, its skeleton bone, and an exported weapon model's frame "
                 "in that bone's space (an M34: rotation rows, translation)")
@@ -167,7 +167,7 @@ def atk_value(atk, rid):
         return {"id": -1, "phys_corr": 0, "sa_corr": 0, "dmg_level": 0, "nhit": 0,
                 "hit": [{"r": 0, "dp1": 0, "dp2": 0, "type": 0, "pad": [0, 0, 0]}] * 4,
                 "attr": 0, "mag_corr": 0, "fire_corr": 0, "thun_corr": 0, "hit_stop": 0, "knock": 0, "src": 0,
-                "base": [0, 0, 0, 0], "stam": 0, "sp": [0] * 5, "pad": 0}
+                "base": [0, 0, 0, 0], "stam": 0, "sp": [0] * 5, "arrow": 0}
     a = atk[rid][1]
     hits = [(a[f"hit{h}_Radius"], a[f"hit{h}_DmyPoly1"], a[f"hit{h}_DmyPoly2"], a[f"hit{h}_hitType"]) for h in range(4)]
     hits = [(r, d1, d2 if d2 >= 0 else d1, t) for r, d1, d2, t in hits if r > 0 and d1 >= 0]
@@ -178,7 +178,7 @@ def atk_value(atk, rid):
             "attr": a["atkAttribute"], "mag_corr": a["atkMagCorrection"], "fire_corr": a["atkFireCorrection"],
             "thun_corr": a["atkThunCorrection"], "hit_stop": r3(a["hitStopTime"]), "knock": r3(a["knockbackDist"]),
             "src": a["hitSourceType"], "base": [a["atkPhys"], a["atkMag"], a["atkFire"], a["atkThun"]],
-            "stam": a["atkStam"], "sp": [a[f"spEffectId{n}"] for n in range(5)], "pad": 0}
+            "stam": a["atkStam"], "sp": [a[f"spEffectId{n}"] for n in range(5)], "arrow": a["isArrowAtk"]}
 
 
 TAE_BLADE = 118  # SpawnFFX_Blade (DSAnimStudio TAE.Template.DS1.xml)

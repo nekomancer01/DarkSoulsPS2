@@ -1,0 +1,39 @@
+# An arrow in a hollow's head, as DSR live (2026-12-31; STR 50, DEX 50, the Longbow): the Standard Arrow does 190, (bow +
+# arrow) x the bow's scaling x the head's 1.3; the Poison Arrow 182, and its 60 x 1.3 fills the hollow's 72 at once: -3 a
+# second. The hollow's HP is set so that it lives or dies by a point; its souls tell.
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/effects_arrow.txt <out> --iso build/proto.iso --timeout 600
+option hud
+option nodemo
+ai 0
+wait 3
+stat str 50
+stat dex 50
+souls 0
+item 2000000 20
+item 2004000 20
+equip 1 1201000
+equip 4 2000000
+wait 3
+spawn -29.637 -49.32 25.969 -3.0019
+wait 1
+r1
+wait 2
+chrwarp -29.79 -49.62 24.88 -29.79 -49.62 24.88
+chrhp -29.79 -49.62 24.88 191
+spawn -29.637 -49.32 25.969 -3.0019
+wait 1.3
+r1
+wait 4
+check souls 0
+# the poison: 183 is 1 left after the arrow, and that goes with its first tick
+equip 4 2004000
+wait 1
+chrwarp -29.79 -49.62 24.88 -29.79 -49.62 24.88
+chrhp -29.79 -49.62 24.88 183
+spawn -29.637 -49.32 25.969 -3.0019
+wait 1.3
+r1
+wait 6
+check souls 60
+end

@@ -60,6 +60,7 @@ static int hits(void)
     static const struct {
         const char *name;
         int on_src, target, guarded, src_guard, points, bleed, src_hp, src_spent, hp, spent;
+        float part;  /* the rate of the part hit: DSR's own numbers, an arrow in the hollow's head, a club at 2 */
     } k[] = {
         {"heals who strikes", 1, 0x1f, 0, 0, -5, 0, 305, 0, 300, 0},
         {"hurts who strikes", 1, 0x1f, 0, 0, 20, 0, 280, 0, 300, 0},
@@ -67,6 +68,10 @@ static int hits(void)
         {"... guarded", 1, 0x1f, 1, 65, 0, 40, 300, 14, 300, 0},
         {"bleeds who is hit", 0, 0x1f, 0, 65, 0, 40, 300, 0, 300, 40},
         {"... guarded", 0, 0x1f, 1, 65, 0, 40, 300, 0, 300, 20},  /* (the shield of the one hit: 50) */
+        {"an arrow's 5 on a head", 0, 0x1f, 0, 0, 0, 5, 300, 0, 300, 6, 1.3f},
+        {"its 30", 0, 0x1f, 0, 0, 0, 30, 300, 0, 300, 39, 1.3f},
+        {"a club's 33 on a part at 2", 0, 0x1f, 0, 0, 0, 33, 300, 0, 300, 66, 2},
+        {"the part's rate not on who strikes", 1, 0x1f, 0, 0, 0, 30, 300, 30, 300, 0, 2},
         {"not without Self", 1, 0x1e, 0, 0, -5, 0, 300, 0, 300, 0},
         {"not without Player", 1, 0x17, 0, 0, -5, 0, 300, 0, 300, 0},
         {"without Enemy", 1, 0x1b, 0, 0, -5, 0, 305, 0, 300, 0},
@@ -84,7 +89,7 @@ static int hits(void)
         rows[0].state = k[i].bleed ? 6 : 0;
         fields[0] = k[i].bleed ? SPF_registBlood : SPF_changeHpPoint, vals[0] = k[i].bleed ? k[i].bleed : k[i].points;
         data.nrows = data.nvals = 1;
-        sp_put_hit(&other, 1, &me, k[i].guarded);
+        sp_put_hit(&other, 1, &me, k[i].guarded, k[i].part);
         const int a = me.fx.spent[SPG_BLEED], b = other.fx.spent[SPG_BLEED];
         for (int f = 0; f < 4; f++)
             sp_update(&me, 1 / 60.0f), sp_update(&other, 1 / 60.0f);

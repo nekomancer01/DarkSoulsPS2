@@ -48,8 +48,7 @@ typedef struct ChrStats {
     /* both slots of each hand and all five quick slots, so the d-pad can switch without a recalc */
     ChrWep wep[2][2];
     int hum_at;                   /* the humanity the isLuckCorrect weapons' ratings were computed at (chrstat_humanity) */
-    float ammo_ar[4][EL_COUNT];   /* the ammo slots' (EQ_ARROW, EQ_BOLT, EQ_ARROW2, EQ_BOLT2) attack base, for the shot */
-    float ammo_poise[4];          /* their saWeaponDamage */
+    float ammo_poise[4];          /* the ammo slots' (EQ_ARROW, EQ_BOLT, EQ_ARROW2, EQ_BOLT2) saWeaponDamage */
     ChrQuick quick[5];
 } ChrStats;
 
@@ -88,6 +87,7 @@ int chrstat_weapon_ar(unsigned id, float ar[EL_COUNT]);
 int chrstat_shot_ar(unsigned id, unsigned ammo, float ar[EL_COUNT]);
 /* the same as the menus show it: with the ammunition it shoots, two-handed while the player holds a weapon so; a bow always */
 int chrstat_shown_ar(unsigned id, float ar[EL_COUNT]);
+int chrstat_fired_ar(unsigned id, unsigned ammo, float ar[EL_COUNT]);  /* a shot of `ammo` as the launcher is held */
 unsigned chrstat_ammo_of(unsigned bow);  /* what the menus count with a bow / crossbow: its first slot's (live DSR) */
 /* "MagAdjust": a catalyst's, talisman's or flame's spell factor for the current stats, % */
 float chrstat_mag_adjust(unsigned id);
