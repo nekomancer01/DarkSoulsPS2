@@ -359,6 +359,7 @@ static void phase_sim_a(Frame *f)
             frame_sim_check(FE_PLAYER_UPDATE);
             player_update(pl, &f->in, f->cam_yaw, dt);
             combat_player_frame(pl, player_attack_anim(pl), pl->t, dt);  /* hurtbox sync + weapon hit sweeps */
+            bonfire_homeward_update(pl);
             /* fog walls / gates as the last frame's event_update left them: before the camera (it follows the feet) */
             event_push_player((float *)&pl->pos, COL_PLAYER_R, COL_PLAYER_H);  /* V3 as float[3]: &pl.pos.x trips gcc 15 -Wstringop-overflow */
         }

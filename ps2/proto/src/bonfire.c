@@ -18,6 +18,7 @@
 #include "progress.h"
 #include "progress_data.h"
 #include "loading.h"
+#include "map.h"
 #include "menu.h"
 #include "bullet.h"
 #include "world.h"
@@ -95,6 +96,7 @@ static s32 warp_to;         /* BF_WARP: the bonfire */
 static float yes_t;         /* > 0: YES chosen, the motion to come */
 static float list_t;        /* > 0: seated again after Kindle, the list to come */
 static int warp_due;        /* its loading screen comes next frame */
+static int homeward;        /* an effect takes the player back this frame */
 static float respawn_t;     /* > 0: world respawn pending */
 static float lit_t;         /* BONFIRE LIT banner clock (starts at -LIT_TEXT_DELAY) */
 static int lit_on;
@@ -214,7 +216,7 @@ static void talk_end(void)
     restmenu_close();
 }
 
-void bonfire_revive(Player *p)
+static void revive(Player *p)
 {
     /* a respawn at a lit bonfire refills Estus to its count (exe FUN_1404de720); else the last maximum */
     prog.estus = prog.bonfire && ev_bonfire_points(prog.bonfire) ? ev_bonfire_estus(prog.bonfire) : prog.estus_max;
@@ -225,6 +227,40 @@ void bonfire_revive(Player *p)
     talk_end();
     respawn_t = 0;
     player_event_anim(p, STAND_UP_ID);
+}
+
+void bonfire_return(Player *p)
+{
+    menu_shut();
+    menu_loaded();   /* nothing lies on the ground any more */
+    loading_hold();  /* DSR reloads the map behind its loading screen (src/loading.c); a far respawn point's blocks
+                      * load under it this frame (world.c settle) */
+    bullet_clear();  /* no bullet flies on */
+    if (!bonfire_spawn(&p->pos, &p->yaw))
+        map_spawn(&p->pos, &p->yaw);
+    combat_player_respawn(p);
+    player_stand(p);
+    revive(p);
+    save_request();
+}
+
+void bonfire_homeward(void) { homeward = 1; }
+
+void bonfire_homeward_update(Player *p)
+{
+    const int back = homeward && p->hp > 0;
+    homeward = 0;
+    if (back) {
+        printf("bonfire: homeward\n");
+        bonfire_return(p);
+    }
+}
+
+void bonfire_forfeit(void)
+{
+    prog.souls = 0;
+    prog.stain_map = 0, prog.stain_souls = prog.stain_humanity = 0;
+    progress_touch();
 }
 
 static void warp(void)

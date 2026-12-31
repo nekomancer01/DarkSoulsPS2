@@ -29,8 +29,15 @@ const char *bonfire_prompt(void);  /* the one-line help of a bonfire in reach ("
 void bonfire_death(const Player *p);
 /* The respawn point (prog.respawn) if its entity is loaded: feet position and yaw. 0 = use the map's spawn. */
 int bonfire_spawn(V3 *pos, float *yaw);
-/* After the respawn: HP / Estus refill, enemies, events, as a rest */
-void bonfire_revive(Player *p);
+/* The player back at the respawn point (the map's spawn without one) under the loading screen: HP, Estus, enemies and
+ * events as after a rest, the effects a save does not keep gone. What a death costs is not in it */
+void bonfire_return(Player *p);
+/* The Homeward Bone, the Darksign: bonfire_return at the next bonfire_homeward_update, which comes after the player's
+ * effects and before the world and the frame's drawing: the world stops on the frame the effect goes on (live DSR) */
+void bonfire_homeward(void);
+void bonfire_homeward_update(Player *p);
+/* The Darksign: the souls held and the bloodstain are lost (its humanity is the row's own) */
+void bonfire_forfeit(void);
 /* Once a frame after the player moved: last grounded spot */
 void bonfire_update(Player *p, float dt);
 /* The bloodstain marker (r_box; DSR draws an SFX) */

@@ -432,6 +432,12 @@ static void drop(int n)
 
 int menu_warp_sel;
 
+void menu_shut(void)
+{
+    if (mode != M_CLOSED)
+        set_mode(M_CLOSED);
+}
+
 void menu_loaded(void)
 {
     pickup_clear();

@@ -1,0 +1,95 @@
+# The Homeward Bone (goods 330, row 3220) and the Darksign (goods 117, row 3226), live DSR 2026-12-31: back at the last
+# bonfire's respawn point under the loading screen, HP full, Estus to the bonfire's count, enemies back, the human form
+# kept, the effects a save keeps still on, the others gone.
+# 1 the bone: souls, humanity and the old bloodstain stay
+# 2 the Darksign: souls, humanity and the old bloodstain are lost
+option hud
+option nodemo
+wait 3
+wipe
+wait 1
+# a rest at Firelink's bonfire: the way back
+spawn -51.8 -60.6 54.4 0
+wait 1
+ev flag 11020992 1
+ev action
+wait 4
+ev bf pad circle
+wait 3
+ev expect lastbonfire 1021960
+# a bloodstain
+spawn -39.5 -58.5 50.9 2.4
+wait 0.5
+souls 300
+kill
+wait 12
+ev expect stain 300
+# 1
+equip 14 200
+wait 1
+ev hurt 50
+square
+wait 4
+ev expect estus 9
+item 0x4000014A 2
+equip 14 330
+wait 1
+ev chr 1020160 damage 99999
+wait 0.5
+ev expect chr 1020160 dead 1
+spawn -39.5 -58.5 50.9 2.4
+wait 0.5
+souls 500
+humanity 3
+ev hollow 0
+ev hurt 100
+# a row a save keeps (5211) and one it does not (3040)
+fx 0 5211
+fx 0 3040
+check fx 5211 1
+check fx 3040 1
+square
+wait 1
+shot home_ask
+pad cross
+wait 6
+shot home_back
+check item 0x4000014A 1
+ev expect hp 594
+ev expect estus 10
+ev expect x > -48.0
+ev expect x < -46.8
+ev expect z > 52.7
+ev expect z < 53.9
+ev expect souls 500
+ev expect humanity 3
+ev expect stain 300
+ev expect chr 1020160 dead 0
+check fx 3220 0
+check fx 5211 1
+check fx 3040 0
+check deaths 1
+# 2
+equip 14 117
+wait 1
+spawn -39.5 -58.5 50.9 2.4
+wait 0.5
+ev hurt 100
+square
+wait 1
+pad cross
+wait 1
+pad start  # a menu opened meanwhile goes with the world
+wait 0.3
+menu at bar
+wait 5
+menu at closed
+check item 0x40000075 1  # (kept)
+ev expect hp 594
+ev expect x > -48.0
+ev expect x < -46.8
+ev expect souls 0
+ev expect humanity 0
+ev expect stain -1
+check deaths 1
+end

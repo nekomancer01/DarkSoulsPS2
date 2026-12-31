@@ -26,6 +26,7 @@ typedef struct {
     int resist[SPG_COUNT];     /* owner-set: the resistances, a gauge's full value */
     int spent[SPG_COUNT];      /* what hits took off each gauge since it was full (the gauge: resist - spent) */
     int souls, humanity;       /* given by its ticks (soul, heroPointDamage), for the owner to take (the player) */
+    int clears, home;          /* the same: a row with clearSoul (the Darksign); one of state 16, the way back to the bonfire */
     int acid, powder, miracle; /* the same: insideDurability by state (chrstat_durability) */
 } SpList;
 

@@ -16,7 +16,7 @@ enum { CAT_ALONE = 1, CAT_STACK = 10, CAT_RESTART = 20, CAT_SWAP_A = 100, CAT_SW
        CAT_DMG_LV = 1001, CAT_PRIO_B = 1002, CAT_ONE = 10000, CAT_UNDER_ALONE = 10002 };
 enum { ST_POISON = 2, ST_TOXIC = 5, ST_BLEED = 6, ST_CURSE = 116, ST_CURSE_CURE = 118,
        ST_COUNTER_HIT = 110, ST_HELD = 120, ST_GUARD_A = 158, ST_GUARD_B = 204, ST_COUNTER_ATTACK = 197,
-       ST_ACID = 4, ST_MEND = 26, ST_MEND_SPELL = 146,
+       ST_ACID = 4, ST_HOMEWARD = 16, ST_MEND = 26, ST_MEND_SPELL = 146,
        ST_WEAPON_A = 152, ST_WEAPON_B = 153 };
 
 typedef struct {
@@ -703,6 +703,7 @@ static void step(CombatChr *c)
             continue;
         off_if(c, is_cured, s->r->state);  /* (no cure takes itself off) */
         c->fx.souls += (int)sp_value(s->r, SPF_soul), c->fx.humanity -= (int)sp_value(s->r, SPF_heroPointDamage);
+        c->fx.clears |= (s->r->bits & SPB_clearSoul) != 0, c->fx.home |= s->r->state == ST_HOMEWARD;
         const int wear = (int)sp_value(s->r, SPF_insideDurability);  /* (FUN_140403c00: summed by state) */
         if (s->r->state == ST_ACID && !(s->r->bits & SPB_corrosionIgnore))
             c->fx.acid += wear;
