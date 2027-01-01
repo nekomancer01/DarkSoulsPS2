@@ -823,6 +823,61 @@ area.
 - Not fogged yet: skinned characters (vu1skin.vsm). With row 20 (begin -150 m) the map 4 m away is ~45 % fogged, so
   the player and enemies stand out; vu1skin needs the same XYZF2 fog factor (skin path owner).
 
+## Enemy AI: the order of a frame (2026-12-31; TECH_DEBT enemy-9 / enemy-10)
+How it was compared: DSR draws every random number of a fight from one generator (src/rng.c). With its two words set to the
+same seed in both games, the same enemy at the same distance from a player who stands still has to draw the same numbers on
+the same frames for as long as it decides the same things; the first frame where the counts part names the first wrong
+rule. Test command `chrai X Y Z A B` (src/testscript.c) seeds the port and starts one enemy's AI, `option fixeddt` runs the
+game at DSR's 60 Hz, RNG_LOG (src/cvar.h) logs each draw with who made it. tests/ai_dice.txt keeps one fight.
+Result: hollow c2500, four seeds, 899 of 899 frames each; Butcher c2660, four seeds, up to the grab or knockdown the port lacks
+(389-491 frames); a hollow with a shield c2550 in the Burg, two fights, 899 each (one with two still frames of DSR's forced:
+TECH_DEBT enemy-9). The enemy stands within 1 cm of DSR's (3 cm on single frames), faces within 4 degrees on the frame a turn
+begins and under 1 otherwise.
+
+One frame of an enemy (enemy.c update_one), in DSR's order:
+1. The ESD (enemyCommon) takes up what the AI asked for on the last frame.
+2. The AI (ai_update, FUN_1405C3B40): plan anew if a goal failed or the awareness changed on the last frame; has the attack
+   begun, is it over; target search when its timer is up (1.0-1.2 s, one draw; sight is only tested then); interrupts; the goal
+   chain from the top goal down; nothing left: plan at once, updated next frame; the path follower.
+3. Turning: towards a target where it is now, along its own way where it was told to go on the last frame.
+4. Movement by the last frame's order, then the animation's time.
+
+Goals: a goal draws its next wait each time its turn comes (also when the two limits are equal; 0.1 s by default), then its
+sub goal, then its own Update. While the character is on its way the waits count; standing or attacking, every goal of the
+chain is due on every frame. An order to walk counts as "on its way" until the goal's next turn, also once in reach.
+
+Rules measured on the way (general ones, none by an enemy's name):
+- An attack has begun when the ESD changes state after it was asked for, not when its number plays: the same attack twice is two.
+- TAE flag 23 lets the next attack begin early only when the next goal is an ENABLE_COMBO_ATK_CANCEL goal; flag 86 always.
+- TAE flags 11 and 79 are the same window to the AI (may cancel); flag 78 lets an order to walk end the action.
+- A walk out of an action gathers way over its blend time (a smoothstep) while the action's last step, held, dies away; out of
+  standing, a turn or another walk it has all its way at once, but for its first 60 Hz frame (enemy.c root_start).
+- An action's first frame does not turn; 5 degrees off or more, a standing enemy plays one turn animation to its end, then
+  walks, wherever its target is by then.
+- Left is the facing - 90 degrees, right + 90 (loops 202 and 203, the scripts' AI_DIR_TYPE_L and _R). More than 45 degrees off
+  the facing a run is the walk's sideways or backward loop.
+- The way to a target is planned to where it is when the order is new, and again only when it has moved 2 m from there (5 m over
+  30 m away), 0.3 s apart at least: an enemy walks to where somebody was (enemy.c nav_route).
+- Told to walk straight on (sideways, away from somebody) where the navmesh ends one radius ahead, it stays, and SidewayMove,
+  KeepDist and LeaveTarget are done. It still has an order, so its goals keep their waits. (DSR's own test misses now and then in
+  very thin triangles, which stops an enemy for one frame; not copied.)
+- Native goals have their own times between updates: none for ApproachStep, the attacks, Guard, Parry and SpinStep, 0.1-0.3 s for
+  BackToHome, KeepDist and SidewayMove, 0.1 s for the others.
+- SidewayMove, KeepDist and LeaveTarget hold a guard by a Guard sub goal with their own life; two of their parameters say how it
+  ends. A sub goal that fails plans everything anew.
+- Raising or lowering a guard (9910, 9920, 9311, 9312) during a turn animation lies over it: the turn runs to its end, then the
+  enemy walks. Standing, it plays out first and the goal that asked for it ends with it.
+- One walk loop after another (left, right, run, walk) goes on at the same share of its length; after anything else from its start.
+  While an action still fades out it starts from 0 instead, and the three are blended by their weights (enemy.c walk_fades).
+- A guard raised because the AI asked for it is an action to the AI; one lowered without its asking is not.
+- A walk that cuts an action's end ends it for the ESD on that frame: what was asked for is taken up on the next.
+- Root rotation is added to the facing. (The port subtracted it: every turning attack and turn animation was mirrored.)
+- CANNOT_MOVE: under 0.2 m of way in a second or 2 m in three, on clocks that run through attacks and waits.
+- A hit window's first test has no last place to sweep from: a capsule hits what it lies in at once (hardware traps, enemies and
+  the player's weapons), a sphere finds nothing until the next test.
+- Times are sums of 1/60 in 32-bit floats: an animation of n frames ends after n for n up to 43 and from 254, after n + 1 between
+  (tae.h tae_due), a 0.1 s wait lasts 7 frames.
+
 ## Enemy AI: Lua 5.0 VM + the full Firelink roster (2026-10-31, chars-streaming thread; TECH_DEBT enemy-1 / enemy-3)
 - Route chosen: run DSR's own Lua 5.0 bytecode on a small VM (src/lua0.c, ~900 lines), not a C translation. Why: the
   scripts use only 30 of 35 opcodes (no varargs, TFORLOOP, SETLISTO), no metatables, and a stdlib of math.abs +

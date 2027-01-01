@@ -60,6 +60,7 @@ typedef struct {
     float target_h;          /* sight ray end above the target's feet (target chr +0x224, record +0x4C) */
     float target_seen, target_heard;  /* x 0..1: how far its effects let it be seen, heard (sp_shown) */
     float target_r;          /* target capsule radius, added to the sight ranges (record +0x50) */
+    int nav_block;           /* the world block whose navmesh it walks on (nav.h), -1 none */
     float dt;
 } AiFrame;
 
@@ -74,6 +75,7 @@ typedef struct Ai {
     int change;              /* the state changed on the last frame, so this one planned anew (IsChangeState) */
     int changed, failed;     /* plan on the next frame: the state has changed, a goal has failed */
     int arrived;             /* the move this frame asks for is where it was going */
+    int blocked;             /* told to walk straight on, and the navmesh ends ahead */
     float search_t;          /* s until the next look for a target */
     float seen_t, heard_t;   /* seconds since the target was last seen / heard (large = never) */
     V3 last_sight, sound_pos;

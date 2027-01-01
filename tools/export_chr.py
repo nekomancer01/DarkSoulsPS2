@@ -82,7 +82,7 @@ import havok_ragdoll
 import anim_vr
 import lua50
 import resample  # Image.resize with a fixed pass order (TECH_DEBT build-7)
-import export_model, export_player
+import export_model
 from export_model import MeshBuilder, bake, bind_world, to_local, write_model
 from area import enemy_parts
 
@@ -638,7 +638,7 @@ def main():
     for b in (rag["bodies"] if rag else []):
         if b["bone"] in sk_index:
             capsule_bones.add(sk_index[b["bone"]])
-    remap, fold = None, None
+    fold = None
     full_bones = len(names)
     if len(names) > PALETTE:
         weight = {}
@@ -650,7 +650,7 @@ def main():
             if len(keep) >= max_bones:
                 break
             keep.add(b)
-        names, parents, ref, remap, fold = reduce_skeleton(names, parents, ref, keep)
+        names, parents, ref, _, fold = reduce_skeleton(names, parents, ref, keep)
         mb, shown = build({n: i for i, n in enumerate(names)})
         print(f"  skeleton {full_bones} -> {len(names)} bones (by vertex weight + capsule bones + roots)")
     anims, info, windows, roots, roots_y = [], [], [], [], []
@@ -710,17 +710,16 @@ def main():
                 if not a:
                     continue
                 arow, a = b[1]["refId"], a[1]
+                # (in the reduced skeleton's numbers already: mb was built anew with its names)
                 ba, pa = dmy_local(a["hit0_DmyPoly1"])
                 bb, pb = dmy_local(a["hit0_DmyPoly2"] if a["hit0_DmyPoly2"] > 0 else a["hit0_DmyPoly1"])
-                if remap:
-                    ba, bb = remap.get(ba, 0), remap.get(bb, 0)
                 windows.append((-1, ba, bb, a["dmgLevel"], arow, s, e, a["atkPhys"], a["hit0_Radius"],
                                 a["atkSuperArmor"], pa, pb, a["atkPhysCorrection"] / 100 or 1.0, a["atkAttribute"],
                                 *(a[f"atk{k}"] * (a[f"atk{k}Correction"] / 100 or 1.0) for k in ("Mag", "Fire", "Thun")),
                                 a["atkStam"] * (a["atkStamCorrection"] / 100 or 1.0), a["disableGuard"],
                                 attack_effects(P, a, b[1]), a["knockbackDist"], a["hitStopTime"], a["guardAtkRate"]))
         info.append((full, length, first_win, len(windows) - first_win, first_root, len(roots) - first_root, first_y,
-                     export_player.tae_blend(events)))
+                     next((e for t, _, e, _ in events if t == 16), -1.0)))
 
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])

@@ -759,9 +759,10 @@ int combat_cast(const float pa[3], const float pb[3], int has_prev, const float 
     int hits = 0;
     if (combat_sweep_hook)
         combat_sweep_hook(a, b, r, atk);
-    /* The window's first test (no last place) is a cast of no length. Havok's finds nothing for a sphere, one dummy poly
-     * (live DSR: hollow A's 3002 reaches 1.5 cm into the thigh there without a contact, and 8 of 8 such hits came a frame
-     * later, on the cast), but what a capsule touches, two dummy polys (live: the butcher's 3007 lands on it) */
+    /* The window's first test (no last place) is a cast of no length. A capsule, two dummy polys, hits what it lies in (live
+     * DSR, hardware traps: hollow A's 13000 and the Butcher's 3007 with contacts on it, and 10 of the player's 37 first
+     * contacts on an enemy); a sphere, one dummy poly, finds nothing (live: the hollow's 13006 lands a frame later, on the
+     * cast, every time) */
     if (!has_prev && a[0] == b[0] && a[1] == b[1] && a[2] == b[2])
         return 0;
     for (int i = 0; i < COMBAT_MAX_CHRS; i++) {

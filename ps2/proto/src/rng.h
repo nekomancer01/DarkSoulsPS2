@@ -5,6 +5,7 @@
 #define RNG_H
 
 void rng_seed(unsigned a, unsigned b);
+void rng_state(unsigned *a, unsigned *b);
 /* The next number; who: the asker, for the log of a test run (cvar RNG_LOG) */
 unsigned rng_u32(const char *who);
 float rng_unit(const char *who);                       /* x 2^-32: 0 .. 1 */

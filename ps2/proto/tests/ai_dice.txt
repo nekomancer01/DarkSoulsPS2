@@ -1,0 +1,46 @@
+# Enemies decide as DSR's: the same dice, the same fights (notes/PORTING.md "Enemy AI: the order of a frame"). In the big
+# room of the Depths, each against a player who stands still, at DSR's 60 Hz:
+# - the Burg hollow with a torch (c2500), 15 s: three attacks, the same attack twice in a row, walking in
+# - the Butcher (c2660), 8 s: a combo, a hit, a sidestep back, running in, up to its grab (TECH_DEBT enemy-31)
+# The numbers after chrdice are the state of DSR's generator on those frames (live, 2026-12-31; RNG_LOG says who drew what).
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/ai_dice.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option god
+option fixeddt 16.666664
+ai 0
+wait 2
+ev flag 2 1
+spawn -120.0 -74.15 -18.3 0
+wait 8
+chrwarp -120.0 -74.15 -16.8 -168.0 -100.0 -5.0 0.0000
+spawn -168.0 -99.95 -2.85 3.1416
+wait 6
+chrwarp -168.0 -100.0 -5.0 -168.0000 -100.0105 -5.0000 -0.0001
+spawn -168.0000 -99.9890 -2.8500 3.1416
+chrreq -168.0 -100.0 -5.0 -1
+wait 1
+chrai -168.0 -100.0 -5.0 31415926 27182818
+chrdice 299 acde3d56 7a960c98
+chrdice 479 b380d8ee 1f9270ce
+chrdice 599 343d9e30 c588749e
+chrdice 898 5838b0c4 eb42bfce
+wait 15.5
+ai 0
+chrwarp -168.0 -100.0 -4.0 -120.0 -74.15 -16.8 0.0000
+wait 2
+spawn -111.4 -70.2 -32.8 0
+wait 8
+chrwarp -111.4 -70.2 -31.3 -168.0 -100.0 -5.0 0.0000
+spawn -168.0 -99.95 -3.0 3.1416
+wait 6
+chrwarp -168.0 -100.0 -5.0 -168.0000 -100.0105 -5.0000 -0.0524
+spawn -168.0000 -99.9857 -2.0000 3.1416
+chrreq -168.0 -100.0 -5.0 -1
+wait 1
+chrai -168.0 -100.0 -5.0 12345678 9abcdef0
+chrdice 300 20349d60 cb5010e8
+chrdice 400 1f98d8d8 96742330
+chrdice 486 a8b94458 03db3430
+wait 9
+end

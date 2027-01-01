@@ -6,6 +6,7 @@
 static unsigned sa = 0x12345678, sb = 0x9abcdef0;
 
 void rng_seed(unsigned a, unsigned b) { sa = a, sb = b; }
+void rng_state(unsigned *a, unsigned *b) { *a = sa, *b = sb; }
 
 unsigned rng_u32(const char *who)
 {

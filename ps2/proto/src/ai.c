@@ -9,13 +9,13 @@
  *   max); every frame while the character is not on its way somewhere (chain_due). Success pops a goal; a goal whose
  *   subgoals have all succeeded succeeds, unless its Update says otherwise. A failure at any depth, or a life that
  *   runs out with nothing decided, has the logic plan anew on the next frame.
- * - Interrupts (INTERUPT_*) raised this frame are offered to the active goals from the deepest up to the top goal
- *   (Name_Interupt, skipped for REGISTER_GOAL_NO_INTERUPT goals) and then to the logic's interrupt function, until
- *   one returns true; ai:IsInterupt(code) tells which one is being offered.
+ * - Interrupts (INTERUPT_*): all that were raised this frame are offered in one call to the active goals from the deepest
+ *   up to the top goal (Name_Interupt, skipped for REGISTER_GOAL_NO_INTERUPT goals) and then to the logic's interrupt
+ *   function, until one returns true (dispatch_interupt); ai:IsInterupt(code) asks for one of them.
  * - Native goals (no Lua body in the game; common_func.lua only registers them, CommonAttack's Lua is a stub) drive
  *   the character: Wait, Stay, MoveToSomewhere, Guard, SidewayMove, KeepDist, BackToHome, SpinStep, LeaveTarget,
- *   ApproachStep, Parry, CommonAttack. Their parameter meanings come from how the scripts call them (TECH_DEBT
- *   enemy-1 lists what is assumed).
+ *   ApproachStep, Parry, CommonAttack, as the exe's own do it (TECH_DEBT enemy-10: which were compared live).
+ * The order of a frame and every rule measured against live DSR: notes/PORTING.md "Enemy AI: the order of a frame".
  * Perception (not in the scripts): sight = DSR's FUN_140618680 (see sight()), hearing = a sound (ai_sound) within the
  * sound's radius and ear_dist; seen -> battle state, heard only -> caution; forgotten after Sight/SoundTargetForgetTime
  * (NpcThinkParam). The scripts' back-home rules (maxBackhomeDist / backhomeDist / backhomeBattleDist from home) end
@@ -26,7 +26,9 @@
 #include <string.h>
 #include "ai.h"
 #include "lua0.h"
+#include "nav.h"
 #include "rng.h"
+#include "testscript.h"
 
 #define TAG_AI 1
 #define TAG_GOAL 2
@@ -62,6 +64,13 @@ enum { N_LUA, N_WAIT, N_STAY, N_MOVE, N_GUARD, N_SIDEWAY, N_KEEPDIST, N_BACKHOME
        N_PARRY, N_ATTACK, N_UNKNOWN };
 static const char *const NATIVE[] = {"", "Wait", "Stay", "MoveToSomewhere", "Guard", "SidewayMove", "KeepDist",
                                      "BackToHome", "SpinStep", "LeaveTarget", "ApproachStep", "Parry", "CommonAttack"};
+/* s between a native goal's Updates, drawn from this range (READ: the goals' constructors; the others keep GoalImpl's 0.1,
+ * FUN_1405D50E0). 0: every frame (LIVE: a hollow holding its guard) */
+static const struct { float min, max; } NATIVE_WAIT[] = {
+    [N_GUARD] = {0, 0}, [N_SPINSTEP] = {0, 0}, [N_APPSTEP] = {0, 0}, [N_PARRY] = {0, 0},
+    [N_SIDEWAY] = {0.1f, 0.3f}, [N_KEEPDIST] = {0.1f, 0.3f}, [N_BACKHOME] = {0.1f, 0.3f},
+    [N_WAIT] = {0.1f, 0.1f}, [N_STAY] = {0.1f, 0.1f}, [N_MOVE] = {0.1f, 0.1f}, [N_LEAVE] = {0.1f, 0.1f},
+    [N_ATTACK] = {0.1f, 0.1f}};
 
 typedef struct {
     int id, native;
@@ -350,8 +359,8 @@ static V3 move_dest(Ai *a)
     switch (a->mv_dir) {
     case 1: break;
     case 2: yaw += PI; break;
-    case 3: yaw += PI / 2; break;
-    case 4: yaw -= PI / 2; break;
+    case 3: yaw -= PI / 2; break;
+    case 4: yaw += PI / 2; break;
     case 6: yaw = yaw_to(p, a->f->pos); break;
     default: return p;
     }
@@ -443,6 +452,7 @@ static void follow(Ai *a)
     const AiFrame *f = a->f;
     AiOut *o = &a->out;
     a->arrived = arrived(a);
+    a->blocked = 0;
     if (a->mv && has_target(a, a->mv_target)) {
         V3 p = move_dest(a);
         o->move = 1, o->run = !a->mv_walk || a->dash;
@@ -450,6 +460,17 @@ static void follow(Ai *a)
         a->way_to = p;
         if (a->mv_dir == DIR_CENTER)  /* (over the navmesh; round a target or away from it: straight on) */
             o->dest = 1, o->dest_pos = p;
+        /* straight on only as far as the navmesh goes: where it ends one radius ahead the character stays, and the goals that
+         * walk that way are done (ai CannotMove; READ: FUN_1405E0E20, FUN_1405C7E40). Off the mesh it walks on (ASSUMED) */
+        else if (f->nav_block >= 0) {
+            const float at[3] = {f->pos.x, f->pos.y, f->pos.z};
+            const float to[3] = {f->pos.x + sinf(o->move_yaw) * f->radius, f->pos.y, f->pos.z + cosf(o->move_yaw) * f->radius};
+            if (nav_tri_at(f->nav_block, at) >= 0 && nav_tri_at(f->nav_block, to) < 0) {
+                a->blocked = 1, o->move = 0, a->way_to = f->pos;
+                if (test_active())
+                    printf("ai: cannot move from %.3f %.3f to %.3f %.3f\n", (double)at[0], (double)at[2], (double)to[0], (double)to[2]);
+            }
+        }
     }
     stuck_step(a, f->dt);
     if (a->turn == T_SELF)
@@ -477,19 +498,23 @@ enum { G_WAIT = 2000, G_MOVE = 2019, G_STEP = 2020, G_GUARD = 2101, G_ATTACK = 2
 static void add_sub(Goal *g, int id, float life, int n, const float *v)
 {
     LVal p[MAX_PARAMS];
+    if (!free_list) {  /* (goal_add's error is for the scripts: none is running here) */
+        printf("ai: no goal left for %d\n", id);
+        return;
+    }
     for (int i = 0; i < n; i++)
         p[i] = lnum(v[i]);
     goal_add(g, id, life, p, n, 0);
 }
 #define ADD_SUB(g, id, life, ...) add_sub(g, id, life, sizeof((float[]){__VA_ARGS__}) / sizeof(float), (float[]){__VA_ARGS__})
 
-/* KeepDist, LeaveTarget, SidewayMove with a guard to hold meanwhile; how: 0 the guard's own end succeeds, 1 nothing, 2 fails */
-static void guard_meanwhile(Goal *g, int anim_at, int turn)
+/* KeepDist, LeaveTarget, SidewayMove with a guard to hold meanwhile. res: its result when it can act again; ends: it succeeds when its
+ * life, the goal's own, is over (it runs out with the goal's: one that fails plans everything anew. LIVE, the hollow of Burg, whose
+ * two SidewayMoves follow each other) */
+static void guard_meanwhile(Goal *g, float anim, int turn, int res, int ends)
 {
-    if (PF_(anim_at) > 0) {
-        const int how = PI_(anim_at + 1);
-        ADD_SUB(g, G_GUARD, g->life, PF_(anim_at), turn, how == 1 ? 0 : how == 2 ? -1 : 1, PF_(anim_at + 2) > 0);
-    }
+    if (anim > 0)
+        ADD_SUB(g, G_GUARD, g->life, anim, turn, res, ends);
 }
 
 /* CommonAttack's anim, or the one that reaches up / down when the target is that many degrees above / below */
@@ -522,20 +547,20 @@ static void native_activate(Ai *a, Goal *g)
         break;
     case N_SIDEWAY:    /* SidewayMove(target, right, angle, walk, succeeds when its life is over, guard anim, ...) */
         g->t = yaw_to(a->f->pos, target_pos(a, PI_(0), NULL));
-        guard_meanwhile(g, 5, PI_(0));
+        guard_meanwhile(g, PF_(5), PI_(0), PI_(6) == 1 ? 0 : PI_(6) == 2 ? -1 : 1, PF_(4) > 0);
         g->team_rec = PF_(1) > 0 ? 2 : 1;
         turn_to(a, PI_(0));
         move_to(a, T_SELF, PF_(1) > 0 ? 4 : 3, 10, PF_(3) > 0);
         break;
     case N_KEEPDIST:   /* KeepDist(target, min, max, turn target, walk, guard anim, ...) */
         turn_to(a, PI_(3));
-        guard_meanwhile(g, 5, PI_(3));
+        guard_meanwhile(g, PF_(5), PI_(3), PI_(6) == 1 ? 0 : PI_(6) == 2 ? -1 : 1, PF_(7) > 0);
         break;
     case N_LEAVE:      /* LeaveTarget(target, dist, turn target, walk, guard anim, ...) */
         if (gap(a, PI_(0)) < PF_(1)) {
             turn_to(a, PI_(2));
             move_to(a, PI_(0), 6, (a->f->radius + PF_(1)) * 1.5f, PF_(3) > 0);
-            guard_meanwhile(g, 4, PI_(2));
+            guard_meanwhile(g, PF_(4), PI_(2), PI_(5) == 0 ? 0 : PI_(5) == 2 ? -1 : 1, PF_(6) > 0);
         } else
             g->number[0] = 1;
         break;
@@ -553,6 +578,9 @@ static void native_activate(Ai *a, Goal *g)
         break;
     case N_APPSTEP:    /* ApproachStep(anim, target, dist): steps until it is that near */
         ADD_SUB(g, G_STEP, 5, PF_(0), PF_(1), 0);
+        break;
+    case N_PARRY:      /* Parry(anim, target, dist): an attack with fixed limits (READ: FUN_14060F180) */
+        ADD_SUB(g, G_ATTACK, g->life, PF_(0), PF_(1), PF_(2), 180, 1.5f, 10, 1, 1, 1);
         break;
     case N_ATTACK:     /* CommonAttack(anim, target, dist, angle to succeed, turn time, angle to start, combo, can cancel, guard
                         * break, does not turn, angle up, angle down) */
@@ -624,12 +652,14 @@ static int native_update(Ai *a, Goal *g)
         }
         return !life_over(g) ? R_CONTINUE : PF_(3) > 0 ? R_SUCCESS : R_FAILED;
     case N_SIDEWAY: {
-        const float turned = wrap(yaw_to(a->f->pos, target_pos(a, PI_(0), NULL)) - g->t) * (PF_(1) > 0 ? 1 : -1);
+        const float turned = wrap(yaw_to(a->f->pos, target_pos(a, PI_(0), NULL)) - g->t) * (PF_(1) > 0 ? -1 : 1);  /* (going right, it comes round to the left) */
+        if (a->blocked)
+            return R_SUCCESS;
         return (PF_(4) > 0 && life_over(g)) || (turned >= 0 && turned > PF_(2) * (PI / 180)) ? R_SUCCESS : R_CONTINUE;
     }
     case N_KEEPDIST: {
         const float d = gap(a, PI_(0));
-        if (d >= PF_(1) && d <= PF_(2))
+        if ((d >= PF_(1) && d <= PF_(2)) || a->blocked)
             return R_SUCCESS;
         if (d > PF_(2))
             move_to(a, PI_(0), DIR_CENTER, 0, PF_(4) > 0);
@@ -638,7 +668,7 @@ static int native_update(Ai *a, Goal *g)
         return R_CONTINUE;
     }
     case N_LEAVE:
-        return gap(a, PI_(0)) >= PF_(1) || g->number[0] != 0 ? R_SUCCESS : R_CONTINUE;
+        return gap(a, PI_(0)) >= PF_(1) || g->number[0] != 0 || a->blocked ? R_SUCCESS : R_CONTINUE;
     case N_BACKHOME: {
         const float d = gap(a, T_ENE0);
         if (((g->timer[0] <= 0 && a->th->excel[10] < d) || !has_target(a, T_ENE0)) && g->number[0] == 0) {
@@ -661,10 +691,8 @@ static int native_update(Ai *a, Goal *g)
         if (g->last_sub_result != R_CONTINUE)
             ADD_SUB(g, G_STEP, 5, PF_(0), PF_(1), 0);
         return R_CONTINUE;
-    case N_PARRY:      /* no such class in DSR's C++ (TECH_DEBT enemy-1) */
-        if (PI_(0) > 0 && !atk_started(a))
-            attack_request(a, PI_(0));
-        return atk_finished(a) || life_over(g) ? R_SUCCESS : R_CONTINUE;
+    case N_PARRY:
+        return R_CONTINUE;
     case N_ATTACK:
         return attack_update(a, g);
     default:           /* a goal id with no body (e.g. Frampt's 533000_battle, not in this map's luabnd) */
@@ -760,10 +788,10 @@ static void plan(Ai *a)
 /* Is every goal of the chain due on the next frame? DSR asks the character's path follower once the goals are updated
  * (FUN_1405E01B0 -> FUN_1405D2990): while it has somewhere to go the goals wait their time, also once it is near enough
  * (LIVE, the butcher: it walked on to its walk goal's next turn, 6 frames); standing or attacking, they all update
- * every frame */
+ * every frame. One that cannot move has still its order: they wait (LIVE, the hollow of Burg) */
 static void chain_due(Ai *a)
 {
-    if (!a->out.move)
+    if (!a->out.move && !a->blocked)
         for (Goal *g = a->root; g; g = g->sub)
             g->due = 1;
 }
@@ -929,8 +957,8 @@ static void perceive(Ai *a)
         if (!a->observe[i].on)
             continue;
         V3 p = target_pos(a, a->observe[i].target, NULL);
-        float rel = rel_angle(a, p), dir = a->observe[i].dir == DIR_B ? PI : a->observe[i].dir == DIR_L ? PI / 2
-                                                                        : a->observe[i].dir == DIR_R ? -PI / 2 : 0;
+        float rel = rel_angle(a, p), dir = a->observe[i].dir == DIR_B ? PI : a->observe[i].dir == DIR_L ? -PI / 2
+                                                                        : a->observe[i].dir == DIR_R ? PI / 2 : 0;
         int in = dist_xz(f->pos, p) <= a->observe[i].dist &&
                  fabsf(wrap(rel - dir)) <= a->observe[i].angle * (PI / 360);
         if (in && !a->observe[i].inside)
@@ -1138,7 +1166,7 @@ static int f_register_goal(LVal *a, int n, LVal *o, const LVal *up)
     r->native = N_LUA;
     for (int i = 1; i < N_UNKNOWN; i++)
         if (!strcmp(name, NATIVE[i]))
-            r->native = i;
+            r->native = i, r->ut_min = NATIVE_WAIT[i].min, r->ut_max = NATIVE_WAIT[i].max;
     r->lua = r->native == N_LUA;
     return 0;
 }
@@ -1293,7 +1321,7 @@ static int m_GetRandam_Float(LVal *a, int n, LVal *o, const LVal *up)
 static int inside(Ai *ai, int t, int dir, float angle)
 {
     float rel = rel_angle(ai, target_pos(ai, t, NULL));
-    float c = dir == DIR_B ? PI : dir == DIR_L ? PI / 2 : dir == DIR_R ? -PI / 2 : 0;
+    float c = dir == DIR_B ? PI : dir == DIR_L ? -PI / 2 : dir == DIR_R ? PI / 2 : 0;
     return fabsf(wrap(rel - c)) <= angle * (PI / 360);
 }
 
@@ -1301,6 +1329,14 @@ static int m_IsInsideTarget(LVal *a, int n, LVal *o, const LVal *up)
 {
     (void)up;
     RET_BOOL(inside(SELF_AI, ARGI(1), ARGI(2), ARGN(3)));
+}
+
+/* Replaning(): the logic plans anew on the next frame (READ: FUN_1405C5CF0) */
+static int m_Replaning(LVal *a, int n, LVal *o, const LVal *up)
+{
+    (void)n, (void)o, (void)up;
+    SELF_AI->failed = 1;
+    return 0;
 }
 
 /* IsInsideTargetEx(target, self or target origin, dir, angle, dist) */
@@ -1732,7 +1768,7 @@ static const struct { const char *name; LCFunc f; } METHODS[] = {
     {"IsOnNearMeshByPos", m_true}, {"SetMoveLROnly", f_nop}, {"ChangeEquipItem", f_nop},
     {"ChangeEquipMagic", f_nop}, {"AddObserveChrDmySphere", f_nop}, {"SetAIFixedMoveTarget", f_nop},
     {"SetEventMoveTarget", f_nop}, {"SetAllowTriggerNearObjAct", f_nop}, {"ClearFinishObjAct", f_nop},
-    {"KickEvent", f_nop}, {"Replaning", f_nop}, {"DbgSetLastActIdx", f_nop},
+    {"KickEvent", f_nop}, {"Replaning", m_Replaning}, {"DbgSetLastActIdx", f_nop},
 };
 
 int ai_scripts(const void *common, int common_size, const void *map, int map_size)

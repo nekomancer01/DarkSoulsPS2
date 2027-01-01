@@ -113,7 +113,7 @@ static int ai_only = -1;  /* chrai: with every logic off, this one's is on */
 static const float enemy_gov_pose_m[4] = {ANIM_LOD_DIST, 10.0f, 6.0f, 3.0f};
 #define TEAM_NEUTRAL 2      /* NpcParam teamType of the bonfire dummy, NPCs and Frampt */
 
-/* chr.bin v21 (tools/export_chr.py) */
+/* chr.bin v22 (tools/export_chr.py) */
 typedef struct {
     char magic[4];
     unsigned version, anims, windows, variants, anim_off, win_off, root_off, var_off, hide_bits;
@@ -274,8 +274,16 @@ typedef struct {
     float act_step[2];  /* its action's root motion in the last 60 Hz frame (model x, z), and the frame + 1 of it */
     unsigned act_frame;
     int no_turn;        /* the action a walk cut this frame does not let it turn */
-    float ordered_t;    /* s it has been told to walk, without a break */
+    int ordered;        /* frames it has been told to walk, without a break */
+    unsigned cut;       /* act_serial + 1 of the action walking takes over from on this frame, 0 none */
+    unsigned lift_over; /* act_serial of an asked-for guard raise over a turn anim: the AI never sees it end */
+    unsigned lift_own;  /* act_serial of a guard moved without the AI's asking (lowered): no action to it */
+    unsigned turn_over; /* the frame after its turn anim's last */
     float fade_t;       /* s since a walk took over from an action (walk_fades), < 0 none */
+    float fade2_t;      /* and since another walk took over from the first meanwhile; < 0 none */
+    float from_t;       /* that first walk's loop time, its anims[] index + 1 below */
+    int from_info;
+    int act_twice;      /* the action that moved it was a guard raised or lowered, which DSR plays on two layers */
     Ai ai;
     AiFrame frame;
     EsdCtx esd;
@@ -318,8 +326,8 @@ typedef struct {
     float ev_msg_t;
     Ragdoll *rag;       /* from rag_pool while its ragdoll is simulated, NULL otherwise */
     int rag_done;       /* the ragdoll ran (the pose is its last, kept) */
-    /* navmesh route (src/nav.c): next corner towards the AI's destination, replanned every NAV_REPLAN s */
-    float nav_wp[3], nav_dest[3], nav_t;
+    /* navmesh route (src/nav.c): next corner towards where the AI's destination was when the way was planned (nav_route) */
+    float nav_wp[3], nav_dest[3], nav_t, nav_hold;  /* (s to the next search, to the next plan) */
     int nav_ok;
     /* wall check (wall_check): where it stood after the last frame it was updated, and the moves of this frame */
     V3 wc_pos, wc_mesh;  /* ... and where it last stood on its block's navmesh */
@@ -488,6 +496,8 @@ static unsigned frame;  /* enemy_update calls (anim LOD parity) */
 #define RAG_POOL 4
 static Ragdoll rag_pool[RAG_POOL];
 static Enemy *rag_owner[RAG_POOL];
+#define NAV_MOVED 2.0f       /* m its destination moves before the way is planned anew (nav_route) */
+#define NAV_HOLD 0.3f        /* s between two plans */
 #define NAV_REPLAN 0.4f      /* s between route searches of one character (1.5 s after one that found no way) */
 #define STUCK_FRAMES 10      /* LOGIC_SPREAD: walks in a row that got nowhere before it stands (update_one) */
 #define STUCK_HOLD 1.0f      /* s it stands then */
@@ -901,12 +911,19 @@ static float clip_over(float len) { return tae_due(len) - TAE_EPS; }
 
 static int act_ended(const Enemy *e) { return e->act < 0 || (!e->act_loop && e->act_t >= clip_over(act_length(e))); }
 
+/* raising or lowering its guard: played over a turn anim, which goes on to its end under it (LIVE, the hollow of Burg with a
+ * shield: 9910 15 frames into 603, whose turn and weight stay whole; it walks once 603 is over) */
+static int act_lifts(const Enemy *e)
+{
+    return e->act == 9910 || e->act == 9920 || e->act == 9311 || e->act == 9312;
+}
+
 static int enemy_env(EsdCtx *c, int id, const float *a, int n, float *out)
 {
     Enemy *e = c->chr;
     float v = 0;
     switch (id) {
-    case 0:    v = act_ended(e); break;                      /* action anim finished (group 1 -> state 0) */
+    case 0:    v = act_ended(e) || e->cut; break;                      /* action anim finished (group 1 -> state 0) */
     case 105:  v = -1; break;                                /* AI special action request (1000-1700): none */
     /* the AI's one request (exe: ctx float +0x528, reset to -1 every frame, written by the AI), gated by TAE flags */
     case 106:  v = e->req; break;                            /* action request (attacks 3000-4112, guards 9910 / 9920) */
@@ -978,10 +995,14 @@ static void type_streamed_in(ChrType *t)
 
 static void start_action(Enemy *e, int anim, int layer, float blend, int loop)
 {
-    if (e->pose)
-        memcpy(e->from, e->pose, pose_bytes(e));
-    e->blend = 0, e->blend_time = blend > 0 ? blend : 0.05f;
     e->act = anim, e->act_layer = layer, e->act_loop = loop;
+    if (!act_lifts(e))
+        e->turn_id = -1;  /* (an action replaces the turn anim) */
+    if (e->turn_id < 0) {
+        if (e->pose)
+            memcpy(e->from, e->pose, pose_bytes(e));
+        e->blend = 0, e->blend_time = blend > 0 ? blend : 0.05f;
+    }
     int full;
     e->act_slot = anim_slot(e, anim, &full);
     const ChrAnim *ai = anim_info(e->ct, full);
@@ -989,7 +1010,9 @@ static void start_action(Enemy *e, int anim, int layer, float blend, int loop)
     e->act_t = e->act_prev_t = 0;
     tae_play(&e->act_ev, act_events(e), 0);
     e->act_serial++;
-    e->turn_id = -1;  /* (an action replaces the turn anim) */
+    const int own = act_lifts(e) && anim != e->req;
+    e->lift_own = own ? e->act_serial : 0;
+    e->lift_over = !own && e->turn_id >= 0 ? e->act_serial : 0;
 }
 
 static int enemy_cmd(EsdCtx *c, int bank, int id, const float *a, int n)
@@ -1947,24 +1970,47 @@ static void root_at(const Enemy *e, float t, float *o)
     root_at_info(e, e->act_info, t, o);
 }
 
+/* the weight of an anim t s into its blend */
+static float fade_in(float t, float blend)
+{
+    const float x = t < blend ? t / blend : 1;
+    return x * x * (3 - 2 * x);
+}
+
 /* A walk that takes over from an action gathers way over its blend time while the action's last step, held, dies away
  * (LIVE: the Butcher's run out of its step 701, the hollow's walks out of 3000 and 3001, to 0.1 mm a frame; a walk from standing,
- * a turn or another walk has all of its way at once: root_start) */
+ * a turn or another walk has all of its way at once: root_start). Every anim still in the blend counts by its weight over the sum of
+ * the weights, another walk that takes over meanwhile too, and a guard raised or lowered counts twice (LIVE, the hollow of Burg) */
 static void walk_fades(Enemy *e, int info, float dt, float *dx, float *dz)
 {
     const float blend = blend_of(e, info, TURN_BLEND);
     *dx = *dz = 0;
-    for (float t = e->fade_t + TAE_DT, end = e->fade_t + dt + TAE_EPS; t <= end; t += TAE_DT) {
-        const float x = t < blend ? t / blend : 1, w = x * x * (3 - 2 * x);
-        float r0[3], r1[3];
-        root_at_info(e, info, t - TAE_DT, r0);
+    const int n = (int)ceilf(dt / TAE_DT - 0.01f);  /* (60 Hz steps, or as near as the frame divides) */
+    const float h = dt / (n > 0 ? n : 1), held = h / TAE_DT;
+    for (int i = 1; i <= n; i++) {
+        float t = e->fade_t + i * h;
+        float w = fade_in(t, blend);
+        const float old = (1 - w) * (e->act_twice ? 2 : 1);
+        float r0[3], r1[3], x = 0, z = 0;
+        if (e->fade2_t >= 0) {
+            const float t1 = e->from_t + i * h, k = fade_in(t = e->fade2_t + i * h, blend);
+            root_at_info(e, e->from_info, t1 - h, r0);
+            root_at_info(e, e->from_info, t1, r1);
+            x = (1 - k) * (r1[0] - r0[0]), z = (1 - k) * (r1[1] - r0[1]);
+            w = k;
+        }
+        root_at_info(e, info, t - h, r0);
         root_at_info(e, info, t, r1);
-        *dx += w * (r1[0] - r0[0]) + (1 - w) * e->act_step[0];
-        *dz += w * (r1[1] - r0[1]) + (1 - w) * e->act_step[1];
+        x += w * (r1[0] - r0[0]) + old * e->act_step[0] * held;
+        z += w * (r1[1] - r0[1]) + old * e->act_step[1] * held;
+        const float sum = (e->fade2_t >= 0 ? 1 : w) + old;
+        *dx += x / sum, *dz += z / sum;
     }
     e->fade_t += dt;
-    if (e->fade_t > blend - TAE_EPS)
-        e->fade_t = -1;
+    if (e->fade2_t >= 0)
+        e->fade2_t += dt, e->from_t += dt;
+    if ((e->fade2_t >= 0 ? e->fade2_t : e->fade_t) > blend - TAE_EPS)
+        e->fade_t = e->fade2_t = -1;
 }
 
 /* Root height of the action anim at time t (m above its start; 0 for anims without one) */
@@ -2240,24 +2286,31 @@ static int px_step(Enemy *e, float dt, int walking)
     return 0;  /* (px_list keeps its last-frame place: the other enemies see it there, LIVE) */
 }
 
-/* The way to dest over the navmesh: the next corner, searched again every NAV_REPLAN s or when dest moved > 1 m;
- * at most NAV_SEARCH_MAX searches a frame (the others keep their corner). 0 = no navmesh here (walk straight). */
+/* The way to dest over the navmesh: the next corner. Planned to where dest is when the order is new, and again only once dest
+ * has moved NAV_MOVED m from there (5 m for one over 30 m away) and NAV_HOLD s have gone by (READ: FUN_1405E05C0; LIVE: the
+ * Butcher's heading with the player going round it changes each 2.00 m), or once it has got there (ASSUMED); so an enemy walks to
+ * where somebody was, not where they are. Between plans the corner is searched again every NAV_REPLAN s or when it is reached. At
+ * most NAV_SEARCH_MAX searches a frame (the others keep their corner). 0 = no navmesh here (walk straight). */
 static int nav_route(Enemy *e, V3 dest, V3 *wp)
 {
     static unsigned searched_frame;
     static int searches;
     if (searched_frame != frame)
         searched_frame = frame, searches = 0;
-    float from[3] = {e->pos.x, e->pos.y, e->pos.z}, to[3] = {dest.x, dest.y, dest.z};
-    float mx = to[0] - e->nav_dest[0], mz = to[2] - e->nav_dest[2], moved = mx * mx + mz * mz;
-    float dx = e->nav_wp[0] - from[0], dz = e->nav_wp[2] - from[2];
-    int reached = dx * dx + dz * dz < 0.25f * 0.25f;
-    if ((e->nav_t <= 0 || moved > 1 || reached || !e->nav_ok || e->ai.mv_new) && searches < NAV_SEARCH_MAX) {
+    const float from[3] = {e->pos.x, e->pos.y, e->pos.z}, to[3] = {dest.x, dest.y, dest.z};
+    const V3 planned = v3(e->nav_dest[0], e->nav_dest[1], e->nav_dest[2]);
+    const float dx = e->nav_wp[0] - from[0], dz = e->nav_wp[2] - from[2];
+    const int reached = dx * dx + dz * dz < 0.25f * 0.25f;
+    const int there = reached && fabsf(e->nav_wp[0] - planned.x) + fabsf(e->nav_wp[2] - planned.z) < 0.01f;
+    const int fresh = e->ai.mv_new || !e->nav_ok || there
+                      || (e->nav_hold <= 0 && v3dist(dest, planned) > (v3dist(dest, e->pos) > 30 ? 5 : NAV_MOVED));
+    if ((fresh || e->nav_t <= 0 || reached) && searches < NAV_SEARCH_MAX) {
         searches++;
-        int r = nav_next(e->block, from, to, e->nav_wp);
+        if (fresh)
+            memcpy(e->nav_dest, to, 12), e->nav_hold = NAV_HOLD;
+        int r = nav_next(e->block, from, e->nav_dest, e->nav_wp);
         e->nav_ok = r > 0;
-        ai_path(&e->ai, r == 0 || (r == 2 && fabsf(e->nav_wp[0] - to[0]) + fabsf(e->nav_wp[2] - to[2]) < 0.01f));  /* (no navmesh here: straight on) */
-        memcpy(e->nav_dest, to, 12);
+        ai_path(&e->ai, r == 0 || (r == 2 && fabsf(e->nav_wp[0] - e->nav_dest[0]) + fabsf(e->nav_wp[2] - e->nav_dest[2]) < 0.01f));  /* (no navmesh here: straight on) */
         e->nav_t = r == 1 ? 1.5f : NAV_REPLAN;
     }
     if (!e->nav_ok)
@@ -2270,7 +2323,7 @@ static int nav_route(Enemy *e, V3 dest, V3 *wp)
  * frame its AttackBehavior event is on (tae.h; live, shelf enematk, hardware traps on hollow A's 3000 / 3001 at the player:
  * 3000's window 0.8667-1.0333 tested at anim time 0.8833 ... 1.0500, 3001's 0.8000-0.9333 at 0.8167 ... 0.9500). Each test
  * casts the shape with this frame's orientation from the last test's place of its first dummy poly (the record's first
- * test: no cast, and it finds nothing, combat_cast) against the player's hit capsules on the drawn pose (combat_cast, player_first_part); the contact, the
+ * test: where it is, combat_cast) against the player's hit capsules on the drawn pose (combat_cast, player_first_part); the contact, the
  * damage sum and the HP write fall in one frame. A 30 Hz frame tests its two 60 Hz frames, the first at the action
  * clip's pose half way, placed half way between last frame's spot and this one's */
 #define HIT_DT (1 / 60.0f)
@@ -2650,7 +2703,7 @@ static void turn_frame(Enemy *e, const AiOut *o, float dt, int moving)
         }
         /* (last frame's: tae.h; an action's first frame does not turn. LIVE: the hollow's first attack and its combo, the
          * butcher's step) */
-        if (e->act >= 0 && !act_ended(e) && e->act_t - back < TAE_EPS && e->act_prev_t <= 0)
+        if (e->act >= 0 && !act_ended(e) && !act_lifts(e) && e->act_t - back < TAE_EPS && e->act_prev_t <= 0)
             continue;
         if (in_window_at(e, F_NO_TURN, e->act_t - back) || (e->no_turn && !k))
             continue;
@@ -2762,6 +2815,12 @@ static void update_one(Enemy *e, Player *pl, float dt)
         e->thrown = 0;
     /* DSR's frame (LIVE, two enemies at 60 Hz): the ESD takes up what the AI asked for on the last frame, the AI sees it
      * begin and decides, and the character moves by the last frame's orders */
+    /* walking cuts an action's end short from where its flag 78 opens, a frame after (LIVE: the Butcher's step 701 at 0.93 of
+     * its 2 s, and only there: the order and flag 79 were both 10 frames earlier). An order of one frame does not (LIVE: the
+     * hollow's 3001, told to walk to somebody within reach and to attack on the next frame). To the ESD it is over on this
+     * frame: it takes up the next request on the following one (LIVE, the hollow of Burg: 3002, a frame of 202, 9910) */
+    e->ordered = e->ai.out.move ? e->ordered + 1 : 0;
+    e->cut = e->ordered > 1 && !e->cc.dead && !e->air && !act_ended(e) && in_window(e, F_MOVE) ? e->act_serial + 1 : 0;
     LG_BEGIN(esd);
     if (esd_ok && !e->thrown) {
         e->esd.dt = dt;
@@ -2779,9 +2838,10 @@ static void update_one(Enemy *e, Player *pl, float dt)
     f->target_alive = pl->hp > 0 && e->hostile;
     f->target_attack = player_attack_anim(pl);
     int playing = e->act >= 0 && !act_ended(e);
-    /* (raising and lowering its guard is no action to the AI: ASSUMED) */
-    const int lifts = e->act == 9910 || e->act == 9920 || e->act == 9311 || e->act == 9312;
-    f->anim = playing && !lifts ? e->act : -1;
+    /* A guard raised standing is an action that ends, and the goal that asked for it with it; one raised over a turn anim stays
+     * "playing" to the AI until another action begins. Lowered without being asked for, it is none: the attack that follows is
+     * the first (LIVE, the hollow of Burg with a shield: all three) */
+    f->anim = e->lift_own == e->act_serial ? -1 : playing ? e->act : e->lift_over == e->act_serial ? 9910 : -1;
     f->anim_t = e->act_t, f->anim_len = act_length(e);
     f->act_serial = e->act_serial;
     f->combo_window = in_window(e, F_AI_COMBO), f->cancel_window = in_window(e, F_STEP_A) || in_window(e, F_STEP_B);
@@ -2791,6 +2851,7 @@ static void update_one(Enemy *e, Player *pl, float dt)
     f->target_seen = player_seen, f->target_heard = player_heard;
     f->eye_h = e->var->height * 0.9f;  /* ASSUMED: the exe reads it through the ChrIns vtable +0x28 (not decoded) */
     f->target_h = COL_PLAYER_H * 0.9f, f->target_r = COL_PLAYER_R;
+    f->nav_block = e->block;
     f->dt = dt;
     const AiOut *o = &e->ai.out;
     LG_BEGIN_X(ai);
@@ -2815,6 +2876,8 @@ static void update_one(Enemy *e, Player *pl, float dt)
     /* a destination: the way there over the navmesh replaces the straight line */
     if (e->nav_t > 0)
         e->nav_t -= dt;
+    if (e->nav_hold > 0)
+        e->nav_hold -= dt;
     LG_BEGIN(nav);
     if (o->move && o->dest && !e->cc.dead) {
         V3 wp;
@@ -2837,17 +2900,14 @@ static void update_one(Enemy *e, Player *pl, float dt)
         return;
     }
 
-    /* walking cuts an action's end short from where its flag 78 opens, a frame after (LIVE: the Butcher's step 701 at 0.93 of
-     * its 2 s, and only there: the order and flag 79 were both 10 frames earlier). An order of one 60 Hz frame does not (LIVE: the
-     * hollow's 3001, told to walk to somebody within reach and to attack on the next frame) */
+    /* the walk that takes over from an action's end (e->cut, above) */
     e->no_turn = 0;
-    e->ordered_t = o->move ? e->ordered_t + dt : 0;
-    if (e->ordered_t > 1.5f * TAE_DT && !e->cc.dead && !e->air && !act_ended(e) && in_window(e, F_MOVE)) {
+    if (e->cut == e->act_serial + 1 && e->act >= 0) {
         if (e->pose)
             memcpy(e->from, e->pose, pose_bytes(e));
         e->no_turn = in_window(e, F_NO_TURN);  /* (the action's flags hold for this frame still) */
         e->act = -1, e->act_info = 0, e->blend = 0, e->blend_time = BLEND_DEFAULT;
-        e->loco_enabled = 1;  /* (off for the length of an action; the ESD's first state puts it on a frame later) */
+        e->loco_enabled = 1;
     }
 
     /* animation time and movement */
@@ -2870,8 +2930,9 @@ static void update_one(Enemy *e, Player *pl, float dt)
             }
     }
     int moving = !e->cc.dead && !e->air && (e->act < 0 || act_ended(e)) && e->loco_enabled && o->move;
-    if (moving && !e->walking && o->face && ((e->turn_id >= 0 && e->turn_t < turn_len(e)) || turns_first(e, o->face_yaw)))
-        moving = 0;  /* (one that stands turns first and walks once the turn anim is over: LIVE, the butcher's 5 deg) */
+    if (moving && !e->walking && o->face && ((e->turn_id >= 0 && e->turn_t < turn_len(e)) || (e->turn_over != frame && turns_first(e, o->face_yaw))))
+        moving = 0;  /* (one that stands turns first and walks once the turn anim is over, wherever it looks then: LIVE, the
+                      * Butcher's 5 deg, and 16 deg short of somebody going round it) */
     turn_frame(e, o, dt, moving);
     if (e->act >= 0) {
         if (e->act_info && !e->cc.dead) {
@@ -2884,8 +2945,10 @@ static void update_one(Enemy *e, Player *pl, float dt)
             float c = cosf(e->yaw + PI), s = sinf(e->yaw + PI);
             mv_tag = MV_ROOT;
             move_by(e, c * dx + s * dz, -s * dx + c * dz, 0);
-            root_at(e, e->act_t - TAE_DT, r0);
-            e->act_step[0] = r1[0] - r0[0], e->act_step[1] = r1[1] - r0[1], e->act_frame = frame + 1;
+            float rl[3];
+            root_at(e, e->act_t - TAE_DT, rl);
+            e->act_step[0] = r1[0] - rl[0], e->act_step[1] = r1[1] - rl[1], e->act_frame = frame + 1;
+            e->act_twice = act_lifts(e);
             /* inside a TAE IGNORE_GRAVITY window the root motion's height moves it too (px_step: the proxy's +0x1F2).
              * The Taurus Demon's entry (m10_01 event 11015382: 2003[18] Force Animation 9061 on 1010700) leaps up 3.3 m
              * and comes down 11.5 m onto the bridge inside its 0-1.73 s window; its 3008 jump attack the same */
@@ -2896,7 +2959,7 @@ static void update_one(Enemy *e, Player *pl, float dt)
         }
     }
     /* the turn anim's time and root motion (turn_step), its rotation and movement x its share */
-    if (e->turn_id >= 0 && (e->act < 0 || act_ended(e)) && !e->cc.dead) {
+    if (e->turn_id >= 0 && (e->act < 0 || act_ended(e) || act_lifts(e)) && !e->cc.dead) {
         const float t0 = e->turn_t;
         e->turn_t += dt;
         float r0[3], r1[3], first = 0;
@@ -2918,20 +2981,25 @@ static void update_one(Enemy *e, Player *pl, float dt)
         e->yaw = wrap(e->yaw + (r1[2] - r0[2] + first) * e->turn_share);
         e->turn_frame = frame + 1;  /* (+ 1: a zeroed slot's 0 is no frame) */
         if (e->turn_t >= turn_len(e))
-            turn_end(e);
+            turn_end(e), e->turn_over = frame + 1;
     }
     const int gl = t->walk_speed[e->guard_loco] > 0 ? e->guard_loco : 0;  /* (a character without these anims) */
     int loco = loco_family[gl].stand;
     float walk_speed = 0;  /* > 0: the AI walks this frame (m/s) */
+    float stride = 0;      /* where in its loop a walk that begins now starts (s) */
     if (moving && e->turn_id >= 0)
         turn_end(e);
     if (moving) {
         /* SpEffect stateInfo 102 (the Stone Greatsword's aura, SpEffect 500): the AI's run becomes a walk (READ:
          * EnemyCtrl's move request FUN_14037fb90 passes HasState(102) to WalkAnim, which turns gait 1 into 0) */
         const int run = o->run && !sp_state(&e->cc, 102);
-        float rel = wrap(o->move_yaw - e->yaw), speed = run ? t->run_speed[gl] : t->walk_speed[gl];
-        loco = run ? loco_family[gl].run :
-               loco_family[gl].walk + (fabsf(rel) < PI / 4 ? 0 : fabsf(rel) > 3 * PI / 4 ? 1 : rel > 0 ? 2 : 3);
+        /* (the run has no sideways or backward clip: more than 45 deg off the facing it is the walk's. LIVE, the Butcher told to
+         * run at 61 deg: 203, and 500 again under 45) */
+        const float rel = wrap(o->move_yaw - e->yaw);
+        const int fast = run && fabsf(rel) < PI / 4;
+        float speed = fast ? t->run_speed[gl] : t->walk_speed[gl];
+        loco = fast ? loco_family[gl].run :
+               loco_family[gl].walk + (fabsf(rel) < PI / 4 ? 0 : fabsf(rel) > 3 * PI / 4 ? 1 : rel > 0 ? 3 : 2);
         if (e->stuck_t > 0)
             e->stuck_t -= dt, moving = 0, loco = loco_family[gl].stand;  /* against a wall it cannot pass: stands, as at a ledge */
         else {
@@ -2942,15 +3010,26 @@ static void update_one(Enemy *e, Player *pl, float dt)
             walk_speed = speed;
             if (wi && wi->nroot > 1 && wi->length > 0) {
                 const int info = (int)(wi - e->ct->anims) + 1, go = ls != e->loco_anim;
-                float r0[3], r1[3], re[3] = {0, 0, 0}, t0 = go ? 0 : fmodf(e->loco_t, wi->length), t1 = t0 + dt;
-                root_at_info(e, info, go ? root_start(blend_of(e, info, 0)) : t0, r0);
+                /* one walk after another goes on at the same share of its loop (LIVE: 9102 / 9103 at every change, and the
+                 * Butcher's 201 -> 500 and 200 -> 500, 1.33 s and 0.73 s long; after standing, a turn or an action from 0) */
+                /* (but for one that takes over while an action still fades: from 0, and blended with the first. LIVE: 9910, 9102 for
+                 * one frame, 9103) */
+                const int blends = go && e->walking && e->loco_info && e->fade_t >= 0 && e->act_frame < frame;
+                if (go && !blends && e->walking && e->loco_info && e->ct->anims[e->loco_info - 1].length > 0) {
+                    const float len = e->ct->anims[e->loco_info - 1].length;
+                    stride = fmodf(e->loco_t, len) / len * wi->length;
+                }
+                float r0[3], r1[3], re[3] = {0, 0, 0}, t0 = go ? stride : fmodf(e->loco_t, wi->length), t1 = t0 + dt;
+                root_at_info(e, info, go ? t0 + root_start(blend_of(e, info, 0)) : t0, r0);
                 if (t1 > wi->length)
                     root_at_info(e, info, wi->length, re), t1 -= wi->length;
                 root_at_info(e, info, t1, r1);
                 float dx = r1[0] + re[0] - r0[0], dz = r1[1] + re[1] - r0[1];
                 const float c = cosf(e->yaw + PI), s = sinf(e->yaw + PI);
-                if (go)
-                    e->fade_t = e->act_frame >= frame ? 0 : -1;  /* (an action moved it on the last frame) */
+                if (go && blends)
+                    e->fade2_t = 0, e->from_info = e->loco_info, e->from_t = e->loco_t;
+                else if (go)
+                    e->fade_t = e->act_frame >= frame ? 0 : -1, e->fade2_t = -1;  /* (an action moved it on the last frame) */
                 if (e->fade_t >= 0)
                     walk_fades(e, info, dt, &dx, &dz);
                 move_by(e, c * dx + s * dz, -s * dx + c * dz, 1);
@@ -2988,7 +3067,7 @@ static void update_one(Enemy *e, Player *pl, float dt)
         if (e->act < 0)
             memcpy(e->from, e->pose, pose_bytes(e)), e->blend = 0, e->blend_time = TURN_BLEND;
         e->loco_anim = la;
-        e->loco_since = e->loco_t = 0;
+        e->loco_since = 0, e->loco_t = moving ? stride : 0;
         const ChrAnim *li = anim_info(e->ct, full);
         e->loco_info = li ? (int)(li - e->ct->anims) + 1 : 0;
     } else if (e->loco_enabled)  /* (WalkAnim's update returns early without it: +0x1B8 kept) */
@@ -3033,7 +3112,7 @@ static void update_one(Enemy *e, Player *pl, float dt)
     }
     LG_BEGIN(pose);
     BoneLocal target[mdl_bones(t->model)];  /* VLA: the type's bones (<= 7 KB at MDL_MAX_BONES) */
-    if (e->turn_id >= 0 && e->turn_slot >= 0 && (e->act < 0 || act_ended(e)))
+    if (e->turn_id >= 0 && e->turn_slot >= 0 && (e->act < 0 || act_ended(e) || act_lifts(e)))
         mdl_sample(t->model, e->turn_slot, e->turn_t, 0, target);  /* the turn anim (turn_step) */
     else if (e->act >= 0 && e->act_slot >= 0)
         mdl_sample(t->model, e->act_slot, e->act_t, e->act_loop, target);
@@ -3955,7 +4034,7 @@ int enemy_think_near(V3 p, float r, unsigned sa, unsigned sb)
         return 0;
     for (int i = 0; i < nenemies; i++) {
         Enemy *e = &enemies[i];
-        if (e->test_req != -1)
+        if (e->test_req != -1 || v3dist(e->pos, p) > r)
             continue;
         ai_only = e->index, e->home = e->pos;
         ai_reset(&e->ai);
