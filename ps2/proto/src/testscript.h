@@ -26,6 +26,8 @@
  *                           is recorded as read and goes through the pad's dead zone (input_move); the recorded dt
  *                           and flags are not replayed. The script goes on in the frame after the last record
  *   wait s                  wait s game seconds (frames n: wait n frames)
+ *   settle [r]              wait until the map around the player, the enemies within r m (10) and the held weapons are
+ *                           loaded (an error after 1800 frames): after a spawn or an equip, before anything that needs them
  *   approach obj|x,z d speed  turn the camera at the nearest breakable (obj) or point and walk at `speed` until
  *                           within d m (gives up after 10 s; speed is a stick magnitude, through the dead zone as
  *                           stick: 0.6 walks at 0.40)

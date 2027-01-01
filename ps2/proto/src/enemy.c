@@ -1888,6 +1888,15 @@ int enemy_stream_settled(void)
     return 1;
 }
 
+int enemy_near_loaded(V3 p, float r)
+{
+    for (int i = 0; i < nenemies; i++)
+        if (!ev_off[i] && enemies[i].dead_t <= CORPSE_TIME && !enemies[i].ct->loaded && !enemies[i].ct->dead &&
+            v3dist(enemies[i].pos, p) < r)
+            return 0;
+    return 1;
+}
+
 /* ---- update ---- */
 
 /* Root-motion sample of the action anim at time t (x, z, yaw in model space, linear between 30 fps samples) */

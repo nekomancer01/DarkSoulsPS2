@@ -17,6 +17,7 @@ equip 5 2100000
 equip 4 2004000
 wait 3
 spawn -29.637 -49.32 25.969 -3.0019
+settle
 wait 1
 r1
 wait 4
@@ -28,6 +29,7 @@ r1
 wait 4
 check souls 0
 equip 1 1201000
+settle
 wait 3
 r1
 wait 2

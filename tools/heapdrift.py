@@ -12,15 +12,16 @@ Reads two kinds of lines the ELF prints:
 Prints the least-squares slope of each series in KB per minute over the samples after --skip seconds (boot and the
 first round settle), and exits 1 when free RAM at block off falls faster than --max-slope KB per round (default 1: 72 KB
 over world_soak30's 72 rounds; per round, so --turbo or shorter waits give the same figure; the gc samples are taken wherever the player is, so their in-use bytes follow which enemy
-types are loaded there, and they are the fallback only without block-off lines). --png draws the series (Pillow).
+types are loaded there, and they are the fallback only without block-off lines), and 2 when the log has neither. --png draws the series (Pillow).
 """
 import argparse
 import re
 import sys
 
-GC = re.compile(r"^\[\s*([\d.]+)\] lua0: gc (\d+)K -> (\d+)K \(\+(\d+)K since\)(?: in \d+ us)?, pool (\d+)K used (\d+)K free, "
+GC = re.compile(r"^(?:\[\s*([\d.]+)\] )?lua0: gc (\d+)K -> (\d+)K \(\+(\d+)K since\)(?: in \d+ us)?, pool (\d+)K used (\d+)K free, "
                 r"malloc (\d+)K, heap free (\d+)K in-use (\d+)K")
-OFF = re.compile(r"^\[\s*([\d.]+)\] enemy: block (\d+) off: .*RAM free (\d+)K")
+OFF = re.compile(r"^(?:\[\s*([\d.]+)\] )?enemy: block (\d+) off: .*RAM free (\d+)K")
+CLOCK = re.compile(r"^hitch: t (\d+) s ")  # the headless runner's log has no time on its lines: the game's own, every 10 s
 
 
 def slope(pts):
@@ -73,15 +74,19 @@ def main():
     ap.add_argument("--skip", type=float, default=60)
     ap.add_argument("--max-slope", type=float, default=1.0)
     a = ap.parse_args()
-    gc, off = [], []
+    gc, off, now = [], [], 0.0
     for line in open(a.log, errors="replace"):
+        m = CLOCK.match(line)
+        if m:
+            now = float(m[1])
+            continue
         m = GC.match(line)
         if m:
-            gc.append(tuple(float(x) if i == 0 else int(x) for i, x in enumerate(m.groups())))
+            gc.append((float(m[1] or now), *(int(x) for x in m.groups()[1:])))
             continue
         m = OFF.match(line)
         if m:
-            off.append((float(m[1]), int(m[2]), int(m[3])))
+            off.append((float(m[1] or now), int(m[2]), int(m[3])))
     if a.csv:
         with open(a.csv, "w") as f:
             f.write("t,lua_before_k,lua_after_k,since_k,pool_used_k,pool_free_k,lua_malloc_k,heap_free_k,in_use_k\n")
@@ -104,6 +109,9 @@ def main():
         if pts:
             print(f"{name:24s} first {pts[0][1]:6d} K  last {pts[-1][1]:6d} K  min {min(v for _, v in pts):6d}  "
                   f"max {max(v for _, v in pts):6d}  slope {slope(pts):+7.2f} KB/min")
+    if len(offk) < 2 and len(use) < 2:
+        print("nothing to measure: no gc and no block-off lines in this log")
+        return 2
     if a.png:
         plot(a.png, [("heap in-use after Lua gc (K)", use, "red"), ("Lua live after gc (K)", lua, "blue"),
                      ("RAM free at block off (K)", offk, "green")])

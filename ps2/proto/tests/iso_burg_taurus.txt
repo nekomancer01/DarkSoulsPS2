@@ -131,9 +131,14 @@ stats
 wait 1
 shot street_end
 stats
-# the walkway (object collision, TECH_DEBT collision-1): warp across
+# the walkway (object collision, TECH_DEBT collision-1): warp across. The walker cannot fight: the three
+# hollows with shields that hold the way from here to the tower's stairs die (each put back on its post first)
 spawn 21.3 -14.2 -105.9 0
-wait 0.5
+settle 40
+chrwarp 33.8 -9.15 -108.4 33.8 -9.15 -108.4
+chrkill 33.8 -9.15 -108.4
+chrwarp 36.3 -9.15 -107.0 36.3 -9.15 -107.0
+chrkill 36.3 -9.15 -107.0
 wait 3
 shot tower_base
 stats
@@ -143,6 +148,9 @@ approach 35.7,-107.2 0.8 1
 approach 36.7,-112.0 0.8 1
 approach 40.5,-114.2 0.8 1
 approach 47.1,-112.9 0.8 1
+settle
+chrwarp 51.26 0.86 -113.0 51.26 0.86 -113.0
+chrkill 51.26 0.86 -113.0
 approach 51.4,-113.3 0.8 1
 approach 53.9,-114.5 0.8 1
 wait 1
@@ -162,6 +170,8 @@ wait 1
 shot tower_2
 stats
 check near 64.5 8.6 -116.8 1.5
+# up to the fog the enemies stand still: those of the floor above came down and pushed the walker off the fog line
+ai 0
 approach 64.4,-118.9 0.8 1
 approach 62.7,-120.6 0.8 1
 approach 61.4,-122.8 0.8 1
@@ -191,6 +201,7 @@ shot taurus_bridge
 stats
 approach 40.0,-118.5 0.8 1
 check near 40.0 16.1 -118.5 1.5
+ai 1
 # along the bridge into the area that drops the boss (region 1012701, event 11015382: wait anim 9001 -> 9061, AI
 # on), then the bar (11015384: boss up and the player in the arena 1012890)
 ev expect flag 11015382 0
@@ -199,8 +210,9 @@ approach 22.8,-120.7 0.6 1
 check near 22.8 15.2 -120.7 1.5
 wait 1
 shot taurus_arrives
-ev expect flag 11015382 1
 wait 4
+# (the event's flag comes once the drop has ended)
+ev expect flag 11015382 1
 cam -1.5708 0.3
 wait 1
 shot taurus_fight
