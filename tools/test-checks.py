@@ -178,7 +178,7 @@ def publish(a):
         if kind == "blob" and src.get(path) != b:
             other.append(path)
     more = sorted(set(src) - have)  # files that ran and are not in the commit: generated ones are ignored by git
-    ignored = set(git("check-ignore", "--no-index", "--stdin", input="\n".join(more)).splitlines())
+    ignored = set(git("check-ignore", "--no-index", "-z", "--stdin", input="\0".join(more)).split("\0"))  # -z: Windows
     other += [p for p in more if p not in ignored]
     if other:
         sys.exit(f"{len(other)} files of {sha[:8]} are not those that were tested ({', '.join(other[:5])}): run it again")
