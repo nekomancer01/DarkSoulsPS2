@@ -141,15 +141,14 @@ static Set sets[EV_SETS];
 
 /* ---- instances ---- */
 #define GROUPS 15  /* -7..7 */
-enum { I_FREE, I_RUN, I_MAIN, I_WAIT_T, I_WAIT_F, I_DONE, I_STOPPED };
+enum { I_FREE, I_RUN, I_MAIN, I_WAIT, I_DONE, I_STOPPED };
 typedef struct { u16 off, idx; s8 group; u8 pad; } Reg;
 typedef struct {
     u8 state, set, nreg, creg;  /* conditions registered / allocated (reg grows: common event 719 has 74) */
     u16 ev, pc;
     u32 pcoff;          /* byte offset of instruction pc in the set's instrs */
     s32 slot;
-    float wait, cond_t; /* wait left (s or frames); time since the current conditions were registered */
-    u32 cond_f;
+    s64 until, since;    /* ev_us a wait is over at; ev_us the first of the current conditions was registered at (all in one frame) */
     u16 cvalid, cval;   /* compiled group results (bit g + 7) from the last MAIN */
     u8 argn, flag_only;  /* MAIN waits only on flags / inventory / constants: re-evaluated when one of those changed */
     u8 warped;           /* warped the player to another map: finishes even if its block unloads (event_block_off) */
@@ -157,6 +156,7 @@ typedef struct {
     u8 static_and;       /* MAIN group 0 holds a flag-type condition (static_cond, not a group) and no action button */
     u8 sfalse;           /* (LOGIC_SPREAD) one of those was false at `seen`: the group stays false until the key moves */
     u8 edge;             /* a condition true for one frame only (button, hit, ObjAct use): tested every frame */
+    u8 timed;            /* a condition on the time elapsed: likewise, and past EV_BUDGET_US too (due) */
     Reg *reg;
     u8 *args;
 } Inst;
@@ -168,7 +168,16 @@ static int free_hint;  /* no free slot below this */
 EventStats event_stats;
 static unsigned ev_frame;  /* event_update calls (LOGIC_SPREAD: which half of the world-reading waits runs) */
 static Player *pl;
-static float dtime;
+/* DSR's event clock (READ: NS_FRPG::EcTestPassTime): a wait is s left, less each frame's time, over at 0, for every event
+ * on every frame; an instruction that counts frames turns them into s at 1/30 each (FUN_1407e8a10), whatever the frame
+ * rate. The frame that starts a wait takes nothing off it, and a wait of 0 is over at once (FUN_1407ca300 tests a new
+ * condition with a step of 0). Here: one clock for all, which events whose turn did not come (EV_BUDGET_US) lose nothing of */
+static s64 ev_us, wait_late;  /* us; the latest a wait ended after its time (the test command "ev expect late MS") */
+static int deferred0;         /* event_stats.deferred at the last "ev budget" */
+#define CLOCK_EPS 1000           /* us: the rounding of the steps (30 frames of 1/30 s are 1 s) */
+#define US_S(s) ((s64)((s) * 1e6f))
+#define US_FRAMES(n) ((s64)(n) * 1000000 / 30)
+static unsigned ev_budget_us = EV_BUDGET_US;  /* (the test command "ev budget US" makes it small) */
 static int act_press, act_used, act_shown, trace = 1;  /* act_shown: what the prompt said at the press (pickup.h ACT_*) */
 static int act_new, act_hold;  /* the press came this frame; the instances still to see it, as oa_hold */
 static int prompt_at = -1;     /* the instance whose action event_stats.prompt is: up until that one has run again */
@@ -443,8 +452,8 @@ static int eval_cond(Inst *in, const Reg *r, int depth)
     float p[3], q[3];
     switch (ins->op) {
     case OP_C_GROUP: return eval_group(in, (s8)iw[2], depth + 1) == (iw[1] != 0);
-    case OP_C_ELAPSED_S: return in->cond_t >= wf(w[1]);
-    case OP_C_ELAPSED_F: return (s32)in->cond_f >= iw[1];
+    case OP_C_ELAPSED_S: return ev_us + CLOCK_EPS >= in->since + US_S(wf(w[1]));
+    case OP_C_ELAPSED_F: return ev_us + CLOCK_EPS >= in->since + US_FRAMES(iw[1]);
     case OP_C_FLAG: return flag_get(flag_of(in, iw[2], iw[3])) == (iw[1] != 0);
     case OP_C_FLAG_RANGE: return range_state(iw[1], flag_of(in, iw[2], iw[3]), flag_of(in, iw[2], iw[4]));
     case OP_C_AREA:
@@ -593,7 +602,18 @@ static int static_false(Inst *in, int g, int depth)
 static void clear_conds(Inst *in)
 {
     in->nreg = 0;
-    in->cond_t = 0, in->cond_f = 0;
+}
+
+static void wait_us(Inst *in, s64 us)
+{
+    clear_conds(in);
+    if (us > CLOCK_EPS)
+        in->until = ev_us + us, in->state = I_WAIT;
+}
+
+static int wait_over(const Inst *in)
+{
+    return ev_us + CLOCK_EPS >= in->until;
 }
 
 /* MAIN passed: every group's result is kept for the compiled tests, the conditions are cleared */
@@ -1024,7 +1044,6 @@ static void run(Inst *in)
     Set *s = &sets[in->set];
     const EvEvent *ev = &s->ev[in->ev];
     if (in->state == I_MAIN) {
-        in->cond_t += dtime, in->cond_f++;
         if (in->flag_only && in->seen == state_key())
             return;
         if (in->sfalse && in->seen == state_key())
@@ -1032,7 +1051,7 @@ static void run(Inst *in)
         /* LOGIC_SPREAD: the MAIN waits that read the world (areas, distances, HP, deaths) are tested on every other
          * frame, half of them on each (by slot): 33 ms more before such an event starts, ~0.7 ms of EE less a frame
          * at the Burg (217 of them, 2026-11-08 ISO). A flag change tests them at once */
-        if (!in->edge && (((unsigned)(in - inst) ^ ev_frame) & 1) && in->seen == state_key())
+        if (!in->edge && !in->timed && (((unsigned)(in - inst) ^ ev_frame) & 1) && in->seen == state_key())
             return;
         in->seen = state_key();
         in->sfalse = 0;
@@ -1045,10 +1064,11 @@ static void run(Inst *in)
             return;
         resolve(in);
         in->state = I_RUN;
-    } else if (in->state == I_WAIT_T || in->state == I_WAIT_F) {
-        in->wait -= in->state == I_WAIT_T ? dtime : 1;
-        if (in->wait > 0)
+    } else if (in->state == I_WAIT) {
+        if (!wait_over(in))
             return;
+        if (ev_us - in->until > wait_late)
+            wait_late = ev_us - in->until;
         in->state = I_RUN;
     }
     u32 w[64];
@@ -1074,6 +1094,8 @@ static void run(Inst *in)
                 in->reg = g, in->creg = n;
                 event_stats.bytes += (n - in->nreg) * sizeof *g;
             }
+            if (!in->nreg)
+                in->since = ev_us;  /* not from the wait before it (m12_01 11210110; no test goes there) */
             Reg *r = &in->reg[in->nreg++];
             r->off = off, r->idx = k, r->group = (s8)iw[0];
             if (r->group == 0) {
@@ -1085,7 +1107,11 @@ static void run(Inst *in)
                     in->flag_only = 1;
                     for (int i = 0; i < in->nreg; i++)
                         in->flag_only &= static_cond(instr_at(s, ev->ioff + in->reg[i].off)->op);
-                    in->static_and = in->sfalse = in->edge = 0;
+                    in->static_and = in->sfalse = in->edge = in->timed = 0;
+                    for (int i = 0; i < in->nreg; i++) {
+                        int op = instr_at(s, ev->ioff + in->reg[i].off)->op;
+                        in->timed |= op == OP_C_ELAPSED_S || op == OP_C_ELAPSED_F;
+                    }
                     for (int i = 0; i < in->nreg; i++) {
                         int op = instr_at(s, ev->ioff + in->reg[i].off)->op;
                         if (op == OP_C_ACTION || op == OP_C_ACTION_LINE || op == OP_C_ACTION_BOSS) {
@@ -1123,11 +1149,10 @@ static void run(Inst *in)
         case OP_SKIP_CMP: if (cmp(iw[1], iw[2], iw[3])) skip(in, iw[0]); break;
         case OP_END_CMP: if (cmp(iw[1], iw[2], iw[3])) { finish(in, iw[0]); return; } break;
         case OP_WAIT_NET: break;
-        case OP_WAIT_S: in->wait = wf(w[0]), in->state = I_WAIT_T, clear_conds(in); break;
-        case OP_WAIT_F: in->wait = iw[0], in->state = I_WAIT_F, clear_conds(in); break;
+        case OP_WAIT_S: wait_us(in, US_S(wf(w[0]))); break;
+        case OP_WAIT_F: wait_us(in, US_FRAMES(iw[0])); break;
         case OP_WAIT_RAND:
-            in->wait = wf(w[0]) + (wf(w[1]) - wf(w[0])) * (rnd() & 0xFFFF) / 65535.0f;
-            in->state = I_WAIT_T, clear_conds(in);
+            wait_us(in, US_S(wf(w[0]) + (wf(w[1]) - wf(w[0])) * (rnd() & 0xFFFF) / 65535.0f));
             break;
         case OP_SKIP_FLAG: if (flag_get(flag_of(in, iw[2], iw[3])) == (iw[1] != 0)) skip(in, iw[0]); break;
         case OP_END_FLAG:
@@ -1282,7 +1307,7 @@ static void run(Inst *in)
             if (!done)
                 stub(in, op);
             else if (iw[3] && !iw[2] && len > 0)
-                in->wait = len, in->state = I_WAIT_T, clear_conds(in);
+                wait_us(in, US_S(len));
             break;
         }
         case OP_TREASURE: treasure_state(iw[0], iw[1] != 0); break;
@@ -1485,7 +1510,7 @@ void event_block_off(int block)
              * 11810000: flag 11810000, respawn point, save request) before its map goes: waits pass at once */
             for (int n = 0; inst[i].warped && heir < 0 && n < 16 && inst[i].state != I_FREE && inst[i].state != I_DONE &&
                             inst[i].state != I_STOPPED && inst[i].state != I_MAIN; n++) {
-                if (inst[i].state == I_WAIT_T || inst[i].state == I_WAIT_F)
+                if (inst[i].state == I_WAIT)
                     inst[i].state = I_RUN;
                 run(&inst[i]);
             }
@@ -1564,6 +1589,12 @@ void event_reload_end(void)
             event_flush();
             return;
         }
+}
+
+/* An event that waits for a time that may have come */
+static int due(const Inst *in)
+{
+    return in->state == I_WAIT ? wait_over(in) : in->state == I_MAIN && in->timed;
 }
 
 /* event-14: a warp's load (world.c settle) is DSR's loading screen: the constructors of the blocks it turned on and
@@ -1797,8 +1828,9 @@ void event_update(Player *p, float dt)
     if (!inst)
         return;
     unsigned t0 = ticks(), t0c = frame_budget_clock();
-    pl = p, dtime = dt;
+    pl = p;
     ev_frame++;
+    ev_us += (s64)(dt * 1e6f + 0.5f);
     ev_chr_update(dt);
     ev_misc_update(dt);
     if (prompt_at >= ninst)
@@ -1815,9 +1847,10 @@ void event_update(Player *p, float dt)
      * frames, round robin from where the last frame stopped (TECH_DEBT event-14); the instances an InitializeEvent
      * adds behind the cursor run in the same pass */
     static int rr;
-    int n0 = ninst, done = 0;
+    const int n0 = ninst, first = rr;
+    int done = 0;
     for (int n = 0; n < ninst; n++) {
-        int i = n < n0 ? (rr + n) % n0 : n;
+        int i = n < n0 ? (first + n) % n0 : n;
         Inst *in = &inst[i];
         const int had = ninst;
         if (prompt_at == i)
@@ -1829,9 +1862,20 @@ void event_update(Player *p, float dt)
         act_hold -= act_hold > 0;
         if (oa_hold > 0 && --oa_hold == 0)
             objact_seen();
-        if (n + 1 < ninst && frame_budget_clock() - t0c > EV_BUDGET_US * 295u) {  /* (by work with fixeddt: frame.h) */
+        if (n + 1 < ninst && frame_budget_clock() - t0c > ev_budget_us * 295u) {  /* (by work with fixeddt: frame.h) */
             rr = (i + 1) % (n0 ? n0 : 1);
             event_stats.deferred++;
+            for (n++; n < ninst; n++) {  /* a time that has come is not put off */
+                i = n < n0 ? (first + n) % n0 : n;
+                const int was = ninst;
+                if (!due(&inst[i]))
+                    continue;
+                if (prompt_at == i)
+                    event_stats.prompt = prompt_at = -1;
+                run(&inst[i]);
+                if (ninst > was)
+                    act_hold += (act_hold > 0) * (ninst - was), oa_hold += (oa_hold > 0) * (ninst - was);
+            }
             break;
         }
         done = n + 1;
@@ -1843,7 +1887,7 @@ void event_update(Player *p, float dt)
         Inst *in = &inst[i];
         act += in->state != I_FREE;
         running += in->state == I_RUN;
-        waiting += in->state == I_MAIN || in->state == I_WAIT_T || in->state == I_WAIT_F;
+        waiting += in->state == I_MAIN || in->state == I_WAIT;
     }
     objact_flags();
     treasure_shines();
@@ -2038,6 +2082,12 @@ void event_test_cmd(const char *cmd)
         const int got = objects_broken(), ok = got == val;
         test_pass += ok, test_fail += !ok;
         printf("TEST ev expect broken %d: %d %s\n", val, got, ok ? "PASS" : "FAIL");
+    } else if (sscanf(cmd, "budget %d", &val) == 1) {  /* us of event_update a frame (0: the usual) */
+        ev_budget_us = val ? val : EV_BUDGET_US, wait_late = 0, deferred0 = event_stats.deferred;
+    } else if (sscanf(cmd, "expect late %d", &val) == 1) {  /* no wait ended more ms after its time, since "ev budget" */
+        const int got = (int)(wait_late / 1000), nd = event_stats.deferred - deferred0, ok = got <= val && nd;
+        test_pass += ok, test_fail += !ok;
+        printf("TEST ev expect late %d ms: %d ms, %d deferred frames %s\n", val, got, nd, ok ? "PASS" : "FAIL");
     } else if (!strcmp(cmd, "expect settled")) {  /* nothing left to run behind the last warp's load (event-14) */
         int n = 0;
         for (int i = 0; i < ninst; i++)

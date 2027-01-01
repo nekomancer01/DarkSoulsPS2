@@ -1,0 +1,41 @@
+# The event clock (TECH_DEBT event-14): waits and elapsed times last what they last in DSR, also when event_update has no
+# time for every event in each frame ("ev budget 5" leaves most for later frames, as a slow frame does).
+# common 822 takes flag 830 away 0.5 s after it came on (elapsed time): DSR 0.53 s, flag to flag, measured live.
+# common 761 takes flag 760 away after a wait of 200 frames: DSR 6.67 to 6.69 s (a frame is 1/30 s; DSR ran at 60 a second).
+# m10_02 event 11020021 waits 20 s from flag 11025060, then warps to the Asylum.
+# Each is looked at just before and just after its time; then short of time, where the start may come some frames late (the
+# event's turn) but the end of a wait never: "expect late" (waits only, not the elapsed time of 822).
+option hud
+option noenemies
+option nodemo
+option fixeddt 33.3333
+wait 3
+flag 11810000 1
+spawn -43.36 -31.35 101.13 0
+wait 3
+ev flag 830 1
+wait 0.45
+ev expect flag 830 1
+wait 0.15
+ev expect flag 830 0
+ev flag 760 1
+wait 6.6
+ev expect flag 760 1
+wait 0.15
+ev expect flag 760 0
+ev budget 5
+wait 1
+ev flag 830 1
+wait 0.45
+ev expect flag 830 1
+wait 1.5
+ev expect flag 830 0
+ev flag 11025060 1
+wait 19.8
+ev expect y < 0
+wait 2
+ev expect y > 150
+ev expect late 34
+ev budget 0
+ev summary
+end
