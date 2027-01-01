@@ -532,7 +532,7 @@ static int bodies_overlap(const PxProxy *p)
     const float a[3] = {p->feet[0], p->feet[1] + PX_AXIS_A, p->feet[2]};
     const float b[3] = {p->feet[0], p->feet[1] + PX_AXIS_B, p->feet[2]};
     for (int i = 0; i < nbodies; i++)
-        if (bodies[i].layer == PX_LAYER_BONES && px_seg_seg_dist(a, b, bodies[i].a, bodies[i].b) < PX_R + bodies[i].r)
+        if (bodies[i].layer == PX_LAYER_BONES && px_seg_seg_dist(a, b, bodies[i].a, bodies[i].b) < PX_R + bodies[i].r + PX_KEEP)
             return 1;
     return 0;
 }
@@ -691,7 +691,8 @@ void px_update(PxProxy *p, const float want[3], float yaw, float dt, int x1f8, f
     /* a still, supported character skips the Havok step (FUN_1402BB150) - unless its capsule overlaps a big creature's
      * ragdoll body (FUN_1402B0D60: Havok getClosestPoints with filter 0x34, layer 52, which meets 11 alone), tested
      * while a big creature updates (bones_gate), every update for the player (+0x23C bit 0x20), every 10th (+0x100)
-     * for the others. Overlap = the capsules within each other (ASSUMED: the query's tolerance not read) */
+     * for the others. Overlap = the capsules within keepDistance of each
+     * other (LIVE, the giant rat walking into the player: not at 7.8 cm, at 2 cm or a little more) */
     memo_n = 0, memo_ok = 0;  /* (each update afresh: the map may change between updates) */
     prep_p = p, prep_x1f8 = x1f8, prep_mask = mask, prep_done = 0;  /* (cache_prepare at the first cast) */
     p->ran = 0;

@@ -71,21 +71,47 @@ def ragdoll(hkx):
     bone_to_body = list(struct.unpack_from(f"<{mc}i", D, mo))
     body_bone = {b: i for i, b in enumerate(bone_to_body) if b >= 0}  # body -> ragdoll bone
 
-    # ragdoll bone -> animation bone (the mapper whose skeleton A is the ragdoll's)
-    rag_to_anim = {}
+    # ragdoll bone -> animation bone (the mapper whose skeleton A is the ragdoll's), and the other mapper's transform: the
+    # ragdoll bone's frame in its animation bone's (t, q). The bodies' own rest pose need not be the skeleton's: a
+    # creature whose skeleton stands off its origin (the rats, dogs and the armored tusk, 0.5 to 2.4 m) has its bodies there
+    rag_to_anim, local_of = {}, {}
     MT = h.type("hkaSkeletonMapper")
     mdo = MT.field("mapping")[0]
     MDT = h.type("hkaSkeletonMapperData")
     for m in h.objects("hkaSkeletonMapper"):
         md = m + mdo
         sa, sb = h.items[ptr(md + MDT.field("skeletonA")[0])][1], h.items[ptr(md + MDT.field("skeletonB")[0])][1]
+        _, so_, sc_ = h.items[ptr(md + MDT.field("simpleMappings")[0])]
+        if sb == rag_skel and sa != rag_skel:
+            from_names = skel_names(sa)
+            for k in range(sc_):
+                a, b = struct.unpack_from("<2h", D, so_ + 64 * k)
+                local_of.setdefault((b, from_names[a]), (struct.unpack_from("<3f", D, so_ + 64 * k + 16),
+                                                         struct.unpack_from("<4f", D, so_ + 64 * k + 32)))
         if sa != rag_skel:
             continue
         anim_names = skel_names(sb)
-        _, so_, sc_ = h.items[ptr(md + MDT.field("simpleMappings")[0])]
         for k in range(sc_):
             a, b = struct.unpack_from("<2h", D, so_ + 64 * k)
             rag_to_anim.setdefault(a, anim_names[b])  # first mapping of a ragdoll bone is its own bone
+
+    def translated(st, so):
+        """a sphere or box moved in its body's frame (hkpConvexTranslateShape), or a box at it -> (radius, a, b), or
+        None. ASSUMED: a box as the capsule along its longest side whose section has the area of the box's (enemy-17)"""
+        off = (0.0, 0.0, 0.0)
+        if st.name == "hkpConvexTranslateShape":
+            off = struct.unpack_from("<3f", D, so + st.field("translation")[0])
+            st, so, _ = h.items[ptr(so + st.field("childShape")[0] + 8)]  # (hkpSingleShapeContainer: after its vtable)
+            if st is None:
+                return None
+            if st.name == "hkpSphereShape":
+                return struct.unpack_from("<f", D, so + 32)[0], off, off
+        if st.name != "hkpBoxShape":
+            return None
+        half = [v + struct.unpack_from("<f", D, so + 32)[0] for v in struct.unpack_from("<3f", D, so + 48)]
+        k = half.index(max(half))
+        r = min(half[k], 2 * math.sqrt(half[k - 1] * half[k - 2] / math.pi))
+        return r, *(tuple(o + (s * (half[k] - r) if i == k else 0) for i, o in enumerate(off)) for s in (-1, 1))
 
     EO = h.type("hkpEntity")
     coll, motion, mat = (EO.field(n)[0] for n in ("collidable", "motion", "material"))
@@ -101,6 +127,8 @@ def ragdoll(hkx):
             b = struct.unpack_from("<3f", D, so + 64)
         elif st.name == "hkpSphereShape":
             r, a, b = struct.unpack_from("<f", D, so + 32)[0], (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+        elif shape := translated(st, so):
+            r, a, b = shape
         else:  # ASSUMED: a 0.1 m sphere at the body origin (TECH_DEBT enemy-17)
             print(f"  ragdoll body {k}: {st.name} read as a 0.1 m sphere")
             r, a, b = 0.1, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
@@ -110,7 +138,7 @@ def ragdoll(hkx):
         mi = struct.unpack_from("<f", D, o + motion + inv + 12)[0]
         rb = body_bone.get(k, -1)
         bodies.append(dict(name=string(o + h.type("hkpWorldObject").field("name")[0]),
-                           bone=rag_to_anim.get(rb), world=(t, _mat_to_quat(*cols)), a=a, b=b, radius=r,
+                           bone=rag_to_anim.get(rb), local=local_of.get((rb, rag_to_anim.get(rb))), world=(t, _mat_to_quat(*cols)), a=a, b=b, radius=r,
                            mass=1 / mi if mi else 0.0, friction=struct.unpack_from("<f", D, o + mat + 4)[0]))
 
     CI = h.type("hkpConstraintInstance")

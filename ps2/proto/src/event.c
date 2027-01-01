@@ -284,6 +284,12 @@ static int in_region(const EvEnt *r, const float p[3])
     return 0;  /* points have no inside */
 }
 
+int event_in_region(s32 id, V3 pos)
+{
+    const EvEnt *e = ent_any(0, id, NULL);
+    return e && in_region(e, (const float[3]){pos.x, pos.y, pos.z});
+}
+
 static int ent_on(const Set *s, const EvEnt *e) { return !s->ent_off[e - s->ent]; }
 
 /* ---- map of the player ---- */

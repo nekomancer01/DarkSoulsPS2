@@ -256,6 +256,7 @@ tools/test-all.sh                    # full test suite
 | Look up values from the game's exe | `notes/EXE_FINDINGS.md` |
 | See how the player moves, and how each rule is known | `notes/MOVEMENT.md` |
 | See how the menus behave, and how each rule is known | `notes/MENUS.md` |
+| See which parts of the enemies' AI work, and what is missing | `notes/ENEMY_AI.md` |
 | Contribute (people and AI agents) | `AGENTS.md` |
 | Ask questions or share test results | [Join the Discord](https://discord.gg/V4zMzPyQhs) |
 

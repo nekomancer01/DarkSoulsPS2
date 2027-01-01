@@ -26,6 +26,7 @@
 #include "gesture.h"
 #include "placename.h"
 #include "restmenu.h"
+#include "rng.h"
 #include "loading.h"
 #include "combat.h"
 #include "hitch.h"
@@ -41,7 +42,11 @@ int test_god;
 
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_HITEL, C_BEHIND, C_FRONT, C_LOCK, C_FX, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
        C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_PADHOLD, C_LOADSCR, C_PARK, C_PICKUP, C_MENU, C_REST, C_GESTURE, C_PLACE, C_LOADED, C_SND, C_TAPE, C_AI,
-       C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY, C_CHRREQ, C_CHRIS, C_SETTLE };
+       C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY, C_CHRREQ, C_CHRIS, C_CHRAI, C_CHRDICE, C_SETTLE };
+
+#define DICE_MAX 8
+static struct { int n; unsigned a, b; } dice[DICE_MAX];  /* chrdice */
+static int ndice, dice_t;
 
 /* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
  * read as a huge finite value), so a NaN marker would pass for the yaw, and wrap() (vmath.h) never ends on it */
@@ -146,6 +151,12 @@ static int parse(Prog *p, char *text)
          * next chrreq (-1: nothing); an attack, once. Its animation, place and stamina are logged every frame from then on */
         {"chrreq", C_CHRREQ, 4},
         {"chris", C_CHRIS, 4},  /* chris X Y Z ANIM: the living enemy there plays ANIM */
+        /* chrai X Y Z A B (after "ai 0"): the living enemy there thinks, it alone, from nothing and on the random
+         * generator's state A B (hex), as a live DSR take starts; every frame and every number drawn logged. Then "away": its
+         * home is left where the map has it, not moved along */
+        {"chrai", C_CHRAI, 0},
+        /* chrdice N A B, after chrai: N frames on the generator's state is A B, as DSR's was (checked when it comes) */
+        {"chrdice", C_CHRDICE, 0},
         {"loadscreen", C_LOADSCR, 1},  /* the loading screen held open for n s (src/loading.c), for screenshots */
         {"padhold", C_PADHOLD, 0},
         {"pad", C_PAD, 0},  /* one press of the named buttons (menus, bonfire): test_pad() */  /* player HP below 0, as EMEVD's kill of the player (event.c OP_KILL): ESD death, respawn */
@@ -169,7 +180,7 @@ static int parse(Prog *p, char *text)
     };
     int opts = 0, cap = 0, line = 0;
     memset(p, 0, sizeof *p);
-    enemy_ai_all_off = 0, player_lock_auto = 0;  /* ("ai 0" and "option autolock" hold for their own script only) */
+    enemy_ai_all(1), player_lock_auto = 0;  /* ("ai 0" and "option autolock" hold for their own script only) */
     for (char *s = text; *s;) {
         char *e = s;
         while (*e && *e != '\n')
@@ -233,7 +244,8 @@ static int parse(Prog *p, char *text)
                     if (c->op == C_CAM && !strcmp(rest, "off"))
                         c->op = C_CAMOFF;
                     else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP || c->op == C_MENU || c->op == C_REST || c->op == C_GESTURE || c->op == C_PLACE || c->op == C_TAPE
-                             || c->op == C_CHRWARP || c->op == C_CHRDROP)
+                             || c->op == C_CHRWARP || c->op == C_CHRDROP || c->op == C_CHRAI
+                             || c->op == C_CHRDICE)
                         c->text = dupstr(rest, len);
                     else if (c->op == C_GAME)  /* the whole line: 8-digit flag ids do not fit a float */
                         c->text = dupstr(s + used - strlen(word), rest + len - (s + used - strlen(word)));
@@ -628,7 +640,7 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             break;
         }
         case C_FREEZE: frozen = c->a[0] != 0; break;
-        case C_AI: enemy_ai_all_off = c->a[0] == 0; break;
+        case C_AI: enemy_ai_all(c->a[0] != 0); break;
         case C_STATS: seg_reset(); break;
         case C_LOG: printf("TEST log %s\n", c->text); break;
         case C_SND:
@@ -701,6 +713,22 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
                 printf("TEST chr expect anim %d: %d %s\n", (int)c->a[3], is, is == (int)c->a[3] ? "PASS" : "FAIL");
             break;
         }
+        case C_CHRAI: {
+            float v[3];
+            unsigned sa, sb;
+            if (sscanf(c->text, "%f %f %f %x %x", &v[0], &v[1], &v[2], &sa, &sb) != 5
+                || !enemy_think_near(v3(v[0], v[1], v[2]), 4.0f, sa, sb, strstr(c->text, "away") != NULL))
+                printf("TEST error chrai: %s\n", c->text);
+            pl->idle_t = 1 / 60.0f;  /* (its breathing decides which frame of a near miss hits) */
+            dice_t = 0, ndice = 0;
+            break;
+        }
+        case C_CHRDICE:
+            if (ndice == DICE_MAX || sscanf(c->text, "%d %x %x", &dice[ndice].n, &dice[ndice].a, &dice[ndice].b) != 3)
+                printf("TEST error chrdice: %s\n", c->text);
+            else
+                ndice++;
+            break;
         case C_LOADSCR: loading_show(c->a[0]); break;
         case C_TAPE: {
             char name[128] = "";
@@ -868,6 +896,18 @@ int test_input(Input *in, Player *pl, float *cam_yaw, float *cam_pitch, float dt
     return 1;
 }
 
+/* chrdice: has the generator DSR's state on its frame? */
+static void dice_check(void)
+{
+    unsigned a, b;
+    rng_state(&a, &b);
+    dice_t++;
+    for (int i = 0; i < ndice; i++)
+        if (dice[i].n == dice_t)
+            printf("TEST chr expect dice frame %d: %08x %08x, DSR %08x %08x %s\n", dice_t, a, b, dice[i].a, dice[i].b,
+                   a == dice[i].a && b == dice[i].b ? "PASS" : "FAIL");
+}
+
 extern char _stack_size[];
 
 void test_frame_end(const Player *pl, float avg_dt, float dt_real, float map_ms, float chr_ms, float vuw_ms, int tris,
@@ -875,6 +915,8 @@ void test_frame_end(const Player *pl, float avg_dt, float dt_real, float map_ms,
 {
     volatile TestMailbox *m = &test_mb;
     m->frame++;
+    if (ndice)
+        dice_check();
     m->pos[0] = pl->pos.x, m->pos[1] = pl->pos.y, m->pos[2] = pl->pos.z, m->yaw = pl->yaw;
     m->fps = 1 / avg_dt, m->frame_ms = avg_dt * 1000, m->map_ms = map_ms, m->chr_ms = chr_ms, m->vuw_ms = vuw_ms;
     if ((m->frame & 15) == 1) {  /* mallinfo walks the free list: every 16 frames */

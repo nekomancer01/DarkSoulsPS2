@@ -4,19 +4,20 @@
  * - The top goal (GOAL_COMMON_TopGoal) holds the goals the logic adds with ai:AddTopGoal. The logic function runs
  *   when the top goal has no subgoals left, and after a perception state change (old top goals are dropped first).
  * - A goal is activated (Name_Activate(ai, goal)) when it first reaches the front of its parent's list. Each frame the
- *   front subgoal is updated first: success pops it, failure clears the list and fails the parent. Then the goal's
- *   own Name_Update(ai, goal, dT) runs (not for REGISTER_GOAL_NO_UPDATE goals; REGISTER_GOAL_UPDATE_TIME(min, max)
- *   spaces the calls); GOAL_RESULT_Continue from a goal whose subgoals have all succeeded means success, and a
- *   NO_UPDATE goal succeeds as soon as its list is empty.
- * - Interrupts (INTERUPT_*) raised this frame are offered to the active goals from the deepest up to the top goal
- *   (Name_Interupt, skipped for REGISTER_GOAL_NO_INTERUPT goals) and then to the logic's interrupt function, until
- *   one returns true; ai:IsInterupt(code) tells which one is being offered.
+ *   whole chain of front subgoals is gone through (goal_update), but a goal's own Update, native or
+ *   Name_Update(ai, goal, dT), only runs when it is due: 0.1 s after the last time, or REGISTER_GOAL_UPDATE_TIME(min,
+ *   max); every frame while the character is not on its way somewhere (chain_due). Success pops a goal; a goal whose
+ *   subgoals have all succeeded succeeds, unless its Update says otherwise. A failure at any depth, or a life that
+ *   runs out with nothing decided, has the logic plan anew on the next frame.
+ * - Interrupts (INTERUPT_*): all that were raised this frame are offered in one call to the active goals from the deepest
+ *   up to the top goal (Name_Interupt, skipped for REGISTER_GOAL_NO_INTERUPT goals) and then to the logic's interrupt
+ *   function, until one returns true (dispatch_interupt); ai:IsInterupt(code) asks for one of them.
  * - Native goals (no Lua body in the game; common_func.lua only registers them, CommonAttack's Lua is a stub) drive
  *   the character: Wait, Stay, MoveToSomewhere, Guard, SidewayMove, KeepDist, BackToHome, SpinStep, LeaveTarget,
- *   ApproachStep, Parry, CommonAttack. Their parameter meanings come from how the scripts call them (TECH_DEBT
- *   enemy-1 lists what is assumed).
+ *   ApproachStep, Parry, CommonAttack, as the exe's own do it (TECH_DEBT enemy-10: which were compared live).
+ * The order of a frame and every rule measured against live DSR: notes/PORTING.md "Enemy AI: the order of a frame".
  * Perception (not in the scripts): sight = DSR's FUN_140618680 (see sight()), hearing = a sound (ai_sound) within the
- * sound's radius and ear_dist; seen -> battle state, heard only -> caution; forgotten after Sight/SoundTargetForgetTime
+ * sound's radius and ear_dist; seen -> find state, battle within BattleStartDist, heard only -> caution; forgotten after Sight/SoundTargetForgetTime
  * (NpcThinkParam). The scripts' back-home rules (maxBackhomeDist / backhomeDist / backhomeBattleDist from home) end
  * a chase. */
 #include <math.h>
@@ -24,7 +25,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ai.h"
+#include "enemy.h"  /* MAX_ENEMIES */
+#include "event.h"
 #include "lua0.h"
+#include "nav.h"
+#include "rng.h"
+#include "speffect.h"
+#include "testscript.h"
 
 #define TAG_AI 1
 #define TAG_GOAL 2
@@ -32,7 +39,7 @@
 #define POOL 768
 #define MAX_REGS 160
 #define MAX_LOGICS 48
-#define MAX_TEAM 32
+#define MAX_TEAM MAX_ENEMIES
 #define MAX_SOUNDS 8
 #define MAX_EVENTS 8
 #define INF_LIFE 9999.0f  /* GetLife() of a goal added with life < 0 (never runs out) */
@@ -41,7 +48,7 @@ enum { R_FAILED = -1, R_CONTINUE = 0, R_SUCCESS = 1 };
 
 /* ai_define.lua constants (fixed in DS1's scripts) */
 enum { T_NONE = -2, T_SELF = -1, T_ENE0 = 0, T_FRI0 = 10, T_EVENT = 20, T_LOCALPLAYER = 21, P_INITIAL = 100,
-       P_MOVE_POINT = 103, P_AI_FIXED = 107, P_INIT_POSE = 111, P_CURR_REQ = 114, P_LAST_SIGHT = 118 };
+       P_EVENT = 102, P_MOVE_POINT = 103, P_AI_FIXED = 107, P_INIT_POSE = 111, P_CURR_REQ = 114, P_LAST_SIGHT = 118 };
 enum { DIR_CENTER, DIR_F, DIR_B, DIR_L, DIR_R };
 /* INTERUPT_* codes (ai_define.lua) */
 enum { I_FindEnemy, I_FindAttack, I_Damaged, I_Damaged_Stranger, I_FindMissile, I_SuccessGuard, I_MissSwing,
@@ -52,7 +59,7 @@ enum { I_FindEnemy, I_FindAttack, I_Damaged, I_Damaged_Stranger, I_FindMissile, 
        I_SuccessThrow, I_LookedTarget, I_LoseSightTarget, I_RideNode_InsideWall, I_MissSwingSelf, I_GuardBreakBlow,
        I_COUNT };
 #define BIT(c) (1ull << (c))
-enum { X_maxBackhomeDist = 1, X_backhomeDist, X_backhomeBattleDist, X_nonBattleActLife, X_BattleStartDist,
+enum { X_team_weight, X_maxBackhomeDist, X_backhomeDist, X_backhomeBattleDist, X_nonBattleActLife, X_BattleStartDist,
        X_bMoveOnHearSound, X_CannotMoveAction, X_battleGoalID, X_callHelp_IsCall = 12, X_callHelp_IsReply,
        X_callHelp_MyPeerId, X_callHelp_CallPeerId, X_callHelp_DelayTime, X_callHelp_CallActionId };
 
@@ -60,6 +67,13 @@ enum { N_LUA, N_WAIT, N_STAY, N_MOVE, N_GUARD, N_SIDEWAY, N_KEEPDIST, N_BACKHOME
        N_PARRY, N_ATTACK, N_UNKNOWN };
 static const char *const NATIVE[] = {"", "Wait", "Stay", "MoveToSomewhere", "Guard", "SidewayMove", "KeepDist",
                                      "BackToHome", "SpinStep", "LeaveTarget", "ApproachStep", "Parry", "CommonAttack"};
+/* s between a native goal's Updates, drawn from this range (READ: the goals' constructors; the others keep GoalImpl's 0.1,
+ * FUN_1405D50E0). 0: every frame (LIVE: a hollow holding its guard) */
+static const struct { float min, max; } NATIVE_WAIT[] = {
+    [N_GUARD] = {0, 0}, [N_SPINSTEP] = {0, 0}, [N_APPSTEP] = {0, 0}, [N_PARRY] = {0, 0},
+    [N_SIDEWAY] = {0.1f, 0.3f}, [N_KEEPDIST] = {0.1f, 0.3f}, [N_BACKHOME] = {0.1f, 0.3f},
+    [N_WAIT] = {0.1f, 0.1f}, [N_STAY] = {0.1f, 0.1f}, [N_MOVE] = {0.1f, 0.1f}, [N_LEAVE] = {0.1f, 0.1f},
+    [N_ATTACK] = {0.1f, 0.1f}};
 
 typedef struct {
     int id, native;
@@ -73,16 +87,15 @@ struct Goal {
     Ai *ai;
     GoalReg *reg;
     int id, np, in_use;
-    float life, age, update_wait;
+    float life, update_wait;
     LVal p[MAX_PARAMS];
     Goal *sub, *next, *parent;
-    unsigned char activated, had_sub, terminated;
+    unsigned char activated, terminated, due;  /* due: its Update runs on the next frame, whatever its wait */
     int last_sub_result;
     float timer[4], number[4];
     int team_rec;            /* AddGoalScopedTeamRecord type while this goal lives, -1 none */
     /* native state */
-    int st, serial;
-    float t, acc;
+    float t, turn_t;         /* SidewayMove: the way to its target at the start; CommonAttack: s it may still turn first */
 };
 
 typedef struct { int id; char fn[48], intr[48]; LVal f, i; int resolved; } LogicReg;
@@ -102,7 +115,6 @@ static int nsounds;
 static struct { int code; V3 pos; float r; } events[MAX_EVENTS];  /* ai_event: this frame's target actions */
 static int nevents;
 int ai_target_guard;
-#define LOS_PERIOD 0.25f  /* s between one character's sight rays (PS2 budget, see sight()) */
 #define LOS_PER_FRAME 3
 static int los_budget = LOS_PER_FRAME;
 static Ai *cur;              /* the AI being updated */
@@ -112,12 +124,6 @@ int ai_lua_errors;
 char ai_last_error[224];
 
 /* ---- helpers ---- */
-
-static unsigned rnd_u(Ai *a)
-{
-    a->rng = a->rng * 1103515245u + 12345u;
-    return a->rng >> 8;
-}
 
 static float yaw_to(V3 from, V3 to) { return atan2f(to.x - from.x, to.z - from.z); }
 
@@ -162,6 +168,9 @@ static V3 target_pos(Ai *a, int t, float *yaw)
     case P_AI_FIXED:
     case P_INIT_POSE: p = f->home, y = f->home_yaw; break;
     case P_LAST_SIGHT: p = a->last_sight; break;
+    case P_EVENT:
+        p = a->event_set ? a->event_pos : f->home, y = a->event_set ? a->event_yaw : f->home_yaw;
+        break;
     default: break;
     }
     if (yaw)
@@ -201,6 +210,7 @@ static GoalReg *reg_get(int id)
     memset(r, 0, sizeof *r);
     r->id = id;
     r->native = N_UNKNOWN;
+    r->ut_min = r->ut_max = 0.1f;  /* (GoalImpl's own, FUN_1405D50E0) */
     return r;
 }
 
@@ -271,6 +281,7 @@ static int call_lua(Ai *a, LVal f, Goal *g, int with_dt, LVal *ret)
 }
 
 static void goal_free(Goal *g);
+static void orders_clear(Ai *a);
 
 static void goal_clear_subs(Goal *g)
 {
@@ -291,8 +302,8 @@ static void goal_free(Goal *g)
         g->terminated = 1;
         call_lua(g->ai, g->reg->term, g, 0, NULL);
     }
-    if (g->ai->ez_goal == g)
-        g->ai->ez_goal = NULL, g->ai->ez_anim = -1;
+    if (g->activated)
+        orders_clear(g->ai);
     g->in_use = 0;
     g->next = free_list;
     free_list = g;
@@ -301,7 +312,6 @@ static void goal_free(Goal *g)
 static Goal *goal_add(Goal *parent, int id, float life, const LVal *params, int np, int front)
 {
     Goal *g = goal_new(parent->ai, parent, id, life, params, np);
-    parent->had_sub = 1;
     if (front || !parent->sub) {
         g->next = parent->sub;
         parent->sub = g;
@@ -314,229 +324,482 @@ static Goal *goal_add(Goal *parent, int id, float life, const LVal *params, int 
     return g;
 }
 
+static int life_over(const Goal *g) { return g->life >= 0 && g->life <= 0; }
+
+/* DIST_Near -1, _Middle -2, _Far -3, _Out -4, _None -5 (ai:GetDistParam, FUN_14052E6E0) */
+static float dist_param(const Ai *a, int k)
+{
+    const AiThink *th = a->th;
+    return k == -1 ? th->near_d : k == -2 ? th->mid_d : k == -3 ? th->far_d : k == -4 ? th->out_d : k == -5 ? 1e30f : -1;
+}
+
+/* ---- orders ---- */
+
+/* What the goals have told the character to do holds until another order replaces it or any goal ends (DSR
+ * FUN_1405C4B40: it stays where it is, facing where it does). follow() turns the orders into AiOut every frame */
+static void orders_clear(Ai *a)
+{
+    a->mv = a->mv_new = a->blocked = 0, a->turn = T_NONE;
+    a->ez_anim = -1, a->ez_life = 0;
+}
+
+static void turn_to(Ai *a, int t) { a->turn = t; }
+
+/* MoveTo / FollowPath: to within `dist` of a target (dir DIR_CENTER), or to a point that far beside it (radius + dist
+ * the way dir says: 1-4 its front, back, left, right, 6 towards the character) */
+static void move_to(Ai *a, int t, int dir, float dist, int walk)
+{
+    a->mv_new |= !a->mv;
+    a->mv = 1, a->mv_target = t, a->mv_dir = dir, a->mv_dist = dist, a->mv_walk = walk;
+}
+
+static float target_radius(const Ai *a, int t) { return t == T_ENE0 || t == T_LOCALPLAYER ? a->f->target_r : t == T_FRI0 ? a->f->radius : 0; }
+
+/* Is there such a target? TARGET_ENE_0 only while it knows of one (ai:IsSearchTarget) */
+static int has_target(const Ai *a, int t) { return t != T_NONE && (t != T_ENE0 || a->state != AIS_NORMAL); }
+
+static V3 move_dest(Ai *a)
+{
+    float yaw, r = target_radius(a, a->mv_target) + a->mv_dist;
+    V3 p = target_pos(a, a->mv_target, &yaw);
+    switch (a->mv_dir) {
+    case 1: break;
+    case 2: yaw += PI; break;
+    case 3: yaw -= PI / 2; break;
+    case 4: yaw += PI / 2; break;
+    case 6: yaw = yaw_to(p, a->f->pos); break;
+    default: return p;
+    }
+    return (V3){p.x + sinf(yaw) * r, p.y, p.z + cosf(yaw) * r};
+}
+
+/* ai:IsArrived (FUN_1405DEC20): also true with nowhere to go */
+static int arrived(Ai *a)
+{
+    if (!a->mv)
+        return 1;
+    return v3dist(move_dest(a), a->f->pos) < a->f->radius + target_radius(a, a->mv_target) + (a->mv_dir ? 0 : a->mv_dist);
+}
+
+/* ai:GetDist: between the two bodies, not their middles */
+static float gap(Ai *a, int t) { return v3dist(a->f->pos, target_pos(a, t, NULL)) - target_radius(a, t) - a->f->radius; }
+
+/* ai:IsLookToTarget: facing it within deg either way */
+static int looks_to(Ai *a, int t, float deg)
+{
+    if (t == T_NONE || t == T_SELF)
+        return 1;
+    float yaw;
+    V3 p = target_pos(a, t, &yaw);
+    return fabsf(t == P_INIT_POSE ? wrap(yaw - a->f->yaw) : rel_angle(a, p)) <= deg * (PI / 180);
+}
+
+static void attack_request(Ai *a, int anim)
+{
+    a->atk_asked = 1, a->atk_req = anim;
+}
+
+/* The attack asked for: has the character taken it up, is it over? (FUN_1405C3B40's head: +0xEC asked, +0xED playing,
+ * +0xEE over, +0xE8 which.) DSR looks only on the frames its script changes state, here those that begin or end an action:
+ * the same attack asked for again while the first one plays is not taken for begun (LIVE: the hollow's 3006 after 3006).
+ * The ask itself is for one frame */
+static void attack_step(Ai *a)
+{
+    const int acts = a->f->anim >= 0;
+    if (a->f->act_serial != a->seen_serial || acts != a->seen_acts) {
+        a->seen_serial = a->f->act_serial, a->seen_acts = acts;
+        if (!acts || (!a->atk_on && a->atk_req < 0))
+            a->atk_over |= a->atk_on, a->atk_on = 0, a->atk_id = -1;
+        else
+            a->atk_over = a->atk_on && a->atk_id != a->atk_req, a->atk_on = 1, a->atk_id = a->atk_req;
+    }
+    if (!a->atk_on)
+        a->atk_hit = 0;
+    a->atk_hit |= a->f->hit_target;
+    a->atk_req = -1;
+}
+
+static void attack_reset(Ai *a)  /* a goal is activated (FUN_1405C4BE0) */
+{
+    a->atk_asked = a->atk_on = a->atk_over = a->atk_hit = 0;
+    a->atk_id = a->atk_req = -1;
+}
+
+static int atk_started(const Ai *a) { return a->atk_asked && a->atk_on; }
+static int atk_finished(const Ai *a) { return a->atk_asked && a->atk_over; }
+static int can_combo(const Ai *a) { return atk_started(a) && a->f->combo_window; }
+static int can_cancel_move(const Ai *a) { return atk_started(a) && a->f->cancel_window; }
+static int can_cancel_attack(const Ai *a) { return atk_started(a) && a->f->cancel_attack; }
+
+/* Has it got anywhere? (FUN_1405DEFC0, twice: under 0.2 m of way in 1 s, under 2 m in 3 s.) The two clocks run on through
+ * attacks and waits, from the last place it was sent to, and start again only within 0.1 m of it; what they say counts
+ * only while it has somewhere to go (LIVE: a hollow walking slowly backwards is told at 3 s and 9 s of the fight, whenever
+ * the walk began). Over the navmesh DSR measures to the next corner of the way, here to its end */
+static void stuck_step(Ai *a, float dt)
+{
+    static const struct { float s, m; } SPAN[2] = {{1, 0.2f}, {3, 2}};
+    const float left = v3dist(a->way_to, a->f->pos), went = v3dist(a->way_at, a->f->pos);
+    a->stuck = 0;
+    for (int i = 0; i < 2; i++) {
+        if (left <= 0.1f)
+            a->way_t[i] = a->way_m[i] = 0;
+        else
+            a->way_t[i] += dt, a->way_m[i] += went;
+        if (a->way_t[i] > SPAN[i].s) {
+            a->stuck |= a->way_m[i] < SPAN[i].m;
+            a->way_t[i] = a->way_m[i] = 0;
+        }
+    }
+    a->way_at = a->f->pos;
+}
+
+static void follow(Ai *a)
+{
+    const AiFrame *f = a->f;
+    AiOut *o = &a->out;
+    a->arrived = arrived(a);
+    a->blocked = 0;
+    if (a->mv && has_target(a, a->mv_target)) {
+        V3 p = move_dest(a);
+        o->move = 1, o->run = !a->mv_walk || a->dash;
+        o->move_yaw = yaw_to(f->pos, p);
+        a->way_to = p;
+        if (a->mv_dir == DIR_CENTER)  /* (over the navmesh; round a target or away from it: straight on) */
+            o->dest = 1, o->dest_pos = p;
+        /* straight on only as far as the navmesh goes: where it ends one radius ahead the character stays, and the goals that
+         * walk that way are done (ai CannotMove; READ: FUN_1405E0E20, FUN_1405C7E40). Off the mesh it walks on (ASSUMED) */
+        else if (f->nav_block >= 0) {
+            const float at[3] = {f->pos.x, f->pos.y, f->pos.z};
+            const float to[3] = {f->pos.x + sinf(o->move_yaw) * f->radius, f->pos.y, f->pos.z + cosf(o->move_yaw) * f->radius};
+            if (nav_tri_at(f->nav_block, at) >= 0 && nav_here(f->nav_block, to) < 0) {
+                a->blocked = 1, o->move = 0, a->way_to = f->pos;
+                if (test_active())
+                    printf("ai: cannot move from %.3f %.3f to %.3f %.3f\n", (double)at[0], (double)at[2], (double)to[0], (double)to[2]);
+            }
+        }
+    }
+    stuck_step(a, f->dt);
+    if (a->turn == T_SELF)
+        o->face_move = 1;
+    else if (a->turn != T_NONE) {
+        float yaw;
+        V3 p = target_pos(a, a->turn, &yaw);
+        o->face = 1, o->face_yaw = a->turn == P_INIT_POSE ? yaw : yaw_to(f->pos, p);
+    }
+    if (a->atk_req > 0 && a->atk_req >= 9900 && a->atk_req < 10000)
+        o->guard = a->atk_req;
+    else if (a->atk_req > 0)
+        o->req = a->atk_req;
+}
+
 /* ---- native goals ---- */
 
-static void face_point(Ai *a, V3 p)
-{
-    a->out.face = 1;
-    a->out.face_yaw = yaw_to(a->f->pos, p);
-}
+/* The thirteen goals DSR has in C++ (NS_FRPG::Goal_*), each as its own Activate and Update do it. np params P; a goal's
+ * number 0 is its "give up / done" mark, number 1 CommonAttack's result once it is settled */
+#define PI_(i) (g->np > (i) ? lint(g->p[i]) : 0)
+#define PF_(i) (g->np > (i) ? lflt(g->p[i]) : 0.0f)
 
-static void face_target(Ai *a, int t)
+enum { G_WAIT = 2000, G_MOVE = 2019, G_STEP = 2020, G_GUARD = 2101, G_ATTACK = 2200 };
+
+static void add_sub(Goal *g, int id, float life, int n, const float *v)
 {
-    if (t == T_SELF || t == T_NONE)
+    LVal p[MAX_PARAMS];
+    if (!free_list) {  /* (goal_add's error is for the scripts: none is running here) */
+        printf("ai: no goal left for %d\n", id);
         return;
-    face_point(a, target_pos(a, t, NULL));
+    }
+    for (int i = 0; i < n; i++)
+        p[i] = lnum(v[i]);
+    goal_add(g, id, life, p, n, 0);
 }
+#define ADD_SUB(g, id, life, ...) add_sub(g, id, life, sizeof((float[]){__VA_ARGS__}) / sizeof(float), (float[]){__VA_ARGS__})
 
-static void move_dir(Ai *a, float yaw, int walk, int turn_target)
+/* KeepDist, LeaveTarget, SidewayMove with a guard to hold meanwhile. res: its result when it can act again; ends: it succeeds when its
+ * life, the goal's own, is over (it runs out with the goal's: one that fails plans everything anew. LIVE, the hollow of Burg, whose
+ * two SidewayMoves follow each other) */
+static void guard_meanwhile(Goal *g, float anim, int turn, int res, int ends)
 {
-    a->out.move = 1;
-    a->out.run = !walk || a->dash;
-    a->out.move_yaw = yaw;
-    if (turn_target == T_SELF || turn_target == T_NONE) {
-        a->out.face = 1;
-        a->out.face_yaw = yaw;
-    } else
-        face_target(a, turn_target);
+    if (anim > 0)
+        ADD_SUB(g, G_GUARD, g->life, anim, turn, res, ends);
 }
 
-static int life_over(const Goal *g) { return g->life >= 0 && g->life <= 0; }
+/* CommonAttack's anim, or the one that reaches up / down when the target is that many degrees above / below */
+static int attack_anim(Ai *a, Goal *g, int t, int anim)
+{
+    V3 p = target_pos(a, t, NULL);
+    const float el = atan2f(p.y - a->f->pos.y, dist_xz(p, a->f->pos)) * (180 / PI);
+    if (PF_(11) > 0 && el <= -PF_(11))
+        return anim + 1100;
+    return PF_(10) > 0 && el >= PF_(10) ? anim + 1000 : anim;
+}
+
+static void step_ask(Ai *a, Goal *g)
+{
+    attack_request(a, PI_(0));  /* (its free-space test on the navmesh, params 3 / 4, is not made: TECH_DEBT enemy-10) */
+}
+
+static void native_activate(Ai *a, Goal *g)
+{
+    switch (g->reg ? g->reg->native : N_UNKNOWN) {
+    case N_STAY:       /* Stay(near dist, turn target) */
+        ADD_SUB(g, G_WAIT, 5, PF_(1));
+        break;
+    case N_MOVE:       /* MoveToSomewhere(target, dir, dist, turn target, walk) */
+        move_to(a, PI_(0), PI_(1), PF_(2), PF_(4) > 0);
+        turn_to(a, PI_(3));
+        break;
+    case N_GUARD:      /* Guard(anim, turn target, result when it can act again, succeeds when its life is over) */
+        attack_request(a, PI_(0));
+        break;
+    case N_SIDEWAY:    /* SidewayMove(target, right, angle, walk, succeeds when its life is over, guard anim, ...) */
+        g->t = yaw_to(a->f->pos, target_pos(a, PI_(0), NULL));
+        guard_meanwhile(g, PF_(5), PI_(0), PI_(6) == 1 ? 0 : PI_(6) == 2 ? -1 : 1, PF_(4) > 0);
+        g->team_rec = PF_(1) > 0 ? 2 : 1;
+        turn_to(a, PI_(0));
+        move_to(a, T_SELF, PF_(1) > 0 ? 4 : 3, 10, PF_(3) > 0);
+        break;
+    case N_KEEPDIST:   /* KeepDist(target, min, max, turn target, walk, guard anim, ...) */
+        turn_to(a, PI_(3));
+        guard_meanwhile(g, PF_(5), PI_(3), PI_(6) == 1 ? 0 : PI_(6) == 2 ? -1 : 1, PF_(7) > 0);
+        break;
+    case N_LEAVE:      /* LeaveTarget(target, dist, turn target, walk, guard anim, ...) */
+        if (gap(a, PI_(0)) < PF_(1)) {
+            turn_to(a, PI_(2));
+            move_to(a, PI_(0), 6, (a->f->radius + PF_(1)) * 1.5f, PF_(3) > 0);
+            guard_meanwhile(g, PF_(4), PI_(2), PI_(5) == 0 ? 0 : PI_(5) == 2 ? -1 : 1, PF_(6) > 0);
+        } else
+            g->number[0] = 1;
+        break;
+    case N_BACKHOME:   /* BackToHome(near dist, fights on when hit) */
+        if (a->th->excel[9] > 0 || gap(a, T_ENE0) < a->th->excel[10])
+            ADD_SUB(g, G_MOVE, g->life, P_INITIAL, 0, 0, T_ENE0, 1, 0);
+        g->timer[0] = a->th->excel[9];
+        break;
+    case N_SPINSTEP:   /* SpinStep(anim, turn target, turn time, dir, free space) */
+        g->timer[0] = PF_(2) < 0 ? 1.5f : PF_(2);
+        if (g->timer[0] > 0)
+            turn_to(a, PI_(1));
+        if (g->timer[0] <= 0 || looks_to(a, a->turn, 10))
+            step_ask(a, g);
+        break;
+    case N_APPSTEP:    /* ApproachStep(anim, target, dist): steps until it is that near */
+        ADD_SUB(g, G_STEP, 5, PF_(0), PF_(1), 0);
+        break;
+    case N_PARRY:      /* Parry(anim, target, dist): an attack with fixed limits (READ: FUN_14060F180) */
+        ADD_SUB(g, G_ATTACK, g->life, PF_(0), PF_(1), PF_(2), 180, 1.5f, 10, 1, 1, 1);
+        break;
+    case N_ATTACK:     /* CommonAttack(anim, target, dist, angle to succeed, turn time, angle to start, combo, can cancel, guard
+                        * break, does not turn, angle up, angle down) */
+        g->turn_t = PF_(4);
+        if (looks_to(a, PI_(1), PF_(5)) || g->turn_t <= 0)
+            attack_request(a, attack_anim(a, g, PI_(1), PI_(0)));
+        g->team_rec = 0;
+        break;
+    default: break;
+    }
+}
+
+/* CommonAttack's Update: asks for the anim until it plays, then is settled by where the chain can go on: it has hit, or
+ * the target is near and in front: success; else the attack was for nothing: failure, and the character thinks again */
+static int attack_update(Ai *a, Goal *g)
+{
+    const int t = PI_(1);
+    const float dist = PF_(2) < 0 ? dist_param(a, (int)PF_(2)) : PF_(2);
+    const int good = a->atk_hit || (gap(a, t) <= dist && looks_to(a, t, PF_(3))) ? 1 : -1;
+    const int combo = PF_(6) > 0 && can_combo(a), broke = PF_(8) > 0 && (a->raised & BIT(I_GuardBreak));
+    const int end = (PF_(7) > 0 && can_cancel_move(a)) || can_cancel_attack(a) || atk_finished(a);
+    a->combo_ok = 0;
+    if (PF_(9) <= 0)
+        turn_to(a, t);
+    if (!combo && !broke && !end) {
+        if (!atk_started(a) && (looks_to(a, t, PF_(5)) || g->turn_t <= 0))
+            attack_request(a, attack_anim(a, g, t, PI_(0)));
+        return R_CONTINUE;
+    }
+    if (g->number[1] == 0) {
+        int r = 0;
+        if (combo)  /* only when a goal that goes on from a combo is next, here or further up */
+            for (Goal *q = g; q; q = q->parent)
+                if (q->next) {
+                    if (q->next->reg && q->next->reg->combo_cancel)
+                        r = good, a->combo_ok = 1;
+                    break;
+                }
+        if (end)
+            r = good;
+        if (broke && gap(a, t) > dist)
+            r = -1;
+        g->number[1] = r;
+    }
+    if (g->number[1] != 0 && (end || broke || (combo && g->number[1] != -1)))
+        return (int)g->number[1];
+    return R_CONTINUE;
+}
 
 static int native_update(Ai *a, Goal *g)
 {
-    const AiFrame *f = a->f;
-    LVal *P = g->p;
-    int np = g->np;
-#define PI_(i) (np > (i) ? lint(P[i]) : 0)
-#define PF_(i) (np > (i) ? lflt(P[i]) : 0.0f)
-#define PB_(i) (np > (i) && ltruthy(P[i]))
     switch (g->reg ? g->reg->native : N_UNKNOWN) {
-    case N_WAIT:   /* Wait(life, turn target): stand still */
-        if (np > 0 && PI_(0) != T_SELF)
-            face_target(a, PI_(0));
+    case N_WAIT:       /* Wait(turn target) */
+        turn_to(a, PI_(0));
         return life_over(g) ? R_SUCCESS : R_CONTINUE;
-    case N_STAY:   /* Stay(life, ?, turn target) */
-        face_target(a, PI_(1));
-        return life_over(g) ? R_SUCCESS : R_CONTINUE;
-    case N_MOVE: { /* MoveToSomewhere(life, target, dir type, arrival dist, turn target, walk) */
-        V3 p = target_pos(a, PI_(0), NULL);
-        float arrive = PF_(2) > 0.3f ? PF_(2) : 0.3f;
-        if (dist_xz(f->pos, p) <= arrive)
-            return R_SUCCESS;
-        if (life_over(g))
-            return R_SUCCESS;
-        move_dir(a, yaw_to(f->pos, p), PB_(4), np > 3 ? PI_(3) : T_SELF);
-        a->out.dest = 1, a->out.dest_pos = p;
-        return R_CONTINUE;
-    }
-    case N_GUARD:  /* Guard(life, guard anim, target, ...) */
-        a->out.guard = PI_(0) > 0 ? PI_(0) : 9910;
-        face_target(a, np > 1 ? PI_(1) : T_ENE0);
-        return life_over(g) ? R_SUCCESS : R_CONTINUE;
-    case N_SIDEWAY: {  /* SidewayMove(life, target, right?, angle, face target?, walk?, guard anim) */
-        V3 p = target_pos(a, PI_(0), NULL);
-        float to = yaw_to(f->pos, p), side = PB_(1) ? -PI / 2 : PI / 2;
-        if (g->st == 0)
-            g->st = 1, g->acc = 0, g->t = to;
-        g->acc += fabsf(wrap(to - g->t));
-        g->t = to;
-        if (life_over(g) || (PF_(2) > 0 && g->acc >= PF_(2) * (PI / 180)))
-            return R_SUCCESS;
-        move_dir(a, wrap(to + side), np > 4 ? PB_(4) : 1, PB_(3) || np <= 3 ? PI_(0) : T_SELF);
-        if (np > 5 && PI_(5) > 0)
-            a->out.guard = PI_(5);
-        return R_CONTINUE;
-    }
-    case N_KEEPDIST: { /* KeepDist(life, target, min, max, turn target, walk) */
-        V3 p = target_pos(a, PI_(0), NULL);
-        float d = dist_xz(f->pos, p), to = yaw_to(f->pos, p);
-        if ((d >= PF_(1) && d <= PF_(2)) || life_over(g))
-            return R_SUCCESS;
-        move_dir(a, d < PF_(1) ? wrap(to + PI) : to, PB_(4), np > 3 ? PI_(3) : PI_(0));
-        if (d > PF_(2))  /* closing in: routed like an approach */
-            a->out.dest = 1, a->out.dest_pos = p;
-        return R_CONTINUE;
-    }
-    case N_BACKHOME: { /* BackToHome(life, ...): walk to the MSB position, then face its direction */
-        float d = dist_xz(f->pos, f->home);
-        if (life_over(g))
-            return R_SUCCESS;
-        if (d > 0.5f) {
-            move_dir(a, yaw_to(f->pos, f->home), 1, T_SELF);
-            a->out.dest = 1, a->out.dest_pos = f->home;
-            return R_CONTINUE;
+    case N_STAY:
+        return has_target(a, T_ENE0) && gap(a, T_ENE0) < PF_(0) ? R_SUCCESS : R_CONTINUE;
+    case N_MOVE:
+        turn_to(a, PI_(3));
+        return arrived(a) ? R_SUCCESS : R_CONTINUE;
+    case N_GUARD:
+        turn_to(a, PI_(1));
+        attack_request(a, PI_(0));
+        if (atk_finished(a) || can_combo(a) || can_cancel_move(a)) {
+            if (a->raised & BIT(I_Damaged))
+                return R_FAILED;
+            if (PI_(2))
+                return PI_(2);
         }
-        a->out.face = 1, a->out.face_yaw = f->home_yaw;
-        return fabsf(wrap(f->yaw - f->home_yaw)) < 0.2f ? R_SUCCESS : R_CONTINUE;
+        return !life_over(g) ? R_CONTINUE : PF_(3) > 0 ? R_SUCCESS : R_FAILED;
+    case N_SIDEWAY: {
+        const float turned = wrap(yaw_to(a->f->pos, target_pos(a, PI_(0), NULL)) - g->t) * (PF_(1) > 0 ? -1 : 1);  /* (going right, it comes round to the left) */
+        if (a->blocked)
+            return R_SUCCESS;
+        return (PF_(4) > 0 && life_over(g)) || (turned >= 0 && turned > PF_(2) * (PI / 180)) ? R_SUCCESS : R_CONTINUE;
     }
-    case N_SPINSTEP:   /* SpinStep(life, step anim, ...) */
-    case N_APPSTEP:    /* ApproachStep(life, target?, anim?): the anim is the first param >= 700 */
-    case N_PARRY:      /* Parry(life, anim?) */
-    case N_ATTACK: {   /* CommonAttack(life, anim, target, dist type, success angle, turn time, turn face angle,
-                        * combo?, move cancel?, guard break?, turn?, angle up, angle down) */
-        int native = g->reg->native, anim = PI_(0), tgt = native == N_ATTACK ? PI_(1) : T_ENE0;
-        if (native == N_APPSTEP)
-            for (int i = 0; i < np; i++)
-                if (lint(P[i]) >= 700) {
-                    anim = lint(P[i]);
-                    break;
-                }
-        if (anim <= 0)
-            return life_over(g) ? R_SUCCESS : R_CONTINUE;
-        int combo = native == N_ATTACK && PB_(6);
-        if (g->st == 0) {  /* turn first (turn time / face angle), unless continuing a combo */
-            if (native == N_ATTACK && tgt != T_NONE && !(combo && f->anim >= 3000)) {
-                float rel = fabsf(rel_angle(a, target_pos(a, tgt, NULL))), face = np > 5 ? PF_(5) : 20;
-                face_target(a, tgt);
-                if (rel > face * (PI / 180) && g->t < (np > 4 ? PF_(4) : 1.5f)) {
-                    g->t += f->dt;
-                    return R_CONTINUE;
-                }
-            }
-            g->st = 1, g->t = 0, g->serial = -1;
-        }
-        if (g->st == 1) {  /* request until the ESD starts the anim (a new action anim with this id) */
-            a->out.req = anim;
-            if (tgt != T_NONE && native == N_ATTACK)
-                face_target(a, tgt);
-            if (f->anim == anim && f->anim_t < 0.1f + f->dt) {
-                g->st = 2;
-                return R_CONTINUE;
-            }
-            g->t += f->dt;
-            /* not taken (no such anim / the ESD is busy with a hit reaction) */
-            return g->t > 1.0f || (life_over(g) && g->t > 0.3f) ? R_FAILED : R_CONTINUE;
-        }
-        /* playing: done when it ends, or for a combo link once the next attack can be requested */
-        if (f->anim != anim || f->anim_t >= f->anim_len)
+    case N_KEEPDIST: {
+        const float d = gap(a, PI_(0));
+        if ((d >= PF_(1) && d <= PF_(2)) || a->blocked)
             return R_SUCCESS;
-        if (combo && f->combo_window && g->next && g->next->reg && g->next->reg->combo_cancel)
-            return R_SUCCESS;
-        if (combo && f->combo_window && g->parent && g->parent->next && g->parent->next->reg &&
-            g->parent->next->reg->combo_cancel)
-            return R_SUCCESS;
-        if (tgt != T_NONE && native == N_ATTACK)
-            face_target(a, tgt);
+        if (d > PF_(2))
+            move_to(a, PI_(0), DIR_CENTER, 0, PF_(4) > 0);
+        else
+            move_to(a, PI_(0), 6, PF_(2) * 1.5f, PF_(4) > 0);
         return R_CONTINUE;
     }
-    case N_LEAVE: {    /* LeaveTarget(life, target, dist, turn target, walk, guard anim) */
-        V3 p = target_pos(a, PI_(0), NULL);
-        float d = dist_xz(f->pos, p);
-        if (d >= PF_(1) || life_over(g))
-            return R_SUCCESS;
-        move_dir(a, wrap(yaw_to(f->pos, p) + PI), PB_(3), np > 2 ? PI_(2) : PI_(0));
-        if (np > 4 && PI_(4) > 0)
-            a->out.guard = PI_(4);
-        return R_CONTINUE;
+    case N_LEAVE:
+        return gap(a, PI_(0)) >= PF_(1) || g->number[0] != 0 || a->blocked ? R_SUCCESS : R_CONTINUE;
+    case N_BACKHOME: {
+        const float d = gap(a, T_ENE0);
+        if (((g->timer[0] <= 0 && a->th->excel[10] < d) || !has_target(a, T_ENE0)) && g->number[0] == 0) {
+            goal_clear_subs(g);
+            ADD_SUB(g, G_MOVE, g->life, P_INITIAL, 0, 0, T_SELF, 1, 0);
+            g->number[0] = 1;
+        }
+        return (has_target(a, T_ENE0) && d < PF_(0)) || g->timer[1] > 0 ? R_FAILED : R_CONTINUE;
     }
+    case N_SPINSTEP:
+        if (can_combo(a) || can_cancel_move(a) || atk_finished(a))
+            return R_SUCCESS;
+        if (!atk_started(a) && (looks_to(a, a->turn, 10) || g->timer[0] <= 0))
+            step_ask(a, g);
+        turn_to(a, PI_(1));
+        return R_CONTINUE;
+    case N_APPSTEP:
+        if (gap(a, PI_(1)) < PF_(2))
+            return R_SUCCESS;
+        if (g->last_sub_result != R_CONTINUE)
+            ADD_SUB(g, G_STEP, 5, PF_(0), PF_(1), 0);
+        return R_CONTINUE;
+    case N_PARRY:
+        return R_CONTINUE;
+    case N_ATTACK:
+        return attack_update(a, g);
     default:           /* a goal id with no body (e.g. Frampt's 533000_battle, not in this map's luabnd) */
         if (g->life < 0)
             g->life = 1.0f;
         return life_over(g) ? R_SUCCESS : R_CONTINUE;
     }
+}
 #undef PI_
 #undef PF_
-#undef PB_
-}
 
 /* ---- goal update ---- */
 
+/* Name_Activate, and so on down the front of what it adds (DSR FUN_1405D1640) */
+static void goal_activate(Ai *a, Goal *g)
+{
+    if (!g || g->activated)
+        return;
+    g->activated = 1;
+    attack_reset(a);
+    if (g->parent && (!g->reg || g->reg->native != N_LUA))
+        native_activate(a, g);
+    else if (g->reg && g->reg->native == N_LUA && call_lua(a, g->reg->act, g, 0, NULL) < 0)
+        a->failed = 1;
+    goal_activate(a, g->sub);
+}
+
+/* One goal's frame, its subgoals' inside it (DSR FUN_1405D16D0). Each goal, native or not, draws its next wait from the
+ * shared generator when it is due, also from a range of no width, and before its subgoals do */
 static int goal_update(Ai *a, Goal *g)
 {
-    const AiFrame *f = a->f;
+    const float dt = a->f->dt;
     GoalReg *r = g->reg;
-    int native = r ? r->native : N_UNKNOWN;
-    if (!g->activated) {
-        g->activated = 1;
-        if (native == N_LUA && call_lua(a, r->act, g, 0, NULL) < 0)
-            return R_FAILED;
-        if (r && r->ut_max > 0)
-            g->update_wait = 0;
-    }
-    g->age += f->dt;
+    const int native = r ? r->native : N_UNKNOWN, scripted = native == N_LUA || !g->parent;
+    goal_activate(a, g);
     if (g->life >= 0)
-        g->life = g->life > f->dt ? g->life - f->dt : 0;
+        g->life = g->life > dt ? g->life - dt : 0;
     for (int i = 0; i < 4; i++)
         if (g->timer[i] > 0)
-            g->timer[i] = g->timer[i] > f->dt ? g->timer[i] - f->dt : 0;
-    if (native != N_LUA)
-        return native_update(a, g);
-    int res = R_CONTINUE;
+            g->timer[i] = g->timer[i] > dt ? g->timer[i] - dt : 0;
+    if (g->turn_t > 0)
+        g->turn_t -= dt;
+    g->update_wait -= dt;
+    int due = g->due || g->update_wait <= 0 || life_over(g), res = R_CONTINUE;
+    if (due)
+        g->due = 0, g->update_wait = r ? rng_float(r->name, r->ut_min, r->ut_max) : 0;
+    g->last_sub_result = R_CONTINUE;
     if (g->sub) {
         Goal *s = g->sub;
         int sr = goal_update(a, s);
-        if (sr != R_CONTINUE)
-            g->last_sub_result = sr;
         if (sr == R_SUCCESS && g->sub == s) {
             g->sub = s->next;
             goal_free(s);
-        } else if (sr == R_FAILED) {
-            goal_clear_subs(g);
-            res = R_FAILED;
+            goal_activate(a, g->sub);
+            sr = g->sub ? R_CONTINUE : R_SUCCESS;
         }
+        g->last_sub_result = sr;
+        due |= sr != R_CONTINUE;
     }
+    if (due && !scripted)
+        res = native_update(a, g);
+    else if (due && r && !r->no_update && r->upd.t != LT_NIL) {
+        LVal rv = LNIL;
+        res = call_lua(a, r->upd, g, 1, &rv) < 0 ? R_FAILED : lint(rv);
+    }
+    if (res != R_SUCCESS && res != R_FAILED)  /* (+0x108: a move is not done because what it did on the way is) */
+        res = g->last_sub_result == R_SUCCESS && !g->sub && native != N_MOVE ? R_SUCCESS : life_over(g) ? R_FAILED : R_CONTINUE;
     if (res == R_FAILED)
-        return res;
-    if (!r->no_update && r->upd.t != LT_NIL) {
-        int call = 1;
-        if (r->ut_max > 0) {
-            g->update_wait -= f->dt;
-            call = g->update_wait <= 0;
-            if (call)
-                g->update_wait = r->ut_min + (r->ut_max - r->ut_min) * (rnd_u(a) % 1000) / 1000.0f;
-        }
-        if (call) {
-            LVal rv = LNIL;
-            if (call_lua(a, r->upd, g, 1, &rv) < 0)
-                return R_FAILED;
-            int v = lint(rv);
-            if (v == R_SUCCESS || v == R_FAILED)
-                return v;
-        }
-        return g->had_sub && !g->sub ? R_SUCCESS : R_CONTINUE;
+        a->failed = 1;  /* (FUN_1405C5CF0) */
+    return res;
+}
+
+/* Plan anew: the top goal's subgoals go, the logic adds new ones and the first is activated; they are updated from the
+ * top goal's next Update on (DSR FUN_1405CA1A0) */
+static LogicReg *logic_of(int id);
+static void plan(Ai *a)
+{
+    LogicReg *lg = logic_of(a->th->logic);
+    a->failed = 0;
+    goal_clear_subs(a->root);
+    if (!lg || lg->f.t == LT_NIL)
+        return;
+    LVal arg = lud(a, TAG_AI);
+    if (lua0_call(lg->f, &arg, 1, NULL, 0) < 0) {
+        a->errors++, ai_lua_errors++;
+        snprintf(ai_last_error, sizeof ai_last_error, "logic %s: %s", lg->fn, lua0_errmsg);
+        if (ai_lua_errors < 20)
+            printf("ai: %s\n", ai_last_error);
     }
-    return g->sub ? R_CONTINUE : R_SUCCESS;
+    goal_activate(a, a->root->sub);
+}
+
+/* Is every goal of the chain due on the next frame? DSR asks the character's path follower once the goals are updated
+ * (FUN_1405E01B0 -> FUN_1405D2990): while it has somewhere to go the goals wait their time, also once it is near enough
+ * (LIVE, the butcher: it walked on to its walk goal's next turn, 6 frames); standing or attacking, they all update
+ * every frame. One that cannot move has still its order: they wait (LIVE, the hollow of Burg) */
+static void chain_due(Ai *a)
+{
+    if (!a->out.move && !a->blocked)
+        for (Goal *g = a->root; g; g = g->sub)
+            g->due = 1;
 }
 
 static Goal *deepest(Goal *g)
@@ -546,25 +809,34 @@ static Goal *deepest(Goal *g)
     return g;
 }
 
-static void dispatch_interupt(Ai *a, int code)
+/* The frame's interrupts, all in one call (ai:IsInterupt asks for one of them): from the deepest goal up until one answers
+ * true, which is then asked a second time (DSR FUN_1405D1A90: both calls are there, and live the butcher's handler draws its
+ * 7 numbers twice), else the logic's */
+static void dispatch_interupt(Ai *a)
 {
-    a->interupt = code;
     for (Goal *g = deepest(a->root); g; g = g->parent) {
         GoalReg *r = g->reg;
+        if (r && r->native == N_BACKHOME && g->activated && (a->raised & (BIT(I_Damaged) | BIT(I_Damaged_Stranger)))) {
+            if (g->np > 1 && lflt(g->p[1]) > 0)
+                a->force_battle = 1;
+            g->timer[1] = 99999;
+            return;
+        }
         if (!r || r->native != N_LUA || r->no_interupt || r->intr.t == LT_NIL || !g->activated)
             continue;
         LVal rv = LNIL;
         if (call_lua(a, r->intr, g, 0, &rv) > 0 && ltruthy(rv)) {
-            a->interupt = -1;
+            call_lua(a, r->intr, g, 0, NULL);
+            goal_activate(a, g->sub);
             return;
         }
     }
     for (int i = 0; i < nlogics; i++)
         if (logics[i].id == a->th->logic && logics[i].i.t != LT_NIL) {
             call_lua(a, logics[i].i, a->root, 0, NULL);
+            goal_activate(a, a->root->sub);
             break;
         }
-    a->interupt = -1;
 }
 
 static LogicReg *logic_of(int id)
@@ -609,16 +881,10 @@ static int sight(Ai *a, float d)
     if (c_pitch < cosf(th->eye_ang_x * (PI / 180)))
         return 0;
     if (ai_los) {
-        /* PS2 cost (a 20-40 m collision ray per character a frame was ~20 ms of EE on the Burg route): each
-         * character re-casts at most every LOS_PERIOD and at most LOS_PER_FRAME casts run in a frame; in between it
-         * keeps its last answer */
-        if (a->los_t <= 0 && los_budget > 0) {
-            V3 from = {f->pos.x, f->pos.y + f->eye_h, f->pos.z};
-            V3 to = {f->target.x, f->target.y + f->target_h, f->target.z};
-            a->los_ok = ai_los(from, to);
-            a->los_t = LOS_PERIOD, los_budget--;
-        }
-        return a->los_ok;
+        V3 from = {f->pos.x, f->pos.y + f->eye_h, f->pos.z};
+        V3 to = {f->target.x, f->target.y + f->target_h, f->target.z};
+        los_budget--;
+        return ai_los(from, to);
     }
     return 1;
 }
@@ -628,11 +894,18 @@ static void perceive(Ai *a)
     const AiFrame *f = a->f;
     const AiThink *th = a->th;
     float dt = f->dt;
-    a->seen_t += dt, a->heard_t += dt, a->los_t -= dt;
+    a->seen_t += dt, a->heard_t += dt;
     float d = v3dist(f->pos, f->target);
     int seen = 0, heard = 0;
+    /* it looks for its target every 1.0-1.2 s (FUN_14061C600), also once it knows of one: in between it remembers (LIVE: a hollow
+     * that turned its back on the player for 1 s lost nothing). PS2 cost: LOS_PER_FRAME rays a frame (1 ms each on the Burg
+     * route), the other characters look on the next one */
+    a->search_t -= dt;
+    const int search = a->search_t <= 0 && los_budget > 0;
+    if (search)
+        a->search_t = rng_unit("target search") * 0.2f + 1.0f;
     if (f->target_alive) {
-        seen = sight(a, d);
+        seen = search && sight(a, d);
         for (int i = 0; i < nsounds; i++) {
             float sd = v3dist(f->pos, sounds[i].pos);
             /* DSR FUN_140623b30 -> FUN_140623d10: heard when the distance between the two capsules' surfaces is
@@ -646,51 +919,61 @@ static void perceive(Ai *a)
         if (f->damaged)
             seen = 1;
     }
-    /* seen on the previous update (seen_t was reset to 0 then and has had only this frame's dt added), so the
-     * loss of sight below is raised once at the transition, not on every frame of a time window */
-    int was_seen = a->seen_t <= dt;
     if (seen)
         a->seen_t = 0, a->last_sight = f->target;
     if (heard)
         a->heard_t = 0;
-    if (was_seen && !seen && a->state == AIS_BATTLE)
-        a->raised |= BIT(I_LoseSightTarget);
+    if (search && !seen && a->sees && a->state >= AIS_FIND)
+        a->raised |= BIT(I_LoseSightTarget);  /* (FUN_1405CA290: seen until now, and no longer) */
+    if (search || seen)
+        a->sees = seen;
     int st;
     if (!f->target_alive)
         st = AIS_NORMAL, a->seen_t = a->heard_t = 1e6f;
-    else if (a->seen_t <= th->sight_forget)
-        st = AIS_BATTLE;
+    else if (a->seen_t <= th->sight_forget) {
+        /* a target it has seen is on "find" until it comes within BattleStartDist (feet to feet), hits it, or its friends call;
+         * from then on it is battle until the target is forgotten (FUN_14061ACE0) */
+        if (d < th->excel[X_BattleStartDist] || f->damaged)
+            a->fights = 1;
+        st = a->fights ? AIS_BATTLE : AIS_FIND;
+    }
     else if (a->heard_t <= th->sound_forget)
         st = AIS_CAUTION;
     else
         st = AIS_NORMAL;
-    a->change = st != a->state;
-    if (a->change) {
-        if (st == AIS_BATTLE)
-            a->raised |= BIT(I_FindEnemy);
-        if (a->state == AIS_BATTLE && st == AIS_NORMAL)
+    if (st < AIS_FIND)
+        a->fights = 0;
+    if (st != a->state) {
+        a->changed = 1;  /* (planned for on the next frame) */
+        if (st == AIS_NORMAL)
             a->raised |= BIT(I_ForgetTarget);
         a->prev_state = a->state;
         a->state = st;
     }
     if (f->damaged)
         a->raised |= BIT(I_Damaged);
-    /* what the target did this frame (ai_event): offered to characters in battle within the event's radius */
-    for (int i = 0; i < nevents && a->state == AIS_BATTLE; i++)
+    const int held = a->mv && a->stuck;
+    if (held && !a->held)
+        a->raised |= BIT(I_CANNOT_MOVE);
+    a->held = held;
+    /* what the target did this frame (ai_event): offered to characters that have seen it, within the event's radius */
+    for (int i = 0; i < nevents && a->state >= AIS_FIND; i++)
         if (dist_xz(f->pos, events[i].pos) <= events[i].r)
             a->raised |= BIT(events[i].code);
     /* the target starting an attack nearby (dodges / guards in the battle goals' interrupts) */
-    if (f->target_attack >= 0 && f->target_attack != a->prev_target_attack && d < 8 && a->state == AIS_BATTLE)
+    if (f->target_attack >= 0 && f->target_attack != a->prev_target_attack && d < 8 && a->state >= AIS_FIND)
+        a->react_t = rng_unit("reaction") * 0.5f + 0.2f;  /* (FUN_14061B070 / B4D0: told 0.2-0.7 s after it began) */
+    if (a->react_t > 0 && (a->react_t -= dt) <= 0)
         a->raised |= BIT(I_FindAttack);
     a->prev_target_attack = f->target_attack;
     for (int i = 0; i < 4; i++) {
         if (!a->observe[i].on)
             continue;
         V3 p = target_pos(a, a->observe[i].target, NULL);
-        float rel = rel_angle(a, p), dir = a->observe[i].dir == DIR_B ? PI : a->observe[i].dir == DIR_L ? PI / 2
-                                                                        : a->observe[i].dir == DIR_R ? -PI / 2 : 0;
-        int in = dist_xz(f->pos, p) <= a->observe[i].dist &&
-                 fabsf(wrap(rel - dir)) <= a->observe[i].angle * (PI / 360);
+        float rel = rel_angle(a, p), dir = a->observe[i].dir == DIR_B ? PI : a->observe[i].dir == DIR_L ? -PI / 2
+                                                                        : a->observe[i].dir == DIR_R ? PI / 2 : 0;
+        int in = a->observe[i].region ? event_in_region(a->observe[i].region, p) :
+                 dist_xz(f->pos, p) <= a->observe[i].dist && fabsf(wrap(rel - dir)) <= a->observe[i].angle * (PI / 360);
         if (in && !a->observe[i].inside)
             a->raised |= BIT(I_Inside_ObserveArea);
         a->observe[i].inside = in;
@@ -699,15 +982,13 @@ static void perceive(Ai *a)
 
 /* ---- the frame ---- */
 
-void ai_init(Ai *a, const AiThink *th, int index, unsigned seed)
+void ai_init(Ai *a, const AiThink *th, int index)
 {
     memset(a, 0, sizeof *a);
     a->th = th, a->index = index, a->reply_to = -1;
-    a->rng = seed * 2654435761u + 1;
     a->seen_t = a->heard_t = 1e6f;
-    a->interupt = -1;
     a->prev_target_attack = -1;
-    a->ez_anim = -1;
+    orders_clear(a), attack_reset(a);
     a->out.req = a->out.guard = -1;
     for (int i = 0; i < 4; i++)
         a->ev_req[i] = -1;
@@ -721,15 +1002,16 @@ void ai_reset(Ai *a)
         goal_free(a->root);
         a->root = NULL;
     }
+    orders_clear(a), attack_reset(a);
     a->out = (AiOut){.req = -1, .guard = -1};
 }
 
 void ai_replan(Ai *a, int forget)
 {
     if (a->root)
-        goal_clear_subs(a->root);
+        goal_clear_subs(a->root), a->failed = 1;
     if (forget)
-        a->seen_t = a->heard_t = 1e6f, a->state = AIS_NORMAL, a->force_battle = 0;
+        a->seen_t = a->heard_t = 1e6f, a->state = AIS_NORMAL, a->force_battle = 0, a->fights = 0;
 }
 
 int ai_goals_in_use(void)
@@ -768,11 +1050,12 @@ void ai_prof_log(void)
 void ai_update(Ai *a, const AiFrame *f)
 {
     a->f = f;
-    a->out.req = -1, a->out.move = a->out.run = a->out.face = a->out.dest = 0;
+    a->out.req = -1, a->out.move = a->out.run = a->out.face = a->out.face_move = a->out.dest = 0;
     a->out.guard = -1;
     if (!scripts_ok)
         return;
     cur = a;
+    a->arrived = 0;
 #ifdef PROFILE
     unsigned prof_i0 = lua0_instructions;
 #endif
@@ -785,44 +1068,28 @@ void ai_update(Ai *a, const AiFrame *f)
             if (!strcmp(regs[i].name, "TopGoal"))
                 top = &regs[i];
         a->root = goal_new(a, NULL, top ? top->id : -1, -1, NULL, 0);
-        a->root->activated = 1;
+        a->root->activated = 1, a->failed = 1;
     }
+    /* (DSR's order: FUN_1405C3B40) */
+    a->change = a->changed, a->changed = 0;
+    if (a->change || a->failed)
+        plan(a);
+    attack_step(a);
     a->raised = a->pending;  /* raised by the game since the last update (ai_raise) */
     a->pending = 0;
     perceive(a);
-    LogicReg *lg = logic_of(a->th->logic);
-    if (a->change && a->root->sub)
-        goal_clear_subs(a->root);  /* replan on a state change */
-    for (int code = 0; code < I_COUNT; code++)
-        if (a->raised & BIT(code))
-            dispatch_interupt(a, code);
-    if (!a->root->sub && lg && lg->f.t != LT_NIL) {
-        LVal arg = lud(a, TAG_AI);
-        if (lua0_call(lg->f, &arg, 1, NULL, 0) < 0) {
-            a->errors++, ai_lua_errors++;
-            snprintf(ai_last_error, sizeof ai_last_error, "logic %s: %s", lg->fn, lua0_errmsg);
-            if (ai_lua_errors < 20)
-                printf("ai: %s\n", ai_last_error);
-        }
-    }
-    if (a->ez_goal && a->ez_life > 0) {  /* DoEzAction guard held for its life while the calling goal lives */
-        a->out.guard = a->ez_anim;
+    if (a->raised)
+        dispatch_interupt(a);
+    if (goal_update(a, a->root) != R_CONTINUE || !a->root->sub)
+        plan(a);
+    if (a->ez_life > 0) {  /* DoEzAction: asked for every frame for its life, or until a goal ends */
+        if (a->atk_req < 0)
+            attack_request(a, a->ez_anim);
         a->ez_life -= f->dt;
     }
-    if (a->root->sub) {
-        Goal *s = a->root->sub;
-        int r = goal_update(a, s);
-        if (r != R_CONTINUE && a->root->sub == s) {
-            a->root->sub = s->next;
-            goal_free(s);
-        }
-    }
+    follow(a);
+    chain_due(a);
     a->change = 0;
-    /* IsStartAttack / IsFinishAttack bookkeeping for SetAttackRequest (TeamCallHelp) */
-    if (a->attack_req > 0 && f->anim == a->attack_req && f->anim_t < 0.1f + f->dt)
-        a->attack_started = 1;
-    if (a->attack_started && (f->anim != a->attack_req || f->anim_t >= f->anim_len))
-        a->attack_finished = 1;
 #ifdef PROFILE
     aip_add(a, lua0_instructions - prof_i0);
 #endif
@@ -842,6 +1109,19 @@ void ai_raise(Ai *a, int code)
 {
     if (a && code >= 0 && code < I_COUNT)
         a->pending |= BIT(code);
+}
+
+void ai_way_over(Ai *a)
+{
+    for (Goal *g = a->root; g; g = g->sub)
+        g->due = 1;
+}
+
+void ai_path(Ai *a, int straight)
+{
+    if (a->mv_new && straight && !a->arrived)
+        a->pending |= BIT(I_StraightByPath);
+    a->mv_new = 0;
 }
 
 void ai_event(int code, V3 pos, float radius)
@@ -905,7 +1185,7 @@ static int f_register_goal(LVal *a, int n, LVal *o, const LVal *up)
     r->native = N_LUA;
     for (int i = 1; i < N_UNKNOWN; i++)
         if (!strcmp(name, NATIVE[i]))
-            r->native = i;
+            r->native = i, r->ut_min = NATIVE_WAIT[i].min, r->ut_max = NATIVE_WAIT[i].max;
     r->lua = r->native == N_LUA;
     return 0;
 }
@@ -1018,14 +1298,14 @@ static int m_GetDist(LVal *a, int n, LVal *o, const LVal *up)
 {
     (void)up;
     Ai *ai = SELF_AI;
-    RET_NUM(v3dist(ai->f->pos, target_pos(ai, ARGI(1), NULL)));
+    RET_NUM(gap(ai, ARGI(1)));
 }
 
 static int m_GetDistXZ(LVal *a, int n, LVal *o, const LVal *up)
 {
     (void)up;
     Ai *ai = SELF_AI;
-    RET_NUM(dist_xz(ai->f->pos, target_pos(ai, ARGI(1), NULL)));
+    RET_NUM(dist_xz(ai->f->pos, target_pos(ai, ARGI(1), NULL)) - ai->f->radius);
 }
 
 static int m_GetDistY(LVal *a, int n, LVal *o, const LVal *up)
@@ -1044,25 +1324,23 @@ static int m_GetDistYSigned(LVal *a, int n, LVal *o, const LVal *up)
 
 static int m_GetRandam_Int(LVal *a, int n, LVal *o, const LVal *up)
 {
-    (void)up;
-    Ai *ai = SELF_AI;
+    (void)n, (void)up;
     int lo = ARGI(1), hi = ARGI(2);
-    RET_NUM(hi > lo ? lo + (int)(rnd_u(ai) % (unsigned)(hi - lo + 1)) : lo);
+    RET_NUM(rng_int("script int", lo, hi));
 }
 
 static int m_GetRandam_Float(LVal *a, int n, LVal *o, const LVal *up)
 {
-    (void)up;
-    Ai *ai = SELF_AI;
+    (void)n, (void)up;
     float lo = ARGN(1), hi = ARGN(2);
-    RET_NUM(lo + (hi - lo) * (rnd_u(ai) % 10001) / 10000.0f);
+    RET_NUM(rng_float("script float", lo, hi));
 }
 
 /* IsInsideTarget(target, dir, angle): target within the full angle around the self's front / back / left / right */
 static int inside(Ai *ai, int t, int dir, float angle)
 {
     float rel = rel_angle(ai, target_pos(ai, t, NULL));
-    float c = dir == DIR_B ? PI : dir == DIR_L ? PI / 2 : dir == DIR_R ? -PI / 2 : 0;
+    float c = dir == DIR_B ? PI : dir == DIR_L ? -PI / 2 : dir == DIR_R ? PI / 2 : 0;
     return fabsf(wrap(rel - c)) <= angle * (PI / 360);
 }
 
@@ -1070,6 +1348,14 @@ static int m_IsInsideTarget(LVal *a, int n, LVal *o, const LVal *up)
 {
     (void)up;
     RET_BOOL(inside(SELF_AI, ARGI(1), ARGI(2), ARGN(3)));
+}
+
+/* Replaning(): the logic plans anew on the next frame (READ: FUN_1405C5CF0) */
+static int m_Replaning(LVal *a, int n, LVal *o, const LVal *up)
+{
+    (void)n, (void)o, (void)up;
+    SELF_AI->failed = 1;
+    return 0;
 }
 
 /* IsInsideTargetEx(target, self or target origin, dir, angle, dist) */
@@ -1084,7 +1370,7 @@ static int m_TurnTo(LVal *a, int n, LVal *o, const LVal *up)
 {
     (void)o, (void)up;
     Ai *ai = SELF_AI;
-    face_target(ai, n > 1 ? ARGI(1) : T_ENE0);
+    turn_to(ai, n > 1 ? ARGI(1) : T_ENE0);
     return 0;
 }
 
@@ -1099,8 +1385,7 @@ static int m_IsLookToTarget(LVal *a, int n, LVal *o, const LVal *up)
         ang = ARGN(1);
     else if (n >= 3)
         t = ARGI(1), ang = ARGN(2);
-    float rel = fabsf(rel_angle(ai, target_pos(ai, t, NULL)));
-    RET_BOOL(rel <= ang * (PI / 180) + 0.02f);
+    RET_BOOL(looks_to(ai, t, ang));
 }
 
 static int m_GetHpRate(LVal *a, int n, LVal *o, const LVal *up)
@@ -1134,7 +1419,8 @@ static int m_IsTargetGuard(LVal *a, int n, LVal *o, const LVal *up)
 static int m_IsInterupt(LVal *a, int n, LVal *o, const LVal *up)
 {
     (void)up;
-    RET_BOOL(SELF_AI->interupt >= 0 && SELF_AI->interupt == ARGI(1));
+    int i = ARGI(1);
+    RET_BOOL(i >= 0 && i < I_COUNT && (SELF_AI->raised & BIT(i)));
 }
 
 static int m_GetExcelParam(LVal *a, int n, LVal *o, const LVal *up)
@@ -1151,9 +1437,7 @@ static int m_GetBattleGoalId(LVal *a, int n, LVal *o, const LVal *up) { (void)n,
 static int m_GetDistParam(LVal *a, int n, LVal *o, const LVal *up)
 {
     (void)up;
-    const AiThink *th = SELF_AI->th;
-    int d = ARGI(1);
-    RET_NUM(d == -1 ? th->near_d : d == -2 ? th->mid_d : d == -3 ? th->far_d : d == -4 ? th->out_d : 0);
+    RET_NUM(dist_param(SELF_AI, ARGI(1)));
 }
 
 /* Replanning (GetReplanningGoalAction / ID): NpcThinkParam goalAction_ToCaution / ToFind and their goal ids */
@@ -1267,6 +1551,13 @@ static int m_SetTimer(LVal *a, int n, LVal *o, const LVal *up)
     return 0;
 }
 
+static int m_GetTimer(LVal *a, int n, LVal *o, const LVal *up)
+{
+    (void)up;
+    float *t = timer_slot(a, ARGI(1));
+    RET_NUM(t ? *t : 0);
+}
+
 static int m_IsFinishTimer(LVal *a, int n, LVal *o, const LVal *up)
 {
     (void)up;
@@ -1309,34 +1600,26 @@ static int m_GetNumber(LVal *a, int n, LVal *o, const LVal *up)
 static int m_SetAttackRequest(LVal *a, int n, LVal *o, const LVal *up)
 {
     (void)o, (void)up;
-    Ai *ai = SELF_AI;
-    int anim = ARGI(1);
-    if (anim > 0) {
-        if (anim != ai->attack_req)
-            ai->attack_req = anim, ai->attack_started = ai->attack_finished = 0;
-        ai->out.req = anim;
-    }
+    attack_request(SELF_AI, ARGI(1));
     return 0;
 }
 
-static int m_IsStartAttack(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)up; RET_BOOL(SELF_AI->attack_started); }
-static int m_IsFinishAttack(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)up; RET_BOOL(SELF_AI->attack_finished); }
+static int m_IsStartAttack(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)up; RET_BOOL(atk_started(SELF_AI)); }
+static int m_IsFinishAttack(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)up; RET_BOOL(atk_finished(SELF_AI)); }
 
-/* DoEzAction(life, anim): guard poses (99xx) are held over the movement, anything else is requested */
+/* DoEzAction(life, anim): asked for every frame for that long */
 static int m_DoEzAction(LVal *a, int n, LVal *o, const LVal *up)
 {
     (void)o, (void)up;
     Ai *ai = SELF_AI;
-    int anim = ARGI(2);
-    if (anim >= 9900 && anim < 10000)
-        ai->ez_anim = anim, ai->ez_life = ARGN(1) > 0 ? ARGN(1) : INF_LIFE, ai->ez_goal = ai->cur_goal;
-    else if (anim > 0)
-        ai->out.req = anim;
+    ai->ez_life = ARGN(1) > 0 ? ARGN(1) : INF_LIFE, ai->ez_anim = ARGI(2);
     return 0;
 }
 
-static int m_IsEnableComboAttack(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)up; RET_BOOL(SELF_AI->f->combo_window); }
-static int m_IsEnableCancelMove(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)up; RET_BOOL(SELF_AI->f->cancel_window); }
+static int m_IsEnableComboAttack(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)up; RET_BOOL(can_combo(SELF_AI)); }
+static int m_IsEnableCancelMove(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)up; RET_BOOL(can_cancel_move(SELF_AI)); }
+static int m_IsEnableCancelAttack(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)up; RET_BOOL(can_cancel_attack(SELF_AI)); }
+static int m_IsHitAttack(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)up; RET_BOOL(SELF_AI->atk_hit); }
 static int m_StartDash(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)o, (void)up; SELF_AI->dash = 1; return 0; }
 static int m_EndDash(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)o, (void)up; SELF_AI->dash = 0; return 0; }
 
@@ -1351,9 +1634,60 @@ static int m_AddObserveArea(LVal *a, int n, LVal *o, const LVal *up)
     int s = ARGI(1);
     if (s >= 0 && s < 4) {
         ai->observe[s].on = 1, ai->observe[s].target = ARGI(3), ai->observe[s].dir = ARGI(4);
-        ai->observe[s].angle = ARGN(5), ai->observe[s].dist = ARGN(6), ai->observe[s].inside = 0;
+        ai->observe[s].angle = ARGN(5), ai->observe[s].dist = ARGN(6), ai->observe[s].region = ai->observe[s].inside = 0;
     }
     return 0;
+}
+
+/* AddObserveRegion(slot, target, region): the same when the target enters an MSB region (READ: AiRegionObserve, which takes the
+ * slot over; on entering: ASSUMED as the area's) */
+static int m_AddObserveRegion(LVal *a, int n, LVal *o, const LVal *up)
+{
+    (void)o, (void)up;
+    Ai *ai = SELF_AI;
+    int s = ARGI(1);
+    if (s >= 0 && s < 4) {
+        if (!ai->observe[s].on || ai->observe[s].region != ARGI(3) || ai->observe[s].target != ARGI(2))
+            ai->observe[s].inside = 0;
+        ai->observe[s].on = 1, ai->observe[s].target = ARGI(2), ai->observe[s].region = ARGI(3);
+    }
+    return 0;
+}
+
+static int m_IsInsideTargetRegion(LVal *a, int n, LVal *o, const LVal *up)  /* (target, region) */
+{
+    (void)up;
+    Ai *ai = SELF_AI;
+    V3 p = target_pos(ai, ARGI(1), NULL);
+    RET_BOOL(ai->f && has_target(ai, ARGI(1)) && event_in_region(ARGI(2), p));
+}
+
+static int m_SetEventMoveTarget(LVal *a, int n, LVal *o, const LVal *up)  /* (region): where POINT_EVENT is from now on */
+{
+    (void)o, (void)up;
+    Ai *ai = SELF_AI;
+    float p[3];
+    if (event_entity(ARGI(1), p, &ai->event_yaw))
+        ai->event_pos = (V3){p[0], p[1], p[2]}, ai->event_set = 1;
+    return 0;
+}
+
+static int m_GetDistAtoB(LVal *a, int n, LVal *o, const LVal *up)  /* between the two capsules (READ: FUN_1405b5700) */
+{
+    (void)up;
+    Ai *ai = SELF_AI;
+    const int p = ARGI(1), q = ARGI(2);
+    const float rp = p == T_SELF ? ai->f->radius : target_radius(ai, p), rq = q == T_SELF ? ai->f->radius : target_radius(ai, q);
+    RET_NUM(v3dist(target_pos(ai, p, NULL), target_pos(ai, q, NULL)) - rp - rq);
+}
+
+static int m_HasSpecialEffectId(LVal *a, int n, LVal *o, const LVal *up)  /* (whom, effect) */
+{
+    (void)up;
+    Ai *ai = SELF_AI;
+    const int t = ARGI(1);
+    const struct CombatChr *c = t == T_SELF ? ai->f->cc : t == T_ENE0 || t == T_LOCALPLAYER ? ai->f->target_cc : NULL;
+    RET_BOOL(c && sp_on(c, ARGI(2)));
 }
 
 static int m_IsInsideObserve(LVal *a, int n, LVal *o, const LVal *up)
@@ -1385,9 +1719,33 @@ static int m_TeamHelp_Call(LVal *a, int n, LVal *o, const LVal *up)
         if (b == ai || !b->f || (int)b->th->excel[X_callHelp_MyPeerId] != peer || b->state == AIS_BATTLE)
             continue;
         if (dist_xz(team_pos[i], ai->f->pos) <= ai->th->call_range && b->th->excel[X_callHelp_IsReply] != 0)
-            b->called = 1, b->reply_to = ai->index, b->change = 1;
+            b->called = 1, b->reply_to = ai->index, b->changed = 1;
     }
     return 0;
+}
+
+/* GetTeamOrder(type): 0 its role in the group, 1 whether it was called for help. Roles (READ: FUN_140612b80): those who are after
+ * the same target, the nearest first, attack (0) as long as their weights (NpcThinkParam TeamAttackEffectivity, 25 for most) come
+ * to 100 at most, surround it (1) up to 200 and watch (2) beyond; -1 without a target */
+static int m_GetTeamOrder(LVal *a, int n, LVal *o, const LVal *up)
+{
+    (void)up;
+    Ai *ai = SELF_AI;
+    if (ARGI(1) != 0)
+        RET_NUM(ai->called ? 1 : -1);
+    if (!ai->f || !has_target(ai, T_ENE0))
+        RET_NUM(-1);
+    const float mine = v3dist(ai->f->pos, ai->f->target);
+    float sum = ai->th->excel[X_team_weight];
+    for (int i = 0; i < nteam; i++) {
+        Ai *b = team[i];
+        if (b == ai || !b->f || b->f->hp <= 0 || !has_target(b, T_ENE0))
+            continue;
+        const float d = v3dist(team_pos[i], ai->f->target);
+        if (d < mine || (d == mine && b->index < ai->index))
+            sum += b->th->excel[X_team_weight];
+    }
+    RET_NUM(sum <= 100 ? 0 : sum <= 200 ? 1 : 2);
 }
 
 static int m_TeamHelp_IsValidReply(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)up; RET_BOOL(SELF_AI->called); }
@@ -1397,7 +1755,7 @@ static int m_TeamHelp_Reply(LVal *a, int n, LVal *o, const LVal *up)
     (void)n, (void)o, (void)up;
     Ai *ai = SELF_AI;
     ai->called = 0;
-    ai->seen_t = 0;  /* the caller's target becomes known */
+    ai->seen_t = 0, ai->fights = 1;  /* the caller's target becomes known, and it fights (ASSUMED: at once) */
     if (ai->f)
         ai->last_sight = ai->f->target;
     return 0;
@@ -1499,6 +1857,7 @@ static const struct { const char *name; LCFunc f; } METHODS[] = {
     {"GetEventRequest", m_GetEventRequest},
     {"IsFinishAttack", m_IsFinishAttack}, {"DoEzAction", m_DoEzAction},
     {"IsEnableComboAttack", m_IsEnableComboAttack}, {"IsEnableCancelMove", m_IsEnableCancelMove},
+    {"IsEnableCancelStep", m_IsEnableCancelMove}, {"IsEnableCancelAttack", m_IsEnableCancelAttack}, {"IsHitAttack", m_IsHitAttack},
     {"StartDash", m_StartDash}, {"EndDash", m_EndDash}, {"IsForceBattleGoal", m_IsForceBattleGoal},
     {"ClearForceBattleGoal", m_ClearForceBattleGoal}, {"AddObserveArea", m_AddObserveArea},
     {"IsInsideObserve", m_IsInsideObserve}, {"TeamHelp_IsValidCall", m_TeamHelp_IsValidCall},
@@ -1509,8 +1868,11 @@ static const struct { const char *name; LCFunc f; } METHODS[] = {
     {"IsLocalPlayer", m_IsLocalPlayer}, {"PrintText", m_PrintText}, {"ReqPlatoonState", f_nop},
     {"IsOnNearMeshByPos", m_true}, {"SetMoveLROnly", f_nop}, {"ChangeEquipItem", f_nop},
     {"ChangeEquipMagic", f_nop}, {"AddObserveChrDmySphere", f_nop}, {"SetAIFixedMoveTarget", f_nop},
-    {"SetEventMoveTarget", f_nop}, {"SetAllowTriggerNearObjAct", f_nop}, {"ClearFinishObjAct", f_nop},
-    {"KickEvent", f_nop}, {"Replaning", f_nop}, {"DbgSetLastActIdx", f_nop},
+    {"SetEventMoveTarget", m_SetEventMoveTarget}, {"AddObserveRegion", m_AddObserveRegion},
+    {"IsInsideTargetRegion", m_IsInsideTargetRegion}, {"GetDistAtoB", m_GetDistAtoB},
+    {"HasSpecialEffectId", m_HasSpecialEffectId}, {"GetTimer", m_GetTimer}, {"GetTeamOrder", m_GetTeamOrder},
+    {"SetAllowTriggerNearObjAct", f_nop}, {"ClearFinishObjAct", f_nop},
+    {"KickEvent", f_nop}, {"Replaning", m_Replaning}, {"DbgSetLastActIdx", f_nop},
 };
 
 int ai_scripts(const void *common, int common_size, const void *map, int map_size)

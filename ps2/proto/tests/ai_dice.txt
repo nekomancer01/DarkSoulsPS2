@@ -1,0 +1,93 @@
+# Enemies decide as DSR's: the same dice, the same fights (notes/PORTING.md "Enemy AI: the order of a frame"). In the big
+# room of the Depths, each against a player who stands still, at DSR's 60 Hz:
+# - the Burg hollow with a torch (c2500), 15 s: three attacks, the same attack twice in a row, walking in
+# - the Butcher (c2660), 8 s: a combo, a hit, a sidestep back, running in, up to its grab (TECH_DEBT enemy-31)
+# - a dog (c3340), 15 s: alert at 8 m and too far from home, so it walks home backwards; then 15 s: bites, jumps, circling
+# - the giant rat (c1202), in its own room, 2 s: up to the blow that would knock the player down (TECH_DEBT combat-7)
+# The numbers after chrdice are the state of DSR's generator on those frames (live, 2026-12-31 and 2027-01-01; RNG_LOG says who drew what).
+# Boot the ISO:
+#   tools/test-run.py build/proto.sym.elf ps2/proto/tests/ai_dice.txt <out> --iso build/proto.iso --timeout 600
+option nodemo
+option god
+option fixeddt 16.666664
+ai 0
+wait 2
+ev flag 2 1
+spawn -120.0 -74.15 -18.3 0
+wait 8
+chrwarp -120.0 -74.15 -16.8 -168.0 -100.0 -5.0 0.0000
+spawn -168.0 -99.95 -2.85 3.1416
+wait 6
+chrwarp -168.0 -100.0 -5.0 -168.0000 -100.0105 -5.0000 -0.0001
+spawn -168.0000 -99.9890 -2.8500 3.1416
+chrreq -168.0 -100.0 -5.0 -1
+wait 1
+chrai -168.0 -100.0 -5.0 31415926 27182818
+chrdice 299 acde3d56 7a960c98
+chrdice 479 b380d8ee 1f9270ce
+chrdice 599 343d9e30 c588749e
+chrdice 898 5838b0c4 eb42bfce
+wait 15.5
+ai 0
+chrwarp -168.0 -100.0 -4.0 -120.0 -74.15 -16.8 0.0000
+wait 2
+spawn -111.4 -70.2 -32.8 0
+wait 8
+chrwarp -111.4 -70.2 -31.3 -168.0 -100.0 -5.0 0.0000
+spawn -168.0 -99.95 -3.0 3.1416
+wait 6
+chrwarp -168.0 -100.0 -5.0 -168.0000 -100.0105 -5.0000 -0.0524
+spawn -168.0000 -99.9857 -2.0000 3.1416
+chrreq -168.0 -100.0 -5.0 -1
+wait 1
+chrai -168.0 -100.0 -5.0 12345678 9abcdef0
+chrdice 300 20349d60 cb5010e8
+chrdice 400 1f98d8d8 96742330
+chrdice 486 a8b94458 03db3430
+wait 9
+ai 0
+chrwarp -168.0 -100.0 -4.0 -111.4 -70.2 -31.3 0.0000
+wait 2
+spawn -111.63 -70.15 -15.12 0
+wait 8
+chrwarp -111.63 -70.2 -16.62 -168.0 -100.0 -5.0 0.0000
+spawn -168.0000 -99.95 3.0000 -3.1416
+wait 6
+chrwarp -168.0 -100.0 -5.0 -168.0003 -100.0105 -4.9990 -0.0044
+spawn -168.0000 -99.9881 3.0000 -3.1416
+chrreq -168.0 -100.0 -5.0 -1
+wait 1
+chrai -168.0 -100.0 -5.0 0badf00d 00c0ffee away
+chrdice 300 e9c0cdb5 79116b3e
+chrdice 600 586dc3eb 2d1efc31
+chrdice 896 36c1851a b868a3bb
+wait 15.5
+ai 0
+chrwarp -166.5 -99.0 -14.4 -168.0 -100.0 -5.0 0.0000
+spawn -168.0000 -99.95 -2.0000 -3.1416
+wait 6
+chrwarp -168.0 -100.0 -5.0 -168.0000 -100.0105 -5.0000 0.0000
+spawn -168.0000 -99.9857 -2.0000 -3.1416
+chrreq -168.0 -100.0 -5.0 -1
+wait 1
+chrai -168.0 -100.0 -5.0 12345678 9abcdef0
+chrdice 300 f67b5418 88feb4b0
+chrdice 600 ed2e1448 db2b45a8
+chrdice 896 dab9a560 2e085128
+wait 15.5
+ai 0
+spawn -129.69 -81.30 -22.58 0
+wait 8
+chrwarp -129.69 -81.35 -24.08 -130.34 -81.3 -26.6 1.5708
+spawn -126.0000 -81.25 -26.5000 -1.5708
+wait 6
+chrwarp -130.34 -81.3 -26.6 -130.3396 -81.3560 -26.6313 1.5708
+spawn -126.0000 -81.3559 -26.5000 -1.5708
+chrreq -130.34 -81.3 -26.6 -1
+wait 1
+chrai -130.34 -81.3 -26.6 31415926 27182818
+chrdice 40 958857be 47277a1a
+chrdice 80 e2f032c4 5f0764ce
+chrdice 90 e6a8cc1e 90af7e98
+wait 2
+end

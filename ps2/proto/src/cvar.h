@@ -25,6 +25,7 @@
     X(MAP_SPEC, 1)            \
     X(MAP_FX_FOG0, 1)         \
     X(FRAME_SKIP_MAP, 0)      \
+    X(RNG_LOG, 0)             \
     X(GOV, 0)                 \
     X(GOV_MAX, 3)             \
     X(GOV_FORCE, -1)

@@ -243,8 +243,7 @@ static void turn_on_rest(int i)
            r->tex_total >> 10, (ticks() - r->t0) / 294912, (ticks() - t0) / 295);
 }
 
-/* the texture buffer of an on block in stage 1 (one arena block, else the heap while it keeps WORLD_HEAP_FLOOR); 0 =
- * no room yet (retry_s) */
+/* the texture buffer of an on block in stage 1 (one piece, given back once it is uploaded); 0 = no room yet (retry_s) */
 static int tex_alloc(int i)
 {
     BlockRt *r = &w_rt[i];
@@ -252,7 +251,11 @@ static int tex_alloc(int i)
         return 1;
     if (r->retry_s > 0 && !w_warping)
         return 0;
-    r->texbuf = mapstream_alloc_pool(r->tex_total, MS_POOL_MISC);  /* (MS_POOLS) */
+    /* as enemy.c arena_get: the arena where it holds nothing the player sees, else the heap while the enemy models still
+     * fit, and only then the arena at any cost */
+    r->texbuf = mapstream_alloc_gentle(r->tex_total);
+    if (!r->texbuf && enemy_ram_free() >= WORLD_HEAP_FLOOR + WORLD_HEAP_MODELS + r->tex_total)
+        r->texbuf = memalign(128, r->tex_total);
     if (!r->texbuf)
         r->texbuf = mapstream_alloc(r->tex_total, w_feet_now);
     if (!r->texbuf && enemy_ram_free() >= WORLD_HEAP_FLOOR + r->tex_total)
