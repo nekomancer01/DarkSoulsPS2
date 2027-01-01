@@ -12,7 +12,8 @@ equip 1 201000
 equip 0 1450000
 ai 0
 spawn -28.79 -49.31 24.88 0
-wait 8
+settle
+wait 2
 stats
 chrhp -29.79 -49.61 24.88 9999
 chrwarp -29 -49.6 23 -29.79 -49.61 24.88

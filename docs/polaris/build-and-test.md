@@ -84,10 +84,24 @@ Test names say what they cover: `ev_*` events, `world_*` streaming and the world
 ## Suites
 
 ```bash
+tools/test-checks.py                                                       # every test script that checks something: before each PR
 tools/test-all.sh --no-build --areas m10_02_00_00,m10_01_00_00 --max 20   # the scoped PR run
 tools/test-all.sh                                                          # build + full suite, every area
 tools/test-all.sh --iso --burg                                             # the Burg gate on the ISO
 ```
+
+`test-checks.py` builds, then runs the scripts of `ps2/proto/tests` that hold an `expect` or a `check`, four emulators at
+once, on the disc (`lab_*` in the Lab). A script that fails runs once more: one that then passes wavers, and counts as failed. `main` passes all of them. A change that breaks one mends the
+game or the script in the same PR. A script that cannot pass yet says so in a comment line, with the open TECH_DEBT entry:
+
+```
+# fails: event-14 the timer starts a frame late
+```
+
+The run counts a check that fails there as known (not a crash or a hang), and fails when all pass again, so the line goes. `--publish <results folder>` attaches the
+result to the commit on GitHub ("game tests"), only if the tested files are that commit's. In a script, `settle` after a
+`spawn` or an `equip` waits until the map, the enemies near by and the held weapons are loaded; a fixed `wait` there passes
+or fails with the speed of the disc.
 
 `test-all.sh` builds, runs the smoke test (DSR's own autotest points per area: crash, hang, holes, low fps), compares
 renders with the previous run and the accepted baseline (`--accept` sets a new baseline), appends perf history and

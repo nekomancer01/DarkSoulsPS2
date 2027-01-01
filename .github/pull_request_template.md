@@ -10,6 +10,8 @@ tools/test-all.sh is for releases / public exports or a nightly run, not for eve
 
 Every PR:
 - [ ] Incremental build boots: `make -C ps2/proto` (plus `MAP=<area>` for each area the change touches); exports stay cached
+- [ ] Test scripts: `tools/test-checks.py` runs every script that checks something (about half an hour), no failure; then
+      `tools/test-checks.py --publish <its results folder>` puts the result on the commit
 - [ ] Scoped smoke run: `tools/test-all.sh --no-build --areas <touched areas> --max 20`, step summary pasted below
 - [ ] Budgets hold at the spots tested: 30 fps, at least 1.5 MB free EE RAM, no "Not enough VRAM" in the log
 

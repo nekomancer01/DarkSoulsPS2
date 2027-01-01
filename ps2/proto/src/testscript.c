@@ -34,13 +34,15 @@
 #include "dsrsnd_rpc.h"
 #include "sound.h"
 #include "ticks.h"
+#include "weapres.h"
+#include "world.h"
 
 volatile TestMailbox test_mb __attribute__((aligned(64))) = {.magic = 0x4D545354, .version = 2};
 int test_god;
 
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_HITEL, C_BEHIND, C_FRONT, C_LOCK, C_FX, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
        C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_PADHOLD, C_LOADSCR, C_PARK, C_PICKUP, C_MENU, C_REST, C_GESTURE, C_PLACE, C_LOADED, C_SND, C_TAPE, C_AI,
-       C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY, C_CHRREQ, C_CHRIS, C_CHRAI, C_CHRDICE };
+       C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY, C_CHRREQ, C_CHRIS, C_CHRAI, C_CHRDICE, C_SETTLE };
 
 #define DICE_MAX 8
 static struct { int n; unsigned a, b; } dice[DICE_MAX];  /* chrdice */
@@ -49,6 +51,8 @@ static int ndice, dice_t;
 /* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
  * read as a huge finite value), so a NaN marker would pass for the yaw, and wrap() (vmath.h) never ends on it */
 #define SPAWN_KEEP_YAW 1e30f
+#define SETTLE_FRAMES 10  /* in a row: a block that has just come in places its enemies a frame later */
+#define SETTLE_MAX 1800
 
 typedef struct {
     unsigned short op, line;
@@ -69,6 +73,7 @@ typedef struct {
     int n, pc;
     float t;        /* time in the current wait / approach */
     int frames;     /* frames in the current frames-wait */
+    int settled;    /* frames in a row that everything was in (settle) */
     Input held;     /* sticks / Circle held between commands */
     int cam_on;
     float cam_yaw, cam_pitch;
@@ -167,6 +172,7 @@ static int parse(Prog *p, char *text)
         {"menu", C_MENU, 0},
         {"rest", C_REST, 0},  /* the bonfire's (restmenu.c restmenu_test_cmd) */
         {"gesture", C_GESTURE, 0},  /* the gesture bar's (gesture.c gesture_test_cmd) */
+        {"settle", C_SETTLE, 0},  /* settle [R]: until the map, the enemies within R m (10) and the held weapons are in */
         {"loaded", C_LOADED, 0},  /* until no loading screen, nor the black it leaves in, is before the game */
         {"place", C_PLACE, 0},  /* place ID: the place name on the screen, 0 none (placename.c) */
         {"snd", C_SND, 0},  /* TEST snd line: sound.c counters (events started / not found / dropped), for muted runs */
@@ -754,6 +760,18 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             if ((p->t += dt) < c->a[0] - 0.0001f)
                 return 1;
             p->t = 0;
+            break;
+        case C_SETTLE:
+            if (!world_settled(&pl->pos.x) || !weapres_held_ready() || !enemy_near_loaded(pl->pos, c->a[0] > 0 ? c->a[0] : 10))
+                p->settled = 0;
+            else
+                p->settled++;
+            if (p->settled < SETTLE_FRAMES && ++p->frames < SETTLE_MAX)
+                return 1;
+            if (p->settled < SETTLE_FRAMES)
+                printf("TEST error settle: after %d frames the %s not in\n", p->frames,
+                       !world_settled(&pl->pos.x) ? "map is" : !weapres_held_ready() ? "held weapons are" : "enemies are");
+            p->frames = p->settled = 0;
             break;
         case C_FRAMES:
             if (++p->frames < (int)c->a[0])

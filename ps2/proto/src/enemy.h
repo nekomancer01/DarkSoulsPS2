@@ -48,6 +48,7 @@ void enemy_stream(const Player *pl);
 /* 1 when no type load is in flight and no type near enough to load waits for one (with room for it): the Lab steps
  * enemy_stream until this holds, so a type never arrives late there (read only) */
 int enemy_stream_settled(void);
+int enemy_near_loaded(V3 p, float r);  /* every character placed within r m of p that can be there is loaded */
 /* Trace rows (frame.c option record's NAME.enemies, the Lab's replay): a line per placed enemy whose type is loaded,
  * "FRAME ENTITY X Y Z YAW ESD0/ESD1 AI ACT HP OMIT DG HX HZ" (ESD: current state per group; AI: perception state; ACT:
  * action anim, -1 none; OMIT: omission level; DG: 1 when its draw group is shown; HX HZ: its placement, which keys

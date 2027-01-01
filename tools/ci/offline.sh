@@ -134,5 +134,8 @@ echo "== map chunk packets through the VIF model (tools/vifsim.py), MAP_ST8 8-bi
 "$PY" -I tools/ci/test_st8.py || fail "tools/ci/test_st8.py"
 echo "== lossless packing (MAP_FOLD / MAP_A24 / MAP_IPAD) through the VIF model"
 "$PY" -I tools/ci/test_pack.py || fail "tools/ci/test_pack.py"
+echo "== comment lines of the test scripts (tools/test-checks.py --lint)"
+"$PY" -I tools/ci/test_testchecks.py || fail "tools/ci/test_testchecks.py"
+"$PY" -I tools/test-checks.py --lint || fail "tools/test-checks.py --lint"
 echo "offline: $FAILED failed"
 exit $FAILED

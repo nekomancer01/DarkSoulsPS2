@@ -11,8 +11,13 @@ option noenemies
 option nodemo
 wait 3
 flag 11810000 0
+# with that flag off the Asylum first runs its new game intro, which puts the player in the cell: let it, then go back up
 spawn 3.5 212.7 -88.0 3.14
 wait 2
+spawn 3.5 212.7 -88.0 3.14
+settle
+wait 2
+ev expect y > 200
 ev expect mapevents 18 1 -2
 approach 3.0,-95.5 0.8 1
 wait 6

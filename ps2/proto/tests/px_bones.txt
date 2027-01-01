@@ -9,12 +9,14 @@ option god
 ai 0
 wait 3
 spawn 11.61 17.75 23.56 -1.5708
-wait 12
+settle
+wait 1
 approach 6.61,23.56 0.5 1
 ev expect x > 7.38
 ev expect x < 7.83
 spawn 6.61 17.75 27.56 3.1416
-wait 3
+settle
+wait 1
 approach 6.61,23.56 0.5 1
 ev expect z > 24.84
 ev expect z < 25.81
