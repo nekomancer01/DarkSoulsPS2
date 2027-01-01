@@ -28,6 +28,7 @@
 #include "sound.h"
 #include "world.h"
 #include "player_i.h"
+#include "rng.h"
 
 EsdProgram esd_prog;
 EsdCtx esd;
@@ -466,8 +467,8 @@ int player_esd_env(EsdCtx *c, int id, const float *a, int n, float *out)
     case 305: v = sp_state(combat_player(), s); break;  /* HasSpEffectStateInfo */
     case 1000: v = p->hp; break;
     case 1001: v = p->stamina; break;
-    case 1003: v = n >= 2 ? (float)((int)a[0] + rand() % ((int)a[1] - (int)a[0] + 1)) : 0; break;  /* RandInt */
-    case 1004: v = n >= 2 ? a[0] + (a[1] - a[0]) * (rand() / (float)RAND_MAX) : 0; break;           /* RandFloat */
+    case 1003: v = n >= 2 ? (float)rng_mod("player esd", (int)a[0], (int)a[1]) : 0; break;  /* RandInt */
+    case 1004: v = n >= 2 ? rng_float("player esd", a[0], a[1]) : 0; break;           /* RandFloat */
     default: return 0;
     }
     *out = v;

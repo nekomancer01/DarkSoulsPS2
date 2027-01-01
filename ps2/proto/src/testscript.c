@@ -39,7 +39,7 @@ int test_god;
 
 enum { C_SPAWN, C_CAM, C_CAMOFF, C_STICK, C_RSTICK, C_CIRCLE, C_R1, C_L1, C_R2, C_L2, C_HIT, C_HITLV, C_HITEL, C_BEHIND, C_FRONT, C_LOCK, C_FX, C_SQUARE, C_DPAD, C_TRIANGLE, C_WAIT, C_FRAMES, C_APPROACH, C_FREEZE, C_STATS, C_PITCH,
        C_SHOT, C_LOG, C_LOOP, C_END, C_GAME, C_EV, C_KILL, C_PAD, C_PADHOLD, C_LOADSCR, C_PARK, C_PICKUP, C_MENU, C_REST, C_GESTURE, C_PLACE, C_LOADED, C_SND, C_TAPE, C_AI,
-       C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY, C_CHRREQ, C_CHRIS };
+       C_CHRWARP, C_CHRDROP, C_CHRKILL, C_CHRHP, C_CHRACT, C_CHRY, C_CHRREQ, C_CHRIS, C_CHRAI };
 
 /* "spawn x y z" without a yaw keeps the facing: a finite sentinel marks it, not NaN. The EE FPU has no NaN (its bits
  * read as a huge finite value), so a NaN marker would pass for the yaw, and wrap() (vmath.h) never ends on it */
@@ -141,6 +141,9 @@ static int parse(Prog *p, char *text)
          * next chrreq (-1: nothing); an attack, once. Its animation, place and stamina are logged every frame from then on */
         {"chrreq", C_CHRREQ, 4},
         {"chris", C_CHRIS, 4},  /* chris X Y Z ANIM: the living enemy there plays ANIM */
+        /* chrai X Y Z A B (after "ai 0"): the living enemy there thinks, it alone, from nothing and on the random
+         * generator's state A B (hex), as a live DSR take starts; every frame and every number drawn logged */
+        {"chrai", C_CHRAI, 0},
         {"loadscreen", C_LOADSCR, 1},  /* the loading screen held open for n s (src/loading.c), for screenshots */
         {"padhold", C_PADHOLD, 0},
         {"pad", C_PAD, 0},  /* one press of the named buttons (menus, bonfire): test_pad() */  /* player HP below 0, as EMEVD's kill of the player (event.c OP_KILL): ESD death, respawn */
@@ -227,7 +230,7 @@ static int parse(Prog *p, char *text)
                     if (c->op == C_CAM && !strcmp(rest, "off"))
                         c->op = C_CAMOFF;
                     else if (c->op == C_SHOT || c->op == C_LOG || c->op == C_EV || c->op == C_PICKUP || c->op == C_MENU || c->op == C_REST || c->op == C_GESTURE || c->op == C_PLACE || c->op == C_TAPE
-                             || c->op == C_CHRWARP || c->op == C_CHRDROP)
+                             || c->op == C_CHRWARP || c->op == C_CHRDROP || c->op == C_CHRAI)
                         c->text = dupstr(rest, len);
                     else if (c->op == C_GAME)  /* the whole line: 8-digit flag ids do not fit a float */
                         c->text = dupstr(s + used - strlen(word), rest + len - (s + used - strlen(word)));
@@ -693,6 +696,15 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
                 printf("TEST error chrreq: none near %.2f %.2f %.2f\n", (double)at.x, (double)at.y, (double)at.z);
             else if (c->op == C_CHRIS)
                 printf("TEST chr expect anim %d: %d %s\n", (int)c->a[3], is, is == (int)c->a[3] ? "PASS" : "FAIL");
+            break;
+        }
+        case C_CHRAI: {
+            float v[3];
+            unsigned sa, sb;
+            if (sscanf(c->text, "%f %f %f %x %x", &v[0], &v[1], &v[2], &sa, &sb) != 5
+                || !enemy_think_near(v3(v[0], v[1], v[2]), 4.0f, sa, sb))
+                printf("TEST error chrai: %s\n", c->text);
+            pl->idle_t = 1 / 60.0f;  /* (its breathing decides which frame of a near miss hits) */
             break;
         }
         case C_LOADSCR: loading_show(c->a[0]); break;

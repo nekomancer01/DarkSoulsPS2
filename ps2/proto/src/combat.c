@@ -759,13 +759,10 @@ int combat_cast(const float pa[3], const float pb[3], int has_prev, const float 
     int hits = 0;
     if (combat_sweep_hook)
         combat_sweep_hook(a, b, r, atk);
-    /* The window's first test (no last place: a cast of no length) finds nothing; it only takes the shape's place for
-     * the next frame's cast. Live DSR (shelf enematk, 2026-12-24): the trap of FUN_1403C6850 shows hollow A's 3002 first
-     * test with +0x160 = +0x180 and no contact although DSR's own shape there reached 1.5 cm into the port's thigh, and
-     * 8 of 8 enemy hits the port took on a first test (overlaps of 1.4-30 cm) came a 60 Hz frame later in DSR, on its
-     * cast; the player's attacks the same (the damage batches: each of the 60 first hits that the port took a 60 Hz
-     * frame early against DSR's drop frame was on a first test, none on a cast) */
-    if (!has_prev)
+    /* The window's first test (no last place) is a cast of no length. Havok's finds nothing for a sphere, one dummy poly
+     * (live DSR: hollow A's 3002 reaches 1.5 cm into the thigh there without a contact, and 8 of 8 such hits came a frame
+     * later, on the cast), but what a capsule touches, two dummy polys (live: the butcher's 3007 lands on it) */
+    if (!has_prev && a[0] == b[0] && a[1] == b[1] && a[2] == b[2])
         return 0;
     for (int i = 0; i < COMBAT_MAX_CHRS; i++) {
         CombatChr *c = chrs[i];

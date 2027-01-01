@@ -16,6 +16,7 @@
 #include "hitch.h"
 #include "pack.h"
 #include "render.h"
+#include "rng.h"
 #include "texcache.h"
 #include "ticks.h"
 
@@ -79,6 +80,8 @@ void loading_init(GSGLOBAL *g, void (*p)(GSGLOBAL *), unsigned disp)
     gs = g, present = p, disp_vram = disp;
     srand(frame_det_seeded ? frame_det_seed : ticks());  /* FUN_1406fea10 draws the first hint at random (MT19937 in DSR);
                                                          * option seed (frame.h) fixes it */
+    const unsigned r = (unsigned)rand();
+    rng_seed(r, (unsigned)rand() ^ r << 16);
 }
 
 /* Own GIF chain for uploads (as drb.c: gsKit_texture_send from the update phase hung PATH3) */

@@ -25,7 +25,7 @@ they leave to Common_Battle_Activate), plus the NpcParam.animIdOffset versions (
 for variants that use them.
 
 chr.bin (little-endian):
-  header  "DSRC", u32 version 21, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
+  header  "DSRC", u32 version 22, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
           u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone, -1 none; no use;
           parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
           the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks,
@@ -49,7 +49,8 @@ chr.bin (little-endian):
           staminaRecoverBaseVel (per s), u8 guard resist[4] (poison, toxic, bleed, curse: %), i16 guardLevel,
           defFlickPower, flickDamageCutRate, knockbackRate                                                        (424 B)
   anim    i32 id, f32 length s, u32 first window, u32 windows, u32 first root sample, u32 root samples,
-          i32 first root height (-1 none: only anims with an IGNORE_GRAVITY window that move up or down)    (28 B)
+          i32 first root height (-1 none: only anims with an IGNORE_GRAVITY window that move up or down),
+          f32 blend time s (TAE event 16; -1 none)                                                         (32 B)
   window  i16 type (ChrActionFlag id, -1 = attack hit, -2 = turn speed, -3 = holds the SpEffect in the AtkParam field on itself
           (TAE 66, 67), -4 = puts it on once (TAE 302, 401), 10000 + id = TAE 231 event message), i16 bone A, i16 bone B, i16 damage level (AtkParam
           dmgLevel), i32 AtkParam_Npc row, f32 start, end, atkPhys, radius, poise damage (atkSuperArmor),
@@ -81,7 +82,7 @@ import havok_ragdoll
 import anim_vr
 import lua50
 import resample  # Image.resize with a fixed pass order (TECH_DEBT build-7)
-import export_model
+import export_model, export_player
 from export_model import MeshBuilder, bake, bind_world, to_local, write_model
 from area import enemy_parts
 
@@ -102,8 +103,9 @@ SCRIPT_ANIM = [(3000, 3999), (700, 799), (6000, 6999), (9900, 9999)]
 # 9061 jump down from its tower, 11.5 m; its 3008 jump attack);
 # 12: the ragdoll takes over (ASSUMED from where it sits: only in the deaths 22xx, ladder falls 16xx and thrown deaths
 # 25xx, near the moment the body reaches the ground; TECH_DEBT enemy-17);
+# 78 movement ends the action: an ordered walk or run starts the frame after it opens (live, the Butcher's step 701);
 # 42 the attack's core: a hit while it is open takes FUN_1402d9660's x1.125, as the player's (live, TECH_DEBT enemy-28)
-FLAGS = (3, 5, 7, 8, 11, 12, 23, 24, 27, 41, 42, 79, 86)
+FLAGS = (3, 5, 7, 8, 11, 12, 23, 24, 27, 41, 42, 78, 79, 86)
 EVENT_MSG = 10000  # window type of a TAE 231 event message: 10000 + its id (enemy.c W_EVENT_MSG)
 LODS = {0: 0x0, 1: 0x1000000, 2: 0x2000000}  # FLVER face set flags
 LOD_SHIFT = 24  # group flag bit of LOD k: 1 << (24 + k) (model.h MDL_LOD; bits 8-23 the #NN# masks, 28-31 spec k)
@@ -717,7 +719,8 @@ def main():
                                 *(a[f"atk{k}"] * (a[f"atk{k}Correction"] / 100 or 1.0) for k in ("Mag", "Fire", "Thun")),
                                 a["atkStam"] * (a["atkStamCorrection"] / 100 or 1.0), a["disableGuard"],
                                 attack_effects(P, a, b[1]), a["knockbackDist"], a["hitStopTime"], a["guardAtkRate"]))
-        info.append((full, length, first_win, len(windows) - first_win, first_root, len(roots) - first_root, first_y))
+        info.append((full, length, first_win, len(windows) - first_win, first_root, len(roots) - first_root, first_y,
+                     export_player.tae_blend(events)))
 
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
@@ -725,7 +728,7 @@ def main():
     HDR, VAR, WIN = 80, 424, 120
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
-    win_off = anim_off + 28 * len(info)
+    win_off = anim_off + 32 * len(info)
     root_off = win_off + WIN * len(windows)
     rag_off = root_off + 12 * len(roots)
     rag_blob, reach, top = ragdoll_blob(rag, names, full_names, full_parents, full_world,
@@ -779,11 +782,11 @@ def main():
         print(f"{cid}: {len(locks)} lock points, the first 8 kept (enemy.c COMBAT_LOCK_PTS)")
         locks = locks[:8]
     lock_off = rag_off + len(rag_blob) + 4 * len(roots_y)
-    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 21, len(info), len(windows), len(variants), anim_off, win_off, root_off,
+    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 22, len(info), len(windows), len(variants), anim_off, win_off, root_off,
                       var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top, lock_off,
                       len(locks), *lod_m)
     assert len(hdr) == HDR
-    body = var_blob + b"".join(struct.pack("<if4Ii", *i) for i in info)
+    body = var_blob + b"".join(struct.pack("<if4Iif", *i) for i in info)
     body += b"".join(struct.pack("<4hi5f6ffi3ffi6i2fi", t, ba, bb, lvl, arow, s, e, dmg, rad, poise, *pa, *pb, rate,
                                  attr, *el, stam, noguard, *st, kb, hs, rep)
                      for t, ba, bb, lvl, arow, s, e, dmg, rad, poise, pa, pb, rate, attr, *el, stam, noguard, st, kb, hs, rep

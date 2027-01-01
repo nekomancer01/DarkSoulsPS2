@@ -25,6 +25,7 @@
 #include "objects.h"
 #include "world.h"
 #include "restmenu.h"
+#include "rng.h"
 #include "save.h"
 
 /* The respawn point a rest sets: the bonfire object's entity id + 1000 (exe FUN_1404ccf20 -> FUN_1402c9bf0(entity +
@@ -331,7 +332,7 @@ int bonfire_use(s32 entity)
         bf_state = BF_LIGHT;
         play(ANIM_LIGHT);
     } else {
-        bf_variant = rand() % 3;  /* GetRandom(0, 2) */
+        bf_variant = rng_mod("bonfire", 0, 2);  /* GetRandom(0, 2) */
         bf_state = BF_SIT, bf_next = 0;
         play(anim_sit(0));
         menu_build();
