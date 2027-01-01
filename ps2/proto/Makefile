@@ -478,7 +478,7 @@ $(SYM_ELF): $(EE_OBJS)
 LAB_CC ?= gcc -m32
 LAB_CFLAGS ?= -std=gnu99 -O2 -g -msse2 -mfpmath=sse -ffp-contract=off -fno-fast-math -w -DCOL_TILES=0
 LAB_SRCS = lab/lab_main.c lab/lab_pack.c lab/lab_stubs.c lab/lab_fio.c lab/lab_world.c $(addprefix src/,gamedata.c chunk.c mapfile.c flags.c progress.c chrstat.c \
-	items.c player.c player_loco.c player_stamina.c player_move.c player_esd.c player_draw.c player_weapon.c player_bow.c weapres.c esd.c esd_env_move.c combat.c bullet.c tae.c speffect.c physics.c collision.c pxproxy.c pxgeom.c pxsolve.c coltile.c nav.c cvar.c vmath.c \
+	items.c player.c player_loco.c player_stamina.c player_move.c player_esd.c player_draw.c player_weapon.c player_bow.c weapres.c esd.c esd_env_move.c combat.c bullet.c tae.c speffect.c physics.c collision.c pxproxy.c pxgeom.c pxsolve.c coltile.c nav.c cvar.c rng.c vmath.c \
 	model.c omit.c testscript.c save.c cam_input.c objects.c event.c ev_chr.c ev_obj.c ev_misc.c bonfire.c pickup.c itemuse.c world.c wblock.c wextra.c wplan.c enemy.c ai.c lua0.c npc.c camera.c ragdoll.c drawgrp.c governor.c)
 ifeq ($(MAP_LZ4),1)
 LAB_SRCS += src/mslz.c

@@ -850,14 +850,34 @@ Rules measured on the way (general ones, none by an enemy's name):
 - An attack has begun when the ESD changes state after it was asked for, not when its number plays: the same attack twice is two.
 - TAE flag 23 lets the next attack begin early only when the next goal is an ENABLE_COMBO_ATK_CANCEL goal; flag 86 always.
 - TAE flags 11 and 79 are the same window to the AI (may cancel); flag 78 lets an order to walk end the action.
-- A walk out of an action gathers way over its blend time (a smoothstep) while the action's last step, held, dies away; out of
-  standing, a turn or another walk it has all its way at once, but for its first 60 Hz frame (enemy.c root_start).
-- An action's first frame does not turn; 5 degrees off or more, a standing enemy plays one turn animation to its end, then
-  walks, wherever its target is by then.
+- One blend moves it (enemy.c mix_move). Every animation that still fades adds its root step by its weight over the sum of the
+  weights: the new walk, turn or stand, the loops before it, which run on, and an action that is over, which holds its last step.
+  The new one's weight is a smoothstep over its own blend time; an old one goes from the weight it had down by the smoothstep of
+  the one that took over. An attack or step that starts moves it whole at once, but for its first 60 Hz frame (root_start). Until
+  an enemy's first action so do its walks and turns, and one walk loop after another goes on at the same share of its length.
+- A clip's root step is taken along the way the clip itself faces at that time, then along the enemy's facing (root_local): a turn
+  animation played at a share of its angle still moves its feet right. That share counts for everything that moves the body, not
+  only the turn animation, and one 60 Hz frame late: a walk fading out under a turn is scaled by it, the turn's first frame is not.
+- A turn animation starts one frame after the stand does, once an action is over or a walk stops.
+- Where two turn speed events (TAE 224) meet on a frame the later one counts. The factor on a turn's remainder (1.25, 1.75) is the
+  one of the last frame, also out of a turn animation.
+- An action's first frame does not turn; 5 degrees off or more, an enemy that stood already plays one turn animation to its end,
+  then walks, wherever its target is by then. Out of an action it walks at once.
 - Left is the facing - 90 degrees, right + 90 (loops 202 and 203, the scripts' AI_DIR_TYPE_L and _R). More than 45 degrees off
   the facing a run is the walk's sideways or backward loop.
+- NpcParam moveType picks the rule for the loops. Types 4 and 5 (rats, dogs and five others) have no sideways loops:
+  ahead up to 87 degrees off, backward from 93, and while they turn fast MoveParam's leaning loops (fly Walk / Dash FL, FL2, FR,
+  FR2: over 30 and over 75 degrees a second). On their way the body keeps to it, ahead or backwards, whoever they look at: a dog
+  going home from the player backs up with its tail on the next corner of the way, to 0.00 degrees. Types 8, 10 and 0 / 1 have rules of their own (enemy-32).
+- An attack can have up to four hit shapes (AtkParam hit0-hit3, a third of the enemies' attacks), all sharing one list of who was
+  hit. A step, a fall and a flying body carry built-in hits (TAE type 5, CommonBehavior); each hit that lands draws one number.
+- Hit capsules hang on the bones by the hkx's own mapper transforms, not by the two rest poses, which can lie metres apart.
 - The way to a target is planned to where it is when the order is new, and again only when it has moved 2 m from there (5 m over
   30 m away), 0.3 s apart at least: an enemy walks to where somebody was (enemy.c nav_route).
+- A way goes from centroid to centroid of the navmesh's triangles, but over every one a straight walk can skip; no margin is kept
+  from the mesh's border. In the goal's own triangle, or with nothing between, it is the straight line (nav.c). A point within
+  twice its radius is reached; at the way's end every goal is due on the next frame. Each world block has its own mesh, cut at
+  its border: a way goes on in the next block's, and an enemy keeps to the walkable space of all of them (nav.c beside, nav_here).
 - Told to walk straight on (sideways, away from somebody) where the navmesh ends one radius ahead, it stays, and SidewayMove,
   KeepDist and LeaveTarget are done. It still has an order, so its goals keep their waits. (DSR's own test misses now and then in
   very thin triangles, which stops an enemy for one frame; not copied.)
@@ -867,8 +887,6 @@ Rules measured on the way (general ones, none by an enemy's name):
   ends. A sub goal that fails plans everything anew.
 - Raising or lowering a guard (9910, 9920, 9311, 9312) during a turn animation lies over it: the turn runs to its end, then the
   enemy walks. Standing, it plays out first and the goal that asked for it ends with it.
-- One walk loop after another (left, right, run, walk) goes on at the same share of its length; after anything else from its start.
-  While an action still fades out it starts from 0 instead, and the three are blended by their weights (enemy.c walk_fades).
 - A guard raised because the AI asked for it is an action to the AI; one lowered without its asking is not.
 - A walk that cuts an action's end ends it for the ESD on that frame: what was asked for is taken up on the next.
 - Root rotation is added to the facing. (The port subtracted it: every turning attack and turn animation was mirrored.)
@@ -877,6 +895,10 @@ Rules measured on the way (general ones, none by an enemy's name):
   the player's weapons), a sphere finds nothing until the next test.
 - Times are sums of 1/60 in 32-bit floats: an animation of n frames ends after n for n up to 43 and from 254, after n + 1 between
   (tae.h tae_due), a 0.1 s wait lasts 7 frames.
+- **How sure it is of its target** (FUN_14061B760, FUN_14061ACE0): 0 nothing, 1 "caution" (heard only), 2 "find" (seen), 3
+  "battle". A seen target becomes battle once it is nearer than NpcThinkParam BattleStartDist, feet to feet, or has hit it, and
+  stays so until it is forgotten. Live: a dog (5 m) that sees the player at 8 m is on "find" and walks up to him by its
+  non-battle goal; the port used to fight at once. Hollows have 5, 9 or 15 m by placement, the Butcher 20.
 
 ## Enemy AI: Lua 5.0 VM + the full Firelink roster (2026-10-31, chars-streaming thread; TECH_DEBT enemy-1 / enemy-3)
 - Route chosen: run DSR's own Lua 5.0 bytecode on a small VM (src/lua0.c, ~900 lines), not a C translation. Why: the

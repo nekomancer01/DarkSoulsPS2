@@ -12,10 +12,11 @@ typedef struct {
 } NavHdr;
 _Static_assert(sizeof(NavHdr) == 44, "export_enemies.py NAV header");
 typedef struct { unsigned short v[3], nbr[3]; } NavTri;
-#define NONE 0xFFFF
+#define NONE 0xFFFF  /* no triangle there: the mesh's end */
+#define CUT 0xFFFE   /* one that this block's mesh leaves out (its cut) */
 /* NAV_QREJ (frame-time pass 2026-11-09): tri_at rejects a cell's triangles by
  * their integer vertex box before the float barycentric test (the ENEMY_WALLS leash calls it twice per enemy move) */
-#define NAV_Q 16.0f  /* export_enemies.py NAV_Q: 1/16 m vertex grid */
+#define NAV_Q 64.0f  /* export_enemies.py NAV_Q: 1/64 m vertex grid */
 
 typedef struct {
     void *mem;
@@ -156,7 +157,7 @@ static int tri_at(const Nav *nv, const float p[3], float below, float above)
     if (c < 0)
         return -1;
     float bd = 1e9f;
-    /* the point and its height window on the 1/16 m vertex grid, a unit wider each side (tri_height's 1e-3
+    /* the point and its height window on the vertex grid, a unit wider each side (tri_height's 1e-3
      * barycentric margin is ~1 mm on a 1 m triangle): a triangle with all three vertices to one side never holds it */
     const float q = NAV_Q;
     float fx = (p[0] - nv->h.org[0]) * q, fz = (p[2] - nv->h.org[2]) * q;
@@ -186,6 +187,16 @@ int nav_tri_at(int block, const float p[3])
     return nv ? tri_at(nv, p, 1.0f, 2.0f) : -1;
 }
 
+int nav_here(int hint, const float p[3])
+{
+    if (nav_tri_at(hint, p) >= 0)
+        return hint;
+    for (int b = 0; b < NAV_BLOCKS; b++)
+        if (b != hint && nav_tri_at(b, p) >= 0)
+            return b;
+    return -1;
+}
+
 /* A goal off the mesh (the player on a ledge, mid-jump, on an object): the triangle whose centroid is nearest in its
  * grid cell and the 8 around it, within 3 m of height */
 static int tri_near(const Nav *nv, const float p[3])
@@ -212,214 +223,255 @@ static int tri_near(const Nav *nv, const float p[3])
     return t;
 }
 
+/* A triangle of a block's mesh. Each world block has its own mesh, cut at its border with the triangles that lie across it in
+ * both: a way goes on in the next block's */
+typedef struct { short b; unsigned short t; } Tri;
+
+#define CROSS 0.05f  /* m past a border's edge where the next block's mesh is looked for (its vertices' grid is another) */
+
+/* The triangle over edge e of t, .t NONE at the mesh's end */
+static Tri beside(Tri t, int e)
+{
+    const Nav *nv = &navs[t.b];
+    const NavTri *q = &nv->t[t.t];
+    if (q->nbr[e] != CUT)
+        return (Tri){t.b, q->nbr[e]};
+    float a[3], b[3], c[3];
+    vert(nv, q->v[e], a), vert(nv, q->v[(e + 1) % 3], b), vert(nv, q->v[(e + 2) % 3], c);
+    float nx = b[2] - a[2], nz = a[0] - b[0], l = sqrtf(nx * nx + nz * nz);
+    if (l < 1e-4f)
+        return (Tri){0, NONE};
+    l = (nx * (c[0] - a[0]) + nz * (c[2] - a[2]) > 0 ? -CROSS : CROSS) / l;
+    const float p[3] = {(a[0] + b[0]) / 2 + nx * l, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 + nz * l};
+    for (int k = 0; k < NAV_BLOCKS; k++) {
+        if (k == t.b || !navs[k].mem)
+            continue;
+        const int n = tri_at(&navs[k], p, 0.5f, 0.5f);
+        if (n >= 0)
+            return (Tri){k, n};
+    }
+    return (Tri){0, NONE};
+}
+
+static void middle(Tri t, float o[3]) { centroid(&navs[t.b], t.t, o); }
+static int same(Tri a, Tri b) { return a.t == b.t && a.b == b.b; }
+
 /* ---- A* over triangles (node position: the centroid), bounded ---- */
 
 #define SEARCH_MAX 384   /* nodes per search (~20 % of a block's triangles); beyond, the closest one found is used */
 #define HASH 2048        /* tri -> node slot, open addressing (power of two, > 2 * SEARCH_MAX) */
-typedef struct { unsigned short tri; short parent; float g, f; unsigned char closed; } Node;
+typedef struct { Tri tri; float g, f; short parent; unsigned char closed; } Node;
 static Node node[SEARCH_MAX];
-static short heap[SEARCH_MAX];
-static unsigned short hkey[HASH];
+static struct { float f; short i; } heap[SEARCH_MAX * 2];  /* (a node whose way got shorter goes in again) */
 static short hval[HASH];
 static int nnodes, nheap;
 
-static int slot_of(int tri, int add)
+static int slot_of(Tri tri, int add)
 {
-    unsigned h = (tri * 2654435761u) >> 21 & (HASH - 1);
-    while (hkey[h] != NONE) {
-        if (hkey[h] == tri)
+    unsigned h = ((tri.t + tri.b * 40503u) * 2654435761u) >> 21 & (HASH - 1);
+    while (hval[h] >= 0) {
+        if (same(node[hval[h]].tri, tri))
             return hval[h];
         h = (h + 1) & (HASH - 1);
     }
     if (!add || nnodes >= SEARCH_MAX)
         return -1;
-    hkey[h] = tri, hval[h] = nnodes;
+    hval[h] = nnodes;
     node[nnodes].tri = tri, node[nnodes].closed = 0;
     return nnodes++;
 }
 
-static void heap_up(int i)
+static void heap_push(int n)
 {
-    while (i > 0) {
-        int p = (i - 1) >> 1;
-        if (node[heap[p]].f <= node[heap[i]].f)
-            break;
-        short s = heap[p];
-        heap[p] = heap[i], heap[i] = s, i = p;
-    }
+    if (nheap >= SEARCH_MAX * 2)
+        return;
+    int i = nheap++;
+    for (; i > 0 && heap[(i - 1) >> 1].f > node[n].f; i = (i - 1) >> 1)
+        heap[i] = heap[(i - 1) >> 1];
+    heap[i].f = node[n].f, heap[i].i = n;
 }
 
 static int heap_pop(void)
 {
-    int top = heap[0];
-    heap[0] = heap[--nheap];
-    for (int i = 0;;) {
-        int l = 2 * i + 1, r = l + 1, m = i;
-        if (l < nheap && node[heap[l]].f < node[heap[m]].f)
-            m = l;
-        if (r < nheap && node[heap[r]].f < node[heap[m]].f)
-            m = r;
-        if (m == i)
+    const int top = heap[0].i, n = heap[--nheap].i;
+    const float f = heap[nheap].f;
+    int i = 0;
+    for (int l; (l = 2 * i + 1) < nheap; i = l) {
+        if (l + 1 < nheap && heap[l + 1].f < heap[l].f)
+            l++;
+        if (heap[l].f >= f)
             break;
-        short s = heap[m];
-        heap[m] = heap[i], heap[i] = s, i = m;
+        heap[i] = heap[l];
     }
+    heap[i].f = f, heap[i].i = n;
     return top;
 }
 
-/* Node slot of the goal (or of the closest node to it when the search ran out / the goal is not connected) */
-static int astar(const Nav *nv, int s, int g, const float to[3])
+/* Node slot of the goal (or of the closest node to it when the search ran out / the goal is not connected). As DSR's (READ:
+ * FUN_1405E43E0 over the mesh's FUN_140608F10 / FUN_140609030): a step costs the way between the two centroids, the estimate to
+ * the goal's centroid counts twice, a node that is done opens again when a shorter way reaches it */
+static int astar(Tri s, Tri g)
 {
-    memset(hkey, 0xFF, sizeof hkey);
+    memset(hval, 0xFF, sizeof hval);
     nnodes = nheap = 0;
     int si = slot_of(s, 1), best = si;
-    float c[3], bh;
-    centroid(nv, s, c);
-    node[si].parent = -1, node[si].g = 0, node[si].f = bh = dist3(c, to);
-    heap[nheap++] = si;
+    float c[3], to[3], bh;
+    middle(s, c), middle(g, to);
+    node[si].parent = -1, node[si].g = 0, node[si].f = bh = 2 * dist3(c, to);
+    heap_push(si);
     while (nheap) {
         int i = heap_pop();
         if (node[i].closed)
             continue;
         node[i].closed = 1;
-        int t = node[i].tri;
-        if (t == g)
+        const Tri t = node[i].tri;
+        if (same(t, g))
             return i;
         float ct[3];
-        centroid(nv, t, ct);
+        middle(t, ct);
         float h = node[i].f - node[i].g;
         if (h < bh)
             bh = h, best = i;
         for (int e = 0; e < 3; e++) {
-            int n = nv->t[t].nbr[e];
-            if (n == NONE)
+            const Tri n = beside(t, e);
+            if (n.t == NONE)
                 continue;
             int j = slot_of(n, 0);
             float cn[3];
-            centroid(nv, n, cn);
+            middle(n, cn);
             float gn = node[i].g + dist3(ct, cn);
-            if (j >= 0 && (node[j].closed || node[j].g <= gn))
+            if (j >= 0 && node[j].g <= gn)
                 continue;
             if (j < 0 && (j = slot_of(n, 1)) < 0)
                 return best;  /* out of nodes */
-            node[j].parent = i, node[j].g = gn, node[j].f = gn + dist3(cn, to);
-            if (nheap < SEARCH_MAX)
-                heap[nheap++] = j, heap_up(nheap - 1);
+            node[j].parent = i, node[j].g = gn, node[j].f = gn + 2 * dist3(cn, to), node[j].closed = 0;
+            heap_push(j);
         }
     }
     return best;
 }
 
-/* ---- funnel (string pulling) through the portals of the triangle path: the first corner ---- */
+/* ---- the way along the triangles found: towards their centroids, as far ahead as a straight walk over the mesh goes ---- */
 
-/* twice the signed area of (a, b, c) in x/z, the funnel's orientation test */
-static float area2(const float *a, const float *b, const float *c)
+#define WALK_MAX 100  /* triangles one straight walk crosses at most */
+#define SKIP_MAX 30   /* way points passed over at once at most */
+#define REACH 2.0f    /* of its radius: a character this near across has reached a way point, its height up or down (LIVE: the path
+                       * controller's own numbers: the giant rat 3.8 m and 4.0, the dog 1.0 and 1.21) */
+
+/* From p in triangle t straight to the centroid of triangle g, over shared edges (READ: FUN_1406074C0; `not`: the triangle it
+ * may not go back into, NONE: any). No margin from the mesh's border */
+static int walk_straight(const float p[3], Tri not, Tri t, Tri g)
 {
-    float ax = b[0] - a[0], az = b[2] - a[2], bx = c[0] - a[0], bz = c[2] - a[2];
-    return bx * az - ax * bz;
+    float to[3];
+    middle(g, to);
+    const float dx = to[0] - p[0], dz = to[2] - p[2];
+    for (int k = 0; k < WALK_MAX; k++) {
+        if (same(t, g))
+            return 1;
+        const Nav *nv = &navs[t.b];
+        float v[3][3], side[3];
+        for (int i = 0; i < 3; i++) {
+            vert(nv, nv->t[t.t].v[i], v[i]);
+            side[i] = dx * (v[i][2] - p[2]) - dz * (v[i][0] - p[0]);
+        }
+        Tri next = {0, NONE};
+        for (int i = 0; i < 3 && next.t == NONE; i++) {
+            const int j = (i + 1) % 3;
+            if (side[i] * side[j] > 0)
+                continue;
+            const float ex = v[i][0] - v[j][0], ez = v[i][2] - v[j][2];  /* p and the goal on the edge's two sides */
+            const float a = (p[0] - v[j][0]) * ez - (p[2] - v[j][2]) * ex, b = (to[0] - v[j][0]) * ez - (to[2] - v[j][2]) * ex;
+            if (a * b > 0)
+                continue;
+            const Tri n = beside(t, i);
+            if (!same(n, not))
+                next = n;
+        }
+        if (next.t == NONE)
+            return 0;
+        not = t, t = next;
+    }
+    return 0;
 }
 
-static int same_xz(const float *a, const float *b)
-{
-    return fabsf(a[0] - b[0]) < 1e-3f && fabsf(a[2] - b[2]) < 1e-3f;
-}
+static Tri way_tri(const NavWay *w, int i) { return (Tri){w->blk[i], w->tri[i]}; }
 
-#define PATH_MAX_TRIS 64  /* the funnel reads this far along the path; the corner is re-found as the character walks */
-#define CORNER_MIN 0.3f   /* m: corners closer than this to the walker are passed (it stands on them) */
-#define PORTAL_SHRINK 0.3f  /* m: portal ends moved inwards, so routes keep off walls and corners (ASSUMED) */
-
-static void first_corner(const Nav *nv, const unsigned short *path, int n, const float from[3], const float to[3],
-                         float out[3])
+/* Pass over the way points it can walk straight past (READ: FUN_1405EBCC0); one left is the goal's own triangle: gone too */
+static void way_skip(NavWay *w, const float p[3])
 {
-    float L[PATH_MAX_TRIS + 2][3], R[PATH_MAX_TRIS + 2][3];
-    int np = 0;
-    memcpy(L[np], from, 12), memcpy(R[np], from, 12), np++;
-    for (int k = 0; k + 1 < n && np < PATH_MAX_TRIS; k++) {
-        const NavTri *t = &nv->t[path[k]];
-        int e = 0;
-        while (e < 3 && t->nbr[e] != path[k + 1])
-            e++;
-        if (e == 3)
+    const Tri none = {0, NONE}, first = w->n > 1 ? way_tri(w, w->n - 1) : none;
+    Tri not = none;
+    for (int i = 0; i < SKIP_MAX && w->n > 1; i++) {
+        const Tri t = way_tri(w, w->n - 1), u = way_tri(w, w->n - 2);
+        if (!walk_straight(p, not, t, u) || !walk_straight(p, none, first, u))
             break;
-        float a[3], b[3], c[3];
-        vert(nv, t->v[e], a), vert(nv, t->v[(e + 1) % 3], b);
-        centroid(nv, path[k], c);
-        float *l = L[np], *r = R[np];
-        if (area2(c, a, b) > 0)  /* left / right as seen walking out of path[k] (area2(apex, left, right) > 0) */
-            memcpy(l, a, 12), memcpy(r, b, 12);
-        else
-            memcpy(l, b, 12), memcpy(r, a, 12);
-        float d[3] = {r[0] - l[0], r[1] - l[1], r[2] - l[2]}, len = sqrtf(d[0] * d[0] + d[2] * d[2]);
-        float k2 = len > 2 * PORTAL_SHRINK ? PORTAL_SHRINK / len : 0.5f;
-        for (int i = 0; i < 3; i++)
-            l[i] += d[i] * k2, r[i] -= d[i] * k2;
-        np++;
+        not = t, w->n--;
     }
-    int reached = np - 1 == n - 1;
-    if (reached)
-        memcpy(L[np], to, 12), memcpy(R[np], to, 12), np++;
-    /* simple stupid funnel (Mononen): corners in order; the first one far enough from the walker is the answer */
-    float apex[3], pl[3], pr[3];
-    int ai = 0, li = 0, ri = 0;
-    memcpy(apex, from, 12), memcpy(pl, L[0], 12), memcpy(pr, R[0], 12);
-    for (int i = 1; i < np; i++) {
-        int corner = 0;
-        if (area2(apex, pr, R[i]) <= 0) {  /* right side moves in */
-            if (same_xz(apex, pr) || area2(apex, pl, R[i]) > 0)
-                memcpy(pr, R[i], 12), ri = i;
-            else  /* crosses the left side: the left point is a corner */
-                memcpy(apex, pl, 12), ai = li, corner = 1;
-        }
-        if (!corner && area2(apex, pl, L[i]) >= 0) {  /* left side moves in */
-            if (same_xz(apex, pl) || area2(apex, pr, L[i]) < 0)
-                memcpy(pl, L[i], 12), li = i;
-            else
-                memcpy(apex, pr, 12), ai = ri, corner = 1;
-        }
-        if (corner) {
-            float dx = apex[0] - from[0], dz = apex[2] - from[2];
-            if (dx * dx + dz * dz > CORNER_MIN * CORNER_MIN) {
-                memcpy(out, apex, 12);
-                return;
-            }
-            memcpy(pl, apex, 12), memcpy(pr, apex, 12), li = ri = ai, i = ai;  /* restart from the corner */
-        }
-    }
-    if (reached)
-        memcpy(out, to, 12);
-    else  /* the path goes on past what was read: head for the middle of the last portal read */
-        for (int c = 0; c < 3; c++)
-            out[c] = (L[np - 1][c] + R[np - 1][c]) * 0.5f;
+    if (w->n == 1 && !w->more)
+        w->n = 0;
 }
 
-int nav_next(int block, const float from[3], const float to[3], float out[3])
+/* The triangle a way to p ends in: under it in the block where the way starts, else in any, else one close by */
+static Tri goal_tri(int block, const float p[3])
+{
+    for (int pass = 0; pass < 2; pass++)
+        for (int k = -1; k < NAV_BLOCKS; k++) {
+            const int b = k < 0 ? block : k;
+            const Nav *nv = k == block ? NULL : nav_of(b);
+            const int t = !nv ? -1 : pass ? tri_near(nv, p) : tri_at(nv, p, 3.0f, 3.0f);
+            if (t >= 0)
+                return (Tri){b, t};
+        }
+    return (Tri){0, NONE};
+}
+
+int nav_plan(int block, const float from[3], const float to[3], NavWay *w)
 {
     const Nav *nv = nav_of(block);
+    memset(w, 0, sizeof *w);
+    memcpy(w->end, to, 12);
     if (!nv)
         return 0;
-    int s = tri_at(nv, from, 1.0f, 2.0f);
-    if (s < 0)
+    const Tri s = {block, tri_at(nv, from, 1.0f, 2.0f)};
+    if (s.t == NONE)
         return 0;
-    int g = tri_near(nv, to);
-    if (g == s || g < 0) {
-        memcpy(out, to, 12);
+    const Tri g = goal_tri(block, to);
+    if (same(g, s) || g.t == NONE)
         return 2;
-    }
     nav_searches++, nav_searches_total++;
-    int i = astar(nv, s, g, to);
-    float goal[3];
-    if (node[i].tri == g)
-        memcpy(goal, to, 12);
-    else
-        centroid(nv, node[i].tri, goal);  /* unreachable: as close as the mesh allows */
-    static unsigned short path[SEARCH_MAX];
+    const int last = astar(s, g), got = same(node[last].tri, g);
+    if (!got)
+        middle(node[last].tri, w->end);  /* unreachable: as close as the mesh allows */
     int n = 0;
-    for (int j = i; j >= 0 && n < SEARCH_MAX; j = node[j].parent)
-        path[n++] = node[j].tri;
-    for (int a = 0, b = n - 1; a < b; a++, b--) {  /* start first */
-        unsigned short x = path[a];
-        path[a] = path[b], path[b] = x;
+    for (int j = last; j >= 0; j = node[j].parent)
+        n++;
+    /* the goal first, the start last, as DSR's; of a longer way the part nearest the start */
+    w->more = n > NAV_WAY;
+    for (int j = last, k = n; j >= 0; j = node[j].parent)
+        if (--k < NAV_WAY)
+            w->blk[w->n] = node[j].tri.b, w->tri[w->n++] = node[j].tri.t;
+    way_skip(w, from);
+    return got ? 2 : 1;
+}
+
+int nav_reached(const float p[3], const float at[3], float radius, float height)
+{
+    const float dx = at[0] - p[0], dz = at[2] - p[2], r = radius * REACH;
+    return dx * dx + dz * dz < r * r && at[1] >= p[1] - height && at[1] <= p[1] + height;
+}
+
+int nav_follow(const float p[3], float radius, float height, NavWay *w, float out[3])
+{
+    memcpy(out, w->end, 12);
+    for (int i = 0; i < w->n; i++)
+        if (!navs[w->blk[i]].mem)  /* (a block gone from memory takes the way with it) */
+            w->n = 0, w->more = 1;
+    if (w->n <= 0)
+        return 0;
+    middle(way_tri(w, w->n - 1), out);
+    if (nav_reached(p, out, radius, height)) {
+        w->n--;
+        way_skip(w, p);
     }
-    first_corner(nv, path, n, from, goal, out);
-    return node[i].tri == g ? 2 : 1;
+    return 1;
 }

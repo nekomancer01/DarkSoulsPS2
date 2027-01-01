@@ -85,7 +85,7 @@ int enemy_entity_kill(int entity, int award);
 int enemy_kill_near(V3 p, float r);  /* test hook: enemies within r die (ragdoll tests) */
 int enemy_set_hp_near(V3 p, float r, int hp);  /* test hook: enemies within r get hp (damage tests) */
 int enemy_req_near(V3 p, float r, int anim, int ask);  /* test hook (chrreq, chris) */
-int enemy_think_near(V3 p, float r, unsigned sa, unsigned sb);  /* test hook (chrai) */
+int enemy_think_near(V3 p, float r, unsigned sa, unsigned sb, int away);  /* test hook (chrai) */
 int enemy_act_near(V3 p, float r, int anim);   /* test hook (chract): the nearest within r starts action anim now */
 int enemy_warp_near(const float at[3], const float to[3], int set_yaw, float yaw, int fall);  /* chrwarp / chrdrop */
 /* A hit of hp from the player (test scripts: "ev chr ID damage HP"); 1 if it has such a character */
@@ -99,6 +99,7 @@ extern int enemy_active, enemy_drawn;
 /* test scripts' "ai 0": every character's logic off, as DSR's debug flag ChrDbg AllNoUpdateAI (they stand where they
  * are, their ESD still runs): a still lock-on target for the comparison takes */
 extern int enemy_ai_all_off;
+void enemy_ai_all(int on);  /* every logic on or off, chrai's one too */
 /* the enemies' capsules for the player's proxy (px_chars): the ones alive in combat range, where they stand (DSR
  * updates them before the player, which sees this frame's places: the port's player runs first and sees the last
  * frame's, enemy-29) */

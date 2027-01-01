@@ -147,7 +147,8 @@ static int parse(Prog *p, char *text)
         {"chrreq", C_CHRREQ, 4},
         {"chris", C_CHRIS, 4},  /* chris X Y Z ANIM: the living enemy there plays ANIM */
         /* chrai X Y Z A B (after "ai 0"): the living enemy there thinks, it alone, from nothing and on the random
-         * generator's state A B (hex), as a live DSR take starts; every frame and every number drawn logged */
+         * generator's state A B (hex), as a live DSR take starts; every frame and every number drawn logged. Then "away": its
+         * home is left where the map has it, not moved along */
         {"chrai", C_CHRAI, 0},
         /* chrdice N A B, after chrai: N frames on the generator's state is A B, as DSR's was (checked when it comes) */
         {"chrdice", C_CHRDICE, 0},
@@ -173,7 +174,7 @@ static int parse(Prog *p, char *text)
     };
     int opts = 0, cap = 0, line = 0;
     memset(p, 0, sizeof *p);
-    enemy_ai_all_off = 0, player_lock_auto = 0;  /* ("ai 0" and "option autolock" hold for their own script only) */
+    enemy_ai_all(1), player_lock_auto = 0;  /* ("ai 0" and "option autolock" hold for their own script only) */
     for (char *s = text; *s;) {
         char *e = s;
         while (*e && *e != '\n')
@@ -633,7 +634,7 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             break;
         }
         case C_FREEZE: frozen = c->a[0] != 0; break;
-        case C_AI: enemy_ai_all_off = c->a[0] == 0; break;
+        case C_AI: enemy_ai_all(c->a[0] != 0); break;
         case C_STATS: seg_reset(); break;
         case C_LOG: printf("TEST log %s\n", c->text); break;
         case C_SND:
@@ -710,7 +711,7 @@ static int step(Prog *p, Input *in, Player *pl, float dt, int is_script)
             float v[3];
             unsigned sa, sb;
             if (sscanf(c->text, "%f %f %f %x %x", &v[0], &v[1], &v[2], &sa, &sb) != 5
-                || !enemy_think_near(v3(v[0], v[1], v[2]), 4.0f, sa, sb))
+                || !enemy_think_near(v3(v[0], v[1], v[2]), 4.0f, sa, sb, strstr(c->text, "away") != NULL))
                 printf("TEST error chrai: %s\n", c->text);
             pl->idle_t = 1 / 60.0f;  /* (its breathing decides which frame of a near miss hits) */
             dice_t = 0, ndice = 0;

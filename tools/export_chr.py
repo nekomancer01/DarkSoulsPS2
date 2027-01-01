@@ -25,7 +25,7 @@ they leave to Common_Battle_Activate), plus the NpcParam.animIdOffset versions (
 for variants that use them.
 
 chr.bin (little-endian):
-  header  "DSRC", u32 version 22, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
+  header  "DSRC", u32 version 23, u32 anims, windows, variants, u32 anim_off, win_off, root_off, var_off,
           u32 hide_bits (every variant mesh bit used), i32 spine (the first "Spine" bone, -1 none; no use;
           parents come before their children), u32 bones (skeleton bones), u32 rag_off, rag_bodies, f32 rag_reach, rag_top (bind-pose bounds of
           the bodies: horizontal distance from the root axis and height, radius included), u32 lock_off, locks,
@@ -47,11 +47,11 @@ chr.bin (little-endian):
           turn_wait, move_type, chr_layer (the proxy's Havok layer), undulate (deg), 3 pad,
           f32 guard cut[4] (phys, magic, fire, lightning: %), staminaGuardDef, guardAngle (deg), stamina,
           staminaRecoverBaseVel (per s), u8 guard resist[4] (poison, toxic, bleed, curse: %), i16 guardLevel,
-          defFlickPower, flickDamageCutRate, knockbackRate                                                        (424 B)
+          defFlickPower, flickDamageCutRate, knockbackRate, i16 x10 walk and run loops by how hard it turns (lean_set)  (444 B)
   anim    i32 id, f32 length s, u32 first window, u32 windows, u32 first root sample, u32 root samples,
           i32 first root height (-1 none: only anims with an IGNORE_GRAVITY window that move up or down),
           f32 blend time s (TAE event 16; -1 none)                                                         (32 B)
-  window  i16 type (ChrActionFlag id, -1 = attack hit, -2 = turn speed, -3 = holds the SpEffect in the AtkParam field on itself
+  window  i16 type (ChrActionFlag id, -1 = attack hit (TAE 1, and the common ones of TAE 5), -6 = another hit shape of it, -2 = turn speed, -3 = holds the SpEffect in the AtkParam field on itself
           (TAE 66, 67), -4 = puts it on once (TAE 302, 401), 10000 + id = TAE 231 event message), i16 bone A, i16 bone B, i16 damage level (AtkParam
           dmgLevel), i32 AtkParam_Npc row, f32 start, end, atkPhys, radius, poise damage (atkSuperArmor),
           f32 a[3], b[3] (capsule ends, bone-local: AtkParam hit0_DmyPoly1 / 2),
@@ -116,8 +116,9 @@ MAX_ANIMS = 80  # a type's clips, for the RAM they take while it is loaded (mode
 # 10 mm costs a type's clips about 30 % less than 2.5 (c2540: 222 -> 154 KB before the chord blocks), the attack shapes
 # ride the hand / weapon bones within 1 cm of DSR's curve at the frames and half frames (TECH_DEBT enemy-15)
 ENEMY_VR_MM = 10.0
-# GetExcelParam index -> NpcThinkParam field (ai_define.lua AI_EXCEL_THINK_PARAM_TYPE__*); None = derived below
-EXCEL = [None, "maxBackhomeDist", "backhomeDist", "backhomeBattleDist", "nonBattleActLife", "BattleStartDist", None,
+# GetExcelParam index -> NpcThinkParam field (ai_define.lua AI_EXCEL_THINK_PARAM_TYPE__*; 0, which the scripts do not have: its
+# weight in a group, for ai.c's roles); None = derived below
+EXCEL = ["TeamAttackEffectivity", "maxBackhomeDist", "backhomeDist", "backhomeBattleDist", "nonBattleActLife", "BattleStartDist", None,
          "idAttackCannotMove", "battleGoalID", "BackHome_LookTargetTime", "BackHome_LookTargetDist",
          "BackHomeLife_OnHitEneWal", None, None, "callHelp_MyPeerId", "callHelp_CallPeerId", None,
          "callHelp_CallActionId", "callHelp_ReplyBehaviorType", "callHelp_ForgetTimeByArrival", "callHelp_MinWaitTime",
@@ -289,7 +290,7 @@ RAG_BODY = 152
 
 def ragdoll_blob(rag, names, full_names, full_parents, full_world, parts=None):
     """chr.bin ragdoll section (format above) + (reach, top). Each body follows the exported bone it maps to (or its
-    nearest kept ancestor); bind frames from the anibnd skeleton, which the hkx bodies match (checked on c2510)."""
+    nearest kept ancestor), by the hkx's own mapper transform (havok_ragdoll.py); bind frames from the anibnd skeleton."""
     if not rag:
         return b"", 0.0, 0.0
     parent_of = {j["child"]: j for j in rag["joints"]}
@@ -297,11 +298,14 @@ def ragdoll_blob(rag, names, full_names, full_parents, full_world, parts=None):
     for k, b in enumerate(rag["bodies"]):
         name = b["bone"]
         fi = full_names.index(name) if name in full_names else 0
+        bt, bq = b["world"]
+        if b["local"] and name in full_names:
+            (ht, hq), (lt, lq) = full_world[fi], b["local"]
+            bt, bq = tuple(h + v for h, v in zip(ht, ha.qrot(hq, lt))), ha.qmul(hq, lq)
         while full_names[fi] not in names and full_parents[fi] >= 0:
             fi = full_parents[fi]
         bone = names.index(full_names[fi]) if full_names[fi] in names else 0
         bw = full_world[fi]
-        bt, bq = b["world"]
         wa = [bt[i] + v for i, v in enumerate(ha.qrot(bq, b["a"]))]
         wb = [bt[i] + v for i, v in enumerate(ha.qrot(bq, b["b"]))]
         for p in (wa, wb):
@@ -467,6 +471,15 @@ def turn_set(P, npc):
             min(255, int(npc.get("maxUndurationAng", 0))) if npc.get("isUnduration") else 0, 0, 0, 0)
 
 
+def lean_set(P, npc):
+    """the walk and the run loops of a character that leans into its turns (moveType 4 and 5: NS_FRPG::WalkAnim_Bird, rats and
+    dogs; enemy.c): straight, turning a little to the left, right, hard to the left, right. 0 for the others"""
+    mv = P["MoveParam"].get(npc["moveAnimId"])
+    if not mv or npc["moveType"] not in (4, 5):
+        return (0,) * 10
+    return tuple(max(0, mv[1][f"fly{g}{k}"]) for g in ("Walk", "Dash") for k in ("F", "FL", "FR", "FL2", "FR2"))
+
+
 def think_values(think, npc):
     ex = [0.0] * 24
     for i, f in enumerate(EXCEL):
@@ -578,6 +591,20 @@ def main():
         a = atk.get(b[1]["refId"]) if b and b[1]["refId"] >= 0 else None
         return (b[1]["refId"], a[1]) if a else (0, None)
 
+    def attack_row(etype, p):
+        """the BehaviorParam and AtkParam_Npc rows of an attack event: AttackBehavior (1: by the character's own
+        BehaviorJudgeID) or CommonBehavior (5: by the row's id. A step into somebody, a fall on them, a body that flies:
+        FUN_140341580 starts it as FUN_140341490 the other)"""
+        if etype not in (1, 5) or not p:
+            return None, None
+        b = beh.get(p[1] if etype == 5 else 200000000 + npc0["behaviorVariationId"] * 1000 + p[2])
+        return b, atk.get(b[1]["refId"]) if b and b[1]["refType"] == 0 and b[1]["refId"] >= 0 else None
+
+    def hit_shapes(a):
+        """the up to four hit shapes of an AtkParam row: first and second dummy poly (the same: a sphere), radius"""
+        return [(a[f"hit{k}_DmyPoly1"], a[f"hit{k}_DmyPoly2"] if a[f"hit{k}_DmyPoly2"] > 0 else a[f"hit{k}_DmyPoly1"],
+                 a[f"hit{k}_Radius"]) for k in range(4) if k == 0 or (a[f"hit{k}_Radius"] > 0 and a[f"hit{k}_DmyPoly1"] > 0)]
+
     # anim set: essentials + script constants (+ offset versions)
     goal_ids = {t["battleGoalID"] for _, _, _, t in variants} | {t["logicId"] for _, _, _, t in variants}
     # the player's throws on this character (ThrowParam AtkChrId 0: backstab / riposte): its side of each, plus the
@@ -596,7 +623,7 @@ def main():
     guards = set(GUARD_ANIMS) if 9910 in script or any(npc["physGuardCutRate"] > 0 for _, _, npc, _ in variants) else set()
     if guards and 9920 in script:
         guards |= set(GUARD2_ANIMS)
-    base = set(ANIMS) | guards
+    base = set(ANIMS) | guards | {a for _, _, npc, _ in variants for a in lean_set(P, npc) if a > 0}
     want = sorted(base | turn_anims | throw_anims | script | ev_anims |
                   {t["callHelp_CallActionId"] for _, _, _, t in variants if t["callHelp_CallActionId"] > 0},
                   key=lambda a: (0 if a in base or a in ev_anims else 2 if a in turn_anims else 1, a))
@@ -625,13 +652,9 @@ def main():
     capsule_bones = set()
     for pre, aid, full in ids:
         for etype, s_, e_, p in tae.get(full, tae.get(aid, {})).get("events", []):
-            if etype == 1:
-                b = beh.get(200000000 + npc0["behaviorVariationId"] * 1000 + p[2])
-                a = atk.get(b[1]["refId"]) if b and b[1]["refId"] >= 0 else None
-                if a:
-                    capsule_bones.add(dmy_local(a[1]["hit0_DmyPoly1"])[0])
-                    capsule_bones.add(dmy_local(a[1]["hit0_DmyPoly2"] if a[1]["hit0_DmyPoly2"] > 0
-                                                else a[1]["hit0_DmyPoly1"])[0])
+            _, a = attack_row(etype, p)
+            for d1, d2, _ in hit_shapes(a[1]) if a else ():
+                capsule_bones |= {dmy_local(d1)[0], dmy_local(d2)[0]}
     # ragdoll (c####.hkx in the chrbnd): its bodies are the hit capsules and the death ragdoll; their bones stay
     rag = havok_ragdoll.ragdoll(chrbnd[f"{cid}.hkx"]) if f"{cid}.hkx" in chrbnd else None
     full_names, full_parents, full_world = list(names), list(parents), ha.world(parents, ref)
@@ -704,27 +727,27 @@ def main():
             elif etype in (66, 67, 302, 401) and p and p[0] > 0:  # AddSpEffect: held (the thrust weakness 31), or once
                 windows.append((-3 if etype < 302 else -4, 0, 0, 0, p[0], s, e, 0, 0, 0, (0, 0, 0), (0, 0, 0), 1.0, 0, 0, 0, 0, 0, 0,
                                 (0, 0, 0, 0, 0, 0), 0.0, 0.0, 0))
-            elif etype == 1:  # AttackBehavior: AttackType, AttackIndex, BehaviorJudgeID
-                b = beh.get(200000000 + npc0["behaviorVariationId"] * 1000 + p[2])
-                a = atk.get(b[1]["refId"]) if b and b[1]["refId"] >= 0 else None
+            elif etype in (1, 5):  # AttackBehavior: AttackType, AttackIndex, BehaviorJudgeID; CommonBehavior: AttackIndex, its row
+                b, a = attack_row(etype, p)
                 if not a:
                     continue
                 arow, a = b[1]["refId"], a[1]
                 # (in the reduced skeleton's numbers already: mb was built anew with its names)
-                ba, pa = dmy_local(a["hit0_DmyPoly1"])
-                bb, pb = dmy_local(a["hit0_DmyPoly2"] if a["hit0_DmyPoly2"] > 0 else a["hit0_DmyPoly1"])
-                windows.append((-1, ba, bb, a["dmgLevel"], arow, s, e, a["atkPhys"], a["hit0_Radius"],
-                                a["atkSuperArmor"], pa, pb, a["atkPhysCorrection"] / 100 or 1.0, a["atkAttribute"],
-                                *(a[f"atk{k}"] * (a[f"atk{k}Correction"] / 100 or 1.0) for k in ("Mag", "Fire", "Thun")),
-                                a["atkStam"] * (a["atkStamCorrection"] / 100 or 1.0), a["disableGuard"],
-                                attack_effects(P, a, b[1]), a["knockbackDist"], a["hitStopTime"], a["guardAtkRate"]))
+                for k, (d1, d2, radius) in enumerate(hit_shapes(a)):
+                    ba, pa = dmy_local(d1)
+                    bb, pb = dmy_local(d2)
+                    windows.append((-6 if k else -1, ba, bb, a["dmgLevel"], arow, s, e, a["atkPhys"], radius,
+                                    a["atkSuperArmor"], pa, pb, a["atkPhysCorrection"] / 100 or 1.0, a["atkAttribute"],
+                                    *(a[f"atk{q}"] * (a[f"atk{q}Correction"] / 100 or 1.0) for q in ("Mag", "Fire", "Thun")),
+                                    a["atkStam"] * (a["atkStamCorrection"] / 100 or 1.0), a["disableGuard"],
+                                    attack_effects(P, a, b[1]), a["knockbackDist"], a["hitStopTime"], a["guardAtkRate"]))
         info.append((full, length, first_win, len(windows) - first_win, first_root, len(roots) - first_root, first_y,
                      next((e for t, _, e, _ in events if t == 16), -1.0)))
 
     os.makedirs(out_dir, exist_ok=True)
     write_model(os.path.join(out_dir, "model.bin"), names, parents, ref, mb, [])
     append_vr_anims(os.path.join(out_dir, "model.bin"), anim_vr.Skeleton(names, parents, ref), anims)
-    HDR, VAR, WIN = 80, 424, 120
+    HDR, VAR, WIN = 80, 444, 120
     var_off = HDR
     anim_off = var_off + VAR * len(variants)
     win_off = anim_off + 32 * len(info)
@@ -767,6 +790,7 @@ def main():
                          npc["staminaGuardDef"], npc["guardAngle"], npc["stamina"], npc["staminaRecoverBaseVel"],
                          *(max(0, min(100, npc[f"{k}GuardResist"])) for k in ("poison", "disease", "blood", "curse")),
                          npc["guardLevel"], npc["defFlickPower"], npc["flickDamageCutRate"], npc["knockbackRate"])
+        v += struct.pack("<10h", *lean_set(P, npc))
         assert len(v) == VAR, len(v)
         var_blob += v
     spine = next((i for i, n in enumerate(names) if "spine" in n.lower()), -1)
@@ -781,7 +805,7 @@ def main():
         print(f"{cid}: {len(locks)} lock points, the first 8 kept (enemy.c COMBAT_LOCK_PTS)")
         locks = locks[:8]
     lock_off = rag_off + len(rag_blob) + 4 * len(roots_y)
-    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 22, len(info), len(windows), len(variants), anim_off, win_off, root_off,
+    hdr = struct.pack("<4s9Ii3I2f2I2f", b"DSRC", 23, len(info), len(windows), len(variants), anim_off, win_off, root_off,
                       var_off, hide_bits, spine, len(names), rag_off, len(rag_blob) // RAG_BODY, reach, top, lock_off,
                       len(locks), *lod_m)
     assert len(hdr) == HDR

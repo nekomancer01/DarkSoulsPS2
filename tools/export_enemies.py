@@ -11,7 +11,8 @@ Layout: a chunk file (tools/chunkfile.py, file id 'ENMY'; src/enemy.c, src/nav.c
           u32 verts, tris, grid w, grid h, f32 origin x, y, z, f32 grid x0, z0 (low corner), f32 grid cell (m),
           u32 list entries                                                                                   (44 B)
           vert   i16 x, y, z: (position - origin) * NAV_Q                                                  (6 B)
-          tri    u16 v[3], u16 nbr[3] (triangle across edge v[i] -> v[i+1], 0xFFFF none)                  (12 B)
+          tri    u16 v[3], u16 nbr[3] (triangle across edge v[i] -> v[i+1], 0xFFFF none, 0xFFFE one
+                 left out here: the mesh goes on in the next block's)                                      (12 B)
           grid   u16 start[w * h + 1] into list, u16 list[] (the triangles whose x/z box meets the cell), padded
                  to 4 B
           (the NVM triangle flags are not kept: their meaning is not decoded, TECH_DEBT enemy-2)
@@ -40,7 +41,7 @@ from area import MAX_ENEMIES, enemy_parts, npc_parts  # noqa: F401
 # m from a placement; ASSUMED: past the largest maxBackhomeDist of the test areas' scripts (TECH_DEBT enemy-2)
 NAV_REACH = 60.0
 NAV_WELD = 0.02   # m: NVM parts share their border vertices
-NAV_Q = 16        # 1/16 m vertex grid (3 cm error)
+NAV_Q = 64        # 1/64 m vertex grid (1 cm error; up to 1,023 m across)
 NAV_CELL = 8.0    # m
 
 
@@ -48,11 +49,11 @@ def navmesh(game, map_id, M, keep, anchors):
     """(verts [(x, y, z)], tris [(a, b, c, flags)]) of the area's navmesh near the anchors (see the layout above)"""
     path = f"{game}/map/{map_id}/{map_id}.nvmbnd.dcx"
     if not os.path.exists(path) or not anchors:
-        return [], []
+        return [], [], set()
     models = {souls.basename(n)[:-4]: d for _, n, d in souls.bnd3(souls.read(path))}
     near = lambda p: keep(*p) and any((p[0] - a[0]) ** 2 + (p[2] - a[2]) ** 2 < NAV_REACH ** 2 and
                                       abs(p[1] - a[1]) < NAV_REACH for a in anchors)
-    weld, verts, tris = {}, [], []
+    weld, verts, tris, out = {}, [], [], set()
     for part in M["parts"]:
         key = f"{part['model']}A{map_id[1:3]}" if part["type"] == 8 else None
         if key not in models:
@@ -66,6 +67,8 @@ def navmesh(game, map_id, M, keep, anchors):
         for a, b, c, flags in nt:
             pts = [world[a], world[b], world[c]]
             if not any(near(p) for p in pts):
+                keys = [tuple(round(x / NAV_WELD) for x in p) for p in pts]
+                out |= {frozenset((keys[i], keys[i - 1])) for i in range(3)}
                 continue
             idx = []
             for p in pts:
@@ -76,11 +79,13 @@ def navmesh(game, map_id, M, keep, anchors):
                 idx.append(weld[k])
             if len(set(idx)) == 3:
                 tris.append((*idx, flags))
-    return verts, tris
+    # the edges where the mesh goes on past the cut (in the next block's, src/nav.c beside)
+    cut = {tuple(sorted(weld[k] for k in e)) for e in out if len(e) == 2 and all(k in weld for k in e)}
+    return verts, tris, cut
 
 
-def nav_blob(verts, tris):
-    if not tris or len(verts) > 0xFFFF or len(tris) >= 0xFFFF:
+def nav_blob(verts, tris, cut):
+    if not tris or len(verts) > 0xFFFF or len(tris) >= 0xFFFE:
         return b""
     lo = [min(v[i] for v in verts) for i in range(3)]
     hi = [max(v[i] for v in verts) for i in range(3)]
@@ -96,7 +101,7 @@ def nav_blob(verts, tris):
         nbr = []
         for u, v in ((a, b), (b, c), (c, a)):
             other = [o for o in edge[(min(u, v), max(u, v))] if o != t]
-            nbr.append(other[0] if other else 0xFFFF)
+            nbr.append(other[0] if other else 0xFFFE if (min(u, v), max(u, v)) in cut else 0xFFFF)
         out += struct.pack("<6H", a, b, c, *nbr)
     gw = int((hi[0] - lo[0]) // NAV_CELL) + 1
     gh = int((hi[2] - lo[2]) // NAV_CELL) + 1
@@ -128,8 +133,8 @@ def main():
     b = souls.read(f"{game}/map/MapStudio/{map_id}.msb")
     rows = [r for r in enemy_parts(b, map_id) if r[0] != "c0000"] + npc_parts(b, map_id)
     M = souls.msb1(b)
-    verts, tris = navmesh(game, map_id, M, area.region(M, map_id), [r[4] for r in rows if r[0] != "c0000"])
-    nav = nav_blob(verts, tris)
+    verts, tris, cut = navmesh(game, map_id, M, area.region(M, map_id), [r[4] for r in rows if r[0] != "c0000"])
+    nav = nav_blob(verts, tris, cut)
     NP, LOT = params.params("NpcParam", game), params.params("ItemLotParam", game)
     # the placement's collision (the floor it starts on: ChrIns +0x354 follows the floor it walks on, ASSUMED to stay
     # in the same zone, TECH_DEBT enemy-18) by its MSB part
@@ -147,7 +152,7 @@ def main():
         kills.append((souls_, hum, zone))
         plac += struct.pack("<8s3i4fHBB", model.encode(), npc, think, ent, *pos, math.radians(rot[1]) + math.pi,
                             souls_, hum, zone)
-    chunkfile.write(out, b"ENMY", [(b"PLAC", 1, plac)] + ([(b"NAV ", 1, nav)] if nav else []))
+    chunkfile.write(out, b"ENMY", [(b"PLAC", 1, plac)] + ([(b"NAV ", 2, nav)] if nav else []))
     models = sorted({r[0] for r in rows if r[0] != "c0000"})
     nnpc = sum(r[0] == "c0000" for r in rows)
     print(f"{map_id}: {len(rows) - nnpc} enemies + {nnpc} c0000 NPCs, models {models}; navmesh {len(verts)} verts "

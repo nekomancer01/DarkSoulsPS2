@@ -49,6 +49,7 @@ int event_push_player(float pos[3], float r, float h);
 void event_rest(void);
 /* Position and yaw of an MSB entity of a loaded map (part, region, spawn point); 0 if none has that id */
 int event_entity(s32 id, float pos[3], float *yaw);
+int event_in_region(s32 id, V3 pos);  /* is somebody who stands there in the MSB region */
 /* Test scripts ("ev <cmd>", testscript.c): flag ID 0|1, obj destroy|restore|enable|disable ID (breakables),
  * expect flag|obj|hit|treasure|objbroken ID V, expect x|y|z <|> V,
  * expect inv ITEM N | bonfires N | respawn SPAWNPOINT | value FIRST BITS V | region ENTITY X Y Z 0|1 (region-local point),

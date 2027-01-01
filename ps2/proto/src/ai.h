@@ -61,6 +61,7 @@ typedef struct {
     float target_seen, target_heard;  /* x 0..1: how far its effects let it be seen, heard (sp_shown) */
     float target_r;          /* target capsule radius, added to the sight ranges (record +0x50) */
     int nav_block;           /* the world block whose navmesh it walks on (nav.h), -1 none */
+    const struct CombatChr *cc, *target_cc;  /* whose effects HasSpecialEffectId asks for */
     float dt;
 } AiFrame;
 
@@ -72,6 +73,7 @@ typedef struct Ai {
     Goal *root;
     int index;
     int state, prev_state;   /* AIS_* perception state */
+    int fights;              /* its seen target has come near enough, or hit it: battle until forgotten */
     int change;              /* the state changed on the last frame, so this one planned anew (IsChangeState) */
     int changed, failed;     /* plan on the next frame: the state has changed, a goal has failed */
     int arrived;             /* the move this frame asks for is where it was going */
@@ -79,6 +81,9 @@ typedef struct Ai {
     float search_t;          /* s until the next look for a target */
     float seen_t, heard_t;   /* seconds since the target was last seen / heard (large = never) */
     V3 last_sight, sound_pos;
+    V3 event_pos;            /* POINT_EVENT: the middle of the region SetEventMoveTarget named (its home until then: ASSUMED) */
+    float event_yaw;
+    int event_set;
     unsigned long long raised;  /* interrupt bits (1 << INTERUPT_* code) raised this frame */
     unsigned long long pending; /* raised by the game (ai_raise) for the next update */
     float timer[8], number[16];
@@ -87,7 +92,7 @@ typedef struct Ai {
     int reply_to;            /* index of the caller (TARGET_FRI_0) */
     int calling;             /* TeamHelp_ReserveCall .. TeamHelp_Call */
     int call_done;
-    struct { int on, target, dir; float angle, dist; int inside; } observe[4];
+    struct { int on, target, dir; float angle, dist; int region, inside; } observe[4];  /* region: its entity id, 0 an area */
     int dash;
     int prev_target_attack, target_attack_seen;
     int prev_anim;
@@ -146,6 +151,9 @@ void ai_raise(Ai *a, int code);
 void ai_event(int code, V3 pos, float radius);
 /* The way to its destination was searched: a new one it can walk straight to raises INTERUPT_StraightByPath on its next update */
 void ai_path(Ai *a, int straight);
+/* It has reached the end of its way over the navmesh: every goal of the chain is due on the next frame (an order to walk still
+ * ends by its own distance) */
+void ai_way_over(Ai *a);
 /* ai:IsTargetGuard: the player is holding a guard (set by the player's code; 0 while it has none) */
 extern int ai_target_guard;
 /* After all enemies updated: drop this frame's sounds, collect garbage */

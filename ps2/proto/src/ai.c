@@ -17,7 +17,7 @@
  *   ApproachStep, Parry, CommonAttack, as the exe's own do it (TECH_DEBT enemy-10: which were compared live).
  * The order of a frame and every rule measured against live DSR: notes/PORTING.md "Enemy AI: the order of a frame".
  * Perception (not in the scripts): sight = DSR's FUN_140618680 (see sight()), hearing = a sound (ai_sound) within the
- * sound's radius and ear_dist; seen -> battle state, heard only -> caution; forgotten after Sight/SoundTargetForgetTime
+ * sound's radius and ear_dist; seen -> find state, battle within BattleStartDist, heard only -> caution; forgotten after Sight/SoundTargetForgetTime
  * (NpcThinkParam). The scripts' back-home rules (maxBackhomeDist / backhomeDist / backhomeBattleDist from home) end
  * a chase. */
 #include <math.h>
@@ -25,9 +25,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ai.h"
+#include "enemy.h"  /* MAX_ENEMIES */
+#include "event.h"
 #include "lua0.h"
 #include "nav.h"
 #include "rng.h"
+#include "speffect.h"
 #include "testscript.h"
 
 #define TAG_AI 1
@@ -36,7 +39,7 @@
 #define POOL 768
 #define MAX_REGS 160
 #define MAX_LOGICS 48
-#define MAX_TEAM 32
+#define MAX_TEAM MAX_ENEMIES
 #define MAX_SOUNDS 8
 #define MAX_EVENTS 8
 #define INF_LIFE 9999.0f  /* GetLife() of a goal added with life < 0 (never runs out) */
@@ -45,7 +48,7 @@ enum { R_FAILED = -1, R_CONTINUE = 0, R_SUCCESS = 1 };
 
 /* ai_define.lua constants (fixed in DS1's scripts) */
 enum { T_NONE = -2, T_SELF = -1, T_ENE0 = 0, T_FRI0 = 10, T_EVENT = 20, T_LOCALPLAYER = 21, P_INITIAL = 100,
-       P_MOVE_POINT = 103, P_AI_FIXED = 107, P_INIT_POSE = 111, P_CURR_REQ = 114, P_LAST_SIGHT = 118 };
+       P_EVENT = 102, P_MOVE_POINT = 103, P_AI_FIXED = 107, P_INIT_POSE = 111, P_CURR_REQ = 114, P_LAST_SIGHT = 118 };
 enum { DIR_CENTER, DIR_F, DIR_B, DIR_L, DIR_R };
 /* INTERUPT_* codes (ai_define.lua) */
 enum { I_FindEnemy, I_FindAttack, I_Damaged, I_Damaged_Stranger, I_FindMissile, I_SuccessGuard, I_MissSwing,
@@ -56,7 +59,7 @@ enum { I_FindEnemy, I_FindAttack, I_Damaged, I_Damaged_Stranger, I_FindMissile, 
        I_SuccessThrow, I_LookedTarget, I_LoseSightTarget, I_RideNode_InsideWall, I_MissSwingSelf, I_GuardBreakBlow,
        I_COUNT };
 #define BIT(c) (1ull << (c))
-enum { X_maxBackhomeDist = 1, X_backhomeDist, X_backhomeBattleDist, X_nonBattleActLife, X_BattleStartDist,
+enum { X_team_weight, X_maxBackhomeDist, X_backhomeDist, X_backhomeBattleDist, X_nonBattleActLife, X_BattleStartDist,
        X_bMoveOnHearSound, X_CannotMoveAction, X_battleGoalID, X_callHelp_IsCall = 12, X_callHelp_IsReply,
        X_callHelp_MyPeerId, X_callHelp_CallPeerId, X_callHelp_DelayTime, X_callHelp_CallActionId };
 
@@ -165,6 +168,9 @@ static V3 target_pos(Ai *a, int t, float *yaw)
     case P_AI_FIXED:
     case P_INIT_POSE: p = f->home, y = f->home_yaw; break;
     case P_LAST_SIGHT: p = a->last_sight; break;
+    case P_EVENT:
+        p = a->event_set ? a->event_pos : f->home, y = a->event_set ? a->event_yaw : f->home_yaw;
+        break;
     default: break;
     }
     if (yaw)
@@ -333,7 +339,7 @@ static float dist_param(const Ai *a, int k)
  * FUN_1405C4B40: it stays where it is, facing where it does). follow() turns the orders into AiOut every frame */
 static void orders_clear(Ai *a)
 {
-    a->mv = a->mv_new = 0, a->turn = T_NONE;
+    a->mv = a->mv_new = a->blocked = 0, a->turn = T_NONE;
     a->ez_anim = -1, a->ez_life = 0;
 }
 
@@ -465,7 +471,7 @@ static void follow(Ai *a)
         else if (f->nav_block >= 0) {
             const float at[3] = {f->pos.x, f->pos.y, f->pos.z};
             const float to[3] = {f->pos.x + sinf(o->move_yaw) * f->radius, f->pos.y, f->pos.z + cosf(o->move_yaw) * f->radius};
-            if (nav_tri_at(f->nav_block, at) >= 0 && nav_tri_at(f->nav_block, to) < 0) {
+            if (nav_tri_at(f->nav_block, at) >= 0 && nav_here(f->nav_block, to) < 0) {
                 a->blocked = 1, o->move = 0, a->way_to = f->pos;
                 if (test_active())
                     printf("ai: cannot move from %.3f %.3f to %.3f %.3f\n", (double)at[0], (double)at[2], (double)to[0], (double)to[2]);
@@ -529,7 +535,7 @@ static int attack_anim(Ai *a, Goal *g, int t, int anim)
 
 static void step_ask(Ai *a, Goal *g)
 {
-    attack_request(a, PI_(0));  /* (its free-space test on the navmesh, params 3 / 4, is not made: TECH_DEBT enemy-1) */
+    attack_request(a, PI_(0));  /* (its free-space test on the navmesh, params 3 / 4, is not made: TECH_DEBT enemy-10) */
 }
 
 static void native_activate(Ai *a, Goal *g)
@@ -917,22 +923,29 @@ static void perceive(Ai *a)
         a->seen_t = 0, a->last_sight = f->target;
     if (heard)
         a->heard_t = 0;
-    if (search && !seen && a->sees && a->state == AIS_BATTLE)
+    if (search && !seen && a->sees && a->state >= AIS_FIND)
         a->raised |= BIT(I_LoseSightTarget);  /* (FUN_1405CA290: seen until now, and no longer) */
     if (search || seen)
         a->sees = seen;
     int st;
     if (!f->target_alive)
         st = AIS_NORMAL, a->seen_t = a->heard_t = 1e6f;
-    else if (a->seen_t <= th->sight_forget)
-        st = AIS_BATTLE;
+    else if (a->seen_t <= th->sight_forget) {
+        /* a target it has seen is on "find" until it comes within BattleStartDist (feet to feet), hits it, or its friends call;
+         * from then on it is battle until the target is forgotten (FUN_14061ACE0) */
+        if (d < th->excel[X_BattleStartDist] || f->damaged)
+            a->fights = 1;
+        st = a->fights ? AIS_BATTLE : AIS_FIND;
+    }
     else if (a->heard_t <= th->sound_forget)
         st = AIS_CAUTION;
     else
         st = AIS_NORMAL;
+    if (st < AIS_FIND)
+        a->fights = 0;
     if (st != a->state) {
         a->changed = 1;  /* (planned for on the next frame) */
-        if (a->state == AIS_BATTLE && st == AIS_NORMAL)
+        if (st == AIS_NORMAL)
             a->raised |= BIT(I_ForgetTarget);
         a->prev_state = a->state;
         a->state = st;
@@ -943,12 +956,12 @@ static void perceive(Ai *a)
     if (held && !a->held)
         a->raised |= BIT(I_CANNOT_MOVE);
     a->held = held;
-    /* what the target did this frame (ai_event): offered to characters in battle within the event's radius */
-    for (int i = 0; i < nevents && a->state == AIS_BATTLE; i++)
+    /* what the target did this frame (ai_event): offered to characters that have seen it, within the event's radius */
+    for (int i = 0; i < nevents && a->state >= AIS_FIND; i++)
         if (dist_xz(f->pos, events[i].pos) <= events[i].r)
             a->raised |= BIT(events[i].code);
     /* the target starting an attack nearby (dodges / guards in the battle goals' interrupts) */
-    if (f->target_attack >= 0 && f->target_attack != a->prev_target_attack && d < 8 && a->state == AIS_BATTLE)
+    if (f->target_attack >= 0 && f->target_attack != a->prev_target_attack && d < 8 && a->state >= AIS_FIND)
         a->react_t = rng_unit("reaction") * 0.5f + 0.2f;  /* (FUN_14061B070 / B4D0: told 0.2-0.7 s after it began) */
     if (a->react_t > 0 && (a->react_t -= dt) <= 0)
         a->raised |= BIT(I_FindAttack);
@@ -959,8 +972,8 @@ static void perceive(Ai *a)
         V3 p = target_pos(a, a->observe[i].target, NULL);
         float rel = rel_angle(a, p), dir = a->observe[i].dir == DIR_B ? PI : a->observe[i].dir == DIR_L ? -PI / 2
                                                                         : a->observe[i].dir == DIR_R ? PI / 2 : 0;
-        int in = dist_xz(f->pos, p) <= a->observe[i].dist &&
-                 fabsf(wrap(rel - dir)) <= a->observe[i].angle * (PI / 360);
+        int in = a->observe[i].region ? event_in_region(a->observe[i].region, p) :
+                 dist_xz(f->pos, p) <= a->observe[i].dist && fabsf(wrap(rel - dir)) <= a->observe[i].angle * (PI / 360);
         if (in && !a->observe[i].inside)
             a->raised |= BIT(I_Inside_ObserveArea);
         a->observe[i].inside = in;
@@ -998,7 +1011,7 @@ void ai_replan(Ai *a, int forget)
     if (a->root)
         goal_clear_subs(a->root), a->failed = 1;
     if (forget)
-        a->seen_t = a->heard_t = 1e6f, a->state = AIS_NORMAL, a->force_battle = 0;
+        a->seen_t = a->heard_t = 1e6f, a->state = AIS_NORMAL, a->force_battle = 0, a->fights = 0;
 }
 
 int ai_goals_in_use(void)
@@ -1096,6 +1109,12 @@ void ai_raise(Ai *a, int code)
 {
     if (a && code >= 0 && code < I_COUNT)
         a->pending |= BIT(code);
+}
+
+void ai_way_over(Ai *a)
+{
+    for (Goal *g = a->root; g; g = g->sub)
+        g->due = 1;
 }
 
 void ai_path(Ai *a, int straight)
@@ -1532,6 +1551,13 @@ static int m_SetTimer(LVal *a, int n, LVal *o, const LVal *up)
     return 0;
 }
 
+static int m_GetTimer(LVal *a, int n, LVal *o, const LVal *up)
+{
+    (void)up;
+    float *t = timer_slot(a, ARGI(1));
+    RET_NUM(t ? *t : 0);
+}
+
 static int m_IsFinishTimer(LVal *a, int n, LVal *o, const LVal *up)
 {
     (void)up;
@@ -1608,9 +1634,60 @@ static int m_AddObserveArea(LVal *a, int n, LVal *o, const LVal *up)
     int s = ARGI(1);
     if (s >= 0 && s < 4) {
         ai->observe[s].on = 1, ai->observe[s].target = ARGI(3), ai->observe[s].dir = ARGI(4);
-        ai->observe[s].angle = ARGN(5), ai->observe[s].dist = ARGN(6), ai->observe[s].inside = 0;
+        ai->observe[s].angle = ARGN(5), ai->observe[s].dist = ARGN(6), ai->observe[s].region = ai->observe[s].inside = 0;
     }
     return 0;
+}
+
+/* AddObserveRegion(slot, target, region): the same when the target enters an MSB region (READ: AiRegionObserve, which takes the
+ * slot over; on entering: ASSUMED as the area's) */
+static int m_AddObserveRegion(LVal *a, int n, LVal *o, const LVal *up)
+{
+    (void)o, (void)up;
+    Ai *ai = SELF_AI;
+    int s = ARGI(1);
+    if (s >= 0 && s < 4) {
+        if (!ai->observe[s].on || ai->observe[s].region != ARGI(3) || ai->observe[s].target != ARGI(2))
+            ai->observe[s].inside = 0;
+        ai->observe[s].on = 1, ai->observe[s].target = ARGI(2), ai->observe[s].region = ARGI(3);
+    }
+    return 0;
+}
+
+static int m_IsInsideTargetRegion(LVal *a, int n, LVal *o, const LVal *up)  /* (target, region) */
+{
+    (void)up;
+    Ai *ai = SELF_AI;
+    V3 p = target_pos(ai, ARGI(1), NULL);
+    RET_BOOL(ai->f && has_target(ai, ARGI(1)) && event_in_region(ARGI(2), p));
+}
+
+static int m_SetEventMoveTarget(LVal *a, int n, LVal *o, const LVal *up)  /* (region): where POINT_EVENT is from now on */
+{
+    (void)o, (void)up;
+    Ai *ai = SELF_AI;
+    float p[3];
+    if (event_entity(ARGI(1), p, &ai->event_yaw))
+        ai->event_pos = (V3){p[0], p[1], p[2]}, ai->event_set = 1;
+    return 0;
+}
+
+static int m_GetDistAtoB(LVal *a, int n, LVal *o, const LVal *up)  /* between the two capsules (READ: FUN_1405b5700) */
+{
+    (void)up;
+    Ai *ai = SELF_AI;
+    const int p = ARGI(1), q = ARGI(2);
+    const float rp = p == T_SELF ? ai->f->radius : target_radius(ai, p), rq = q == T_SELF ? ai->f->radius : target_radius(ai, q);
+    RET_NUM(v3dist(target_pos(ai, p, NULL), target_pos(ai, q, NULL)) - rp - rq);
+}
+
+static int m_HasSpecialEffectId(LVal *a, int n, LVal *o, const LVal *up)  /* (whom, effect) */
+{
+    (void)up;
+    Ai *ai = SELF_AI;
+    const int t = ARGI(1);
+    const struct CombatChr *c = t == T_SELF ? ai->f->cc : t == T_ENE0 || t == T_LOCALPLAYER ? ai->f->target_cc : NULL;
+    RET_BOOL(c && sp_on(c, ARGI(2)));
 }
 
 static int m_IsInsideObserve(LVal *a, int n, LVal *o, const LVal *up)
@@ -1647,6 +1724,30 @@ static int m_TeamHelp_Call(LVal *a, int n, LVal *o, const LVal *up)
     return 0;
 }
 
+/* GetTeamOrder(type): 0 its role in the group, 1 whether it was called for help. Roles (READ: FUN_140612b80): those who are after
+ * the same target, the nearest first, attack (0) as long as their weights (NpcThinkParam TeamAttackEffectivity, 25 for most) come
+ * to 100 at most, surround it (1) up to 200 and watch (2) beyond; -1 without a target */
+static int m_GetTeamOrder(LVal *a, int n, LVal *o, const LVal *up)
+{
+    (void)up;
+    Ai *ai = SELF_AI;
+    if (ARGI(1) != 0)
+        RET_NUM(ai->called ? 1 : -1);
+    if (!ai->f || !has_target(ai, T_ENE0))
+        RET_NUM(-1);
+    const float mine = v3dist(ai->f->pos, ai->f->target);
+    float sum = ai->th->excel[X_team_weight];
+    for (int i = 0; i < nteam; i++) {
+        Ai *b = team[i];
+        if (b == ai || !b->f || b->f->hp <= 0 || !has_target(b, T_ENE0))
+            continue;
+        const float d = v3dist(team_pos[i], ai->f->target);
+        if (d < mine || (d == mine && b->index < ai->index))
+            sum += b->th->excel[X_team_weight];
+    }
+    RET_NUM(sum <= 100 ? 0 : sum <= 200 ? 1 : 2);
+}
+
 static int m_TeamHelp_IsValidReply(LVal *a, int n, LVal *o, const LVal *up) { (void)n, (void)up; RET_BOOL(SELF_AI->called); }
 
 static int m_TeamHelp_Reply(LVal *a, int n, LVal *o, const LVal *up)
@@ -1654,7 +1755,7 @@ static int m_TeamHelp_Reply(LVal *a, int n, LVal *o, const LVal *up)
     (void)n, (void)o, (void)up;
     Ai *ai = SELF_AI;
     ai->called = 0;
-    ai->seen_t = 0;  /* the caller's target becomes known */
+    ai->seen_t = 0, ai->fights = 1;  /* the caller's target becomes known, and it fights (ASSUMED: at once) */
     if (ai->f)
         ai->last_sight = ai->f->target;
     return 0;
@@ -1767,7 +1868,10 @@ static const struct { const char *name; LCFunc f; } METHODS[] = {
     {"IsLocalPlayer", m_IsLocalPlayer}, {"PrintText", m_PrintText}, {"ReqPlatoonState", f_nop},
     {"IsOnNearMeshByPos", m_true}, {"SetMoveLROnly", f_nop}, {"ChangeEquipItem", f_nop},
     {"ChangeEquipMagic", f_nop}, {"AddObserveChrDmySphere", f_nop}, {"SetAIFixedMoveTarget", f_nop},
-    {"SetEventMoveTarget", f_nop}, {"SetAllowTriggerNearObjAct", f_nop}, {"ClearFinishObjAct", f_nop},
+    {"SetEventMoveTarget", m_SetEventMoveTarget}, {"AddObserveRegion", m_AddObserveRegion},
+    {"IsInsideTargetRegion", m_IsInsideTargetRegion}, {"GetDistAtoB", m_GetDistAtoB},
+    {"HasSpecialEffectId", m_HasSpecialEffectId}, {"GetTimer", m_GetTimer}, {"GetTeamOrder", m_GetTeamOrder},
+    {"SetAllowTriggerNearObjAct", f_nop}, {"ClearFinishObjAct", f_nop},
     {"KickEvent", f_nop}, {"Replaning", m_Replaning}, {"DbgSetLastActIdx", f_nop},
 };
 
