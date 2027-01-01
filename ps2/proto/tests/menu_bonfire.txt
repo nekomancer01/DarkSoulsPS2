@@ -24,6 +24,7 @@ humanity 0
 souls 20000
 spawn -51.8 -60.6 54.2 0
 wait 2
+settle 50  # a type of enemy set up below would take 0.1 s out of the waits
 # 1 the list is up at once, on Leave, and works while the character sits down
 ev action
 wait 0.15
