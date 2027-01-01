@@ -1,13 +1,16 @@
-# Humanity and souls from a real kill (Undead Burg single-area build, MAP=m10_01_00_00; enemies on): the hollow
+# Humanity and souls from a real kill (Undead Burg, enemies on): the hollow
 # 1010907 (c2540, NpcParam 254013: getSoul 60, humanityLotId 5220 = 6 points) stands on a PlayRegionID 1010xx floor:
 # zone 5 (GameAreaParam 1010700, counter flags 8520 + 8536).
 #   rm -f build/save/humburg*.bin
-#   tools/q -m 4 python3 tools/test-run.py build/proto_m10_01_00_00.sym.elf ps2/proto/tests/humanity_burg.txt build/test/humburg
+#   tools/q -m 4 python3 tools/test-run.py build/proto.sym.elf ps2/proto/tests/humanity_burg.txt build/test/humburg --iso build/proto.iso
 option save host humburg
 option hud
 option nodemo
+ai 0
 wait 2
 wipe
+spawn -7.2 -9.6 -72.5 0
+settle
 ev expect souls 0
 ev expect value 8520 16 0
 ev chr 1010907 damage 99999
